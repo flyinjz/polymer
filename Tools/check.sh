@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 # Builds and runs the checks, printing only what matters: compiler errors,
-# failed checks and the summary. Run from the repository root.
+# failed checks and the summary. Run from the repository root, on Windows
+# (Git Bash) or the Mac.
 #   bash Tools/check.sh [debug|release] [filter]
 set -u
 config="${1:-release}"
 filter="${2:-}"
-dir="Release-windows-x86_64"
-flag="-c release"
-if [ "$config" = "debug" ]; then dir="Debug-windows-x86_64"; flag=""; fi
+
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) windows=1 ;;
+    *) windows=0 ;;
+esac
+if [ "$config" = "debug" ]; then flag=""; else flag="-c release"; fi
+if [ "$windows" = 1 ]; then
+    if [ "$config" = "debug" ]; then dir="Debug"; else dir="Release"; fi
+    bin=".build/out/Products/$dir-windows-x86_64/polymer.exe"
+else
+    if [ "$config" = "debug" ]; then bin=".build/debug/polymer"; else bin=".build/release/polymer"; fi
+fi
 
 log="$(swift build $flag 2>&1)"
 if ! echo "$log" | grep -q "Build complete"; then
@@ -15,5 +25,12 @@ if ! echo "$log" | grep -q "Build complete"; then
     echo "build failed"
     exit 1
 fi
-".build/out/Products/$dir/polymer.exe" check $filter 2>&1 | grep -v "^pass"
+
+# The handoff is read at the start of every session; keep it short.
+lines=$(wc -l < Docs/HANDOFF.md)
+if [ "$lines" -gt 150 ]; then
+    echo "warning: Docs/HANDOFF.md is $lines lines (limit 150). Move finished notes to Docs/ARCHITECTURE.md and decisions to Docs/DECISIONS.md."
+fi
+
+"$bin" check $filter 2>&1 | grep -v "^pass"
 exit "${PIPESTATUS[0]}"

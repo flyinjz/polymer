@@ -1,7 +1,8 @@
 # Polymer: rules for agents
 
-Read this first, then `Docs/HANDOFF.md` (where work stands), then
-`Docs/DESIGN.md` (the design, signed off). Polymer is a native Swift
+Read this first, then `Docs/HANDOFF.md` (where work stands, and a map of
+the other docs: read only the parts your task needs). `Docs/DESIGN.md` is
+the signed-off design. Polymer is a native Swift
 framework for every pgr product, built mainly for AI agents to write
 software with. i2s (a music player) is the first app on it.
 
@@ -49,8 +50,39 @@ menus (from the command system) and Customize (style, scale, move, hide).
 - **Before each push:** `swift build` and the checks pass on the OS you
   are on.
 - **Ask the owner only when truly blocked.** Otherwise decide by the
-  principles above and note the decision in `Docs/HANDOFF.md`.
+  principles above and note the decision in `Docs/DECISIONS.md`.
   Design-visible decisions (look, feel, layout) go to the owner first.
+
+## How to work: careful code, few tokens
+
+Coding discipline (after Andrej Karpathy's notes on how LLMs go wrong):
+
+- **Think before coding.** State your assumptions. If a task reads two
+  ways, decide by the principles and say which you chose; never guess
+  silently. If a simpler approach exists, take it or say why not.
+- **Simplicity first.** The least code that solves the problem. No
+  speculative options, abstractions or handling for cases that cannot
+  happen. If 200 lines could be 50, write 50.
+- **Surgical changes.** Touch only what the task needs; match the style
+  around you. No drive-by refactors or reformatting. Remove only what
+  your own change made unused; mention other dead code, don't delete it.
+- **Goal-driven.** Turn the task into a check that proves it (a
+  `polymer check` case, an image, a count), make it fail, then loop until
+  it passes. Done means the check passes, not that the code looks right.
+
+Token and time habits:
+
+- Search first (`grep`, file lists), then read only the lines you need.
+  Don't read whole large files, and don't re-read a file after editing it.
+- Build and test with `bash Tools/check.sh [debug|release] [filter]`:
+  it prints only errors, failures and the summary. Filter to the area
+  you're working on; run everything before a commit. Never paste raw logs.
+- Prefer text over images: `polymer tree` before `polymer render`; when an
+  image is needed, crop with `polymer zoom` instead of viewing the whole.
+- Send independent tool calls together in one message.
+- Use a subagent only for wide searches across many files (a cheaper model
+  is fine); everything else is faster done directly.
+- Don't restate plans or long summaries in chat; the handoff is the record.
 
 ## Sessions and handoff
 
@@ -59,8 +91,10 @@ menus (from the command system) and Customize (style, scale, move, hide).
   locally on that machine). Mac-only steps (the Mac backends, refreshing the
   CoreText reference images) are listed in `Docs/HANDOFF.md` under "Mac
   side" for a later Mac session.
-- Keep `Docs/HANDOFF.md` current: what is done, what is in progress,
-  decisions made, what comes next.
+- Keep `Docs/HANDOFF.md` current and short (under 150 lines): state, in
+  progress, next. When a piece is finished, its "how it works" notes go to
+  `Docs/ARCHITECTURE.md` (its module's section) and each decision, with
+  why, to `Docs/DECISIONS.md`; the handoff keeps one line pointing there.
 - When your context gets high, update `Docs/HANDOFF.md`, commit and push,
   then start a new session on the same machine with a short brief pointing
   at this file and the handoff, and stop. Do not wait to be told.

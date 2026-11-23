@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash Tools/check.sh:*)",
+      "Bash(swift build:*)",
+      "Bash(.build/debug/polymer:*)",
+      "Bash(.build/release/polymer:*)",
+      "Bash(.build/out/Products/Debug-windows-x86_64/polymer.exe:*)",
+      "Bash(.build/out/Products/Release-windows-x86_64/polymer.exe:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git fetch:*)"
+    ],
+    "deny": [
+      "Read(./.build/**)",
+      "Read(./.swiftpm/**)"
+    ]
+  }
+}
