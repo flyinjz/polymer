@@ -49,9 +49,6 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
 - **Real-time audio:** Zero allocations, zero locks, and zero I/O on `SPSCRingBuffer` read/write, `AudioGraph.render`, `AudioNode.process`, and `GaplessPlaybackEngine.renderOutput`.
 - **Drawing & damage:** `ViewTree.render()` applies `ScrollBlit`s in-place and redraws only `damage` rects (bit-identical to full draws, including under analytical `clipPaths`); `DisplayListCompiler` + `SoftwareGPURasterizer` verify GPU batch parity against CPU `Canvas`.
 
-## i2s on main (integration)
+## Apps live outside Polymer
 
-- The i2s port (I2SCore, I2S, i2s checks, `polymer render i2s`) now sits on top of origin/main. The earlier unsigned line is kept on branch `i2s-port`.
-- I2SViews is rewritten against PolymerDesign's Theme tokens. Known gaps: player bar buttons wrap their labels, position slider is fixed width (no GeometryReader), no context menus yet (needs CommandRegistry), Customize ids exist on main regions.
-- Fixed main's Win32Window wndproc sending error.
-- Next: context menus, table headers/sorting, settings file IO, playback via PlaybackEngine, remaining windows (see the port list in the i2s-port HANDOFF).
+Polymer is only the framework. i2s (Meimei) is built on it from its own repository, `meimei/i2s`, which depends on this one by path. Nothing i2s-specific belongs here. For apps, Polymer exports the `Polymer` umbrella, `PolymerChecks` (with `Checks.run(_:filter:root:verbose:)` for an app's own check list) and the per-OS platform backends as library products.
