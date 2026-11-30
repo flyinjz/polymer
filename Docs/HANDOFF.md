@@ -1,96 +1,50 @@
 # Handoff
 
-Where work stands. Every session updates this before it ends. Keep it under
-150 lines (`Tools/check.sh` warns past that): finished work moves to
-`Docs/ARCHITECTURE.md` (how it works) and `Docs/DECISIONS.md` (why).
+Keep this file short and current (no session essays; history lives in git log).
+Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
 
-## Docs map (read only what the task needs)
+## Status (2026-11-24, session 6c)
 
-| File | Read when |
-|---|---|
-| `AGENTS.md` | Always (loaded automatically). |
-| this file | Start of every session. |
-| `Docs/ARCHITECTURE.md` | Before changing a module: read that module's section only. |
-| `Docs/DESIGN.md` | Making an API, look or module-boundary decision. |
-| `Docs/DIFFERENCES.md` | Adding or renaming public API (SwiftUI parity). |
-| `Docs/DECISIONS.md` | A choice may already have been made; append new ones. |
+- Builds cleanly in debug and release with zero warnings (`swift build -Xswiftc -warnings-as-errors`, `bash Tools/check.sh release`).
+- **67 checks pass** across `base`, `text`, `render`, `ui`, `app`, `design`, `audio`, `gpu`, and `platform`. CoreText reference match: mean error **1.122/255**, worst **1.930/255** (regression bound 1.2) — identical on Windows and Linux.
+- PR #2 (branch `cursor/polymer-core-design-audio-gpu-ea0b`) is merged into the Mac working tree but NOT committed or pushed: GPG signing needs the owner's cached passphrase (`echo x | gpg --pinentry-mode error --clearsign -u 8FDBF5E546CF3D68` fails with "Pas de pinentry"). Owner: cache it, then commit the merge as xpgr (no attribution) and push. Debug and release `check.sh` pass 69/69 on the Mac. The debug `text` "hang" was debug-only slowness (unspecialised `for in` ranges and array subscripts over ~25 MB of reference PNGs, 122 s CPU) plus the Mac sleeping during runs; pixel loops are now pointer loops (19 s CPU, identical output). See DECISIONS.
+- Modules in `Package.swift`: `PolymerBase`, `PolymerPlatform` (`…Windows`, `…Mac`, `…Linux`), `PolymerText`, `PolymerRender`, `PolymerGPU`, `PolymerUI`, `PolymerApp`, `PolymerDesign`, `PolymerAudio`, `Polymer`, `PolymerChecks`, `PolymerTools` (`polymer` CLI). Polymer stays strictly framework-only (zero app-specific code).
 
-## State (2026-11-14, Windows session 4)
+## Implemented
 
-- Sessions 1 to 4 are committed and pushed (`origin/main` f72a2b4).
-- Builds with `swift build` (debug and release) on Windows; `polymer check`
-  passes (27 checks: base, text, render, ui).
-- Modules with code: `PolymerBase`, `PolymerPlatform` (files and process
-  only; Mac backend never compiled), `PolymerText`, `PolymerRender` (CPU),
-  `PolymerUI`, `polymer` command. Inventory: ARCHITECTURE "What exists".
-- Nothing opens a window yet: all output is headless (PNG, element tree).
-- Signing needs the owner's passphrase cached on the PC; test without a
-  prompt: `echo x | gpg --pinentry-mode error --clearsign -u 8FDBF5E546CF3D68`.
-  If it fails, ask the owner to run (PowerShell)
-  `"x" | & "C:\Program Files\GnuPG\bin\gpg.exe" --clearsign -u 8FDBF5E546CF3D68 | Out-Null`.
+- **`PolymerBase`**: `Point`, `Size`, `Rect`, `EdgeInsets`, `PixelRect`, `AffineTransform`, `Path` (rect, roundedRect, ellipseIn, flattening), `Color` (exact sRGB + pure-Swift `Math.log/exp/sin/cos`), `StableID`/`StableHasher` (pinned), `Logger`, `ByteReader`, strict deterministic `JSON`, zlib inflate/deflate, CRC-32, Adler-32.
+- **`PolymerPlatform`**: `FileSystem`, `Process`, `WindowRunner` (`WindowEvent`, `WindowOptions`, `FrameBuffer`, `HeadlessWindowRunner`), `Clipboard`, and `AudioOutputBackend` installed via `Platform.install(...)` + `Platform.installDesktop(...)`.
+  - `…Windows`: Win32 UTF-16 files/process, `WindowsWindowRunner` (`CreateWindowExW`, DPI scaling, DWM dark title bar, `StretchDIBits` BGRA presentation, mouse/right-click/wheel/keyboard/resize/timer), `WindowsClipboard`, `WindowsAudioOutputBackend` (written, ready to compile/test on Windows PC).
+  - `…Mac`: POSIX files/process, `MacWindowRunner` (`NSWindow` + `NSView`/`CGImage` presentation + input loop), `MacClipboard`, `MacAudioOutputBackend` (CoreAudio HAL enumeration + `MacAudioOutputStream`, an AUHAL float32 stream fed by `AudioRenderBridge`; compiled, not yet heard on a real device).
+  - `…Linux`: POSIX Glibc files/process, `LinuxWindowRunner` (headless scripted mode), `LinuxClipboard` (verified on Linux).
+- **`PolymerText`**: OpenType (`glyf`, CFF Type 2/subrs/flex/CID), `GDEFTable` (`GlyphClassDef`, `MarkAttachClassDef`, `MarkGlyphSetsDef`) wired into GSUB `LookupFlag` mark-skipping, GPOS pair kerning + `kern`, GSUB (`ccmp locl rlig liga clig calt rclt`), pure-Swift UAX #14 `UnicodeLineBreak` integrated into `TextLayout.lines`, `FontFallbackChain`, variable fonts (`fvar`/`avar`/`gvar` + IUP interpolation), `COLR`/`CPAL` v0 color glyph layers (`ColorGlyphTable`), exact analytic rasteriser with Mac-style stem darkening, `GlyphCache`, and `TextBuffer`/`TextEditorState` (grapheme cursor, directional selection, word/line nav, coalescing undo/redo, IME `MarkedText`, caret hit-testing).
+- **`PolymerRender`**: `Bitmap`, `RenderImage` (O(1) atomic-token identity), own PNG codec, CPU `Canvas` (rects, paths, glyphs, nearest/premultiplied-bilinear images, 3-pass separable Gaussian `backdropBlur`, in-place `scroll` blit, rectangular clipping, and analytical anti-aliased `clipPaths` masking across all operations with bit-exact partial damage parity), `DisplayList` with `withOpacity`, blur-safe damage expansion, and `damagePlan` scroll-blit diffing.
+- **`PolymerGPU`**: Backend-agnostic `GPUDevice`/`GPUBuffer`/`GPUTexture`/`GPUPipeline`/`GPUCommandEncoder` + headless `RecordingGPUDevice`, skyline `GlyphAtlas` packer (`r8Unorm`, 1px padding), `DisplayListCompiler`, unified Metal MSL & D3D12 HLSL shader sources (`GPUShaderSources`), and `SoftwareGPURasterizer` verified at `0.04/255` mean error against CPU `Canvas`.
+- **`PolymerUI`**: Retained `Node` tree, `HostNode` (`@State`, `@Binding`, `@Bindable`, `@Environment`, `@Observable`, `Equatable` skipping, `Epoch` cleanup), `ViewBuilder`/`Group`/`ForEach`/`.id(_:)`, `Text`, `TextField`, `TextEditor`, `Color`, `Shape` (`Rectangle`, `RoundedRectangle`, `Circle`, `Capsule`, `Path`), `Image`, `BackdropBlur`, `Spacer`, `Divider`, `HStack`/`VStack`/`ZStack`, `Button`/`ButtonStyle`, `ScrollView`, `LazyVStack`/`LazyHStack`, `LazyVGrid`/`LazyHGrid` (`GridItem`), `DragGesture`, focus (`@FocusState`, `.focusable()`, `.onKeyPress`, Tab/Shift-Tab), pointer/hover/`.disabled(_:)`, modifiers (`padding`, `frame`, `aspectRatio`, `background`, `overlay`, `border`, `clipped`, analytical pixel-masked `clipShape`, `zIndex`, `layoutPriority`, `contextMenu`, `opacity`, `offset`, `font`, `foregroundStyle`, `lineLimit`, `multilineTextAlignment`, `environment`, `onTapGesture`, `onChange`, `accessibilityIdentifier`, `animation(_:value:)`), deterministic `Animation` + `ScrollPhysics` (`ViewTree.tick(_:)`, `fling`), `ViewTree.rightClick`/`secondaryClick`, `AccessibilityNode` export, `Node.stablePath`/`stableID`, `ImageRenderer`.
+- **`PolymerApp`**: `PolymerApplication` protocol + `WindowHost` runtime (auto-injects `CommandRegistry`/`SettingsStore`, dispatches keyboard shortcuts before view keys, drives native/headless `WindowRunner`), unified `Command`/`CommandRegistry`, deterministic JSON `SettingsStore` on `PolymerPlatform.FileSystem`, `WindowConfig`/`Scene`/`WindowGroup`, and `ScreenRegistry`.
+- **`PolymerDesign`**: Style-agnostic swappable `Theme` tokens (`Theme.pgr`, `Theme.dark`, `Theme.light`); opt-in `DesignLint`; themed controls (`PolymerButtonStyle`, regular pill-shaped `PolymerToggle`, drag+click `PolymerSlider`, `PolymerTextField`, `PolymerSegmentedControl`, `PolymerProgressBar`, `PolymerBadge`, `PolymerTabs`, `PolymerPopover` / `.polymerPopover`, `PolymerScrollBar`, `PolymerPanel`, `FocusRingModifier`, `PolymerContextMenu`, `HairlineDivider`); and `CustomizeState` keyed by `#id` / `Node.stablePath`.
+- **`PolymerAudio`**: Lock-free power-of-two `SPSCRingBuffer` (`Atomic`), 64-bit float zero-allocation `AudioGraph` + metering, pure-Swift WAV, AIFF (80-bit extended rate), FLAC (FIXED/LPC/mid-side/Rice + CRC-8/16), ALAC/M4A (adaptive Golomb-Rice + dynamic FIR LPC + stereo decorrelation, verified bit-exact against FFmpeg), and MPEG-1/2 Layer III MP3 decoders, generic `AudioMetadataParser` (FLAC/ID3v2.3/ID3v2.4/MP4-ALAC/WAV/AIFF tags, ReplayGain, artwork), Kaiser-windowed polyphase `SincResampler` (< -117 dB THD+N), `TPDFDither`, RBJ `BiquadFilter`/`ParametricEQ`, EBU R128 `LoudnessMeter`/ReplayGain, 4x oversampled `TruePeakLimiter`, `Crossfader`, `HeadphoneCrossfeed`, `GaplessPlaybackEngine` (`-200 dB` gapless boundary null), and `AudioMetrics`.
+- **`PolymerTools`**: `polymer check`, `render`, `preview <screen>` (live Win32/AppKit interactive window), `tree [--a11y]` (steps: `--click`, `--click-id`, `--right-click`, `--right-click-id`, `--scroll`, `--key`, `--hover`, `--press`, `--scale`), `describe [section] [--json]`, `zoom`. Screens: `albums`, `counter`, `list`, `library`, `design`.
 
-## In progress
+## Next Agent Log (Resume Here)
 
-Nothing.
+1. **Windows PC live verification & native GPU/audio streaming backends:**
+   - Pull `main`, run `swift build -c release`, test `polymer preview design` on Windows (`Win32Window.swift` + `WASAPIOutput.swift`), fix any WinSDK Swift 6 signature quirks if encountered.
+   - Implement `PolymerGPUD3D12` (D3D12 device/swapchain/DXGI refresh pacing using `GPUShaderSources.d3d12HLSL` + `DisplayListCompiler`) and real-time WASAPI shared/exclusive render stream pulling `GaplessPlaybackEngine.renderOutput`.
+2. **Mac session (deferred until on macOS):**
+   - Compile `PolymerPlatformMac` (`MacPlatform.swift`, `MacWindow.swift`, `CoreAudioOutput.swift`), test `polymer preview design`.
+   - Implement `PolymerGPUMetal` (using `GPUShaderSources.metalMSL`); listen to `MacAudioOutputStream` once by hand (checks never open a device); WASAPI `openStream` still missing; verify bit-identical headless PNGs vs Windows/Linux; add mid-grey/coloured/no-`liga`/wrapped cases to `Tools/Reference/coretext_reference.swift`.
+3. **`PolymerText` & `PolymerGPU` remaining extras:**
+   - `CFF2` variable charstrings, bitmap color emoji (`sbix`/`CBDT`), `COLR` v1 gradients, and optional HarfBuzz adapter behind Polymer's interface for complex scripts (Arabic/Indic/Thai).
+   - Path-mask stencil/alpha pass in `DisplayListCompiler` / `SoftwareGPURasterizer` matching `Canvas`'s analytical `clipPaths`.
+4. **External app integration (in separate repos, not inside Polymer):**
+   - Point i2s at Polymer as a Swift package dependency (`import Polymer`).
 
-## Next (dependency order, not a schedule)
+## Key Architectural Invariants & Decisions
 
-1. **Window (Win32):** window, present the CPU canvas (damage only), mouse
-   and keyboard into `ViewTree`, DPI, refresh pacing, DWM glass. `ViewTree.onInvalidate`
-   is where a window asks for a frame. First point where anything is on
-   screen.
-2. **Images:** an image view (PNG decode exists; JPEG decoder for album art).
-3. **Text field:** caret, selection, undo, clipboard; IME later.
-4. **PolymerUI:** scroll bars and scroll physics, element names (stable
-   paths for Customize and driving input), focus ring, animation.
-5. **PolymerRender:** blur, scrolling by moving pixels; then `PolymerGPU`
-   (D3D12 here).
-6. **PolymerText:** GDEF mark skipping, CFF2 and variable fonts, colour
-   emoji, UAX #14 line breaking, font fallback, HarfBuzz behind our
-   interface for complex scripts; quantised subpixel positions if the glyph
-   cache needs a higher hit rate.
-7. **PolymerDesign:** tokens, components, Customize, right-click menus.
-8. **PolymerApp**, then the i2s Albums page, then `PolymerAudio`.
-
-## Windows side (where all sessions run)
-
-- Toolchain: Swift 6.4.2 with VS Build Tools at `%LOCALAPPDATA%\Programs\Swift`.
-  Known to work: debug and release, `InlineArray`, `ContinuousClock`, SIMD,
-  WinSDK, `@Observable`, Synchronization, `Mirror`. `_wfopen` is deprecated
-  (we use `CreateFileW`).
-- Unfiltered run: `swift build -c release` then
-  `.build/out/Products/Release-windows-x86_64/polymer.exe check`.
-- SwiftPM can't make the `.build/debug` symlinks (no symlink privilege);
-  products are at `.build/out/Products/{Debug,Release}-windows-x86_64/polymer.exe`.
-  The WinSDK `wchar_t` warning is harmless. No Python on this PC: script in
-  the shell or Swift.
-- Build and check, quietly (errors, failures and the summary only):
-  `bash Tools/check.sh [debug|release] [filter]`. Use a filter (`ui`,
-  `text.cache`) while working; the full run before each commit. Text check
-  about 2 s in release; all checks about 23 s in debug.
-
-## Mac side (for a later Mac session)
-
-- Compile `PolymerPlatformMac` (written blind) and run `polymer check`.
-- `PolymerPlatformMac`, `PolymerGPUMetal`, CoreAudio output.
-- Check that headless images match the Windows ones exactly.
-- Add reference cases with mid-grey and coloured text, with `liga`/`calt`
-  off, and with wrapped text, to `Tools/Reference/coretext_reference.swift`,
-  then regenerate `Tests/Reference/Text`.
-
-## For the owner's review (design-visible, not blocking)
-
-- `Divider` is 1 point thick, white at 14% until tokens exist. On 2x
-  screens that is 2 physical pixels; should "1px lines" mean 1 physical pixel?
-- Text frames are rounded up to whole pixels and baselines snapped to the
-  pixel grid vertically (glyph positions stay fractional horizontally).
-- `Button` has no look of its own yet; the house style belongs to PolymerDesign.
-- No visible focus ring yet. Buttons take focus from Tab but not from a
-  click (macOS behaviour). The ring's look is a PolymerDesign decision.
-- Element names: input is driven by visible text (`--click "Add"`). Stable
-  names for Customize are not designed yet (PolymerDesign decision).
-- macOS floor is 15 (Synchronization's `Mutex`/`Atomic`). If i2s must run on
-  older macOS, the lock moves behind the platform layer.
-- Sample screens: `polymer render albums out.png --scale 2`,
-  `polymer render counter out.png --scale 2 --click Add --click Step`,
-  `polymer render list out.png --scale 2 --scroll 290 --click "Track 12"`.
+- **Framework purity:** Polymer ships zero app-specific code (i2s and other apps depend on Polymer as a Swift package).
+- **Controls UX (owner directive, 2026-11-24):** `PolymerToggle` switches are always regular rounded pill switches (`Capsule` track + `Circle` thumb) across all themes including `Theme.pgr` (never square switches).
+- **Style & versatility:** Polymer core is style-agnostic; `Theme.pgr` is a built-in `PolymerDesign` preset and `DesignLint` rules are strictly opt-in.
+- **Standard library only:** Zero `Foundation` anywhere; `#if os(...)` and OS imports live only inside `PolymerPlatform*` / future GPU & audio backends and `Platform.install` in `PolymerTools/main.swift`.
+- **Real-time audio:** Zero allocations, zero locks, and zero I/O on `SPSCRingBuffer` read/write, `AudioGraph.render`, `AudioNode.process`, and `GaplessPlaybackEngine.renderOutput`.
+- **Drawing & damage:** `ViewTree.render()` applies `ScrollBlit`s in-place and redraws only `damage` rects (bit-identical to full draws, including under analytical `clipPaths`); `DisplayListCompiler` + `SoftwareGPURasterizer` verify GPU batch parity against CPU `Canvas`.

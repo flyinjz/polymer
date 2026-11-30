@@ -81,11 +81,18 @@ public enum TextReference {
         let a = ours.grey, b = ref.grey
         var sum = 0.0, maxE = 0.0, inkA = 0.0, inkB = 0.0
         let bg = c.background, span = c.foreground - c.background
-        for i in 0..<a.count {
-            let e = abs(a[i] - b[i]) * 255
-            sum += e; maxE = max(maxE, e)
-            inkA += (a[i] - bg) / span
-            inkB += (b[i] - bg) / span
+        // Pointer loop: 128 images of every pixel; ranges and array subscripts are slow in debug builds.
+        a.withUnsafeBufferPointer { pa in
+            b.withUnsafeBufferPointer { pb in
+                var i = 0
+                while i < pa.count {
+                    let e = abs(pa[i] - pb[i]) * 255
+                    sum += e; maxE = max(maxE, e)
+                    inkA += (pa[i] - bg) / span
+                    inkB += (pb[i] - bg) / span
+                    i += 1
+                }
+            }
         }
         return Result(file: c.file, meanError: sum / Double(a.count), maxError: Int(maxE.rounded()),
                       inkRatio: inkB != 0 ? inkA / inkB : 0, ours: ours, reference: ref)
@@ -96,18 +103,23 @@ public enum TextReference {
     public static func diffImage(_ r: Result) -> Bitmap {
         let w = r.ours.width, h = r.ours.height
         var out = Bitmap(width: w, height: h * 3, fill: (0, 0, 0, 255))
-        for y in 0..<h {
-            for x in 0..<w {
-                let i = (y * w + x) * 4
-                for c in 0..<4 {
-                    out.pixels[i + c] = r.reference.pixels[i + c]
-                    out.pixels[(h * w) * 4 + i + c] = r.ours.pixels[i + c]
+        let n = w * h * 4
+        out.pixels.replaceSubrange(0..<n, with: r.reference.pixels[0..<n])
+        out.pixels.replaceSubrange(n..<(2 * n), with: r.ours.pixels[0..<n])
+        // Pointer loop over every pixel; ranges and array subscripts are slow in debug builds.
+        r.ours.pixels.withUnsafeBufferPointer { ours in
+            r.reference.pixels.withUnsafeBufferPointer { ref in
+                out.pixels.withUnsafeMutableBufferPointer { dst in
+                    var i = 0
+                    while i < n {
+                        let d = Int(ours[i]) - Int(ref[i])
+                        let o = 2 * n + i
+                        dst[o] = UInt8(min(255, max(0, -d * 4)))
+                        dst[o + 1] = UInt8(min(255, max(0, d * 4)))
+                        dst[o + 2] = 0
+                        i += 4
+                    }
                 }
-                let d = Int(r.ours.pixels[i]) - Int(r.reference.pixels[i])
-                let o = (2 * h * w) * 4 + i
-                out.pixels[o] = UInt8(min(255, max(0, -d * 4)))
-                out.pixels[o + 1] = UInt8(min(255, max(0, d * 4)))
-                out.pixels[o + 2] = 0
             }
         }
         return out

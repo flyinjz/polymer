@@ -118,8 +118,8 @@ struct Inflater {
     }
 
     @inline(__always) mutating func decode(_ h: Huffman) throws(CompressionError) -> Int {
-        var code = 0, first = 0, index = 0
-        for len in 1..<16 {
+        var code = 0, first = 0, index = 0, len = 1
+        while len < 16 {
             code |= try bits(1)
             let count = Int(h.counts[len])
             if code - count < first { return Int(h.symbols[index + (code - first)]) }
@@ -127,6 +127,7 @@ struct Inflater {
             first += count
             first <<= 1
             code <<= 1
+            len += 1
         }
         throw CompressionError("invalid Huffman code")
     }
@@ -212,8 +213,9 @@ struct Inflater {
             guard ds < 30 else { throw CompressionError("bad distance symbol") }
             let d = Inflater.distBase[ds] + (try bits(Inflater.distExtra[ds]))
             guard d <= out.count else { throw CompressionError("distance too far back") }
-            let start = out.count - d
-            for k in 0..<len { out.append(out[start + k]) }
+            var k = out.count - d
+            let end = k + len
+            while k < end { out.append(out[k]); k += 1 }
         }
     }
 }
@@ -233,7 +235,8 @@ struct BitWriter {
     /// Huffman codes are sent most significant bit first.
     @inline(__always) mutating func writeReversed(_ code: UInt32, _ n: Int) {
         var r: UInt32 = 0, c = code
-        for _ in 0..<n { r = r << 1 | (c & 1); c >>= 1 }
+        var k = 0
+        while k < n { r = r << 1 | (c & 1); c >>= 1; k += 1 }
         write(r, n)
     }
     mutating func flush() {
@@ -243,12 +246,10 @@ struct BitWriter {
 
 enum Deflater {
     static func fixedLiteral(_ sym: Int, _ w: inout BitWriter) {
-        switch sym {
-        case 0..<144: w.writeReversed(UInt32(0x30 + sym), 8)
-        case 144..<256: w.writeReversed(UInt32(0x190 + sym - 144), 9)
-        case 256..<280: w.writeReversed(UInt32(sym - 256), 7)
-        default: w.writeReversed(UInt32(0xC0 + sym - 280), 8)
-        }
+        if sym < 144 { w.writeReversed(UInt32(0x30 + sym), 8) }
+        else if sym < 256 { w.writeReversed(UInt32(0x190 + sym - 144), 9) }
+        else if sym < 280 { w.writeReversed(UInt32(sym - 256), 7) }
+        else { w.writeReversed(UInt32(0xC0 + sym - 280), 8) }
     }
 
     static func encode(_ data: [UInt8], into w: inout BitWriter) {
@@ -296,7 +297,8 @@ enum Deflater {
                     while ds < 29, Inflater.distBase[ds + 1] <= bestDist { ds += 1 }
                     w.writeReversed(UInt32(ds), 5)
                     if Inflater.distExtra[ds] > 0 { w.write(UInt32(bestDist - Inflater.distBase[ds]), Inflater.distExtra[ds]) }
-                    for k in 0..<bestLen { insert(i + k) }
+                    var k = 0
+                    while k < bestLen { insert(i + k); k += 1 }
                     i += bestLen
                 } else {
                     fixedLiteral(Int(d[i]), &w)

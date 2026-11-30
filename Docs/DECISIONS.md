@@ -88,4 +88,19 @@ face may already have been made; add one line-pair per new decision.
   the content's last child.
 - Checks run on the main actor (`Check.run` is `@MainActor`).
 - `polymer` arguments are parsed properly (options with values).
-
+- **Audio output streams** are part of `AudioOutputBackend`:
+  `openStream(device:format:render:)` takes an `AudioRenderCallback`
+  (64-bit interleaved, real-time safe; `GaplessPlaybackEngine.outputRenderer`
+  is one). The shared `AudioRenderBridge` (PolymerPlatform) owns the scratch
+  buffer, chunks to `maxFrames` and converts to float32, so OS backends only
+  hand it their device buffer. The Mac uses an AUHAL unit with a float32
+  interleaved client format (CoreAudio converts rate and layout). Headless
+  backends return `HeadlessAudioOutputStream`, whose `pull` is the fake sink
+  `platform.audio-output` checks against; checks never open a device.
+  Backends without streams throw an error saying so (Windows for now).
+- **Pixel loops use pointers and `while`.** In debug builds `for i in 0..<n`
+  and array subscripts go through unspecialised generic code (~20x slower),
+  which made debug `polymer check text` take minutes of CPU. PNG
+  decode/encode, inflate, `Canvas.bitmap`, `Bitmap.grey` and the text
+  comparison now use `withUnsafe(Mutable)BufferPointer` loops; outputs are
+  byte-identical.

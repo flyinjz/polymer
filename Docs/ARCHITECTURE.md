@@ -44,6 +44,20 @@ unchanged views · Lazy stacks · Focus · Pointer states · Text vs CoreText.
 - `PolymerRender`: `Bitmap`, PNG decode/encode (our own), `Canvas` (CPU
   reference renderer: rects, paths, glyph runs, rectangular clipping),
   `DisplayList` with damage (session 4; see "Display list and damage").
+- `PolymerGPUMetal`: the Metal backend for the `PolymerGPU` protocols
+  (`MetalGPUDevice` and its buffer, texture, pipeline, encoder). It compiles
+  `GPUShaderSources.metalMSL` once per device and sets the uniforms (from the
+  pass viewport) and a linear clamp sampler on every encoder. Uploadable
+  textures are shared (managed on Intel); render targets are private and
+  read back by blit (`readPixels`). A pass must name a render-target
+  texture (`targetTextureID`). Window presentation is not wired yet. The
+  module builds on every OS: off macOS it holds only `MetalOffscreen`,
+  which returns nil, so shared code imports it without `#if`.
+  `MetalOffscreen.render(list, background:)` is the headless path, checked
+  by `gpu.metal` against `Canvas` (passes with a note when there is no Metal
+  device). Not done yet: backdrop blur (its shader needs a copy of the
+  backdrop), and reuse of instance buffers between frames. Frames are not
+  fenced, so an atlas upload can race a frame still on the GPU.
 - `PolymerUI`:
   - `View` (@MainActor, like SwiftUI), `ViewBuilder` (parameter packs,
     if/else, optionals), `Group`, `ForEach` (by `id:` key path,
