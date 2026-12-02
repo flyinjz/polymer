@@ -19,6 +19,25 @@ public protocol FileSystem: Sendable {
     func createDirectory(_ path: String) throws(FileError)
     /// Names of the entries in a folder, sorted, without "." and "..".
     func list(_ path: String) throws(FileError) -> [String]
+    /// Size, modification time and kind. Follows symbolic links;
+    /// `isSymbolicLink` says whether `path` is one.
+    func info(_ path: String) throws(FileError) -> FileInfo
+    /// Deletes a file, or a folder with everything in it.
+    func remove(_ path: String) throws(FileError)
+    /// Renames or moves a file or folder, replacing a file at `destination`.
+    /// Files also move across volumes (copied, then removed).
+    func move(_ path: String, to destination: String) throws(FileError)
+    /// Copies a file (not a folder) with its permissions, replacing `destination`.
+    func copy(_ path: String, to destination: String) throws(FileError)
+    /// Writes to a temporary file beside `path`, flushes it to disk, then
+    /// renames it over `path`: readers see the old bytes or the new, never a mix.
+    func writeAtomically(_ bytes: [UInt8], to path: String) throws(FileError)
+    /// Adds `bytes` at the end of the file, creating it if missing.
+    func append(_ bytes: [UInt8], to path: String) throws(FileError)
+    /// Up to `count` bytes from `offset` (fewer at the end of the file).
+    func read(_ path: String, offset: Int, count: Int) throws(FileError) -> [UInt8]
+    /// Opens a file for streaming, positional reads.
+    func openForReading(_ path: String) throws(FileError) -> any FileReader
 }
 
 /// The running process.
@@ -26,6 +45,10 @@ public protocol Process: Sendable {
     var arguments: [String] { get }
     func environment(_ name: String) -> String?
     func writeStandardError(_ text: String)
+    /// Runs another program (looked up in PATH unless `program` is a path)
+    /// with the same standard output and error, waits for it, and returns its
+    /// exit code; nil when it could not be started.
+    func run(_ program: String, _ arguments: [String]) -> Int32?
     func exit(_ code: Int32) -> Never
 }
 

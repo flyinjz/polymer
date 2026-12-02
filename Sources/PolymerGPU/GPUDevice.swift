@@ -133,6 +133,35 @@ public struct GPURenderPassDescriptor: Equatable, Sendable {
     }
 }
 
+/// The three box-blur radii (pixels) approximating a Gaussian, from `Canvas.gaussBoxRadii`.
+public struct GPUBlurRadii: Equatable, Hashable, Sendable {
+    public var r0: Int
+    public var r1: Int
+    public var r2: Int
+    public init(_ r0: Int, _ r1: Int, _ r2: Int) { self.r0 = r0; self.r1 = r1; self.r2 = r2 }
+    public var all: [Int] { [r0, r1, r2] }
+}
+
+/// One backdrop blur, as `Canvas.backdropBlur`: the target's pixels inside `box` drawn so
+/// far are blurred by a horizontal then vertical box pass per radius (each clamped at the
+/// box edges), and the result replaces the target inside `write` (within `box`). With a
+/// `mask` (r8, texel = pixel + offset), each written pixel is `mix(old, blurred, mask)`
+/// and pixels where the mask is 0 are left alone.
+public struct GPUBackdropBlur {
+    public var box: PixelRect
+    public var write: PixelRect
+    public var radii: GPUBlurRadii
+    public var mask: (any GPUTexture)?
+    public var maskOffsetX: Int
+    public var maskOffsetY: Int
+
+    public init(box: PixelRect, write: PixelRect, radii: GPUBlurRadii,
+                mask: (any GPUTexture)? = nil, maskOffsetX: Int = 0, maskOffsetY: Int = 0) {
+        self.box = box; self.write = write; self.radii = radii
+        self.mask = mask; self.maskOffsetX = maskOffsetX; self.maskOffsetY = maskOffsetY
+    }
+}
+
 /// Records draw commands within a render pass.
 public protocol GPUCommandEncoder: AnyObject {
     func setPipeline(_ pipeline: any GPUPipeline)
@@ -140,6 +169,9 @@ public protocol GPUCommandEncoder: AnyObject {
     func setVertexBuffer(_ buffer: any GPUBuffer, offset: Int, index: Int)
     func setTexture(_ texture: (any GPUTexture)?, index: Int)
     func drawInstanced(vertexCount: Int, instanceCount: Int, firstVertex: Int, firstInstance: Int)
+    /// Blurs part of the pass's target in place (see `GPUBackdropBlur`). Pipeline, scissor,
+    /// buffers and textures set before are undefined afterwards: set them again.
+    func backdropBlur(_ blur: GPUBackdropBlur)
     func endEncoding()
 }
 
@@ -163,6 +195,7 @@ public enum RecordedGPUCommand: Equatable, Sendable {
     case setVertexBuffer(bufferID: UInt64, offset: Int, index: Int)
     case setTexture(textureID: UInt64?, index: Int)
     case drawInstanced(vertexCount: Int, instanceCount: Int, firstVertex: Int, firstInstance: Int)
+    case backdropBlur(box: PixelRect, write: PixelRect, radii: GPUBlurRadii, maskTextureID: UInt64?)
     case endPass
 }
 
@@ -311,6 +344,11 @@ public final class RecordingGPUCommandEncoder: GPUCommandEncoder {
         ))
     }
 
+    public func backdropBlur(_ blur: GPUBackdropBlur) {
+        guard !ended else { return }
+        commands.append(.backdropBlur(box: blur.box, write: blur.write, radii: blur.radii, maskTextureID: blur.mask?.id))
+    }
+
     public func endEncoding() {
         guard !ended else { return }
         ended = true
@@ -410,3 +448,57 @@ public final class RecordingGPUDevice: GPUDevice {
 
 /// Alias for headless / null GPU device usage.
 public typealias NullGPUDevice = RecordingGPUDevice
+
+// MARK: - Backend registry
+
+/// A GPU backend a platform makes available (Metal, Direct3D 12, ...).
+public struct GPUBackend: Sendable {
+    /// Short name, e.g. "Metal" or "Direct3D 12".
+    public let name: String
+    /// Higher is tried first.
+    public let priority: Int
+    /// Makes a device, or nil when this machine cannot run the backend.
+    public let makeDevice: @Sendable () -> (any GPUDevice)?
+
+    public init(name: String, priority: Int = 0, makeDevice: @escaping @Sendable () -> (any GPUDevice)?) {
+        self.name = name
+        self.priority = priority
+        self.makeDevice = makeDevice
+    }
+}
+
+/// The GPU backends registered for this OS. Apps never pick one: the platform backend
+/// registers what it has at install time (for example `MetalBackend.register()`), and
+/// the renderer asks `makeDevice()`. Nil means no GPU: draw with the CPU `Canvas`,
+/// which is also the reference every GPU backend is checked against.
+public enum GPUBackends {
+    private static let registry = Mutex<[GPUBackend]>([])
+
+    /// Adds `backend`, replacing one registered earlier under the same name.
+    public static func register(_ backend: GPUBackend) {
+        registry.withLock { list in
+            list.removeAll { $0.name == backend.name }
+            list.append(backend)
+            list.sort { $0.priority > $1.priority }
+        }
+    }
+
+    /// Names of the registered backends, best first.
+    public static var registered: [String] {
+        registry.withLock { $0.map(\.name) }
+    }
+
+    /// The first device the registered backends can make, best first; nil for the CPU path.
+    public static func makeDevice() -> (any GPUDevice)? {
+        let list = registry.withLock { $0 }
+        for backend in list {
+            if let device = backend.makeDevice() { return device }
+        }
+        return nil
+    }
+
+    /// Removes the backend registered as `name`, if any.
+    public static func unregister(_ name: String) {
+        registry.withLock { list in list.removeAll { $0.name == name } }
+    }
+}

@@ -79,6 +79,11 @@ private struct DemoHostApplication: PolymerApplication {
     let probe: HostProbe
     let font: Font
 
+    /// Required by `PolymerApplication`; the check uses `init(probe:font:)`. Checks run from the repository root.
+    init() {
+        self.init(probe: HostProbe(), font: Font(try! TextReference.font(root: ".", "Geist-Regular.otf"), size: 13))
+    }
+
     init(probe: HostProbe, font: Font) {
         self.probe = probe
         self.font = font

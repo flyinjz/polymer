@@ -227,7 +227,8 @@ public struct Canvas {
     }
 
     /// Three box radii approximating a Gaussian of standard deviation `sigma` pixels.
-    static func gaussBoxRadii(sigma: Double) -> (Int, Int, Int) {
+    /// GPU backends use the same radii so their backdrop blur matches this one.
+    public static func gaussBoxRadii(sigma: Double) -> (Int, Int, Int) {
         guard sigma > 0 else { return (0, 0, 0) }
         let wIdeal = ((12 * sigma * sigma / 3) + 1).squareRoot()
         var wl = Int(wIdeal.rounded(.down))
@@ -367,6 +368,12 @@ public struct Canvas {
     }
 
     private func clipCoverageMask(for clipPaths: [Path]) -> CoverageMask {
+        Self.clipCoverageMask(for: clipPaths, width: width, height: height)
+    }
+
+    /// The combined anti-aliased coverage of `clipPaths` (pixels, intersected) on a
+    /// `width` x `height` target. GPU backends upload this same mask, so clipping matches.
+    public static func clipCoverageMask(for clipPaths: [Path], width: Int, height: Int) -> CoverageMask {
         guard let first = clipPaths.first else { return .empty }
         var firstMask = Rasterizer.rasterize(first.flattened(tolerance: 0.01))
         guard firstMask.width > 0, firstMask.height > 0 else { return .empty }

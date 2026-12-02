@@ -522,8 +522,12 @@ import PolymerGPU
         // Verify batch coalescing reduces draw calls significantly below instance count.
         c.expect(compiled.totalInstances >= 25, "rich display list produces >= 25 instances (\(compiled.totalInstances))")
         c.expect(compiled.drawCallCount < compiled.totalInstances, "coalescing reduces draw calls (\(compiled.drawCallCount) < \(compiled.totalInstances))")
-        c.expectEqual(device.drawCallCount, compiled.drawCallCount, "recorded GPU draw calls match compiled batches")
-        c.expectEqual(device.totalInstanceCount, compiled.totalInstances, "recorded GPU instances match compiled instances")
+        // Backdrop blur batches are encoder blur passes, not instanced draws.
+        let blurBatches = compiled.batches.filter { $0.kind == .backdropBlur }.count
+        let recordedBlurs = device.submittedPasses.joined().filter { if case .backdropBlur = $0 { return true }; return false }.count
+        c.expectEqual(recordedBlurs, blurBatches, "each backdrop blur batch records one blur pass")
+        c.expectEqual(device.drawCallCount + blurBatches, compiled.drawCallCount, "recorded GPU draw calls match compiled batches")
+        c.expectEqual(device.totalInstanceCount + blurBatches, compiled.totalInstances, "recorded GPU instances match compiled instances")
 
         // Verify first 4 consecutive rects coalesced into 1 solidRect batch of 4 instances.
         c.expectEqual(compiled.batches.first?.kind, .solidRect, "first batch is solidRect")

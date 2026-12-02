@@ -517,7 +517,7 @@ extension PixelRect {
     }
 
     /// The part inside `r`, with the same arithmetic as `Canvas.clipped`.
-    func clamped(to r: PixelRect) -> PixelRect {
+    public func clamped(to r: PixelRect) -> PixelRect {
         let x0 = max(r.x, x), y0 = max(r.y, y)
         let x1 = min(r.x + r.width, x + width), y1 = min(r.y + r.height, y + height)
         return PixelRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))

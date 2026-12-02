@@ -304,7 +304,7 @@ private enum SyntheticOpenType {
 
 // MARK: - Advanced Text Checks
 
-@MainActor public let textAdvancedChecks: [Check] = [
+@MainActor public let textAdvancedChecks: [Check] = textScriptChecks + [
     Check("text.gdef") { c in
         // 1. Parse real GDEF tables from bundled fonts.
         let inter = try TextReference.font(root: c.root, "Inter-Regular.otf")

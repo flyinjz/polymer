@@ -32,6 +32,13 @@ let package = Package(
         .target(name: "PolymerGPU", dependencies: ["PolymerBase", "PolymerText", "PolymerRender"]),
         // Metal backend for PolymerGPU. Builds everywhere; Metal code only on macOS.
         .target(name: "PolymerGPUMetal", dependencies: ["PolymerBase", "PolymerRender", "PolymerGPU"]),
+        // Direct3D 12 backend for PolymerGPU. Builds everywhere; D3D12 code only on Windows.
+        .target(name: "PolymerGPUD3D12", dependencies: ["PolymerBase", "PolymerRender", "PolymerGPU"],
+                linkerSettings: [
+                    .linkedLibrary("d3d12", .when(platforms: [.windows])),
+                    .linkedLibrary("dxgi", .when(platforms: [.windows])),
+                    .linkedLibrary("d3dcompiler", .when(platforms: [.windows])),
+                ]),
 
         // Views, layout and state.
         .target(name: "PolymerUI", dependencies: ["PolymerBase", "PolymerText", "PolymerRender"]),
@@ -45,16 +52,27 @@ let package = Package(
         // 64-bit float real-time audio engine, lock-free SPSC queues, decoders, and DSP.
         .target(name: "PolymerAudio", dependencies: ["PolymerBase"]),
 
-        // `import Polymer`: everything an app uses.
+        // Picks this OS's backends (`PolymerBackends.installDefault()`). Like a backend,
+        // the only other place `#if os(...)` and platform conditions are allowed.
+        .target(name: "PolymerBackends", dependencies: [
+            "PolymerPlatform",
+            .target(name: "PolymerPlatformWindows", condition: .when(platforms: [.windows])),
+            .target(name: "PolymerPlatformMac", condition: .when(platforms: [.macOS])),
+            .target(name: "PolymerPlatformLinux", condition: .when(platforms: [.linux])),
+            .target(name: "PolymerGPUMetal", condition: .when(platforms: [.macOS])),
+            .target(name: "PolymerGPUD3D12", condition: .when(platforms: [.windows])),
+        ]),
+
+        // `import Polymer`: everything an app uses, backends included (`main()` installs them).
         .target(name: "Polymer", dependencies: [
             "PolymerBase", "PolymerPlatform", "PolymerText", "PolymerRender", "PolymerGPU",
-            "PolymerUI", "PolymerApp", "PolymerDesign", "PolymerAudio",
+            "PolymerUI", "PolymerApp", "PolymerDesign", "PolymerAudio", "PolymerBackends",
         ]),
 
         // Checks run by `polymer check`, headless, the same on every OS.
         .target(name: "PolymerChecks", dependencies: [
             "PolymerBase", "PolymerPlatform", "PolymerText", "PolymerRender", "PolymerGPU",
-            "PolymerUI", "PolymerApp", "PolymerDesign", "PolymerAudio", "PolymerGPUMetal",
+            "PolymerUI", "PolymerApp", "PolymerDesign", "PolymerAudio", "PolymerGPUMetal", "PolymerGPUD3D12",
         ]),
 
         // The `polymer` command.
@@ -63,9 +81,7 @@ let package = Package(
             dependencies: [
                 "PolymerBase", "PolymerPlatform", "PolymerText", "PolymerRender", "PolymerGPU",
                 "PolymerUI", "PolymerApp", "PolymerDesign", "PolymerAudio", "PolymerChecks",
-                .target(name: "PolymerPlatformWindows", condition: .when(platforms: [.windows])),
-                .target(name: "PolymerPlatformMac", condition: .when(platforms: [.macOS])),
-                .target(name: "PolymerPlatformLinux", condition: .when(platforms: [.linux])),
+                "PolymerBackends",
             ]
         ),
     ]

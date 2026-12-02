@@ -97,11 +97,17 @@ import PolymerGPU
     Check("gpu.shader-rasterizer") { c in
         c.expect(GPUShaderSources.validateLayouts(), "GPUShaderUniforms & GPUQuadInstance layouts and shader entry points validate")
         c.expectEqual(MemoryLayout<GPUShaderUniforms>.stride, 16, "GPUShaderUniforms stride is 16 bytes")
-        c.expectEqual(MemoryLayout<GPUQuadInstance>.stride, 76, "GPUQuadInstance stride is 76 bytes")
-        c.expect(GPUShaderSources.metalMSL.contains("quadVertex"), "MSL contains quadVertex")
-        c.expect(GPUShaderSources.metalMSL.contains("glyphFragment"), "MSL contains glyphFragment")
-        c.expect(GPUShaderSources.d3d12HLSL.contains("VSMain"), "HLSL contains VSMain")
-        c.expect(GPUShaderSources.d3d12HLSL.contains("PSMain"), "HLSL contains PSMain")
+        c.expectEqual(MemoryLayout<GPUQuadInstance>.stride, 88, "GPUQuadInstance stride is 88 bytes")
+        c.expectEqual(MemoryLayout<GPUQuadInstance>.offset(of: \.kindRaw), 0, "kind is the first field")
+        var probe = GPUQuadInstance(kind: .glyph, x: 0, y: 0, width: 0, height: 0, r: 0, g: 0, b: 0, a: 0,
+                                    clip: PixelRect(x: 0, y: 0, width: 0, height: 0))
+        probe.kind = .pathCoverage
+        let word = withUnsafeBytes(of: probe) { $0.load(fromByteOffset: 0, as: UInt32.self) }
+        c.expectEqual(word, 3, "the 4 bytes the shaders read as uint kind hold the raw value, padding included")
+        for name in GPUShaderSources.entryPoints {
+            c.expect(GPUShaderSources.metalMSL.contains(name) && GPUShaderSources.d3d12HLSL.contains(name),
+                     "MSL and HLSL both define \(name)")
+        }
 
         let inter = try TextReference.font(root: c.root, "Inter-Regular.otf")
         let bg = Color(hex: 0x101012)
@@ -190,5 +196,56 @@ import PolymerGPU
         c.expectClose(inkRatio, 1.0, tolerance: 0.08, "glyph ink ratio matches CPU Canvas")
 
         c.note("meanAbsErr=\(meanAbsErr)/255, glyphInkRatio=\(inkRatio), batches=\(compiled.drawCallCount)")
+    },
+
+    Check("gpu.clip-paths") { c in
+        // Clip-path masks and backdrop blur through DisplayListCompiler + SoftwareGPURasterizer
+        // against the CPU Canvas.
+        let inter = try TextReference.font(root: c.root, "Inter-Regular.otf")
+        let bg = Color(hex: 0x101012)
+        let list = gpuClipBlurScene(font: inter)
+        let compiler = DisplayListCompiler()
+        let device = RecordingGPUDevice(name: "ClipPathGPU")
+        let compiled = compiler.compile(list, device: device)
+        let masked = compiled.batches.reduce(0) { $0 + $1.instances.filter(\.hasClipMask).count }
+        c.expect(masked >= 6, "clip-path items compile to masked instances (\(masked))")
+        c.expect(compiled.batches.allSatisfy { b in b.instances.allSatisfy { !$0.hasClipMask } || b.maskTextureID != 0 },
+                 "every masked batch names its mask texture")
+
+        let gpu = SoftwareGPURasterizer.rasterize(frame: compiled, glyphAtlas: compiler.glyphAtlas,
+                                                  pathAtlas: compiler.pathAtlas, device: device, background: bg)
+        var canvas = Canvas(width: list.width, height: list.height, scale: list.scale, background: bg)
+        canvas.draw(list)
+        let cpu = canvas.bitmap
+        let stats = gpuSceneDifferences(gpu, cpu)
+        for (label, d) in stats.probes {
+            c.expect(d <= 2, "\(label) matches the CPU Canvas (max channel difference \(d))")
+        }
+        c.expect(stats.blurMax <= 2, "unclipped backdrop blur matches the CPU Canvas (max \(stats.blurMax))")
+        c.expect(stats.maskedBlurMax <= 3, "clip-path backdrop blur matches the CPU Canvas (max \(stats.maskedBlurMax))")
+        c.expect(stats.mean < 0.5, "full-frame mean channel error (\(stats.mean)) < 0.5/255")
+        c.note("mean=\(stats.mean)/255, blurMax=\(stats.blurMax), maskedBlurMax=\(stats.maskedBlurMax), masked instances=\(masked)")
+    },
+
+    Check("gpu.backends") { c in
+        // The registry picks the best device that can be made; none means the CPU path.
+        final class Probe: @unchecked Sendable { var made: [String] = [] }
+        let probe = Probe()
+        let names = ["check.low", "check.high", "check.broken"]
+        defer { for n in names { GPUBackends.unregister(n) } }
+        for n in names { GPUBackends.unregister(n) }
+        let before = GPUBackends.registered
+        GPUBackends.register(GPUBackend(name: "check.low", priority: -1_000) { probe.made.append("low"); return RecordingGPUDevice(name: "low") })
+        GPUBackends.register(GPUBackend(name: "check.broken", priority: 1_000_001) { probe.made.append("broken"); return nil })
+        GPUBackends.register(GPUBackend(name: "check.high", priority: 1_000_000) { probe.made.append("high"); return RecordingGPUDevice(name: "high") })
+        c.expectEqual(Array(GPUBackends.registered.prefix(2)), ["check.broken", "check.high"], "backends are ordered best first")
+        let device = GPUBackends.makeDevice()
+        c.expectEqual(device?.name, "high", "the best backend that can make a device wins")
+        c.expectEqual(probe.made, ["broken", "high"], "an unavailable backend falls through to the next")
+        GPUBackends.register(GPUBackend(name: "check.high", priority: -2_000) { RecordingGPUDevice(name: "high2") })
+        c.expectEqual(GPUBackends.registered.filter { $0 == "check.high" }.count, 1, "registering a name again replaces it")
+        for n in names { GPUBackends.unregister(n) }
+        c.expectEqual(GPUBackends.registered, before, "unregister restores the registry")
+        c.note("registered on this OS: \(before.isEmpty ? "none (CPU Canvas)" : before.joined(separator: ", "))")
     },
 ]

@@ -22,8 +22,51 @@ public struct GPUShaderUniforms: Equatable, Hashable, Sendable {
     }
 }
 
-/// Authoritative MSL and HLSL shader sources matching `GPUQuadInstance` and `GPUShaderUniforms`.
+/// Per-pass constants of the backdrop blur shaders (`blurBoxFragment`, `blurResolveFragment`):
+/// Metal fragment `buffer(0)`, D3D12 `cbuffer b1` (12 root constants). 48 bytes.
+public struct GPUBlurParams: Equatable, Hashable, Sendable {
+    /// The blur box in target pixels.
+    public var boxX: Int32
+    public var boxY: Int32
+    public var boxW: Int32
+    public var boxH: Int32
+    /// Box radius of this pass (`blurBoxFragment`).
+    public var radius: Int32
+    /// 1 for the horizontal pass, 0 for the vertical one.
+    public var horizontal: Int32
+    /// Clip-mask texel = target pixel + offset (`blurResolveFragment`).
+    public var maskOffsetX: Int32
+    public var maskOffsetY: Int32
+    /// 1 when `blurResolveFragment` mixes by the clip mask.
+    public var hasMask: Int32
+    public var pad0: Int32 = 0
+    public var pad1: Int32 = 0
+    public var pad2: Int32 = 0
+
+    public init(box: PixelRect, radius: Int = 0, horizontal: Bool = false,
+                maskOffsetX: Int = 0, maskOffsetY: Int = 0, hasMask: Bool = false) {
+        boxX = Int32(box.x); boxY = Int32(box.y); boxW = Int32(box.width); boxH = Int32(box.height)
+        self.radius = Int32(radius)
+        self.horizontal = horizontal ? 1 : 0
+        self.maskOffsetX = Int32(maskOffsetX)
+        self.maskOffsetY = Int32(maskOffsetY)
+        self.hasMask = hasMask ? 1 : 0
+    }
+}
+
+/// Authoritative MSL and HLSL shader sources matching `GPUQuadInstance`, `GPUShaderUniforms`
+/// and `GPUBlurParams`. Both define the same entry points under the same names, so a
+/// `GPUPipelineDescriptor` means the same thing on every backend:
+/// `quadVertex` with `solidRectFragment`, `glyphFragment`, `imageFragment`,
+/// `pathCoverageFragment` (texture 0 = the batch texture, texture 1 = clip mask), and
+/// `blurVertex` with `blurBoxFragment` / `blurResolveFragment` for backdrop blur.
 public enum GPUShaderSources {
+    /// Entry points every backend's shader source defines.
+    public static let entryPoints = [
+        "quadVertex", "solidRectFragment", "glyphFragment", "imageFragment", "pathCoverageFragment",
+        "blurVertex", "blurBoxFragment", "blurResolveFragment",
+    ]
+
     /// Complete Metal Shading Language vertex and fragment shaders for Polymer's instanced quad pipeline.
     public static let metalMSL: String = """
     #include <metal_stdlib>
@@ -56,6 +99,24 @@ public enum GPUShaderSources {
         float clipH;
         float cornerRadius;
         float blurRadius;
+        uint flags;
+        float maskOffsetX;
+        float maskOffsetY;
+    };
+
+    struct GPUBlurParams {
+        int boxX;
+        int boxY;
+        int boxW;
+        int boxH;
+        int radius;
+        int horizontal;
+        int maskOffsetX;
+        int maskOffsetY;
+        int hasMask;
+        int pad0;
+        int pad1;
+        int pad2;
     };
 
     struct QuadVertexOut {
@@ -65,8 +126,10 @@ public enum GPUShaderSources {
         float4 color;
         float4 clipRect;
         float4 quadBounds;
+        float2 maskOffset;
         float cornerRadius;
-        uint kind;
+        uint kind [[flat]];
+        uint flags [[flat]];
     };
 
     constant float2 kQuadCorners[6] = {
@@ -93,6 +156,13 @@ public enum GPUShaderSources {
         return clamp(0.5 - dist, 0.0, 1.0);
     }
 
+    // Clip-path coverage of this pixel (1 when the instance has no clip mask).
+    static inline float polymerClipMask(QuadVertexOut in, texture2d<float> clipMask) {
+        if ((in.flags & 1u) == 0u) { return 1.0; }
+        float2 t = floor(in.position.xy + in.maskOffset);
+        return clipMask.read(uint2(t)).r;
+    }
+
     vertex QuadVertexOut quadVertex(
         uint vertexID [[vertex_id]],
         uint instanceID [[instance_id]],
@@ -113,89 +183,125 @@ public enum GPUShaderSources {
         out.color = float4(inst.r, inst.g, inst.b, inst.a);
         out.clipRect = float4(inst.clipX, inst.clipY, inst.clipW, inst.clipH);
         out.quadBounds = float4(inst.x, inst.y, inst.width, inst.height);
+        out.maskOffset = float2(inst.maskOffsetX, inst.maskOffsetY);
         out.cornerRadius = inst.cornerRadius;
         out.kind = inst.kind;
+        out.flags = inst.flags;
         return out;
     }
 
-    fragment float4 solidRectFragment(QuadVertexOut in [[stage_in]]) {
+    fragment float4 solidRectFragment(
+        QuadVertexOut in [[stage_in]],
+        texture2d<float> clipMask [[texture(1)]]
+    ) {
         if (polymerOutsideClip(in.pixelPos, in.clipRect)) { discard_fragment(); }
         float cov = polymerRoundedRectCoverage(in.pixelPos, in.quadBounds, in.cornerRadius);
-        return in.color * cov;
+        return in.color * (cov * polymerClipMask(in, clipMask));
     }
 
     fragment float4 glyphFragment(
         QuadVertexOut in [[stage_in]],
         texture2d<float> glyphAtlas [[texture(0)]],
+        texture2d<float> clipMask [[texture(1)]],
         sampler linearSampler [[sampler(0)]]
     ) {
         if (polymerOutsideClip(in.pixelPos, in.clipRect)) { discard_fragment(); }
         float cov = glyphAtlas.sample(linearSampler, in.uv).r;
-        return in.color * cov;
+        return in.color * (cov * polymerClipMask(in, clipMask));
     }
 
     fragment float4 imageFragment(
         QuadVertexOut in [[stage_in]],
         texture2d<float> imageTex [[texture(0)]],
+        texture2d<float> clipMask [[texture(1)]],
         sampler linearSampler [[sampler(0)]]
     ) {
         if (polymerOutsideClip(in.pixelPos, in.clipRect)) { discard_fragment(); }
         float4 texel = imageTex.sample(linearSampler, in.uv);
         float4 premul = float4(texel.rgb * texel.a, texel.a);
         float cov = polymerRoundedRectCoverage(in.pixelPos, in.quadBounds, in.cornerRadius);
-        return premul * (in.color.a * cov);
+        return premul * (in.color.a * cov * polymerClipMask(in, clipMask));
     }
 
     fragment float4 pathCoverageFragment(
         QuadVertexOut in [[stage_in]],
         texture2d<float> pathAtlas [[texture(0)]],
+        texture2d<float> clipMask [[texture(1)]],
         sampler linearSampler [[sampler(0)]]
     ) {
         if (polymerOutsideClip(in.pixelPos, in.clipRect)) { discard_fragment(); }
         float cov = pathAtlas.sample(linearSampler, in.uv).r;
-        return in.color * cov;
+        return in.color * (cov * polymerClipMask(in, clipMask));
     }
 
-    fragment float4 backdropBlurFragment(
-        QuadVertexOut in [[stage_in]],
-        texture2d<float> backdropTex [[texture(0)]],
-        sampler linearSampler [[sampler(0)]]
-    ) {
-        if (polymerOutsideClip(in.pixelPos, in.clipRect)) { discard_fragment(); }
-        float4 sampleVal = backdropTex.sample(linearSampler, in.uv);
-        return sampleVal * in.color.a;
+    // Backdrop blur. Each pass draws one triangle covering the viewport; the scissor
+    // limits it. Pass n reads texture(0) at the same pixel of the box-sized texture.
+    vertex float4 blurVertex(uint vertexID [[vertex_id]]) {
+        float2 p = float2(float((vertexID << 1) & 2u), float(vertexID & 2u));
+        return float4(p * 2.0 - 1.0, 0.0, 1.0);
     }
 
-    fragment float4 quadFragment(
-        QuadVertexOut in [[stage_in]],
-        texture2d<float> boundTex [[texture(0)]],
-        sampler linearSampler [[sampler(0)]]
+    // One box pass of radius p.radius along one axis, clamped at the box edges (as Canvas).
+    fragment float4 blurBoxFragment(
+        float4 position [[position]],
+        texture2d<float> source [[texture(0)]],
+        constant GPUBlurParams& p [[buffer(0)]]
     ) {
-        if (polymerOutsideClip(in.pixelPos, in.clipRect)) { discard_fragment(); }
-        if (in.kind == 0u) {
-            float cov = polymerRoundedRectCoverage(in.pixelPos, in.quadBounds, in.cornerRadius);
-            return in.color * cov;
-        } else if (in.kind == 1u || in.kind == 3u) {
-            float cov = boundTex.sample(linearSampler, in.uv).r;
-            return in.color * cov;
-        } else if (in.kind == 2u) {
-            float4 texel = boundTex.sample(linearSampler, in.uv);
-            float4 premul = float4(texel.rgb * texel.a, texel.a);
-            float cov = polymerRoundedRectCoverage(in.pixelPos, in.quadBounds, in.cornerRadius);
-            return premul * (in.color.a * cov);
-        } else {
-            return boundTex.sample(linearSampler, in.uv) * in.color.a;
+        int2 t = int2(position.xy);
+        int2 stepDir = p.horizontal != 0 ? int2(1, 0) : int2(0, 1);
+        int2 last = int2(p.boxW - 1, p.boxH - 1);
+        float4 sum = float4(0.0);
+        for (int d = -p.radius; d <= p.radius; d++) {
+            int2 s = clamp(t + stepDir * d, int2(0), last);
+            sum += source.read(uint2(s));
         }
+        return sum / float(2 * p.radius + 1);
+    }
+
+    // Writes the blurred box back into the target, mixed by the clip mask if any.
+    fragment float4 blurResolveFragment(
+        float4 position [[position]],
+        texture2d<float> blurred [[texture(0)]],
+        texture2d<float> original [[texture(1)]],
+        texture2d<float> clipMask [[texture(2)]],
+        constant GPUBlurParams& p [[buffer(0)]]
+    ) {
+        int2 px = int2(position.xy);
+        uint2 t = uint2(px - int2(p.boxX, p.boxY));
+        float4 b = blurred.read(t);
+        if (p.hasMask == 0) { return b; }
+        float m = clipMask.read(uint2(px + int2(p.maskOffsetX, p.maskOffsetY))).r;
+        if (m <= 0.0) { discard_fragment(); }
+        return mix(original.read(t), b, m);
     }
     """
 
-    /// Complete HLSL Shader Model 6.0 vertex and pixel shaders for Direct3D 12 matching `GPUQuadInstance`.
+    /// The same shaders in HLSL for Direct3D 12 (Shader Model 5.1, compiled with
+    /// `D3DCompile`, which ships with Windows). Root signature: b0 = 4 root constants
+    /// (`GPUShaderUniforms`), t0 = instance buffer (root SRV), t1/t2/t3 = texture tables,
+    /// b1 = 12 root constants (`GPUBlurParams`), s0 = static linear clamp sampler.
     public static let d3d12HLSL: String = """
     cbuffer GPUShaderUniforms : register(b0) {
         float viewportWidth;
         float viewportHeight;
         float scale;
         float time;
+    };
+
+    // Same layout as GPUBlurParams; prefixed because cbuffer members are globals.
+    cbuffer GPUBlurParams : register(b1) {
+        int blurBoxX;
+        int blurBoxY;
+        int blurBoxW;
+        int blurBoxH;
+        int blurPassRadius;
+        int blurHorizontal;
+        int blurMaskOffsetX;
+        int blurMaskOffsetY;
+        int blurHasMask;
+        int blurPad0;
+        int blurPad1;
+        int blurPad2;
     };
 
     struct GPUQuadInstance {
@@ -218,10 +324,15 @@ public enum GPUShaderSources {
         float clipH;
         float cornerRadius;
         float blurRadius;
+        uint flags;
+        float maskOffsetX;
+        float maskOffsetY;
     };
 
     StructuredBuffer<GPUQuadInstance> gInstances : register(t0);
-    Texture2D gTexture : register(t1);
+    Texture2D<float4> gTexture : register(t1);
+    Texture2D<float4> gTexture2 : register(t2);
+    Texture2D<float4> gTexture3 : register(t3);
     SamplerState gSampler : register(s0);
 
     struct PSInput {
@@ -231,8 +342,10 @@ public enum GPUShaderSources {
         float4 color : COLOR0;
         float4 clipRect : TEXCOORD2;
         float4 quadBounds : TEXCOORD3;
-        float cornerRadius : TEXCOORD4;
-        nointerpolation uint kind : TEXCOORD5;
+        float2 maskOffset : TEXCOORD4;
+        float cornerRadius : TEXCOORD5;
+        nointerpolation uint kind : TEXCOORD6;
+        nointerpolation uint flags : TEXCOORD7;
     };
 
     static const float2 kQuadCorners[6] = {
@@ -259,7 +372,14 @@ public enum GPUShaderSources {
         return saturate(0.5 - dist);
     }
 
-    PSInput VSMain(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
+    // Clip-path coverage of this pixel from t2 (1 when the instance has no clip mask).
+    float PolymerClipMask(PSInput input) {
+        if ((input.flags & 1u) == 0u) { return 1.0; }
+        int2 t = int2(floor(input.position.xy + input.maskOffset));
+        return gTexture2.Load(int3(t, 0)).r;
+    }
+
+    PSInput quadVertex(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
         GPUQuadInstance inst = gInstances[instanceID];
         float2 corner = kQuadCorners[vertexID % 6];
         float2 px = float2(inst.x, inst.y) + corner * float2(inst.width, inst.height);
@@ -274,39 +394,74 @@ public enum GPUShaderSources {
         output.color = float4(inst.r, inst.g, inst.b, inst.a);
         output.clipRect = float4(inst.clipX, inst.clipY, inst.clipW, inst.clipH);
         output.quadBounds = float4(inst.x, inst.y, inst.width, inst.height);
+        output.maskOffset = float2(inst.maskOffsetX, inst.maskOffsetY);
         output.cornerRadius = inst.cornerRadius;
         output.kind = inst.kind;
+        output.flags = inst.flags;
         return output;
     }
 
-    float4 PSMain(PSInput input) : SV_Target {
-        if (PolymerOutsideClip(input.pixelPos, input.clipRect)) {
-            discard;
+    float4 solidRectFragment(PSInput input) : SV_Target {
+        if (PolymerOutsideClip(input.pixelPos, input.clipRect)) { discard; }
+        float cov = PolymerRoundedRectCoverage(input.pixelPos, input.quadBounds, input.cornerRadius);
+        return input.color * (cov * PolymerClipMask(input));
+    }
+
+    float4 glyphFragment(PSInput input) : SV_Target {
+        if (PolymerOutsideClip(input.pixelPos, input.clipRect)) { discard; }
+        float cov = gTexture.Sample(gSampler, input.uv).r;
+        return input.color * (cov * PolymerClipMask(input));
+    }
+
+    float4 imageFragment(PSInput input) : SV_Target {
+        if (PolymerOutsideClip(input.pixelPos, input.clipRect)) { discard; }
+        float4 texel = gTexture.Sample(gSampler, input.uv);
+        float4 premul = float4(texel.rgb * texel.a, texel.a);
+        float cov = PolymerRoundedRectCoverage(input.pixelPos, input.quadBounds, input.cornerRadius);
+        return premul * (input.color.a * cov * PolymerClipMask(input));
+    }
+
+    float4 pathCoverageFragment(PSInput input) : SV_Target {
+        if (PolymerOutsideClip(input.pixelPos, input.clipRect)) { discard; }
+        float cov = gTexture.Sample(gSampler, input.uv).r;
+        return input.color * (cov * PolymerClipMask(input));
+    }
+
+    float4 blurVertex(uint vertexID : SV_VertexID) : SV_Position {
+        float2 p = float2(float((vertexID << 1) & 2u), float(vertexID & 2u));
+        return float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    }
+
+    float4 blurBoxFragment(float4 position : SV_Position) : SV_Target {
+        int2 t = int2(position.xy);
+        int2 stepDir = blurHorizontal != 0 ? int2(1, 0) : int2(0, 1);
+        int2 last = int2(blurBoxW - 1, blurBoxH - 1);
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        for (int d = -blurPassRadius; d <= blurPassRadius; d++) {
+            int2 s = clamp(t + stepDir * d, int2(0, 0), last);
+            sum += gTexture.Load(int3(s, 0));
         }
-        if (input.kind == 0u) {
-            float cov = PolymerRoundedRectCoverage(input.pixelPos, input.quadBounds, input.cornerRadius);
-            return input.color * cov;
-        }
-        if (input.kind == 1u || input.kind == 3u) {
-            float cov = gTexture.Sample(gSampler, input.uv).r;
-            return input.color * cov;
-        }
-        if (input.kind == 2u) {
-            float4 texel = gTexture.Sample(gSampler, input.uv);
-            float4 premul = float4(texel.rgb * texel.a, texel.a);
-            float cov = PolymerRoundedRectCoverage(input.pixelPos, input.quadBounds, input.cornerRadius);
-            return premul * (input.color.a * cov);
-        }
-        return gTexture.Sample(gSampler, input.uv) * input.color.a;
+        return sum / float(2 * blurPassRadius + 1);
+    }
+
+    float4 blurResolveFragment(float4 position : SV_Position) : SV_Target {
+        int2 px = int2(position.xy);
+        int3 t = int3(px - int2(blurBoxX, blurBoxY), 0);
+        float4 b = gTexture.Load(t);
+        if (blurHasMask == 0) { return b; }
+        float m = gTexture3.Load(int3(px + int2(blurMaskOffsetX, blurMaskOffsetY), 0)).r;
+        if (m <= 0.0) { discard; }
+        return lerp(gTexture2.Load(t), b, m);
     }
     """
 
-    /// Validates that Swift `GPUShaderUniforms` and `GPUQuadInstance` memory layouts
-    /// match the tightly-packed 4-byte-aligned structs declared in MSL and HLSL.
+    /// Validates that Swift `GPUShaderUniforms`, `GPUQuadInstance` and `GPUBlurParams`
+    /// memory layouts match the tightly-packed 4-byte structs declared in MSL and HLSL,
+    /// that `kind` really is the 4-byte `uint` at offset 0, and that both sources define
+    /// every entry point.
     public static func validateLayouts() -> Bool {
         guard MemoryLayout<GPUShaderUniforms>.size == 16,
               MemoryLayout<GPUShaderUniforms>.stride == 16,
-              MemoryLayout<GPUShaderUniforms>.stride % 16 == 0,
               MemoryLayout<GPUShaderUniforms>.offset(of: \.viewportWidth) == 0,
               MemoryLayout<GPUShaderUniforms>.offset(of: \.viewportHeight) == 4,
               MemoryLayout<GPUShaderUniforms>.offset(of: \.scale) == 8,
@@ -314,58 +469,38 @@ public enum GPUShaderSources {
             return false
         }
 
-        guard MemoryLayout<GPUQuadInstance>.size == 76,
-              MemoryLayout<GPUQuadInstance>.stride == 76,
-              MemoryLayout<GPUQuadInstance>.alignment == 4,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.kind) == 0,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.x) == 4,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.y) == 8,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.width) == 12,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.height) == 16,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.u0) == 20,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.v0) == 24,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.u1) == 28,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.v1) == 32,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.r) == 36,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.g) == 40,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.b) == 44,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.a) == 48,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.clipX) == 52,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.clipY) == 56,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.clipW) == 60,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.clipH) == 64,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.cornerRadius) == 68,
-              MemoryLayout<GPUQuadInstance>.offset(of: \.blurRadius) == 72 else {
-            return false
-        }
-
-        let requiredMSL = [
-            "#include <metal_stdlib>",
-            "struct GPUShaderUniforms",
-            "struct GPUQuadInstance",
-            "quadVertex",
-            "solidRectFragment",
-            "glyphFragment",
-            "imageFragment",
-            "pathCoverageFragment",
-            "backdropBlurFragment",
+        typealias Q = GPUQuadInstance
+        let quadFields: [(PartialKeyPath<Q>, Int)] = [
+            (\Q.kindRaw, 0), (\Q.x, 4), (\Q.y, 8), (\Q.width, 12), (\Q.height, 16),
+            (\Q.u0, 20), (\Q.v0, 24), (\Q.u1, 28), (\Q.v1, 32),
+            (\Q.r, 36), (\Q.g, 40), (\Q.b, 44), (\Q.a, 48),
+            (\Q.clipX, 52), (\Q.clipY, 56), (\Q.clipW, 60), (\Q.clipH, 64),
+            (\Q.cornerRadius, 68), (\Q.blurRadius, 72),
+            (\Q.flags, 76), (\Q.maskOffsetX, 80), (\Q.maskOffsetY, 84),
         ]
-        for token in requiredMSL where !metalMSL.contains(token) {
+        guard MemoryLayout<Q>.size == 88, MemoryLayout<Q>.stride == 88, MemoryLayout<Q>.alignment == 4,
+              MemoryLayout<UInt32>.size == 4 else { return false }
+        for (path, offset) in quadFields where MemoryLayout<Q>.offset(of: path) != offset {
             return false
         }
+        // The bytes the GPU reads as `uint kind` are exactly the raw value.
+        let probe = Q(kind: .backdropBlur, x: 0, y: 0, width: 0, height: 0, r: 0, g: 0, b: 0, a: 0,
+                      clip: PixelRect(x: 0, y: 0, width: 0, height: 0))
+        let kindWord = withUnsafeBytes(of: probe) { $0.load(fromByteOffset: 0, as: UInt32.self) }
+        guard kindWord == GPUQuadInstance.Kind.backdropBlur.rawValue else { return false }
 
-        let requiredHLSL = [
-            "cbuffer GPUShaderUniforms",
-            "struct GPUQuadInstance",
-            "VSMain",
-            "PSMain",
-            "SV_VertexID",
-            "SV_InstanceID",
-        ]
-        for token in requiredHLSL where !d3d12HLSL.contains(token) {
+        guard MemoryLayout<GPUBlurParams>.size == 48, MemoryLayout<GPUBlurParams>.stride == 48,
+              MemoryLayout<GPUBlurParams>.offset(of: \.radius) == 16,
+              MemoryLayout<GPUBlurParams>.offset(of: \.hasMask) == 32 else { return false }
+
+        for token in ["#include <metal_stdlib>", "struct GPUShaderUniforms", "struct GPUQuadInstance",
+                      "struct GPUBlurParams", "uint flags;"] + entryPoints where !metalMSL.contains(token) {
             return false
         }
-
+        for token in ["cbuffer GPUShaderUniforms", "cbuffer GPUBlurParams", "struct GPUQuadInstance",
+                      "uint flags;", "SV_VertexID", "SV_InstanceID"] + entryPoints where !d3d12HLSL.contains(token) {
+            return false
+        }
         return true
     }
 }
@@ -470,6 +605,8 @@ public enum SoftwareGPURasterizer {
             let sy1 = min(h, batch.scissor.y + batch.scissor.height)
             guard sx0 < sx1 && sy0 < sy1 else { continue }
 
+            // Clip mask for masked instances (texel = pixel + the instance's mask offset).
+            let clipMask: MaskSource? = batch.maskTextureID != 0 ? resolveMask(textureID: batch.maskTextureID, isPath: true) : nil
             let batchMask: MaskSource?
             let batchImage: RGBASource?
             switch batch.kind {
@@ -508,6 +645,17 @@ public enum SoftwareGPURasterizer {
                 let iy1 = min(icy1, Int(y1.rounded(.up)))
                 guard ix0 < ix1 && iy0 < iy1 else { continue }
 
+                let masked = inst.hasClipMask
+                if masked && clipMask == nil { continue }
+                let maskDX = Int(inst.maskOffsetX), maskDY = Int(inst.maskOffsetY)
+                @inline(__always)
+                func clipCoverage(_ px: Int, _ py: Int) -> Float {
+                    guard masked, let m = clipMask else { return 1 }
+                    let tx = px + maskDX, ty = py + maskDY
+                    guard tx >= 0, ty >= 0, tx < m.width, ty < m.height else { return 0 }
+                    return Float(m.pixels[ty * m.width + tx]) * (1.0 / 255.0)
+                }
+
                 switch inst.kind {
                 case .solidRect:
                     let cr = Double(inst.cornerRadius)
@@ -515,7 +663,7 @@ public enum SoftwareGPURasterizer {
                         let cy = min(Double(py + 1), y1) - max(Double(py), y0)
                         for px in ix0..<ix1 {
                             let cx = min(Double(px + 1), x1) - max(Double(px), x0)
-                            var cov = Float(cx * cy)
+                            var cov = Float(cx * cy) * clipCoverage(px, py)
                             if cr > 0 {
                                 cov *= roundedRectCoverage(px: Double(px) + 0.5, py: Double(py) + 0.5, x0: x0, y0: y0, w: dw, h: dh, r: cr)
                             }
@@ -560,10 +708,10 @@ public enum SoftwareGPURasterizer {
                             let c10 = sampleMaskTexel(xA + 1, yA)
                             let c01 = sampleMaskTexel(xA, yA + 1)
                             let c11 = sampleMaskTexel(xA + 1, yA + 1)
-                            let cov = c00 * (1 - tx) * (1 - ty)
+                            let cov = (c00 * (1 - tx) * (1 - ty)
                                 + c10 * tx * (1 - ty)
                                 + c01 * (1 - tx) * ty
-                                + c11 * tx * ty
+                                + c11 * tx * ty) * clipCoverage(px, py)
                             if cov > 0 {
                                 blendPremultiplied((py * w + px) * 4, inst.r * cov, inst.g * cov, inst.b * cov, inst.a * cov)
                             }
@@ -603,7 +751,7 @@ public enum SoftwareGPURasterizer {
                         let ty = Float(fy - Double(yA))
                         for px in ix0..<ix1 {
                             let cx = min(Double(px + 1), x1) - max(Double(px), x0)
-                            let cov = Float(cx * cy) * op
+                            let cov = Float(cx * cy) * op * clipCoverage(px, py)
                             guard cov > 0 else { continue }
                             let u = uMin + ((Double(px) + 0.5 - x0) / dw) * uSpan
                             let fx = u - 0.5
@@ -628,7 +776,11 @@ public enum SoftwareGPURasterizer {
                 case .backdropBlur:
                     let sigma = Double(inst.blurRadius)
                     guard sigma > 0 else { continue }
-                    applyBackdropBlur(fb: &fb, width: w, box: PixelRect(x: ix0, y: iy0, width: ix1 - ix0, height: iy1 - iy0), sigma: sigma)
+                    let box = PixelRect(x: Int(inst.x), y: Int(inst.y), width: Int(inst.width), height: Int(inst.height))
+                        .clamped(to: PixelRect(x: 0, y: 0, width: w, height: h))
+                    let write = PixelRect(x: icx0, y: icy0, width: icx1 - icx0, height: icy1 - icy0).clamped(to: box)
+                    guard !box.isEmpty, !write.isEmpty else { continue }
+                    applyBackdropBlur(fb: &fb, width: w, box: box, write: write, sigma: sigma, coverage: clipCoverage)
                 }
             }
         }
@@ -660,18 +812,11 @@ public enum SoftwareGPURasterizer {
         return Float(min(max(0.5 - dist, 0.0), 1.0))
     }
 
-    private static func applyBackdropBlur(fb: inout [Float], width: Int, box: PixelRect, sigma: Double) {
-        guard !box.isEmpty, sigma > 0 else { return }
-        let wIdeal = ((12.0 * sigma * sigma / 3.0) + 1.0).squareRoot()
-        var wl = Int(wIdeal.rounded(.down))
-        if wl % 2 == 0 { wl = max(1, wl - 1) }
-        let wu = wl + 2
-        let mIdeal = (12.0 * sigma * sigma - 3.0 * Double(wl * wl) - 12.0 * Double(wl) - 9.0) / (-4.0 * Double(wl) - 4.0)
-        let m = Int(mIdeal.rounded())
-        let rl = max(0, (wl - 1) / 2)
-        let ru = max(0, (wu - 1) / 2)
-        let radii = [0 < m ? rl : ru, 1 < m ? rl : ru, 2 < m ? rl : ru]
-
+    /// Canvas's backdrop blur: three box passes over `box` (clamped at its edges), written
+    /// back inside `write`, mixed by `coverage` (pixels with coverage 0 untouched).
+    private static func applyBackdropBlur(fb: inout [Float], width: Int, box: PixelRect, write: PixelRect,
+                                          sigma: Double, coverage: (Int, Int) -> Float) {
+        let radii = Canvas.gaussBoxRadii(sigma: sigma)
         let bw = box.width
         let bh = box.height
         var bufA = [Float](repeating: 0, count: bw * bh * 4)
@@ -681,7 +826,7 @@ public enum SoftwareGPURasterizer {
             let dstRow = y * bw * 4
             for i in 0..<(bw * 4) { bufA[dstRow + i] = fb[srcRow + i] }
         }
-        for r in radii where r > 0 {
+        for r in [radii.0, radii.1, radii.2] where r > 0 {
             let inv = Float(1.0) / Float(2 * r + 1)
             for y in 0..<bh {
                 let row = y * bw * 4
@@ -709,10 +854,14 @@ public enum SoftwareGPURasterizer {
                 }
             }
         }
-        for y in 0..<bh {
-            let dstRow = ((box.y + y) * width + box.x) * 4
-            let srcRow = y * bw * 4
-            for i in 0..<(bw * 4) { fb[dstRow + i] = bufA[srcRow + i] }
+        for y in write.y..<(write.y + write.height) {
+            for x in write.x..<(write.x + write.width) {
+                let m = coverage(x, y)
+                guard m > 0 else { continue }
+                let dst = (y * width + x) * 4
+                let src = ((y - box.y) * bw + (x - box.x)) * 4
+                for c in 0..<4 { fb[dst + c] = fb[dst + c] * (1 - m) + bufA[src + c] * m }
+            }
         }
     }
 }

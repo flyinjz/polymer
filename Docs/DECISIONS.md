@@ -104,3 +104,127 @@ face may already have been made; add one line-pair per new decision.
   decode/encode, inflate, `Canvas.bitmap`, `Bitmap.grey` and the text
   comparison now use `withUnsafe(Mutable)BufferPointer` loops; outputs are
   byte-identical.
+- 2026-11-30: apps are 100% Polymer. i2s and every pgr app have one
+  `Package.swift` identical on every OS, depend only on the `Polymer`
+  product, import only `Polymer`, and contain no `#if os` or platform
+  conditions. Why: the same source on Mac and Windows, nothing per OS for
+  an agent to remember or get wrong. How: `PolymerBackends` (the only
+  aggregator allowed `#if os`, like a backend) calls each OS's
+  `<OS>Backend.install()`; `Polymer` depends on it, and
+  `PolymerApplication` gained an `init()` requirement plus a `main()` that
+  installs backends and runs the window (`--headless-render`, `--tree` for
+  headless runs), so `@main struct App: PolymerApplication` is the whole
+  entry point. `polymer` uses `PolymerBackends.installDefault()` too.
+  `Examples/MiniApp` proves it; `app.purity` scans `Examples/*` and
+  `check.sh` builds MiniApp. This replaces the 2026-11-13 rule that the
+  entry point holds the one `#if os`, and DESIGN §9's hybrid move (Polymer
+  inside a SwiftUI view, Qt replaced page by page): i2s is a ground-up
+  Polymer app in its own repo, `Core/` becomes shared Swift inside it.
+- 2026-11-30 (Mac, WASAPI): the WASAPI stream is split in two. Everything
+  that is not a COM call (sample encodings and float-to-int conversion,
+  WAVEFORMATEXTENSIBLE bytes and mix-format parsing, REFERENCE_TIME period
+  math, the per-event padding/GetBuffer/ReleaseBuffer fill and underrun
+  count) is `PolymerPlatform/AudioEndpoint.swift`, checked headlessly by
+  `platform.wasapi-logic` against a fake device with WASAPI's buffer
+  contract. `WASAPIOutput.swift` keeps only the COM calls, render thread
+  and notifications. Shared mode always feeds float32 at the requested
+  rate and lets the engine convert (AUTOCONVERTPCM) when it differs from
+  the mix format, like the Mac's AUHAL. Exclusive mode (`mode: .exclusive`,
+  for bit-perfect output) tries float32, int32, int24-in-32, packed int24,
+  int16 in that order and never falls back to shared by itself: it throws
+  saying why (in use, not allowed, rate not taken) and the caller opens a
+  shared stream; a silent fallback would break the bit-perfect promise.
+  Integer output goes through the bridge's float32, exact for sources up
+  to 24 bits. Underruns: an empty buffer at a shared-mode event, or a wait
+  longer than four buffers (min 100 ms). Device changes come from
+  IMMNotificationClient and are delivered with `Task { @MainActor }`;
+  default role is eMultimedia. Streams never move themselves to a new
+  device: a lost device stops the stream and reports `.streamLost`.
+  GUIDs and HRESULTs are literals and avrt.dll is loaded at run time, so
+  nothing depends on uuid.lib or on Package.swift linker settings.
+- 2026-11-30 (OS services): apps get every OS service through
+  `Platform` (`paths`, `fileDialogs`, `mediaControls`, `systemMenu`,
+  `notifications`, `power`), so i2s needs no `#if os` or OS import. Each
+  service is a protocol with a deterministic headless fake installed by
+  default, like the clipboard; `Checks.run` reinstalls the fakes because
+  `polymer` installs the real backends first. Callbacks run on the main
+  actor; dialogs answer through a completion (no async), and the Mac and
+  Windows dialogs are modal (`runModal`, `IFileDialog.Show`), so the
+  window does not animate while one is open. The system menu is described
+  by shared value types built from `CommandRegistry` (PolymerPlatform
+  cannot see PolymerApp); live enabled/checked state is pulled when a
+  menu opens instead of rebuilding menus on every change. Media keys map
+  to fixed command ids (`media.playPause`, ...) so one command serves the
+  button, the shortcut, the menu and the key; play/pause fall back to
+  play/pause; seek (which carries a value) goes to
+  `WindowHost.mediaCommandHandler`. Windows: no SMTC yet (needs WinRT);
+  media keys come from RegisterHotKey, which fails per key if another
+  player holds it, and now-playing shows only in the tray tooltip.
+  Notifications on Windows are tray balloons (shown as toasts), not
+  WinRT toasts. Jump lists are not done. Linux keeps the fakes except
+  for XDG folders (portals need D-Bus). File drops are a `WindowEvent`
+  and a `.dropDestination` modifier with string paths.
+- 2026-11-30 (GPU backends): the platform registers GPU backends and
+  `GPUBackends.makeDevice()` picks one; nil is the CPU `Canvas` path, so
+  apps never see an API. Clip paths are a coverage mask, not a stencil:
+  the mask is the exact `Canvas.clipCoverageMask` (8-bit in the atlas), so
+  GPU and CPU agree to within 1/255 at edges and stencil could not give
+  anti-aliased edges anyway. Backdrop blur is an encoder operation rather
+  than a quad shader because it must read the target; it reuses Canvas's
+  box radii and edge clamping so results match (max 1/255 on Metal).
+  Metal uploads moved from `replace(region:)` on shared textures to
+  staged blits ahead of the frame: the old path let a CPU write land
+  while an earlier frame still sampled the path atlas. HLSL uses
+  `D3DCompile` (ships with Windows) instead of DXC, which would be a
+  dependency. `Canvas.gaussBoxRadii`, `Canvas.clipCoverageMask(for:width:height:)`
+  and `PixelRect.clamped(to:)` became public so the GPU code shares them.
+- 2026-12 (Mac, PolymerText): **complex-script shaping is our own, no
+  HarfBuzz** (this replaces DESIGN D5's HarfBuzz plan). HarfBuzz would be
+  a C++ dependency with its own build on every OS for scripts i2s rarely
+  shows; principle 1 allows outside code only where writing ours is
+  unreasonable, and the core of Arabic joining, Devanagari reordering and
+  Thai SARA AM is a few hundred lines on top of the GSUB engine we
+  already have. The `ComplexShaper` protocol (internal) is the seam if a
+  script ever needs more. Covered: Arabic joining forms through GSUB
+  (`isol fina medi init`, then `rlig calt liga clig mset`), lam-alef;
+  Devanagari syllables with pre-base matra, reph, half forms and rakaar
+  (`dev2` model, also used for `deva`-only fonts); Thai/Lao SARA AM;
+  visual reversal of RTL runs. Not covered: GPOS mark attachment
+  (mark-to-base, mark-to-mark, cursive), so marks sit where their advance
+  puts them; the full bidi algorithm (UAX #9: no RTL paragraphs, no
+  mirroring, editing carets for RTL text still assume logical order);
+  other Indic scripts (Bengali, Tamil, …), Khmer, Myanmar, Hebrew marks,
+  Syriac/N'Ko joining; `deva` old-spec halant reordering; Arabic `stch`
+  and justification; AAT `morx` fonts (Geeza Pro, Thonburi). On this Mac,
+  SF Arabic, SF India (CFF2) and Tahoma give CoreText's glyphs for
+  lam-alef, seen-lam-alef-meem, half forms, reph, rakaar and Thai, but
+  SF Arabic's beh family differs: CoreText splits the dots into separate
+  glyphs there and we do not (cause not found).
+- 2026-12 (Mac, PolymerText): COLR v1 is a library capability with
+  gradients drawn per spec; the pgr look still bans gradients in UI.
+  Colour stops interpolate premultiplied in sRGB-encoded values (as the
+  canvas blends). Variable paints draw at their defaults until the item
+  variation store is applied. Bitmap glyph images stay encoded in
+  PolymerText (no image codec there); PolymerRender decodes PNG to draw.
+- 2026-12 (Mac, references): the wrapped CoreText references start the
+  frame at a fractional point so baselines don't land on whole pixels,
+  where CoreText grid-fits glyphs (ARCHITECTURE "Text: how close to
+  CoreText"). `text.coretext` keeps its 1.2 bound over all 184 cases and
+  on its own for the grey, coloured and feature groups; the wrapped group
+  (all 13 pt) must be within 0.1 of the same cases drawn as single lines.
+- 2026-12 (Mac, P-tools/G33): app headless tooling. Screens and
+  self-tests are `PolymerApplication` requirements with empty defaults
+  (`registerScreens(in:)`, `selfTests`) rather than an opt-in protocol:
+  one way, discoverable from the protocol. `--data <dir>` reuses
+  `Platform.installServices(paths:)` with `AppPaths.scratch(dir)` (app
+  data = `dir`, so the app's folder is `dir/<app name>`); every headless
+  run installs the headless fakes and, without `--data`, the fixed
+  `/headless` paths, so a headless run can never reach the real support
+  folder. No new hook in Platform was needed. `--data` also works for a
+  window run. The command line and the diff live in libraries
+  (PolymerApp, PolymerChecks/PolymerRender) so checks call them
+  in-process; executables can't be imported. `polymer diff`'s headline
+  is the R,G,B mean (alpha listed apart), matching the CoreText figure;
+  `--ignore-color` matches exact RGB in either image. `app.purity` now
+  scans the whole package (not only `Sources/`) and refuses a
+  `.package(` other than Polymer in a manifest (stricter, never looser).

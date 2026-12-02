@@ -8,15 +8,23 @@ import PolymerUI
 @MainActor
 public protocol PolymerApplication {
     associatedtype Body: View
+    /// Called once by `main()` (from `@main`), after the backends are installed.
+    init()
     var windowConfig: WindowConfig { get }
     var commands: CommandRegistry { get }
     var settings: SettingsStore { get }
     var backgroundColor: Color { get }
     @ViewBuilder func makeBody() -> Body
+    /// Named screens for headless runs (`--screen <name>`); called once after `init()`. Default: none.
+    func registerScreens(in screens: ScreenRegistry)
+    /// App checks run by `--self-test <name>`. Default: none.
+    var selfTests: [AppSelfTest] { get }
 }
 
 extension PolymerApplication {
     public var windowConfig: WindowConfig { WindowConfig() }
+    public var commands: CommandRegistry { CommandRegistry() }
+    public var settings: SettingsStore { SettingsStore() }
     public var backgroundColor: Color { Color(hex: 0x0A0A0B) }
 
     /// Creates a `WindowHost` bound to this application's body, commands, and settings.
@@ -59,6 +67,11 @@ public final class WindowHost {
     public private(set) var isClosed: Bool = false
     public private(set) var frameCount: Int = 0
     public private(set) var lastEvent: WindowEvent? = nil
+    /// Sees every media key first (seek arrives only here); return true to
+    /// stop it reaching the `CommandID.media…` commands.
+    public var mediaCommandHandler: (@MainActor (MediaCommand) -> Bool)?
+    /// `commands.revision` when the system menu was last sent.
+    var publishedMenuRevision = -1
 
     public var needsAnimation: Bool { tree.hasActiveAnimations }
 
@@ -173,6 +186,7 @@ public final class WindowHost {
     /// Routes a single platform `WindowEvent` to `CommandRegistry` and `ViewTree`.
     public func handle(_ event: WindowEvent) {
         lastEvent = event
+        if publishedMenuRevision >= 0, publishedMenuRevision != commands.revision { updateSystemMenu() }
         switch event {
         case .resized(let size, let scale):
             tree.proposedSize = ProposedViewSize(size)
@@ -221,6 +235,9 @@ public final class WindowHost {
                 _ = commands.handleKeyPress(press)
             }
 
+        case .filesDropped(let paths, let point):
+            _ = tree.dropFiles(paths, at: point)
+
         case .tick(let dt):
             _ = tree.tick(dt)
 
@@ -246,6 +263,7 @@ public final class WindowHost {
             )
         }
         isClosed = false
+        connectSystemServices()
         try activeRunner.runWindow(
             options: windowOptions,
             onEvent: { [weak self] event in

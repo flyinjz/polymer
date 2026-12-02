@@ -136,57 +136,9 @@ func screenTree(_ name: String, scale: Double, steps: [(option: String, value: S
         Platform.process.exit(2)
     }
     for step in steps {
-        tree.update()
-        if step.option == "--click" {
-            if !tree.click(text: step.value) {
-                print("--click \"\(step.value)\": no visible, clickable text reads exactly that. `polymer tree \(name)` lists the texts on the screen; scroll first if it is outside its scroll view.")
-                Platform.process.exit(1)
-            }
-        } else if step.option == "--click-id" {
-            if !tree.click(id: step.value) {
-                print("--click-id \"\(step.value)\": no element has accessibilityIdentifier \"\(step.value)\". `polymer tree \(name)` lists #ids on the screen.")
-                Platform.process.exit(1)
-            }
-        } else if step.option == "--right-click" {
-            let handled: Bool
-            if step.value.hasPrefix("#") {
-                handled = tree.rightClick(id: String(step.value.dropFirst()))
-            } else {
-                handled = tree.rightClick(text: step.value)
-            }
-            if !handled {
-                print("--right-click \"\(step.value)\": no element with a .contextMenu matched \"\(step.value)\". `polymer tree \(name)` lists texts and #ids on the screen.")
-                Platform.process.exit(1)
-            }
-        } else if step.option == "--right-click-id" {
-            if !tree.rightClick(id: step.value) {
-                print("--right-click-id \"\(step.value)\": no element with accessibilityIdentifier \"\(step.value)\" has a .contextMenu.")
-                Platform.process.exit(1)
-            }
-        } else if step.option == "--hover" || step.option == "--press" {
-            guard let p = tree.point(ofText: step.value) else {
-                print("\(step.option) \"\(step.value)\": no visible text reads exactly that. `polymer tree \(name)` lists the texts on the screen.")
-                Platform.process.exit(1)
-            }
-            if step.option == "--hover" { tree.pointerMoved(to: p) } else { tree.pointerDown(at: p) }
-        } else if step.option == "--key" {
-            guard KeyPress(step.value) != nil else {
-                print("--key \"\(step.value)\" is not a key. Use a character or tab, space, return, escape, delete, up, down, left, right, home, end, pageup, pagedown; add shift+, ctrl+, alt+ or cmd+ in front.")
-                Platform.process.exit(2)
-            }
-            if !tree.key(step.value) {
-                print("--key \"\(step.value)\": nothing on the screen handled it. `polymer tree \(name)` shows which element is focused.")
-                Platform.process.exit(1)
-            }
-        } else {
-            guard let dy = Double(step.value) else {
-                print("--scroll needs a number of points, got \"\(step.value)\".")
-                Platform.process.exit(2)
-            }
-            if !tree.scroll(at: Point(x: tree.size.width / 2, y: tree.size.height / 2), dy: dy) {
-                print("--scroll \(step.value): nothing under the middle of the screen can scroll that way.")
-                Platform.process.exit(1)
-            }
+        do { try tree.apply(HeadlessStep(step.option, step.value), inspect: "polymer tree \(name)") } catch {
+            print(error.message)
+            Platform.process.exit(error.status)
         }
     }
     tree.update()

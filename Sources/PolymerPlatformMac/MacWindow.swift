@@ -155,6 +155,7 @@ private final class MacPolymerView: NSView, WindowSession {
             userInfo: nil
         )
         addTrackingArea(tracking)
+        registerForDraggedTypes([.fileURL])
     }
 
     @available(*, unavailable)
@@ -254,6 +255,20 @@ private final class MacPolymerView: NSView, WindowSession {
         onEvent(event)
         needsDisplay = true
         syncAnimationTimer()
+    }
+
+    // Files dragged in from Finder arrive as one `.filesDropped` event.
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !urls.isEmpty else { return false }
+        let p = convert(sender.draggingLocation, from: nil)
+        dispatchAndRefresh(.filesDropped(paths: urls.map(\.path), at: Point(x: Double(p.x), y: Double(p.y))))
+        return true
     }
 
     override func mouseMoved(with event: NSEvent) {

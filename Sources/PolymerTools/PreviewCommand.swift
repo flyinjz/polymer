@@ -65,6 +65,8 @@ func previewCommand(screen: String, scale: Double, steps: [(option: String, valu
                 }
             case .tick(let dt):
                 _ = tree.tick(dt)
+            case .filesDropped(let paths, let point):
+                _ = tree.dropFiles(paths, at: point)
             case .closed:
                 break
             }

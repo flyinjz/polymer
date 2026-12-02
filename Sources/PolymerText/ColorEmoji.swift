@@ -333,3 +333,160 @@ extension FontFace {
         return ColorGlyphTable(colr: colr, cpal: cpal)
     }
 }
+
+// MARK: - Bitmap colour glyphs (`sbix`, `CBDT`/`CBLC`)
+
+/// A colour glyph stored as an image in one of the font's strikes (bitmaps
+/// made for one pixels-per-em size). PolymerText finds and measures it; the
+/// image bytes are decoded by the renderer (PolymerRender decodes PNG).
+public struct BitmapGlyph: Equatable, Sendable {
+    public enum Format: Equatable, Sendable { case png, jpeg, tiff }
+    public var format: Format
+    /// The encoded image.
+    public var data: [UInt8]
+    /// Pixels per em the strike was made for; scale by `pixelSize / ppem` to draw.
+    public var ppem: Int
+    /// Image size in strike pixels (read from the PNG header; 0 for other formats).
+    public var width: Int
+    public var height: Int
+    /// Image position in strike pixels relative to the glyph origin, y up:
+    /// `left` from the origin to the image's left edge, `top` from the baseline to its top edge.
+    public var left: Int
+    public var top: Int
+
+    /// Width and height of a PNG from its IHDR chunk, or nil.
+    static func pngSize(_ d: [UInt8]) -> (Int, Int)? {
+        guard d.count >= 24, d[0] == 0x89, d[1] == 0x50, d[2] == 0x4E, d[3] == 0x47 else { return nil }
+        return (Int(d.u32(at: 16)), Int(d.u32(at: 20)))
+    }
+}
+
+extension FontFace {
+    /// True when the font has bitmap colour glyphs (`sbix` or `CBDT`/`CBLC`).
+    public var hasBitmapGlyphs: Bool { table("sbix") != nil || (table("CBDT") != nil && table("CBLC") != nil) }
+
+    /// The bitmap of glyph `g` from the strike that best fits `pixelSize` (the
+    /// smallest at least as large, else the largest), or nil when the glyph has none.
+    /// `sbix` is used before `CBDT`; `dupe` entries are followed.
+    public func bitmapGlyph(_ g: GlyphID, pixelSize: Double) -> BitmapGlyph? {
+        if let s = table("sbix"), let b = sbixGlyph(g, pixelSize: pixelSize, table: s) { return b }
+        if let cbdt = table("CBDT"), let cblc = table("CBLC") { return cbdtGlyph(g, pixelSize: pixelSize, cbdt: cbdt, cblc: cblc) }
+        return nil
+    }
+
+    /// Index of the best strike among `ppems` for `pixelSize`.
+    static func bestStrike(_ ppems: [Int], pixelSize: Double) -> Int? {
+        var best: Int? = nil
+        for (k, p) in ppems.enumerated() {
+            guard let b = best else { best = k; continue }
+            let bp = ppems[b]
+            let fits = Double(p) >= pixelSize, bestFits = Double(bp) >= pixelSize
+            if fits && (!bestFits || p < bp) || !fits && !bestFits && p > bp { best = k }
+        }
+        return best
+    }
+
+    func sbixGlyph(_ g: GlyphID, pixelSize: Double, table s: (offset: Int, length: Int)) -> BitmapGlyph? {
+        let d = data, end = s.offset + s.length
+        guard s.length >= 8, Int(g) < glyphCount else { return nil }
+        let strikeCount = Int(d.u32(at: s.offset + 4))
+        guard strikeCount > 0, s.offset + 8 + 4 * strikeCount <= end else { return nil }
+        let strikes = (0..<strikeCount).map { s.offset + Int(d.u32(at: s.offset + 8 + 4 * $0)) }
+        guard let k = FontFace.bestStrike(strikes.map { Int(d.u16(at: $0)) }, pixelSize: pixelSize) else { return nil }
+        let strike = strikes[k]
+        var glyph = Int(g)
+        for _ in 0..<4 {   // follows a few `dupe` links, no cycles
+            let a = strike + Int(d.u32(at: strike + 4 + 4 * glyph)), b = strike + Int(d.u32(at: strike + 8 + 4 * glyph))
+            guard b - a > 8, b <= end else { return nil }
+            let type = d.u32(at: a + 4)
+            if type == FontFace.tag("dupe") { glyph = Int(d.u16(at: a + 8)); guard glyph < glyphCount else { return nil }; continue }
+            let format: BitmapGlyph.Format
+            switch type {
+            case FontFace.tag("png "): format = .png
+            case FontFace.tag("jpg "): format = .jpeg
+            case FontFace.tag("tiff"): format = .tiff
+            default: return nil
+            }
+            let bytes = Array(d[(a + 8)..<b])
+            let (w, h) = BitmapGlyph.pngSize(bytes) ?? (0, 0)
+            let ox = Int(d.i16(at: a)), oy = Int(d.i16(at: a + 2))
+            return BitmapGlyph(format: format, data: bytes, ppem: Int(d.u16(at: strike)), width: w, height: h,
+                               left: ox, top: oy + h)
+        }
+        return nil
+    }
+
+    func cbdtGlyph(_ g: GlyphID, pixelSize: Double, cbdt: (offset: Int, length: Int), cblc: (offset: Int, length: Int)) -> BitmapGlyph? {
+        let d = data, c = cblc.offset
+        let sizeCount = Int(d.u32(at: c + 4))
+        guard sizeCount > 0, c + 8 + 48 * sizeCount <= c + cblc.length else { return nil }
+        // Strikes that hold the glyph, by ppemY.
+        var candidates: [Int] = []
+        for k in 0..<sizeCount {
+            let r = c + 8 + 48 * k
+            if g >= d.u16(at: r + 40), g <= d.u16(at: r + 42) { candidates.append(r) }
+        }
+        guard let pick = FontFace.bestStrike(candidates.map { Int(d.u8(at: $0 + 45)) }, pixelSize: pixelSize) else { return nil }
+        let size = candidates[pick]
+        let ppem = Int(d.u8(at: size + 45))
+        let array = c + Int(d.u32(at: size)), subtables = Int(d.u32(at: size + 8))
+        for k in 0..<subtables {
+            let e = array + 8 * k
+            let first = d.u16(at: e), last = d.u16(at: e + 2)
+            guard g >= first, g <= last else { continue }
+            let sub = array + Int(d.u32(at: e + 4))
+            let indexFormat = d.u16(at: sub), imageFormat = d.u16(at: sub + 2)
+            let imageData = cbdt.offset + Int(d.u32(at: sub + 4))
+            let i = Int(g - first)
+            var start = 0, length = 0
+            var bigMetrics = -1   // offset of BigGlyphMetrics shared by the subtable (formats 2 and 5)
+            switch indexFormat {
+            case 1:
+                start = Int(d.u32(at: sub + 8 + 4 * i)); length = Int(d.u32(at: sub + 12 + 4 * i)) - start
+            case 3:
+                start = Int(d.u16(at: sub + 8 + 2 * i)); length = Int(d.u16(at: sub + 10 + 2 * i)) - start
+            case 2:
+                let imageSize = Int(d.u32(at: sub + 8)); start = imageSize * i; length = imageSize; bigMetrics = sub + 12
+            case 4:
+                let n = Int(d.u32(at: sub + 8))
+                var found = false
+                for j in 0..<n where d.u16(at: sub + 12 + 4 * j) == g {
+                    start = Int(d.u16(at: sub + 14 + 4 * j)); length = Int(d.u16(at: sub + 18 + 4 * j)) - start
+                    found = true; break
+                }
+                guard found else { return nil }
+            case 5:
+                let imageSize = Int(d.u32(at: sub + 8)); bigMetrics = sub + 12
+                let n = Int(d.u32(at: sub + 20))
+                guard let j = (0..<n).first(where: { d.u16(at: sub + 24 + 2 * $0) == g }) else { return nil }
+                start = imageSize * j; length = imageSize
+            default: return nil
+            }
+            guard length > 0 else { return nil }
+            let p = imageData + start
+            guard p + length <= cbdt.offset + cbdt.length else { return nil }
+            // Image formats 17 (small metrics), 18 (big metrics), 19 (metrics in the index): data length, then PNG.
+            var height = 0, width = 0, bearingX = 0, bearingY = 0, png = 0
+            switch imageFormat {
+            case 17:
+                height = Int(d.u8(at: p)); width = Int(d.u8(at: p + 1))
+                bearingX = Int(Int8(bitPattern: d.u8(at: p + 2))); bearingY = Int(Int8(bitPattern: d.u8(at: p + 3))); png = p + 5
+            case 18:
+                height = Int(d.u8(at: p)); width = Int(d.u8(at: p + 1))
+                bearingX = Int(Int8(bitPattern: d.u8(at: p + 2))); bearingY = Int(Int8(bitPattern: d.u8(at: p + 3))); png = p + 8
+            case 19:
+                guard bigMetrics >= 0 else { return nil }
+                height = Int(d.u8(at: bigMetrics)); width = Int(d.u8(at: bigMetrics + 1))
+                bearingX = Int(Int8(bitPattern: d.u8(at: bigMetrics + 2))); bearingY = Int(Int8(bitPattern: d.u8(at: bigMetrics + 3)))
+                png = p
+            default: return nil
+            }
+            let n = Int(d.u32(at: png))
+            guard png + 4 + n <= p + length else { return nil }
+            let bytes = Array(d[(png + 4)..<(png + 4 + n)])
+            let size = BitmapGlyph.pngSize(bytes) ?? (width, height)
+            return BitmapGlyph(format: .png, data: bytes, ppem: ppem, width: size.0, height: size.1, left: bearingX, top: bearingY)
+        }
+        return nil
+    }
+}

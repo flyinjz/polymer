@@ -77,6 +77,8 @@ public enum WindowEvent: Equatable, Sendable {
     case scroll(at: Point, dx: Double, dy: Double)
     case key(WindowKeyEvent)
     case tick(dt: Double)
+    /// Files dragged from the OS file manager were dropped at a point (paths use '/').
+    case filesDropped(paths: [String], at: Point)
     case closed
 }
 
@@ -436,6 +438,10 @@ public protocol AudioOutputStream: AnyObject, Sendable {
 public protocol AudioOutputBackend: Sendable {
     func listDevices() -> [AudioDeviceInfo]
     func defaultDevice() -> AudioDeviceInfo?
+    /// Called on the main actor (backends hop there from their OS notification
+    /// thread) when the default output or the device list changes, e.g.
+    /// headphones plugged in or a DAC switched off; nil stops listening.
+    @MainActor func setDeviceChangeHandler(_ handler: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?)
     /// Opens a stream on `device` (the default device when nil) that pulls from `render`.
     func openStream(
         device: AudioDeviceInfo?, format: AudioStreamFormat, render: @escaping AudioRenderCallback
@@ -443,6 +449,9 @@ public protocol AudioOutputBackend: Sendable {
 }
 
 extension AudioOutputBackend {
+    /// Backends without device notifications never call the handler.
+    @MainActor public func setDeviceChangeHandler(_ handler: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?) {}
+
     public func openStream(
         device: AudioDeviceInfo?, format: AudioStreamFormat, render: @escaping AudioRenderCallback
     ) throws(AudioOutputError) -> any AudioOutputStream {
@@ -489,11 +498,21 @@ public final class HeadlessAudioOutputStream: AudioOutputStream, @unchecked Send
 }
 
 /// Deterministic headless audio output backend for tests and offline rendering.
+/// `simulateDefaultOutputChange(to:)` stands in for the OS switching outputs.
 public struct HeadlessAudioOutputBackend: AudioOutputBackend {
-    public let devices: [AudioDeviceInfo]
+    private struct State {
+        var devices: [AudioDeviceInfo]
+        var handler: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?
+    }
+    // Mutex is ~Copyable; the struct shares one box so copies see the same devices.
+    private final class Box: Sendable {
+        let state: Mutex<State>
+        init(_ s: State) { state = Mutex(s) }
+    }
+    private let box: Box
 
     public init(devices: [AudioDeviceInfo]? = nil) {
-        self.devices = devices ?? [
+        box = Box(State(devices: devices ?? [
             AudioDeviceInfo(
                 id: "headless-default",
                 name: "Polymer Null Output (64-bit)",
@@ -501,15 +520,31 @@ public struct HeadlessAudioOutputBackend: AudioOutputBackend {
                 sampleRates: [44_100, 48_000, 88_200, 96_000, 176_400, 192_000],
                 channelCount: 2
             ),
-        ]
+        ]))
     }
+
+    public var devices: [AudioDeviceInfo] { box.state.withLock { $0.devices } }
 
     public func listDevices() -> [AudioDeviceInfo] {
         devices
     }
 
     public func defaultDevice() -> AudioDeviceInfo? {
-        devices.first(where: \.isDefault) ?? devices.first
+        let devices = devices
+        return devices.first(where: \.isDefault) ?? devices.first
+    }
+
+    @MainActor public func setDeviceChangeHandler(_ handler: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?) {
+        box.state.withLock { $0.handler = handler }
+    }
+
+    /// Makes the device with `id` the default and reports it, as the OS would.
+    @MainActor public func simulateDefaultOutputChange(to id: String) {
+        let (device, handler) = box.state.withLock { s -> (AudioDeviceInfo?, (@MainActor @Sendable (AudioDeviceEvent) -> Void)?) in
+            for i in s.devices.indices { s.devices[i].isDefault = s.devices[i].id == id }
+            return (s.devices.first { $0.isDefault }, s.handler)
+        }
+        handler?(.defaultOutputChanged(deviceID: device?.id))
     }
 
     public func openStream(

@@ -6,7 +6,8 @@ When a session finishes a piece, its "how it works" notes go here, not in
 the handoff.
 
 Sections: What exists · View tree · Display list and damage · Skipping
-unchanged views · Lazy stacks · Focus · Pointer states · Text vs CoreText.
+unchanged views · Lazy stacks · Focus · Pointer states · Text vs CoreText ·
+Images.
 
 ## What exists
 
@@ -24,15 +25,85 @@ unchanged views · Lazy stacks · Focus · Pointer states · Text vs CoreText.
 - `PolymerPlatform`: `FileSystem` and `Process` interfaces, installed by the
   entry point; Windows backend (Win32, UTF-16 paths) and Mac backend
   (POSIX; written but **not yet compiled on a Mac**).
+  - OS services (`Services.swift`): `AppPaths` (appData, cache, music,
+    documents, temp: OS roots, apps add their own folder), `FileDialogs`
+    (open files, open folder, save; callback on the main actor, empty/nil =
+    cancelled), `MediaControls` (`MediaCommand` handler in, `NowPlaying`
+    with artwork out), `SystemMenu` (a `SystemMenuDescription` of menu bar
+    groups plus quick actions, and a `SystemMenuHandler` that runs ids and
+    answers live enabled/checked state when a menu opens, so menus are never
+    rebuilt per frame), `Notifications` (local only), `PowerAssertion`
+    (idle *system* sleep only; the display may sleep). Each has a headless
+    fake (`Headless…`, plus `InMemoryFileSystem`) installed by default;
+    backends replace them in `<OS>Backend.install()` via
+    `Platform.installServices(...)`; `Checks.run` puts the fakes back so
+    checks never touch the OS. `WindowEvent.filesDropped` carries file drops;
+    `AudioOutputBackend.setDeviceChangeHandler` reports `AudioDeviceEvent`s
+    on the main actor (default: never fires).
+  - PolymerApp wiring (`SystemServices.swift`): `WindowHost.run` calls
+    `connectSystemServices()`: it sends `commands.systemMenuDescription`
+    to `Platform.systemMenu` (again whenever `commands.revision` changed,
+    checked once per event) and routes media keys through
+    `mediaCommandHandler` then `CommandRegistry.handleMediaCommand`.
+  - Mac (`MacServices.swift`): FileManager folders, NSOpenPanel/NSSavePanel
+    (`runModal`), MPRemoteCommandCenter + MPNowPlayingInfoCenter (artwork
+    decoded once per distinct cover), NSApp.mainMenu with an app menu
+    (Hide, Quit closes windows so the app gets `.closed`), Dock menu via
+    an app delegate, UNUserNotificationCenter (skipped without a bundle
+    id, as under `swift run`), IOPMAssertion, CoreAudio property listeners.
+    Drops: `MacPolymerView` registers `.fileURL`.
+  - Windows (`WindowsServices.swift`, unverified): SHGetKnownFolderPath,
+    IFileOpenDialog/IFileSaveDialog, one hidden popup window that owns
+    RegisterHotKey(VK_MEDIA_*), the Shell_NotifyIconW tray icon (quick
+    actions menu, balloon notifications, now-playing tooltip), and
+    SetThreadExecutionState. Drops: DragAcceptFiles + WM_DROPFILES.
+  - Linux (`LinuxServices.swift`): XDG folders (`user-dirs.dirs` parsed);
+    everything else stays headless.
 - `PolymerText`:
   - OpenType parser (`FontFace`): table directory and collections, cmap
     4/12, hmtx, `glyf` (simple and composite), CFF with a Type 2
-    charstring interpreter (subroutines, flex, CID fonts).
+    charstring interpreter (subroutines, flex, CID fonts), and CFF2:
+    32-bit INDEX counts, the VariationStore's regions, and the `blend` /
+    `vsindex` operators. `FontFace.outline(_:coordinates:)` takes
+    normalized axis coordinates (CFF2 varies; `glyf` + `gvar` is not wired
+    into it yet).
+  - Colour glyphs: COLR v0 layers and COLR v1 paint graphs
+    (`ColorPaint.swift`: layers, solid, linear / radial / sweep gradients
+    with pad / repeat / reflect, glyph clips, every transform format,
+    nested colour glyphs, all 28 composite modes) rendered by
+    `FontFace.renderColorGlyph` into a premultiplied `ColorGlyphImage` over
+    the ClipBox (else the font bounds). Each PaintGlyph rasterises its
+    outline with our analytic rasteriser and masks a layer filled by its
+    child; gradients are evaluated per pixel centre in paint space and
+    interpolated premultiplied in sRGB-encoded values. `PaintVar*` formats
+    draw at their default values. Bitmap strikes: `sbix` (png, jpg, tiff,
+    `dupe`) and `CBDT`/`CBLC` (index formats 1 to 5, image formats 17 to
+    19) through `FontFace.bitmapGlyph(_:pixelSize:)`, which picks the
+    smallest strike at least as large as the size, else the largest.
+    `Canvas.drawColorGlyph` (PolymerRender) draws either kind; ordinary
+    text drawing does not call it yet.
   - Kerning: GPOS pair kerning (formats 1 and 2, extension lookups) with
     legacy `kern` fallback.
   - Substitution (`Substitution.swift`): GSUB single, multiple, ligature,
     context and chaining-context lookups (formats 1 to 3), extension
-    lookups; the default features `ccmp locl rlig liga clig calt rclt`.
+    lookups; the default features `ccmp locl rlig liga clig calt rclt`,
+    any of which `FontFeatures(off:)` turns off. Lookups can run in
+    stages with per-glyph feature masks (`ShapedGlyph.mask`), for the
+    complex shapers.
+  - Complex scripts (`ComplexShaping.swift`): `FontFace.shape` splits text
+    into script runs (marks and joiners stay with their run) and gives
+    Arabic, Devanagari and Thai/Lao runs to their `ComplexShaper`; other
+    runs keep the default path, unchanged and without extra allocation.
+    Arabic: joining types, then `isol fina medi init` masked per glyph,
+    then `rlig calt liga clig mset`. Devanagari ('dev2', else 'deva'):
+    syllables, pre-base matra moved first, reph (`rphf`) moved after the
+    base before post-base matras, `half` on pre-base consonants, `blwf`
+    on virama + RA, each basic feature its own stage, then the
+    presentation features. Thai/Lao: SARA AM split into NIKHAHIT + SARA
+    AA, NIKHAHIT moved before preceding tone marks. `VisualOrder` then
+    reverses right-to-left runs (digits inside stay left to right) in
+    `TextLayout.line` and per line in `TextLayout.lines`: a left-to-right
+    paragraph with embedded RTL runs, not UAX #9.
   - Rasteriser: analytic coverage (signed-area accumulation, curves
     flattened to 0.01 px), outline emboldening.
   - Layout: `TextLayout.line` (shaping, advances, kerning) and
@@ -41,23 +112,55 @@ unchanged views · Lazy stacks · Focus · Pointer states · Text vs CoreText.
     ellipsis).
   - `GlyphCache`: outlines and coverage masks kept between draws, keyed by
     the exact fractional pixel offset (same pixels cached or not).
-- `PolymerRender`: `Bitmap`, PNG decode/encode (our own), `Canvas` (CPU
+- `PolymerRender`: `Bitmap`, PNG decode/encode (our own), JPEG and GIF
+  decoders, `RenderImage.decodeImage`, `Bitmap.resized`/`thumbnail` (see
+  "Images"), `Canvas` (CPU
   reference renderer: rects, paths, glyph runs, rectangular clipping),
   `DisplayList` with damage (session 4; see "Display list and damage").
-- `PolymerGPUMetal`: the Metal backend for the `PolymerGPU` protocols
-  (`MetalGPUDevice` and its buffer, texture, pipeline, encoder). It compiles
-  `GPUShaderSources.metalMSL` once per device and sets the uniforms (from the
-  pass viewport) and a linear clamp sampler on every encoder. Uploadable
-  textures are shared (managed on Intel); render targets are private and
-  read back by blit (`readPixels`). A pass must name a render-target
-  texture (`targetTextureID`). Window presentation is not wired yet. The
-  module builds on every OS: off macOS it holds only `MetalOffscreen`,
-  which returns nil, so shared code imports it without `#if`.
-  `MetalOffscreen.render(list, background:)` is the headless path, checked
-  by `gpu.metal` against `Canvas` (passes with a note when there is no Metal
-  device). Not done yet: backdrop blur (its shader needs a copy of the
-  backdrop), and reuse of instance buffers between frames. Frames are not
-  fenced, so an atlas upload can race a frame still on the GPU.
+- `PolymerGPU`: backend-agnostic protocols, `DisplayListCompiler`,
+  `GlyphAtlas`, shader sources and `SoftwareGPURasterizer` (the reference
+  the backends are checked against, itself checked against `Canvas`).
+  - Backend choice: `GPUBackends.register(_:)` / `makeDevice()`. Platform
+    installs register what they have (`PolymerBackends.installDefault()`
+    calls `MetalBackend.register()` / `D3D12Backend.register()`); the
+    renderer takes the best device that can be made, nil meaning the CPU
+    `Canvas`. Apps never name an API.
+  - `GPUQuadInstance` is 88 bytes of 4-byte fields; `kind` is stored as
+    `kindRaw: UInt32` (a Swift enum field was 1 byte plus undefined
+    padding). `validateLayouts()` checks offsets and the actual kind word.
+  - Clip paths: per run of items with the same `clipPaths`, the compiler
+    takes `Canvas.clipCoverageMask` (same analytic mask as the CPU),
+    crops it to the target, packs it in the path atlas (or its own texture
+    if too big) and flags the instances (`clipMaskFlag`, mask offset);
+    every fragment multiplies by texture 1 at `position + offset`. Batches
+    key on `maskTextureID`. Checked by `gpu.clip-paths`.
+  - Backdrop blur: a blur batch becomes `GPUCommandEncoder.backdropBlur`:
+    copy the box out, three H+V box passes (`Canvas.gaussBoxRadii`,
+    clamped at the box edges) in float scratch, resolve into the target
+    inside the write rect, mixed by the clip mask. Bound state is
+    undefined afterwards; the compiler rebinds.
+- `PolymerGPUMetal`: Metal backend (`MetalGPUDevice` and its buffer,
+  texture, pipeline, encoder). Compiles `GPUShaderSources.metalMSL` once per
+  device. All textures are private: uploads are blits from a per-frame
+  staging buffer in an upload command buffer queued ahead of the frame's,
+  so they never race a frame on the GPU; up to 3 frames in flight
+  (semaphore signalled on completion), staging reused only after its frame
+  completed. Blur scratch textures are shared and grown (Metal hazard
+  tracking orders reuse). `MetalOffscreen.render` / `readBitmap` are the
+  headless path (`gpu.metal`: parity scene, blur, clip paths, 8 frames in
+  flight each matching their own CPU frame). Window presentation not wired.
+- `PolymerGPUD3D12` (UNVERIFIED, written without a Windows compiler):
+  same protocols on Direct3D 12. HLSL entry points share the MSL names;
+  compiled with `D3DCompile` (SM 5.1, in-box d3dcompiler_47). One root
+  signature (b0 uniforms, t0 root SRV instances, t1-t3 tables, b1 blur
+  constants, static sampler). 3 frame slots each with allocator, fence
+  value and upload ring; uploads are copies recorded in the frame's list;
+  resources dropped by Swift are released after their fence. SRVs live in
+  a CPU heap and are copied into a per-frame shader-visible ring when
+  bound. SV_InstanceID ignores the start instance, so the instance SRV
+  address is offset instead. `D3D12SwapChain`: flip-discard, 3 buffers,
+  frame-latency waitable object (latency 1) + Present(1) for refresh
+  pacing. `D3D12Offscreen` + `gpu.d3d12` check it (skips off Windows).
 - `PolymerUI`:
   - `View` (@MainActor, like SwiftUI), `ViewBuilder` (parameter packs,
     if/else, optionals), `Group`, `ForEach` (by `id:` key path,
@@ -105,6 +208,23 @@ unchanged views · Lazy stacks · Focus · Pointer states · Text vs CoreText.
   scroll view of forty rows), `library` (a lazy stack of 20,000 rows). They live in
   `PolymerChecks/UIChecks.swift`; a real screen registry comes with
   PolymerApp.
+- App headless tooling (G33). `PolymerApp/AppCommandLine.swift` parses an
+  app's command line (`AppCommandLine.parse`, unknown `--` options are
+  refused, single-dash OS arguments ignored) and runs headless ones
+  in-process (`PolymerApplication.runHeadless`): it installs the headless
+  service fakes with `Platform.paths` = `AppPaths.scratch(--data)` or
+  `AppPaths.headless` *before* `init()`, calls `registerScreens(in:)`
+  (a `ScreenRegistry`) and `selfTests`, builds a `WindowHost` around the
+  named screen (or the window body) so commands and settings are in the
+  environment, applies `HeadlessStep`s (`ViewTree.apply`, shared with
+  `polymer tree/render`), then renders and/or prints; the previous
+  services are put back after. `Polymer/Entry.swift` (`main()`) only
+  prints the result and exits. `polymer diff` is `PolymerChecks/DiffCommand`
+  (not PolymerTools, so checks run it) over `PolymerRender/ImageDiff`
+  (per-channel mean/max, mask, key colours, region, heat map; headline
+  number is the R,G,B mean, as in `text.coretext`). Checks: `app.tools.*`;
+  `app.purity` scans every Swift file of each `Examples/*` package and of
+  packages given with `polymer check app.purity --path <dir>`.
 
 ## How the view tree works (session 2)
 
@@ -340,8 +460,87 @@ substitutions); worst image 1.93. The regression bound in the check is
 - CoreText applies contextual alternates by default (Inter raises the
   colon in "3:42"); so do we now.
 
+Extra reference cases (2026-12, Mac), 56 images beside the 128 base ones,
+all made by `Tools/Reference/coretext_reference.swift` (base images
+unchanged byte for byte): mid-grey text on dark and light (mean 0.75,
+worst 1.09), coloured text (compared on all three channels; mean 0.91,
+worst 1.29), `liga`/`calt` on and off for Inter and JetBrains Mono (mean
+1.07, worst 1.53), and paragraphs wrapped by CTFramesetter at 190 pt
+(line breaks identical to ours; mean 1.42 against 1.36 for the same fonts
+and settings as single lines: all 13 pt, the hardest size). Over all 184:
+mean 1.066, worst 2.12. A parameter sweep with the new cases still lands
+on the current stem-darkening slopes, so the mid-grey cases confirm the
+luminance rule.
+
+Found while making them: when a baseline lands on a whole pixel (within
+about 1/256), CoreText at small sizes draws glyphs grid-fitted vertically
+(Inter 13 px "H": top edge snapped from 9.46 to 9.0 px, crossbar in one
+row, ~8 % less ink, no upward growth). CTFramesetter puts lines on whole
+points, so the wrapped references start the frame at 3.7 pt to keep
+baselines fractional like every other case. Polymer does not grid-fit;
+matching this is the "vertical-only alignment at small sizes" of DESIGN §4
+and would need the font's hints (CFF hstems / blue zones, TrueType
+instructions) or an autohinter.
+
 Next tuning ideas: the remaining difference is mostly inside curves and
 counters; try growing by a Minkowski sum with a rectangle instead of the
-mitred offset; check against mid-grey text (needs new references, see Mac
-side) to confirm the luminance rule between the two measured colours.
+mitred offset.
+
+## Images: decoding and resizing (PolymerRender)
+
+- **Entry.** `RenderImage.decodeImage(bytes)` sniffs the signature: PNG
+  (`PNG.decode`), JPEG (`JPEG.decode`), GIF (`GIF.decodeFirstFrame`);
+  WebP and anything else get an error naming the supported formats. Every
+  decoder checks `ImageLimits` (32768 per side, 2^26 pixels) before it
+  allocates; for PNG `decodeImage` reads IHDR first. Output is straight
+  alpha RGBA, sRGB assumed (ICC profiles are ignored).
+- **JPEG** (`JPEG.swift`): SOF0/1/2 (baseline, extended sequential,
+  progressive), Huffman only, 8-bit, 1/3/4 components, any sampling
+  factors that divide the largest (4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1 ...),
+  restart intervals, EXIF orientation (APP1 tag 0x0112, applied by
+  `Bitmap.oriented(exif:)`). Lossless, hierarchical, arithmetic, 12-bit and
+  DNL are refused with a message. Sequential scans IDCT each block straight
+  into the component plane (no coefficient buffer); progressive keeps
+  Int16 coefficients for the whole image and IDCTs at the end.
+  - Bit reader: 64-bit buffer, refilled a byte at a time, never reads past
+    a marker; past one it feeds zeros and counts them (`padBits`). Using a
+    padded bit means the data ended early, so the error says truncated (a
+    valid stream never needs them). Checked after every MCU, so a cut file
+    fails fast. Huffman: 9-bit lookup, canonical maxcode for 10-16 bits.
+  - Arithmetic, all integer (bit-identical everywhere): libjpeg's
+    `jidctint` "islow" IDCT (13-bit constants, 2 bits kept between passes,
+    64-bit wrapping arithmetic so corrupt coefficients can't trap);
+    libjpeg's 16-bit fixed-point YCbCr->RGB tables; chroma upsampling is
+    linear interpolation between sample centres, edges clamped, exact
+    integer weights (2x: 3/4 + 1/4, like libjpeg "fancy" upsampling but
+    with plain round-half-up instead of its alternating bias).
+  - Colour: 3 components are YCbCr unless an Adobe marker says transform
+    0 (or ids are 'R','G','B' with no JFIF/Adobe marker). 4 components are
+    Adobe inverted CMYK (R = C*K/255 on the stored values) or YCCK
+    (transform 2: YCbCr->RGB, then R = (255-R)*K/255). No colour management.
+  - Ends: a missing EOI is accepted only when every component is complete
+    (sequential: scanned; progressive: every coefficient refined to bit 0).
+- **GIF**: first frame only, LZW (clear/EOI/KwKwK, 12-bit cap), global or
+  local palette, transparency from the graphic control extension,
+  interlaced rows; composited on a transparent canvas the size of the
+  logical screen.
+- **Resize** (`Resize.swift`): `Bitmap.resized(width:height:filter:)`
+  with `.area` (exact box overlap, weights from integer interval overlaps)
+  or `.lanczos3` (window 3 x max(1, ratio), centres at
+  (i + 0.5) x ratio - 0.5, edge pixels repeated); `thumbnail(maxPixel:)`
+  shrinks (never enlarges) with Lanczos-3. Weights are 14-bit fixed point
+  normalised to exactly 1 << 14 (rounding remainder on the largest tap);
+  horizontal pass keeps 6 extra bits in Int32, vertical pass accumulates a
+  whole row (vectorises) and rounds once. Flat images stay exactly flat.
+  Non-opaque images are premultiplied first and unpremultiplied after
+  (colour clamped to alpha), so transparent pixels never bleed; opaque
+  images skip both. Filtering is on sRGB-encoded values, as CoreGraphics
+  does.
+- Checks (`render.image`): fixtures in `Tests/Fixtures/Images` from
+  `Tools/Reference/image_fixtures.py` (Mac: Pillow writes the JPEGs, a small
+  Python encoder writes 4:4:0, 4:1:1 and YCCK, `sips` gives ImageIO's
+  decode as the reference PNG). Our decode must be within mean 0.6/255 and
+  max 6/255 of ImageIO; decode and resize outputs are pinned by hash (same
+  bits on every OS); corrupt and truncated inputs must throw or decode,
+  never crash.
 

@@ -3,29 +3,51 @@
 // context and chaining-context lookups, through extension lookups too, with
 // GDEF-driven lookup flag and mark-skipping support.
 //
-// Not yet: alternates, reverse chaining, language-specific forms. Complex
-// scripts go through HarfBuzz later (Docs/DESIGN.md D5).
+// Script-specific features (Arabic joining forms, Indic forms) are applied
+// with per-glyph masks by the complex shapers (ComplexShaping.swift).
+// Not yet: alternates, reverse chaining, language-specific forms.
 import PolymerBase
 
 /// A glyph with the index of the character it came from.
 struct ShapedGlyph {
     var glyph: GlyphID
     var cluster: Int
+    /// Features (bits of the shaper's feature list) whose lookups may apply to this glyph.
+    var mask: UInt32 = ~0
 }
 
 enum OpenTypeLayout {
+    static func tagString(_ t: UInt32) -> String {
+        String(decoding: [UInt8(t >> 24), UInt8(t >> 16 & 0xFF), UInt8(t >> 8 & 0xFF), UInt8(t & 0xFF)], as: UTF8.self)
+    }
+
     /// Lookup tables (absolute offsets) used by `features` in the default
     /// language system of 'DFLT', else 'latn', else the first script, in
     /// lookup-list order, each once.
     static func lookups(_ d: [UInt8], table g: Int, features wanted: [UInt32]) -> [Int] {
+        masked(d, table: g, scripts: [], features: wanted).map(\.lookup)
+    }
+
+    /// Lookups (absolute offsets) used by `features` in the default language
+    /// system of the first of `scripts` the table has (else 'DFLT', 'latn', the
+    /// first script), in lookup-list order, each once, with the mask of the
+    /// features that use it (bit k for `features[k]`).
+    static func masked(_ d: [UInt8], table g: Int, scripts preferred: [UInt32], features wanted: [UInt32]) -> [(lookup: Int, mask: UInt32)] {
         let scripts = g + Int(d.u16(at: g + 4)), features = g + Int(d.u16(at: g + 6)), lookupList = g + Int(d.u16(at: g + 8))
         var langSys = -1
         let nScripts = Int(d.u16(at: scripts))
         var pick = -1
+        var rank = Int.max
         for k in 0..<nScripts {
             let tag = d.u32(at: scripts + 2 + 6 * k)
-            if tag == FontFace.tag("DFLT") { pick = k; break }
-            if tag == FontFace.tag("latn") { pick = k }
+            if let r = preferred.firstIndex(of: tag), r < rank { pick = k; rank = r }
+        }
+        if pick < 0 {
+            for k in 0..<nScripts {
+                let tag = d.u32(at: scripts + 2 + 6 * k)
+                if tag == FontFace.tag("DFLT") { pick = k; break }
+                if tag == FontFace.tag("latn") { pick = k }
+            }
         }
         if pick < 0, nScripts > 0 { pick = 0 }
         if pick >= 0 {
@@ -34,24 +56,36 @@ enum OpenTypeLayout {
             if def != 0 { langSys = script + def }
         }
         guard langSys >= 0 else { return [] }
-        var indices = Set<Int>()
+        var indices: [Int: UInt32] = [:]
         let n = Int(d.u16(at: langSys + 4))
         for k in 0..<n {
             let fi = Int(d.u16(at: langSys + 6 + 2 * k))
             let rec = features + 2 + 6 * fi
-            guard wanted.contains(d.u32(at: rec)) else { continue }
+            guard let bit = wanted.firstIndex(of: d.u32(at: rec)) else { continue }
             let feature = features + Int(d.u16(at: rec + 4))
             let count = Int(d.u16(at: feature + 2))
-            for j in 0..<count { indices.insert(Int(d.u16(at: feature + 4 + 2 * j))) }
+            for j in 0..<count { indices[Int(d.u16(at: feature + 4 + 2 * j)), default: 0] |= 1 << UInt32(bit) }
         }
         let lookupCount = Int(d.u16(at: lookupList))
-        return indices.sorted().compactMap { $0 < lookupCount ? lookupList + Int(d.u16(at: lookupList + 2 + 2 * $0)) : nil }
+        return indices.keys.sorted().compactMap {
+            $0 < lookupCount ? (lookupList + Int(d.u16(at: lookupList + 2 + 2 * $0)), indices[$0]!) : nil
+        }
     }
+}
+
+/// OpenType features to change from the defaults (`ccmp locl rlig liga clig
+/// calt rclt` for horizontal text, as in CoreText and HarfBuzz).
+public struct FontFeatures: Hashable, Sendable {
+    /// Tags of default features turned off, such as "liga" or "calt".
+    public var off: Set<String>
+    public init(off: Set<String> = []) { self.off = off }
+    public static let `default` = FontFeatures()
 }
 
 public struct Substitution: Sendable {
     /// Lookups of the default features, in the order they apply.
     let lookups: [Int]
+    let gsub: Int
     let lookupList: Int
     let lookupCount: Int
     let gdef: GDEFTable?
@@ -70,8 +104,9 @@ public struct Substitution: Sendable {
 
     /// Initializes GSUB substitution tables with an explicit `GDEFTable` (useful for tests or custom tables).
     public init?(data d: [UInt8], gsub g: Int, gdef: GDEFTable?) {
+        // A font may have no default features but still script features (Arabic forms, Indic forms).
         lookups = OpenTypeLayout.lookups(d, table: g, features: Substitution.defaultFeatures)
-        if lookups.isEmpty { return nil }
+        gsub = g
         lookupList = g + Int(d.u16(at: g + 8))
         lookupCount = Int(d.u16(at: lookupList))
         self.gdef = gdef
@@ -153,7 +188,32 @@ public struct Substitution: Sendable {
         return indices.count == count ? indices : nil
     }
 
+    /// Lookups of the default features except the tags in `off`.
+    func lookups(_ d: [UInt8], without off: Set<String>) -> [Int] {
+        let tags = Substitution.defaultFeatures.filter { !off.contains(OpenTypeLayout.tagString($0)) }
+        return OpenTypeLayout.lookups(d, table: gsub, features: tags)
+    }
+
     func apply(_ d: [UInt8], _ g: inout [ShapedGlyph]) {
+        apply(d, &g, lookups: lookups)
+    }
+
+    /// Applies `stages` in order; each stage's lookups (features in `features`,
+    /// script `scripts`) run in lookup-list order, at glyphs whose mask shares a
+    /// bit with the lookup's features. Features in `off` are skipped.
+    func apply(_ d: [UInt8], _ g: inout [ShapedGlyph], scripts: [UInt32], features: [UInt32], stages: [[Int]], off: Set<String>) {
+        for stage in stages {
+            let wanted = features.enumerated().map { k, t in stage.contains(k) && !off.contains(OpenTypeLayout.tagString(t)) ? t : 0 }
+            for (lookup, mask) in OpenTypeLayout.masked(d, table: gsub, scripts: scripts, features: wanted) {
+                var i = 0
+                while i < g.count {
+                    if g[i].mask & mask != 0, let advance = applyLookup(d, lookup, &g, i, depth: 0) { i += advance } else { i += 1 }
+                }
+            }
+        }
+    }
+
+    func apply(_ d: [UInt8], _ g: inout [ShapedGlyph], lookups: [Int]) {
         for lookup in lookups {
             var i = 0
             while i < g.count {
@@ -213,8 +273,8 @@ public struct Substitution: Sendable {
               ci < Int(d.u16(at: s + 4)) else { return nil }
         let seq = s + Int(d.u16(at: s + 6 + 2 * ci))
         let n = Int(d.u16(at: seq))
-        let cluster = g[i].cluster
-        g.replaceSubrange(i...i, with: (0..<n).map { ShapedGlyph(glyph: d.u16(at: seq + 2 + 2 * $0), cluster: cluster) })
+        let cluster = g[i].cluster, mask = g[i].mask
+        g.replaceSubrange(i...i, with: (0..<n).map { ShapedGlyph(glyph: d.u16(at: seq + 2 + 2 * $0), cluster: cluster, mask: mask) })
         return n
     }
 

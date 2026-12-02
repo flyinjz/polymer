@@ -26,6 +26,14 @@ if ! echo "$log" | grep -q "Build complete"; then
     exit 1
 fi
 
+# The example app must build from `import Polymer` alone (see Docs/APP_GUIDE.md).
+log="$(swift build $flag --package-path Examples/MiniApp 2>&1)"
+if ! echo "$log" | grep -q "Build complete"; then
+    echo "$log" | sed 's/\x1b\[[0-9;]*m//g' | grep -E "error" | cut -c1-300 | sort -u | head -20
+    echo "Examples/MiniApp build failed"
+    exit 1
+fi
+
 # The handoff is read at the start of every session; keep it short.
 lines=$(wc -l < Docs/HANDOFF.md)
 if [ "$lines" -gt 150 ]; then

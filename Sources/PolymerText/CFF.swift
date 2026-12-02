@@ -1,5 +1,7 @@
 // CFF (Compact Font Format) outlines: INDEX and DICT parsing and a Type 2
-// charstring interpreter, CID-keyed fonts included.
+// charstring interpreter, CID-keyed fonts included. CFF2 (variable CFF) too:
+// its 32-bit INDEX counts, header-sized Top DICT, VariationStore, and the
+// `blend` and `vsindex` charstring operators.
 import PolymerBase
 
 struct CFF: Sendable {
@@ -10,11 +12,13 @@ struct CFF: Sendable {
         let dataStart: Int   // position before the first byte of object data (offsets are 1-based)
         let end: Int
 
-        init(_ d: [UInt8], at p: Int) {
-            count = Int(d.u16(at: p))
-            if count == 0 { offSize = 0; offsets = p + 2; dataStart = p + 2; end = p + 2; return }
-            offSize = Int(d.u8(at: p + 2))
-            offsets = p + 3
+        /// `cff2`: the count is 32-bit, as in CFF2 tables.
+        init(_ d: [UInt8], at p: Int, cff2: Bool = false) {
+            let head = cff2 ? 4 : 2
+            count = cff2 ? Int(d.u32(at: p)) : Int(d.u16(at: p))
+            if count == 0 { offSize = 0; offsets = p + head; dataStart = p + head; end = p + head; return }
+            offSize = Int(d.u8(at: p + head))
+            offsets = p + head + 1
             dataStart = offsets + (count + 1) * offSize - 1
             end = dataStart + Index.read(d, offsets + count * offSize, offSize)
         }
@@ -36,14 +40,22 @@ struct CFF: Sendable {
 
     struct PrivateData: Sendable {
         let subrs: Index?
+        /// CFF2: the item variation data `blend` uses unless the charstring sets `vsindex`.
+        var vsindex = 0
     }
 
     let charStrings: Index
     let globalSubrs: Index
     let privates: [PrivateData]   // one, or one per FD for CID fonts
     let fdSelect: Int             // absolute offset or -1
+    /// CFF2 only: the variation regions (per axis start, peak, end) and, per
+    /// item variation data, the regions its blends use.
+    let isCFF2: Bool
+    let regions: [[(start: Double, peak: Double, end: Double)]]
+    let regionIndices: [[Int]]
 
     init(data d: [UInt8], offset: Int, length: Int) throws(FontError) {
+        isCFF2 = false; regions = []; regionIndices = []
         let hdrSize = Int(d.u8(at: offset + 2))
         let names = Index(d, at: offset + hdrSize)
         let topDicts = Index(d, at: names.end)
@@ -68,12 +80,75 @@ struct CFF: Sendable {
         }
     }
 
-    static func privateData(_ d: [UInt8], _ base: Int, _ entry: [Double]?) -> PrivateData {
+    /// A CFF2 table: header, Top DICT of `topDictLength` bytes, Global Subr INDEX,
+    /// then everything else by offset. Every CFF2 font has an FDArray.
+    init(cff2 d: [UInt8], offset: Int, length: Int) throws(FontError) {
+        guard d.u8(at: offset) == 2 else { throw FontError("CFF2 table has major version \(d.u8(at: offset)), expected 2") }
+        isCFF2 = true
+        let hdrSize = Int(d.u8(at: offset + 2)), topLength = Int(d.u16(at: offset + 3))
+        let top = offset + hdrSize
+        guard top + topLength <= offset + length else { throw FontError("CFF2 Top DICT runs past the table") }
+        let dict = CFF.parseDict(d, top..<top + topLength)
+        globalSubrs = Index(d, at: top + topLength, cff2: true)
+        guard let cs = dict[17]?.first else { throw FontError("CFF2 Top DICT has no CharStrings") }
+        charStrings = Index(d, at: offset + Int(cs), cff2: true)
+        guard let fdArrayOff = dict[1236]?.first else { throw FontError("CFF2 Top DICT has no FDArray") }
+        let fdArray = Index(d, at: offset + Int(fdArrayOff), cff2: true)
+        var ps: [PrivateData] = []
+        for k in 0..<fdArray.count {
+            guard let r = fdArray.range(d, k) else { ps.append(PrivateData(subrs: nil)); continue }
+            ps.append(CFF.privateData(d, offset, CFF.parseDict(d, r)[18], cff2: true))
+        }
+        privates = ps
+        fdSelect = dict[1237]?.first.map { offset + Int($0) } ?? -1
+        // VariationStore: a 16-bit length, then an ItemVariationStore.
+        var regions: [[(start: Double, peak: Double, end: Double)]] = []
+        var regionIndices: [[Int]] = []
+        if let vs = dict[24]?.first {
+            let store = offset + Int(vs) + 2
+            let list = store + Int(d.u32(at: store + 2))
+            let axes = Int(d.u16(at: list)), count = Int(d.u16(at: list + 2))
+            func f2dot14(_ p: Int) -> Double { Double(d.i16(at: p)) / 16384 }
+            for r in 0..<count {
+                regions.append((0..<axes).map { a in
+                    let p = list + 4 + (r * axes + a) * 6
+                    return (f2dot14(p), f2dot14(p + 2), f2dot14(p + 4))
+                })
+            }
+            let dataCount = Int(d.u16(at: store + 6))
+            for k in 0..<dataCount {
+                let ivd = store + Int(d.u32(at: store + 8 + 4 * k))
+                let n = Int(d.u16(at: ivd + 4))
+                regionIndices.append((0..<n).map { Int(d.u16(at: ivd + 6 + 2 * $0)) })
+            }
+        }
+        self.regions = regions
+        self.regionIndices = regionIndices
+    }
+
+    /// Scalar of every variation region at normalized `coordinates` (one per fvar axis, -1...1).
+    func regionScalars(_ coordinates: [Double]) -> [Double] {
+        regions.map { axes in
+            var scalar = 1.0
+            for (a, r) in axes.enumerated() {
+                let c = a < coordinates.count ? coordinates[a] : 0
+                if r.peak == 0 { continue }
+                // Invalid regions (start > peak, peak > end, or crossing zero) don't vary.
+                if r.start > r.peak || r.peak > r.end || (r.start < 0 && r.end > 0) { continue }
+                if c < r.start || c > r.end { scalar = 0; break }
+                if c == r.peak { continue }
+                scalar *= c < r.peak ? (c - r.start) / (r.peak - r.start) : (r.end - c) / (r.end - r.peak)
+            }
+            return scalar
+        }
+    }
+
+    static func privateData(_ d: [UInt8], _ base: Int, _ entry: [Double]?, cff2: Bool = false) -> PrivateData {
         guard let e = entry, e.count >= 2 else { return PrivateData(subrs: nil) }
         let size = Int(e[0]), off = base + Int(e[1])
         let pd = parseDict(d, off..<off + size)
-        if let s = pd[19]?.first { return PrivateData(subrs: Index(d, at: off + Int(s))) }
-        return PrivateData(subrs: nil)
+        let subrs = pd[19]?.first.map { Index(d, at: off + Int($0), cff2: cff2) }
+        return PrivateData(subrs: subrs, vsindex: Int(pd[22]?.first ?? 0))
     }
 
     /// DICT operators keyed by number (escaped operators as 1200 + n).
@@ -84,7 +159,7 @@ struct CFF: Sendable {
         while p < r.upperBound {
             let b = Int(d.u8(at: p))
             switch b {
-            case 0...21:
+            case 0...27:   // operators; 22 to 24 are CFF2's vsindex, blend and vstore
                 var op = b
                 p += 1
                 if b == 12 { op = 1200 + Int(d.u8(at: p)); p += 1 }
@@ -137,10 +212,18 @@ struct CFF: Sendable {
         return 0
     }
 
-    func outline(_ d: [UInt8], _ g: Int, into path: inout Path) {
+    /// `coordinates`: normalized variation coordinates for CFF2 (empty: the default instance).
+    func outline(_ d: [UInt8], _ g: Int, coordinates: [Double] = [], into path: inout Path) {
         guard let r = charStrings.range(d, g) else { return }
         let fd = fdIndex(d, g)
         var s = CharstringState(local: fd < privates.count ? privates[fd].subrs : nil, global: globalSubrs)
+        if isCFF2 {
+            s.cff2 = true
+            s.widthParsed = true   // CFF2 charstrings carry no width
+            s.vsindex = fd < privates.count ? privates[fd].vsindex : 0
+            s.regionIndices = regionIndices
+            s.scalars = coordinates.contains { $0 != 0 } ? regionScalars(coordinates) : []
+        }
         s.run(d, r, depth: 0)
         if s.open { s.path.close() }
         path.elements.append(contentsOf: s.path.elements)
@@ -157,6 +240,11 @@ struct CharstringState {
     var open = false
     var done = false
     var path = Path()
+    // CFF2 variation state: `scalars` is empty at the default instance (blends then keep their defaults).
+    var cff2 = false
+    var vsindex = 0
+    var regionIndices: [[Int]] = []
+    var scalars: [Double] = []
 
     init(local: CFF.Index?, global: CFF.Index) {
         self.local = local; self.global = global
@@ -295,9 +383,14 @@ struct CharstringState {
                 let index: CFF.Index? = b == 10 ? local : global
                 guard let idx = index, let sr = idx.range(d, Int(n) + CFF.bias(idx.count)) else { done = true; break }
                 run(d, sr, depth: depth + 1)
-            case 11:             // return
+            case 11 where !cff2: // return (CFF2 subroutines end at their last byte)
                 return
-            case 14:             // endchar
+            case 15 where cff2:  // vsindex
+                if let v = stack.popLast() { vsindex = Int(v) }
+                stack.removeAll()
+            case 16 where cff2:  // blend
+                blend()
+            case 14 where !cff2: // endchar
                 parseWidth(true)
                 if open { path.close(); open = false }
                 done = true
@@ -309,6 +402,27 @@ struct CharstringState {
                 stack.removeAll()
             }
         }
+    }
+
+    /// CFF2 `blend`: n default values followed by n * k deltas (k regions of the
+    /// current item variation data) and n; leaves the n blended values.
+    mutating func blend() {
+        guard let nv = stack.popLast() else { return }
+        let n = Int(nv)
+        let regions = vsindex < regionIndices.count ? regionIndices[vsindex] : []
+        let k = regions.count
+        let base = stack.count - n * (k + 1)
+        guard n >= 0, base >= 0 else { stack.removeAll(); return }
+        if !scalars.isEmpty {
+            for i in 0..<n {
+                var v = stack[base + i]
+                for j in 0..<k where regions[j] < scalars.count {
+                    v += stack[base + n + i * k + j] * scalars[regions[j]]
+                }
+                stack[base + i] = v
+            }
+        }
+        stack.removeLast(n * k)
     }
 
     mutating func flex(_ e: Int) {

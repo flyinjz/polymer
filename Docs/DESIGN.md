@@ -124,9 +124,9 @@ PolymerApp         scenes, windows, commands (one system for menus, buttons,
                    shortcuts, right-click menus), settings, files and URLs
 PolymerAudio       real-time engine, decoders, DSP, output (backends per OS)
 PolymerTools       the `polymer` command: build, check, render, dump, drive, describe
+PolymerBackends    picks this OS's backends; `import Polymer` includes it
 ---
-I2SCore            today's Core/, on Polymer's base instead of Foundation
-I2S                the i2s app
+i2s (own repo)     I2SCore (today's Core/, shared Swift) + I2S, only `import Polymer`
 ```
 
 Per-OS code lives only in the platform, GPU and audio output backends:
@@ -219,10 +219,19 @@ so every element has one by default.
 
 ## 9. Moving i2s over
 
-- On the Mac, Polymer draws inside a normal view, so pages move one at a
-  time while the SwiftUI app keeps working. Albums first.
-- On Windows, Polymer replaces the Qt app.
-- `Core/` moves to Polymer's base and becomes `I2SCore`.
+- i2s is rebuilt from the ground up as a Polymer app, in its own
+  repository. Polymer is its only UI, audio and platform layer on every
+  OS: no SwiftUI app hosting Polymer in a view, no hybrid pages, no Qt.
+- One `Package.swift`, identical on every OS, depending only on the
+  `Polymer` product; every source file imports only `Polymer`. No
+  `#if os`, no OS imports, no platform conditions: the same source builds
+  on the Mac and on Windows. `@main struct I2S: PolymerApplication` is
+  the whole entry point; Polymer installs its own backends.
+- Today's `Core/` becomes shared Swift inside the i2s repository (its own
+  target), on Polymer's base instead of Foundation.
+- Anything i2s needs from the OS that Polymer lacks is added to Polymer
+  behind a Polymer interface, never to the app. `Docs/APP_GUIDE.md` has
+  the template; `polymer check app.purity` enforces it on `Examples/`.
 
 No milestones: work follows what the rest depends on, and everything stays
 running end to end as it grows.

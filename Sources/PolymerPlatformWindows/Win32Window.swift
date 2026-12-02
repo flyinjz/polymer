@@ -281,6 +281,8 @@ private enum Win32WindowHost {
         let dpi = GetDpiForWindow(hwnd)
         state.scale = dpi > 0 ? Double(dpi) / 96.0 : 1.0
         windows[key(for: hwnd)] = state
+        // UNVERIFIED: written without a Windows compiler. Files dropped from Explorer arrive as WM_DROPFILES.
+        DragAcceptFiles(hwnd, true)
 
         if options.darkGlass {
             enableDarkTitleBar(hwnd: hwnd)
@@ -523,6 +525,27 @@ private enum Win32WindowHost {
                 state.syncAnimationTimer()
                 return 0
             }
+
+        case UINT(WM_DROPFILES):
+            // UNVERIFIED: written without a Windows compiler.
+            guard let drop = HDROP(bitPattern: UInt(wParam)) else { return 0 }
+            defer { DragFinish(drop) }
+            let count = DragQueryFileW(drop, 0xFFFF_FFFF, nil, 0)
+            var paths: [String] = []
+            for i in 0..<count {
+                let length = DragQueryFileW(drop, i, nil, 0)
+                guard length > 0 else { continue }
+                var buffer = [UInt16](repeating: 0, count: Int(length) + 1)
+                _ = DragQueryFileW(drop, i, &buffer, length + 1)
+                paths.append(String(decoding: buffer.prefix(Int(length)), as: UTF16.self).replacing("\\", with: "/"))
+            }
+            var pt = POINT()
+            _ = DragQueryPoint(drop, &pt)
+            guard !paths.isEmpty else { return 0 }
+            state.onEvent(.filesDropped(paths: paths, at: Point(x: Double(pt.x) / state.scale, y: Double(pt.y) / state.scale)))
+            state.requestRedraw()
+            state.syncAnimationTimer()
+            return 0
 
         case UINT(WM_TIMER):
             if wParam == animationTimerID {

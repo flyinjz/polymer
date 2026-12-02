@@ -56,13 +56,17 @@ public struct TextLine: Hashable, Sendable {
 
 public enum TextLayout {
     /// Glyphs for one line at `pixelSize` per em: character map, advances and pair kerning.
-    public static func line(_ text: String, font: FontFace, pixelSize: Double) -> [PositionedGlyph] {
-        line(Array(text.unicodeScalars)[...], font: font, pixelSize: pixelSize)
+    /// `features` turns default OpenType features off (for example `liga` or `calt`).
+    /// Glyphs come in display order: right-to-left runs (Arabic, Hebrew) are reversed.
+    public static func line(_ text: String, font: FontFace, pixelSize: Double, features: FontFeatures = .default) -> [PositionedGlyph] {
+        let scalars = Array(text.unicodeScalars)
+        return VisualOrder.reorder(line(scalars[...], font: font, pixelSize: pixelSize, features: features), scalars)
     }
 
-    static func line(_ scalars: ArraySlice<Unicode.Scalar>, font: FontFace, pixelSize: Double) -> [PositionedGlyph] {
+    static func line(_ scalars: ArraySlice<Unicode.Scalar>, font: FontFace, pixelSize: Double,
+                     features: FontFeatures = .default) -> [PositionedGlyph] {
         let scale = pixelSize / Double(font.unitsPerEm)
-        let shaped = font.shape(scalars)
+        let shaped = font.shape(scalars, features: features)
         var out: [PositionedGlyph] = []
         out.reserveCapacity(shaped.count)
         var x = 0.0
@@ -121,7 +125,9 @@ public enum TextLayout {
                     lines.append(truncated(glyphs, para, from: s, maxWidth: maxWidth, font: font, pixelSize: pixelSize))
                     return lines
                 }
-                lines.append(slice(glyphs, s..<e.end))
+                var l = slice(glyphs, s..<e.end)
+                l.glyphs = VisualOrder.reorder(l.glyphs, para)
+                lines.append(l)
                 s = e.next
             } while s < glyphs.count
             if lastParagraph { break }
@@ -182,7 +188,7 @@ public enum TextLayout {
     static func slice(_ g: [PositionedGlyph], _ r: Range<Int>) -> TextLine {
         guard !r.isEmpty else { return TextLine(glyphs: [], width: 0) }
         let x0 = g[r.lowerBound].x
-        let glyphs = g[r].map { PositionedGlyph(glyph: $0.glyph, x: $0.x - x0, advance: $0.advance) }
+        let glyphs = g[r].map { PositionedGlyph(glyph: $0.glyph, x: $0.x - x0, advance: $0.advance, cluster: $0.cluster) }
         return TextLine(glyphs: glyphs, width: width(glyphs))
     }
 
@@ -206,6 +212,7 @@ public enum TextLayout {
         }
         while e > s, isSpace(text[g[e - 1].cluster]) { e -= 1 }
         var l = slice(g, s..<e)
+        l.glyphs = VisualOrder.reorder(l.glyphs, text)
         l.glyphs += ellipsis(font: font, pixelSize: pixelSize, at: l.width)
         l.width = width(l.glyphs)
         l.truncated = true

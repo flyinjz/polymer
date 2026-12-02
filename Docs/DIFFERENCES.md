@@ -48,6 +48,8 @@ deliberate difference is listed here, with the reason.
 | `Commands` / `@AppStorage` | `PolymerApp.CommandRegistry` and deterministic JSON `SettingsStore` | One command registry drives menus, shortcuts, context menus, and `polymer describe`; settings avoid Foundation `UserDefaults`. |
 | System themes / dark mode | `PolymerDesign.Theme` (`Theme.pgr`, `.dark`, `.light`, `.with(...)`) + `CustomizeState` | Style-agnostic core with swappable themes, opt-in `DesignLint`, and per-element Customize keyed by `#id` / `Node.stablePath`. |
 | Platform accessibility bridge | `ViewTree.accessibilityTree() -> AccessibilityNode` (`toJSON()`, `describeTree()`, `polymer tree --a11y`) | Headless, deterministic accessibility export ready for OS screen-reader bridges. |
+| `.dropDestination(for: URL.self) { urls, location in }` | `.dropDestination { paths, location in }` | Paths are `[String]` with '/' separators (no Foundation `URL`). Returning false passes the drop to the enclosing destination. Windows deliver it as `WindowEvent.filesDropped`; `ViewTree.dropFiles(_:at:)` drives it headlessly. |
+| `.commands { CommandMenu(...) }`, `MPRemoteCommandCenter`, Dock menu | `CommandRegistry` groups become the system menu (`CommandRegistry.systemMenuDescription`); the `CommandGroup.quickActionsID` group is the Dock/tray menu; media keys run `CommandID.mediaPlayPause`, `.mediaNext`, ... | One declaration per action feeds the menu bar, tray, context menus, shortcuts and media keys. `WindowHost.run` connects it; seeking goes to `WindowHost.mediaCommandHandler`. |
 
 ## Coordinates
 

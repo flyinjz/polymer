@@ -156,6 +156,8 @@ public final class ViewTree {
         }
         let scale = environment.displayScale
         var ms = menu.measure(.unspecified)
+        // A menu that shows itself elsewhere (PolymerDesign's popup layer) leaves nothing here.
+        if ms.width <= 0 || ms.height <= 0 { dismissContextMenu(); return }
         ms = Size(width: (ms.width * scale).rounded(.up) / scale, height: (ms.height * scale).rounded(.up) / scale)
         let mx = max(0, min(contextMenuAnchor.x, max(0, size.width - ms.width)))
         let my = max(0, min(contextMenuAnchor.y, max(0, size.height - ms.height)))
@@ -439,7 +441,9 @@ public final class ViewTree {
         var n = hit
         while let node = n {
             if let cm = node as? ContextMenuNode, cm.isEnabled, let makeMenu = cm.makeMenu {
-                let ctx = ResolveContext(environment: cm.capturedEnvironment, stackAxis: nil, tree: state, host: nil)
+                var env = cm.capturedEnvironment
+                env.contextMenuLocation = point
+                let ctx = ResolveContext(environment: env, stackAxis: nil, tree: state, host: nil)
                 let menuNode = makeMenu(nil, ctx)
                 contextMenuRoot = menuNode
                 contextMenuAnchor = point

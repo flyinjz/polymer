@@ -18,6 +18,14 @@ public enum TextReference {
         public let baselineFromBottom: Double
         public let width: Int
         public let height: Int
+        /// Coloured text (sRGB 0...1); nil for grey text, whose level is `foreground`.
+        public var foregroundRGB: [Double]? = nil
+        /// OpenType features turned off (tags whose manifest value is 0).
+        public var featuresOff: Set<String> = []
+        /// Wrapped cases: the wrap width in points and CoreText's lines
+        /// (scalar range, pixel origin with y up from the bottom).
+        public var wrapWidth: Double? = nil
+        public var lines: [(start: Int, end: Int, originX: Double, baselineFromBottom: Double)] = []
     }
 
     public struct Result: Sendable {
@@ -40,8 +48,17 @@ public enum TextReference {
                   let scale = j["scale"]?.double, let theme = j["theme"]?.string, let bg = j["background"]?.double,
                   let fg = j["foreground"]?.double, let text = j["text"]?.string, let ox = j["originX"]?.double,
                   let base = j["baselineFromBottom"]?.double, let w = j["width"]?.int, let h = j["height"]?.int else { return nil }
-            return Case(file: file, font: font, pointSize: size, scale: scale, theme: theme, background: bg, foreground: fg,
-                        text: text, originX: ox, baselineFromBottom: base, width: w, height: h)
+            var k = Case(file: file, font: font, pointSize: size, scale: scale, theme: theme, background: bg, foreground: fg,
+                         text: text, originX: ox, baselineFromBottom: base, width: w, height: h)
+            k.foregroundRGB = j["foregroundRGB"]?.array?.compactMap(\.double)
+            k.featuresOff = Set((j["features"]?.object ?? [:]).filter { $0.value.double == 0 }.map(\.key))
+            k.wrapWidth = j["wrapWidth"]?.double
+            k.lines = (j["lines"]?.array ?? []).compactMap { l in
+                guard let s = l["start"]?.int, let e = l["end"]?.int, let x = l["originX"]?.double,
+                      let b = l["baselineFromBottom"]?.double else { return nil }
+                return (s, e, x, b)
+            }
+            return k
         }
     }
 
@@ -62,13 +79,31 @@ public enum TextReference {
         return b
     }
 
+    public static func color(_ c: Case) -> Color {
+        if let rgb = c.foregroundRGB, rgb.count == 3 { return Color(red: rgb[0], green: rgb[1], blue: rgb[2]) }
+        return Color(white: c.foreground)
+    }
+
+    /// Polymer's line breaks for a wrapped case, as scalar ranges without trailing spaces.
+    public static func wrappedLines(_ c: Case, font: FontFace) -> [TextLine] {
+        TextLayout.lines(c.text, font: font, pixelSize: c.pointSize, maxWidth: c.wrapWidth)
+    }
+
     public static func render(_ c: Case, root: String, options: TextRenderingOptions) throws -> Bitmap {
         let font = try font(root: root, c.font)
         var canvas = Canvas(width: c.width, height: c.height, scale: c.scale, background: Color(white: c.background))
         // The manifest gives pixel positions with y up from the bottom.
-        let baselineY = (Double(c.height) - c.baselineFromBottom) / c.scale
-        canvas.drawText(c.text, font: font, size: c.pointSize, at: Point(x: c.originX / c.scale, y: baselineY),
-                        color: Color(white: c.foreground), options: options)
+        func at(_ x: Double, _ base: Double) -> Point { Point(x: x / c.scale, y: (Double(c.height) - base) / c.scale) }
+        if c.wrapWidth != nil {
+            // Our own line breaks, drawn at CoreText's line origins (text.coretext checks the breaks match).
+            for (k, line) in wrappedLines(c, font: font).enumerated() where k < c.lines.count {
+                canvas.drawGlyphs(line.glyphs, font: font, size: c.pointSize, at: at(c.lines[k].originX, c.lines[k].baselineFromBottom),
+                                  color: color(c), options: options)
+            }
+        } else {
+            let glyphs = TextLayout.line(c.text, font: font, pixelSize: c.pointSize, features: FontFeatures(off: c.featuresOff))
+            canvas.drawGlyphs(glyphs, font: font, size: c.pointSize, at: at(c.originX, c.baselineFromBottom), color: color(c), options: options)
+        }
         return canvas.bitmap
     }
 
@@ -78,23 +113,49 @@ public enum TextReference {
         guard ref.width == ours.width, ref.height == ours.height else {
             throw FileError(path: c.file, message: "reference is \(ref.width)x\(ref.height), manifest says \(c.width)x\(c.height)")
         }
-        let a = ours.grey, b = ref.grey
+        // Grey text compares grey levels. Coloured text compares all three channels;
+        // its ink is measured on the channel with the most contrast.
         var sum = 0.0, maxE = 0.0, inkA = 0.0, inkB = 0.0
-        let bg = c.background, span = c.foreground - c.background
-        // Pointer loop: 128 images of every pixel; ranges and array subscripts are slow in debug builds.
-        a.withUnsafeBufferPointer { pa in
-            b.withUnsafeBufferPointer { pb in
-                var i = 0
-                while i < pa.count {
-                    let e = abs(pa[i] - pb[i]) * 255
-                    sum += e; maxE = max(maxE, e)
-                    inkA += (pa[i] - bg) / span
-                    inkB += (pb[i] - bg) / span
-                    i += 1
+        var samples = 0
+        if let rgb = c.foregroundRGB, rgb.count == 3 {
+            let ink = (0..<3).max { abs(rgb[$0] - c.background) < abs(rgb[$1] - c.background) }!
+            let bg = c.background, span = rgb[ink] - c.background
+            ours.pixels.withUnsafeBufferPointer { pa in
+                ref.pixels.withUnsafeBufferPointer { pb in
+                    var i = 0
+                    while i < pa.count {
+                        var k = 0
+                        while k < 3 {
+                            let e = abs(Double(pa[i + k]) - Double(pb[i + k]))
+                            sum += e; maxE = max(maxE, e)
+                            k += 1
+                        }
+                        inkA += (Double(pa[i + ink]) / 255 - bg) / span
+                        inkB += (Double(pb[i + ink]) / 255 - bg) / span
+                        i += 4
+                    }
+                    samples = pa.count / 4 * 3
                 }
             }
+        } else {
+            let a = ours.grey, b = ref.grey
+            let bg = c.background, span = c.foreground - c.background
+            // Pointer loop: every pixel of every image; ranges and array subscripts are slow in debug builds.
+            a.withUnsafeBufferPointer { pa in
+                b.withUnsafeBufferPointer { pb in
+                    var i = 0
+                    while i < pa.count {
+                        let e = abs(pa[i] - pb[i]) * 255
+                        sum += e; maxE = max(maxE, e)
+                        inkA += (pa[i] - bg) / span
+                        inkB += (pb[i] - bg) / span
+                        i += 1
+                    }
+                }
+            }
+            samples = a.count
         }
-        return Result(file: c.file, meanError: sum / Double(a.count), maxError: Int(maxE.rounded()),
+        return Result(file: c.file, meanError: sum / Double(max(1, samples)), maxError: Int(maxE.rounded()),
                       inkRatio: inkB != 0 ? inkA / inkB : 0, ours: ours, reference: ref)
     }
 
@@ -152,7 +213,7 @@ public enum TextReference {
         let dir = Path.join(c.outputDirectory, "text")
         try Platform.files.createDirectory(dir)
         let (mean, results) = try TextReference.score(root: c.root, options: .standard)
-        c.expectEqual(results.count, 128, "reference cases")
+        c.expectEqual(results.count, 184, "reference cases")
         var report: [JSON] = []
         var worst = results.first
         for r in results {
@@ -164,8 +225,33 @@ public enum TextReference {
         try Platform.files.write(JSON.array(report).pretty, to: Path.join(dir, "report.json"))
         c.note("mean error \(mean) / 255 over \(results.count) images; worst \(worst?.meanError ?? 0) (\(worst?.file ?? ""))")
         c.note("diff images and report.json in \(dir)")
-        // Regression bound, tightened as tuning improves (Docs/HANDOFF.md).
+        // Regression bound, tightened as tuning improves (Docs/HANDOFF.md). It holds over all
+        // cases, and on its own for the grey, coloured and feature cases.
         c.expect(mean < 1.2, "mean error \(mean) is above the bound")
+        func groupMean(_ rs: [TextReference.Result]) -> Double { rs.reduce(0) { $0 + $1.meanError } / Double(max(1, rs.count)) }
+        for group in ["x-grey-", "x-colour-", "x-features-"] {
+            let rs = results.filter { $0.file.hasPrefix(group) }
+            let m = groupMean(rs)
+            c.note("\(group.dropFirst(2).dropLast()): mean \(m) over \(rs.count) images, worst \(rs.map(\.meanError).max() ?? 0)")
+            c.expect(!rs.isEmpty && m < 1.2, "\(group) mean error \(m) is above the bound")
+        }
+        // Wrapped cases are all 13 pt, the hardest size (its single-line cases are above 1.2 too).
+        // Wrapping and line placement must add no error over single lines of the same font,
+        // size, scale and theme.
+        let wrapped = results.filter { $0.file.hasPrefix("x-wrapped-") }
+        let single = results.filter { r in wrapped.contains { $0.file.dropFirst(10) == r.file } }
+        c.note("wrapped: mean \(groupMean(wrapped)) over \(wrapped.count) images; the same cases as single lines \(groupMean(single))")
+        c.expect(wrapped.count == 8 && single.count == 8 && groupMean(wrapped) < groupMean(single) + 0.1,
+                 "wrapped text is worse than single lines (\(groupMean(wrapped)) against \(groupMean(single)))")
+        // Wrapped cases: our line breaks are CoreText's.
+        for k in try TextReference.cases(root: c.root) where k.wrapWidth != nil {
+            let lines = TextReference.wrappedLines(k, font: try TextReference.font(root: c.root, k.font))
+            let ours = lines.map(\.glyphs.count)
+            let theirs = k.lines.map { l in
+                Array(k.text.unicodeScalars)[l.start..<l.end].reversed().drop { $0 == " " }.count
+            }
+            c.expectEqual(ours, theirs, "\(k.file): characters per line")
+        }
     },
     Check("text.substitution") { c in
         // Inter raises the colon between digits (contextual alternates, on by default as in CoreText).

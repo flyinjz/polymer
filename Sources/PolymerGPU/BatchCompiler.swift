@@ -6,7 +6,9 @@ import PolymerBase
 import PolymerText
 import PolymerRender
 
-/// One instanced quad emitted to the GPU vertex/fragment shader.
+/// One instanced quad emitted to the GPU vertex/fragment shader. The layout is the
+/// `GPUQuadInstance` struct in `GPUShaderSources` byte for byte (88 bytes, every field
+/// 4 bytes); `GPUShaderSources.validateLayouts()` checks it.
 public struct GPUQuadInstance: Equatable, Sendable {
     public enum Kind: UInt32, Equatable, Hashable, Sendable {
         case solidRect = 0
@@ -16,8 +18,13 @@ public struct GPUQuadInstance: Equatable, Sendable {
         case backdropBlur = 4
     }
 
-    public var kind: Kind
-    /// Screen-space bounds in pixels.
+    /// Set in `flags` when coverage is multiplied by the clip mask (texture 1).
+    public static let clipMaskFlag: UInt32 = 1
+
+    /// `Kind.rawValue`, stored as the 4-byte `uint` the shaders read. A Swift enum
+    /// field would be 1 byte plus 3 undefined padding bytes.
+    public var kindRaw: UInt32
+    /// Screen-space bounds in pixels. For `.backdropBlur`, the integer blur box.
     public var x: Float
     public var y: Float
     public var width: Float
@@ -32,7 +39,7 @@ public struct GPUQuadInstance: Equatable, Sendable {
     public var g: Float
     public var b: Float
     public var a: Float
-    /// Scissor / clip rectangle in screen pixels.
+    /// Scissor / clip rectangle in screen pixels. For `.backdropBlur`, the pixels written.
     public var clipX: Float
     public var clipY: Float
     public var clipW: Float
@@ -41,6 +48,18 @@ public struct GPUQuadInstance: Equatable, Sendable {
     public var cornerRadius: Float
     /// Optional backdrop blur sigma radius (pixels).
     public var blurRadius: Float
+    /// `clipMaskFlag` or 0.
+    public var flags: UInt32
+    /// Clip-mask texel = screen pixel + this offset (integers), when `clipMaskFlag` is set.
+    public var maskOffsetX: Float
+    public var maskOffsetY: Float
+
+    public var kind: Kind {
+        get { Kind(rawValue: kindRaw) ?? .solidRect }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    public var hasClipMask: Bool { flags & Self.clipMaskFlag != 0 }
 
     public init(
         kind: Kind,
@@ -51,7 +70,7 @@ public struct GPUQuadInstance: Equatable, Sendable {
         cornerRadius: Float = 0,
         blurRadius: Float = 0
     ) {
-        self.kind = kind
+        self.kindRaw = kind.rawValue
         self.x = x; self.y = y; self.width = width; self.height = height
         self.u0 = u0; self.v0 = v0; self.u1 = u1; self.v1 = v1
         self.r = r; self.g = g; self.b = b; self.a = a
@@ -61,20 +80,26 @@ public struct GPUQuadInstance: Equatable, Sendable {
         self.clipH = Float(clip.height)
         self.cornerRadius = cornerRadius
         self.blurRadius = blurRadius
+        self.flags = 0
+        self.maskOffsetX = 0
+        self.maskOffsetY = 0
     }
 }
 
-/// Coalesced instanced draw batch sharing kind, scissor clip, and texture binding.
+/// Coalesced instanced draw batch sharing kind, scissor clip, texture and clip-mask binding.
 public struct GPUBatch: Equatable, Sendable {
     public var kind: GPUQuadInstance.Kind
     public var scissor: PixelRect
     public var textureID: UInt64
+    /// Texture holding the clip mask the instances sample (0 when none of them is masked).
+    public var maskTextureID: UInt64
     public var instances: [GPUQuadInstance]
 
-    public init(kind: GPUQuadInstance.Kind, scissor: PixelRect, textureID: UInt64, instances: [GPUQuadInstance]) {
+    public init(kind: GPUQuadInstance.Kind, scissor: PixelRect, textureID: UInt64, maskTextureID: UInt64 = 0, instances: [GPUQuadInstance]) {
         self.kind = kind
         self.scissor = scissor
         self.textureID = textureID
+        self.maskTextureID = maskTextureID
         self.instances = instances
     }
 }
@@ -100,6 +125,10 @@ public struct CompiledFrame: Equatable, Sendable {
 
 /// Compiles `PolymerRender.DisplayList` items into minimized, painter-order-preserving
 /// `GPUBatch`es and encodes them through a `GPUCommandEncoder`.
+///
+/// Clip paths: the items' combined clip mask is made by `Canvas.clipCoverageMask` (the
+/// same analytical coverage the CPU uses), packed into the path atlas, and multiplied
+/// into each masked instance's coverage by the shaders (texture 1).
 public final class DisplayListCompiler {
     public let glyphAtlas: GlyphAtlas
     public let pathAtlas: GlyphAtlasPage
@@ -107,6 +136,8 @@ public final class DisplayListCompiler {
     private var imageTextureIDs: [RenderImage: UInt64] = [:]
     private var imageTextures: [UInt64: any GPUTexture] = [:]
     private var pendingImages: [UInt64: RenderImage] = [:]
+    /// Coverage too large for the path atlas, in its own texture; dropped at the next compile.
+    private var transientTextures: [UInt64: any GPUTexture] = [:]
     private var nextSyntheticTextureID: UInt64 = 10_000
     private var pipelines: [GPUQuadInstance.Kind: any GPUPipeline] = [:]
     private var boundDeviceID: ObjectIdentifier?
@@ -119,32 +150,120 @@ public final class DisplayListCompiler {
         self.pathAtlas = GlyphAtlasPage(pageIndex: 0, width: max(64, pathAtlasSize), height: max(64, pathAtlasSize), padding: 1)
     }
 
+    /// Where a coverage mask landed: texture, its top-left texel, and the texture size.
+    private struct PlacedCoverage {
+        var textureID: UInt64
+        var x: Int
+        var y: Int
+        var textureWidth: Int
+        var textureHeight: Int
+    }
+
+    /// Puts `coverage` (`width` x `height`, 0...1) in the path atlas, or in a texture of its
+    /// own when it does not fit. Without a device an oversize mask gets a synthetic ID only.
+    private func placeCoverage(_ coverage: [Float], width: Int, height: Int, pathTextureID: UInt64,
+                               device: (any GPUDevice)?) -> PlacedCoverage {
+        if let packed = pathAtlas.allocate(width: width, height: height) {
+            pathAtlas.writeCoverage(coverage, into: packed)
+            return PlacedCoverage(textureID: pathTextureID, x: packed.x, y: packed.y,
+                                  textureWidth: pathAtlas.width, textureHeight: pathAtlas.height)
+        }
+        guard let device else {
+            defer { nextSyntheticTextureID += 1 }
+            return PlacedCoverage(textureID: nextSyntheticTextureID, x: 0, y: 0, textureWidth: width, textureHeight: height)
+        }
+        let tex = device.makeTexture(width: width, height: height, format: .r8Unorm,
+                                     usage: [.sampled, .transferDst], label: "Coverage(\(width)x\(height))")
+        var bytes = [UInt8](repeating: 0, count: width * height)
+        for i in 0..<bytes.count { bytes[i] = UInt8(min(max(coverage[i] * 255.0 + 0.5, 0.0), 255.0)) }
+        bytes.withUnsafeBytes { raw in
+            tex.upload(bytes: raw, bytesPerRow: width, region: PixelRect(x: 0, y: 0, width: width, height: height))
+        }
+        transientTextures[tex.id] = tex
+        return PlacedCoverage(textureID: tex.id, x: 0, y: 0, textureWidth: width, textureHeight: height)
+    }
+
+    /// A placed clip mask: the screen rect it covers and texel = pixel + offset.
+    private struct ClipMaskBinding {
+        var textureID: UInt64
+        var rect: PixelRect
+        var offsetX: Int
+        var offsetY: Int
+    }
+
+    /// Builds the clip mask for `clipPaths` exactly as `Canvas` does, cropped to the target.
+    private func makeClipMask(_ clipPaths: [Path], width: Int, height: Int, pathTextureID: UInt64,
+                              device: (any GPUDevice)?) -> ClipMaskBinding? {
+        let m = Canvas.clipCoverageMask(for: clipPaths, width: width, height: height)
+        guard m.width > 0, m.height > 0 else { return nil }
+        let rect = PixelRect(x: m.left, y: m.top, width: m.width, height: m.height)
+            .clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
+        guard !rect.isEmpty else { return nil }
+        var cropped = [Float](repeating: 0, count: rect.width * rect.height)
+        for y in 0..<rect.height {
+            let src = (rect.y + y - m.top) * m.width + (rect.x - m.left)
+            let dst = y * rect.width
+            for x in 0..<rect.width { cropped[dst + x] = m.coverage[src + x] }
+        }
+        let placed = placeCoverage(cropped, width: rect.width, height: rect.height, pathTextureID: pathTextureID, device: device)
+        return ClipMaskBinding(textureID: placed.textureID, rect: rect, offsetX: placed.x - rect.x, offsetY: placed.y - rect.y)
+    }
+
     /// Compiles `list` into coalesced `GPUBatch`es while strictly preserving painter's order.
     public func compile(_ list: DisplayList, device: (any GPUDevice)? = nil) -> CompiledFrame {
         var batches: [GPUBatch] = []
         var totalInstances = 0
         let scale = list.scale
+        let canvasRect = PixelRect(x: 0, y: 0, width: list.width, height: list.height)
 
-        // Reset path coverage atlas each frame (paths are frame-ephemeral masks).
+        // Reset path coverage atlas each frame (paths and clip masks are frame-ephemeral).
         pathAtlas.reset()
+        transientTextures.removeAll(keepingCapacity: true)
         let pathTextureID: UInt64 = (device != nil) ? pathAtlas.attachTexture(from: device!).id : 9_000
 
+        // Clip mask of the current item (consecutive items usually share their clip paths).
+        var cachedClipPaths: [Path] = []
+        var cachedMask: ClipMaskBinding?
+        var mask: ClipMaskBinding?
+
         func emit(_ instance: GPUQuadInstance, scissor: PixelRect, textureID: UInt64) {
+            var instance = instance
+            let maskTextureID = mask?.textureID ?? 0
+            if let mask {
+                instance.flags = GPUQuadInstance.clipMaskFlag
+                instance.maskOffsetX = Float(mask.offsetX)
+                instance.maskOffsetY = Float(mask.offsetY)
+            }
             totalInstances += 1
             // Backdrop blurs act as a resolve barrier and are never merged into an existing batch.
             if instance.kind != .backdropBlur,
                let lastIdx = batches.indices.last,
                batches[lastIdx].kind == instance.kind,
                batches[lastIdx].scissor == scissor,
-               batches[lastIdx].textureID == textureID {
+               batches[lastIdx].textureID == textureID,
+               batches[lastIdx].maskTextureID == maskTextureID {
                 batches[lastIdx].instances.append(instance)
             } else {
-                batches.append(GPUBatch(kind: instance.kind, scissor: scissor, textureID: textureID, instances: [instance]))
+                batches.append(GPUBatch(kind: instance.kind, scissor: scissor, textureID: textureID,
+                                        maskTextureID: maskTextureID, instances: [instance]))
             }
         }
 
         for item in list.items {
             guard !item.bounds.isEmpty && !item.clip.isEmpty else { continue }
+            var clip = item.clip
+            mask = nil
+            if !item.clipPaths.isEmpty {
+                if item.clipPaths != cachedClipPaths {
+                    cachedClipPaths = item.clipPaths
+                    cachedMask = makeClipMask(item.clipPaths, width: list.width, height: list.height,
+                                              pathTextureID: pathTextureID, device: device)
+                }
+                guard let m = cachedMask else { continue }
+                clip = clip.clamped(to: m.rect)
+                guard !clip.isEmpty else { continue }
+                mask = m
+            }
             switch item.operation {
             case .rect(let rect, let color):
                 let a = Float(color.opacity)
@@ -158,42 +277,31 @@ public final class DisplayListCompiler {
                     kind: .solidRect,
                     x: x, y: y, width: w, height: h,
                     r: Float(color.red) * a, g: Float(color.green) * a, b: Float(color.blue) * a, a: a,
-                    clip: item.clip
+                    clip: clip
                 )
-                emit(inst, scissor: item.clip, textureID: 0)
+                emit(inst, scissor: clip, textureID: 0)
 
             case .path(let path, let color):
                 let a = Float(color.opacity)
                 guard a > 0, !path.isEmpty else { continue }
                 let t = AffineTransform(a: scale, b: 0, c: 0, d: scale, tx: item.origin.x * scale, ty: item.origin.y * scale)
                 let contours = path.applying(t).flattened(tolerance: 0.01)
-                let mask = Rasterizer.rasterize(contours)
-                guard mask.width > 0 && mask.height > 0 && !mask.coverage.isEmpty else { continue }
-
-                var u0: Float = 0, v0: Float = 0, u1: Float = 1, v1: Float = 1
-                var texID = pathTextureID
-                if let packed = pathAtlas.allocate(width: mask.width, height: mask.height) {
-                    pathAtlas.writeCoverage(mask.coverage, into: packed)
-                    let invW = 1.0 / Float(pathAtlas.width)
-                    let invH = 1.0 / Float(pathAtlas.height)
-                    u0 = Float(packed.x) * invW
-                    v0 = Float(packed.y) * invH
-                    u1 = Float(packed.x + packed.width) * invW
-                    v1 = Float(packed.y + packed.height) * invH
-                } else {
-                    // Fallback synthetic ID for masks larger than the path atlas page.
-                    texID = nextSyntheticTextureID
-                    nextSyntheticTextureID += 1
-                }
+                let coverage = Rasterizer.rasterize(contours)
+                guard coverage.width > 0 && coverage.height > 0 && !coverage.coverage.isEmpty else { continue }
+                let placed = placeCoverage(coverage.coverage, width: coverage.width, height: coverage.height,
+                                           pathTextureID: pathTextureID, device: device)
+                let invW = 1.0 / Float(placed.textureWidth)
+                let invH = 1.0 / Float(placed.textureHeight)
                 let inst = GPUQuadInstance(
                     kind: .pathCoverage,
-                    x: Float(mask.left), y: Float(mask.top),
-                    width: Float(mask.width), height: Float(mask.height),
-                    u0: u0, v0: v0, u1: u1, v1: v1,
+                    x: Float(coverage.left), y: Float(coverage.top),
+                    width: Float(coverage.width), height: Float(coverage.height),
+                    u0: Float(placed.x) * invW, v0: Float(placed.y) * invH,
+                    u1: Float(placed.x + coverage.width) * invW, v1: Float(placed.y + coverage.height) * invH,
                     r: Float(color.red) * a, g: Float(color.green) * a, b: Float(color.blue) * a, a: a,
-                    clip: item.clip
+                    clip: clip
                 )
-                emit(inst, scissor: item.clip, textureID: texID)
+                emit(inst, scissor: clip, textureID: placed.textureID)
 
             case .glyphs(let run):
                 let a = Float(run.color.opacity)
@@ -244,9 +352,9 @@ public final class DisplayListCompiler {
                         height: Float(region.pixelRect.height),
                         u0: region.u0, v0: region.v0, u1: region.u1, v1: region.v1,
                         r: pr, g: pg, b: pb, a: a,
-                        clip: item.clip
+                        clip: clip
                     )
-                    emit(inst, scissor: item.clip, textureID: atlasTexID)
+                    emit(inst, scissor: clip, textureID: atlasTexID)
                 }
 
             case .image(let img, let rect, let opacity, _):
@@ -263,25 +371,27 @@ public final class DisplayListCompiler {
                     x: x, y: y, width: w, height: h,
                     u0: 0, v0: 0, u1: 1, v1: 1,
                     r: op, g: op, b: op, a: op,
-                    clip: item.clip
+                    clip: clip
                 )
-                emit(inst, scissor: item.clip, textureID: texID)
+                emit(inst, scissor: clip, textureID: texID)
 
             case .backdropBlur(let rect, let radius):
+                // As Canvas: blur the covered box (bounds, already inside the item's clip),
+                // clamped at its edges, and write it back inside the (masked) clip.
                 guard radius > 0, !rect.isEmpty else { continue }
-                let x = Float((rect.minX + item.origin.x) * scale)
-                let y = Float((rect.minY + item.origin.y) * scale)
-                let w = Float(rect.width * scale)
-                let h = Float(rect.height * scale)
-                guard w > 0 && h > 0 else { continue }
+                let radii = Canvas.gaussBoxRadii(sigma: radius * scale)
+                guard radii.0 > 0 || radii.1 > 0 || radii.2 > 0 else { continue }
+                let box = item.bounds.clamped(to: canvasRect)
+                let write = box.clamped(to: clip)
+                guard !box.isEmpty, !write.isEmpty else { continue }
                 let inst = GPUQuadInstance(
                     kind: .backdropBlur,
-                    x: x, y: y, width: w, height: h,
+                    x: Float(box.x), y: Float(box.y), width: Float(box.width), height: Float(box.height),
                     r: 1, g: 1, b: 1, a: 1,
-                    clip: item.clip,
+                    clip: write,
                     blurRadius: Float(radius * scale)
                 )
-                emit(inst, scissor: item.clip, textureID: 0)
+                emit(inst, scissor: write, textureID: 0)
             }
         }
 
@@ -358,12 +468,12 @@ public final class DisplayListCompiler {
         boundDeviceID = devID
         pipelines.removeAll(keepingCapacity: true)
 
+        // Backdrop blur has no quad pipeline: it is the encoder's `backdropBlur` pass.
         let defs: [(GPUQuadInstance.Kind, String, String, String)] = [
             (.solidRect, "PolymerSolidRect", "quadVertex", "solidRectFragment"),
             (.glyph, "PolymerGlyph", "quadVertex", "glyphFragment"),
             (.image, "PolymerImage", "quadVertex", "imageFragment"),
             (.pathCoverage, "PolymerPathCoverage", "quadVertex", "pathCoverageFragment"),
-            (.backdropBlur, "PolymerBackdropBlur", "quadVertex", "backdropBlurFragment"),
         ]
         for (kind, label, vs, fs) in defs {
             let desc = GPUPipelineDescriptor(
@@ -380,6 +490,7 @@ public final class DisplayListCompiler {
     private func resolveTexture(id: UInt64, device: any GPUDevice) -> (any GPUTexture)? {
         if id == 0 { return nil }
         if let imgTex = imageTextures[id] { return imgTex }
+        if let t = transientTextures[id] { return t }
         if let pending = pendingImages[id] {
             uploadImage(pending, id: id, device: device)
             return imageTextures[id]
@@ -395,10 +506,11 @@ public final class DisplayListCompiler {
     }
 
     /// Encodes all batches of `frame` into `encoder` using a single uploaded instance buffer.
+    /// Texture 1 always holds a clip-mask texture (the path atlas unless a batch names another).
     public func encode(frame: CompiledFrame, into encoder: any GPUCommandEncoder, device: any GPUDevice) {
         ensurePipelines(for: device)
         glyphAtlas.flush(to: device)
-        _ = pathAtlas.attachTexture(from: device)
+        let pathTexture = pathAtlas.attachTexture(from: device)
         pathAtlas.uploadDirtyRegions()
 
         guard frame.totalInstances > 0 else {
@@ -418,15 +530,38 @@ public final class DisplayListCompiler {
         allInstances.withUnsafeBytes { raw in
             instanceBuffer.write(raw, offset: 0)
         }
-        encoder.setVertexBuffer(instanceBuffer, offset: 0, index: 0)
 
         var currentKind: GPUQuadInstance.Kind?
         var currentScissor: PixelRect?
         var currentTextureID: UInt64?
+        var currentMaskID: UInt64?
+        var needsBind = true
         var instanceOffset = 0
 
         for batch in frame.batches {
             guard !batch.instances.isEmpty else { continue }
+            if batch.kind == .backdropBlur {
+                for inst in batch.instances {
+                    let radii = Canvas.gaussBoxRadii(sigma: Double(inst.blurRadius))
+                    let maskTex = inst.hasClipMask ? resolveTexture(id: batch.maskTextureID, device: device) : nil
+                    encoder.backdropBlur(GPUBackdropBlur(
+                        box: PixelRect(x: Int(inst.x), y: Int(inst.y), width: Int(inst.width), height: Int(inst.height)),
+                        write: PixelRect(x: Int(inst.clipX), y: Int(inst.clipY), width: Int(inst.clipW), height: Int(inst.clipH)),
+                        radii: GPUBlurRadii(radii.0, radii.1, radii.2),
+                        mask: maskTex,
+                        maskOffsetX: Int(inst.maskOffsetX), maskOffsetY: Int(inst.maskOffsetY)
+                    ))
+                }
+                instanceOffset += batch.instances.count
+                // Bound state is undefined after a blur pass.
+                needsBind = true
+                continue
+            }
+            if needsBind {
+                encoder.setVertexBuffer(instanceBuffer, offset: 0, index: 0)
+                currentKind = nil; currentScissor = nil; currentTextureID = nil; currentMaskID = nil
+                needsBind = false
+            }
             if currentKind != batch.kind, let pipe = pipelines[batch.kind] {
                 encoder.setPipeline(pipe)
                 currentKind = batch.kind
@@ -439,6 +574,11 @@ public final class DisplayListCompiler {
                 let tex = resolveTexture(id: batch.textureID, device: device)
                 encoder.setTexture(tex, index: 0)
                 currentTextureID = batch.textureID
+            }
+            let maskID = batch.maskTextureID == 0 ? pathTexture.id : batch.maskTextureID
+            if currentMaskID != maskID {
+                encoder.setTexture(resolveTexture(id: maskID, device: device) ?? pathTexture, index: 1)
+                currentMaskID = maskID
             }
             encoder.drawInstanced(
                 vertexCount: 6,

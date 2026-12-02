@@ -86,9 +86,11 @@ public final class FontFace: Sendable {
         (cmapSubtable, cmapFormat) = FontFace.pickCmap(data, t[FontFace.tag("cmap")]!.0)
         if let c = t[FontFace.tag("CFF ")] {
             cff = try CFF(data: data, offset: c.0, length: c.1)
+        } else if let c = t[FontFace.tag("CFF2")] {
+            cff = try CFF(cff2: data, offset: c.0, length: c.1)
         } else {
             guard t[FontFace.tag("glyf")] != nil, t[FontFace.tag("loca")] != nil else {
-                throw FontError("no outlines: neither a glyf nor a CFF table (CFF2 variable fonts are not supported yet)")
+                throw FontError("no outlines: neither a glyf, CFF nor CFF2 table")
             }
             cff = nil
         }
@@ -99,12 +101,8 @@ public final class FontFace: Sendable {
 
     /// Glyphs for a run of characters: the character map, then the font's
     /// default substitutions (ligatures, contextual forms).
-    func shape(_ scalars: ArraySlice<Unicode.Scalar>) -> [ShapedGlyph] {
-        var glyphs: [ShapedGlyph] = []
-        glyphs.reserveCapacity(scalars.count)
-        for (k, s) in scalars.enumerated() { glyphs.append(ShapedGlyph(glyph: glyph(for: s), cluster: k)) }
-        substitution?.apply(data, &glyphs)
-        return glyphs
+    func shape(_ scalars: ArraySlice<Unicode.Scalar>, features: FontFeatures = .default) -> [ShapedGlyph] {
+        shapeRuns(scalars, features: features) ?? shapeDefault(scalars, features: features)
     }
 
     @inlinable static func tag(_ s: StaticString) -> UInt32 {
@@ -191,10 +189,17 @@ public final class FontFace: Sendable {
 
     /// The glyph outline in font units, y up.
     public func outline(_ g: GlyphID) -> Path {
+        outline(g, coordinates: [])
+    }
+
+    /// The glyph outline at normalized variation `coordinates` (one per `fvar`
+    /// axis, -1...1; see `VariableFontTable.normalize`). CFF2 outlines vary by
+    /// their `blend` operators; other outlines are returned at the default instance.
+    public func outline(_ g: GlyphID, coordinates: [Double]) -> Path {
         guard Int(g) < glyphCount else { return Path() }
         var path = Path()
         if let cff {
-            cff.outline(data, Int(g), into: &path)
+            cff.outline(data, Int(g), coordinates: coordinates, into: &path)
         } else {
             glyfOutline(Int(g), transform: .identity, depth: 0, into: &path)
         }

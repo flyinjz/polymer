@@ -4,25 +4,18 @@ import PolymerPlatform
 import PolymerChecks
 import PolymerRender
 import PolymerUI
-#if os(Windows)
-import PolymerPlatformWindows
-Platform.install(files: WindowsFileSystem(), process: WindowsProcess())
-Platform.installDesktop(windowRunner: WindowsWindowRunner(), clipboard: WindowsClipboard(), audioOutput: WindowsAudioOutputBackend())
-#elseif os(macOS)
-import PolymerPlatformMac
-Platform.install(files: MacFileSystem(), process: MacProcess())
-Platform.installDesktop(windowRunner: MacWindowRunner(), clipboard: MacClipboard(), audioOutput: MacAudioOutputBackend())
-#elseif os(Linux)
-import PolymerPlatformLinux
-Platform.install(files: LinuxFileSystem(), process: LinuxProcess())
-Platform.installDesktop(windowRunner: LinuxWindowRunner(), clipboard: LinuxClipboard(), audioOutput: HeadlessAudioOutputBackend())
-#endif
+import PolymerApp
+import PolymerBackends
+
+PolymerBackends.installDefault()
 
 let usage = """
     polymer <command> [options]
 
     Commands:
-      check [filter] [--list] [--verbose]    Run the headless checks (all, or names containing filter).
+      check [filter] [--list] [--verbose] [--path <package>]...
+                                             Run the headless checks (all, or names containing filter).
+                                             --path adds an app package (for example ~/i2s) to app.purity.
       render <screen> <out.png> [--scale N] [--click "text"] [--click-id "id"] [--right-click "text"] [--right-click-id "id"] [--scroll N] [--key K] [--hover "text"] [--press "text"]...
                                              Render a screen to a PNG, headless.
       preview <screen> [--scale N] [...]     Open a screen in a live interactive window (Windows/macOS).
@@ -30,6 +23,8 @@ let usage = """
                                              Print a screen's element tree (or accessibility tree with --a11y).
       describe [section] [--json]            Self-describing API, modifier, token, and command reference.
       zoom <in> <out> x y w h factor         Crop a PNG and enlarge it, for inspecting pixels.
+      diff <a.png> <b.png> [--mask m.png] [--region x,y,w,h] [--ignore-color #RRGGBB] [--heat out.png] [--max-mean N]
+      diff --dir <dirA> <dirB> [...]         Compare images (or folders of them by name): error per channel. `polymer diff` alone explains.
       help                                   Show this text.
 
     Screens: \(toolScreenNames.joined(separator: ", ")).
@@ -52,7 +47,7 @@ Logger.sink = { level, category, message in
 // Arguments: options that take a value are listed here; everything else starting with "--" is a flag.
 let valueOptions: Set<String> = [
     "--scale", "--click", "--click-id", "--right-click", "--right-click-id",
-    "--scroll", "--key", "--hover", "--press",
+    "--scroll", "--key", "--hover", "--press", "--path",
 ]
 var positionals: [String] = []
 var flags: Set<String> = []
@@ -71,7 +66,7 @@ do {
                 Platform.process.exit(2)
             }
             values[a, default: []].append(args[i + 1])
-            if a != "--scale" { steps.append((a, args[i + 1])) }
+            if HeadlessStep.options.contains(a) { steps.append((a, args[i + 1])) }
             i += 2
         } else if a.hasPrefix("--") {
             flags.insert(a); i += 1
@@ -103,6 +98,7 @@ case "check":
         print("Run `polymer check` from the repository root (the folder with Package.swift).")
         Platform.process.exit(2)
     }
+    AppPurity.extraPackages = values["--path"] ?? []
     let failed = Checks.run(filter: positional(1), root: root, verbose: flags.contains("--verbose"))
     Platform.process.exit(failed == 0 ? 0 : 1)
 case "zoom":
