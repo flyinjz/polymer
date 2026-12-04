@@ -5,13 +5,16 @@
 //
 //   let library = MusicLibrary()              data: <app data>/i2s-polymer (`--data <dir>`: <dir>/i2s-polymer)
 //                                             music: `--music <dir>`, else the user's Music folder
-//   library.load()                            reads library.json (fast; call once at launch)
+//   library.load()                            reads library.json (fast; call once at launch); a folder chosen
+//                                             with chooseMusicFolder(_:) is used unless `--music` names one
 //   await library.rescan()                    walks the music folder off the main actor; reads only new
 //                                             and changed files (size + mtime); drops missing ones; saves
 //   try library.startWatching()               new, changed and removed files update the library by themselves
 //   library.tracks / albums / artists         library order (artist, album, disc, track); albums and artists
 //                                             by name; text order is Collation.compare everywhere
-//   library.trackCount, totalDuration, likedCount, skipped (unplayable audio by kind), lastScan, isScanning
+//   library.trackCount, totalDuration, likedCount, skipped (unplayable audio by kind), lastScan, isScanning,
+//   scanned (files looked at so far in the running scan), revision (changes with tracks, likes and plays)
+//   library.chooseMusicFolder(path)           remembers the folder (library.json) and rescans it
 //   library.sorted(by: .title, ascending: true)   a table column sort
 //   library.track(id:), tracks(inAlbum:)
 //   library.setLiked(ids, true), recordPlay(id)   saved in the background
@@ -22,6 +25,23 @@
 //
 // rescanNow(), apply(changes:), saveNow() and coverNow() are the same work done synchronously,
 // for checks and headless runs. Never point a check at the real Music or data folders.
+//
+// LIVE-APP WIRING (unfinished, 2026-12-04). Done and building: chooseMusicFolder, scanned
+// (progress), revision, preview(tracks:) here; scan progress in MusicScanner; Library/Browser.swift
+// (sections, Collation filter, header-click sort via sortBy, cached rows, shownCount) and
+// CoverView in Sidebar/PanelKit.swift (cached covers, "rec:n" fixture squares) are written but
+// not used yet. NOT done: the live app still shows fixtures. Next: (1) Player on MusicTrack:
+// play(track, in: browser.rows), library.source(for:), duration from the track, recordPlay on
+// each start; position = seekBase/fileRate + (framePosition - seekBase)/48000, because the
+// engine counts a seek in file frames and playback after it in output frames (Polymer bug when
+// resampling). (2) ScratchLibrary returns [MusicTrack] (cover key "rec:n") and
+// ScratchLibrary.musicLibrary(tracks) for --screen captures only. (3) Panels read library/browser;
+// app makeBody: load(), then rescan() + startWatching() in the background, or rescanNow() when
+// headless; empty state "Your library is empty" with the folder and Choose Folder…
+// (Platform.fileDialogs.openFolder -> chooseMusicFolder). (4) Perf: move PlayerBar's
+// HStack(spacing: 8) (times + BarSlider) into a small view that reads player.position;
+// `--self-test perf` fails now (11 bodies per tick, needs <= 6). (5) Register
+// MusicSelfTests.all in I2SApp.selfTests (not registered yet) and add end-to-end tests.
 import Polymer
 
 @MainActor
@@ -36,12 +56,16 @@ final class MusicLibrary {
 
     /// `--music <dir>` if given, else the user's Music folder.
     static func musicFolder(arguments: [String] = Platform.process.arguments) -> String {
-        if let i = arguments.firstIndex(of: "--music"), i + 1 < arguments.count { return arguments[i + 1] }
-        return Platform.paths.music
+        musicArgument(arguments) ?? Platform.paths.music
+    }
+
+    static func musicArgument(_ arguments: [String] = Platform.process.arguments) -> String? {
+        guard let i = arguments.firstIndex(of: "--music"), i + 1 < arguments.count else { return nil }
+        return arguments[i + 1]
     }
 
     let dataFolder: String
-    let musicFolder: String
+    private(set) var musicFolder: String
 
     /// Every track, in library order.
     private(set) var tracks: [MusicTrack] = []
@@ -50,6 +74,10 @@ final class MusicLibrary {
     private(set) var totalDuration = 0.0
     private(set) var likedCount = 0
     private(set) var isScanning = false
+    /// Files looked at so far by the running scan (for "Scanning… N files").
+    private(set) var scanned = 0
+    /// Changes whenever tracks, likes or plays change (views cache what they derive from the tracks on it).
+    private(set) var revision = 0
     /// What the last scan or watch update did (its `tracks` left empty).
     private(set) var lastScan: MusicScanResult?
     /// Set when library.json could not be read; the file is kept beside it as library.json.broken.
@@ -72,11 +100,18 @@ final class MusicLibrary {
     @ObservationIgnored private var covers: [String: RenderImage] = [:]
     @ObservationIgnored private var coverOrder: [String] = []
     @ObservationIgnored private var coverPending: Set<String> = []
+    /// Given to init or by `--music`: a saved choice does not replace it.
+    @ObservationIgnored private let folderPinned: Bool
+    /// The folder the user chose (saved in library.json), nil for the default.
+    @ObservationIgnored private var chosenFolder: String?
 
-    init(dataFolder: String = MusicLibrary.defaultDataFolder(), musicFolder: String = MusicLibrary.musicFolder(),
+    /// `musicFolder` nil: `--music`, else the folder chosen before (read by `load`), else the user's Music folder.
+    init(dataFolder: String = MusicLibrary.defaultDataFolder(), musicFolder: String? = nil,
          files: any FileSystem = Platform.files, watcher: any FileWatcher = Platform.fileWatcher) {
+        let argument = musicFolder ?? Self.musicArgument()
         self.dataFolder = dataFolder
-        self.musicFolder = musicFolder
+        self.musicFolder = argument ?? Platform.paths.music
+        folderPinned = argument != nil
         self.files = files
         self.watcher = watcher
         artwork = ArtworkStore(folder: Path.join(dataFolder, "Artwork"), files: files)
@@ -100,6 +135,8 @@ final class MusicLibrary {
         guard files.exists(libraryFile) else { return }
         do {
             let saved = try JSONDecoder().decode(LibraryFile.self, from: try files.read(libraryFile))
+            chosenFolder = saved.musicFolder
+            if !folderPinned, let folder = saved.musicFolder { musicFolder = folder }
             install(MusicLibraryContents.make(saved.tracks))
         } catch {
             loadError = "\(libraryFile) could not be read (\(error)); it was moved to library.json.broken and the library starts empty."
@@ -118,6 +155,18 @@ final class MusicLibrary {
     }
 
     func stopWatching() { watch?.cancel(); watch = nil }
+
+    /// Shows `tracks` as the library without reading or saving anything (headless fixture screens).
+    func preview(tracks: [MusicTrack]) { install(MusicLibraryContents.make(tracks)) }
+
+    /// Makes `folder` the music folder from now on (saved), watches it if the old one was watched, and rescans.
+    @discardableResult
+    func chooseMusicFolder(_ folder: String) -> Task<Void, Never> {
+        chosenFolder = folder
+        musicFolder = folder
+        if watch != nil { stopWatching(); try? startWatching() }
+        return schedule(nil)
+    }
 
     /// `rescan()` done on the calling (main) actor, reading one file at a time.
     func rescanNow() { apply(changes: nil) }
@@ -145,11 +194,15 @@ final class MusicLibrary {
 
     private func update(_ changes: [FileChange]?) async {
         isScanning = true
+        scanned = 0
         let known = tracks, folder = musicFolder, files = files, artwork = artwork, now = Self.now()
+        let progress: @Sendable (Int) -> Void = { n in
+            Task { @MainActor [weak self] in if let self, self.isScanning { self.scanned = n } }
+        }
         let (contents, result, full) = await Task.detached {
             let plan = Self.plan(changes, folder: folder, files: files)
             var result = await MusicScanner.scanConcurrently(plan.entries, root: folder, known: Self.byPath(known),
-                                                             files: files, artwork: artwork, now: now)
+                                                             files: files, artwork: artwork, now: now, progress: progress)
             let merged = Self.merge(known, &result, plan)
             return (MusicLibraryContents.make(merged), result, plan.full)
         }.value
@@ -188,6 +241,7 @@ final class MusicLibrary {
         artists = c.artists
         totalDuration = c.totalDuration
         likedCount = liked
+        revision += 1
     }
 
     struct Plan: Sendable {
@@ -241,6 +295,7 @@ final class MusicLibrary {
             tracks[i].liked = liked
             likedCount += liked ? 1 : -1
         }
+        revision += 1
         save()
     }
 
@@ -248,19 +303,20 @@ final class MusicLibrary {
         guard let i = index[id] else { return }
         tracks[i].plays += 1
         tracks[i].lastPlayed = date ?? Self.now()
+        revision += 1
         save()
     }
 
     /// Writes library.json off the main actor, after any write still going.
     func save() {
-        let file = LibraryFile(tracks: tracks), folder = dataFolder, path = libraryFile, files = files, previous = saving
+        let file = LibraryFile(musicFolder: chosenFolder, tracks: tracks), folder = dataFolder, path = libraryFile, files = files, previous = saving
         saving = Task.detached {
             await previous?.value
             Self.write(file, folder: folder, path: path, files: files)
         }
     }
 
-    func saveNow() { Self.write(LibraryFile(tracks: tracks), folder: dataFolder, path: libraryFile, files: files) }
+    func saveNow() { Self.write(LibraryFile(musicFolder: chosenFolder, tracks: tracks), folder: dataFolder, path: libraryFile, files: files) }
 
     nonisolated private static func write(_ file: LibraryFile, folder: String, path: String, files: any FileSystem) {
         guard let bytes = try? JSONEncoder().encode(file) else { return }
@@ -315,6 +371,8 @@ final class MusicLibrary {
 /// library.json.
 struct LibraryFile: Codable, Sendable {
     var version = 1
+    /// The music folder the user chose; nil for the default.
+    var musicFolder: String?
     var tracks: [MusicTrack]
 }
 

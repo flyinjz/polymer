@@ -50,10 +50,11 @@ enum MusicScanner {
     }
 
     static func scanConcurrently(_ entries: [FileEntry], root: String, known: [String: MusicTrack], files: any FileSystem,
-                                 artwork: ArtworkStore, now: Date) async -> MusicScanResult {
+                                 artwork: ArtworkStore, now: Date, progress: (@Sendable (Int) -> Void)? = nil) async -> MusicScanResult {
         var job = Job(entries, root: root, known: known)
         let toRead = job.toRead
-        var next = 0
+        var next = 0, done = 0
+        progress?(job.partial.unchanged)
         await withTaskGroup(of: (Int, FileRead).self) { group in
             func start() {
                 guard next < toRead.count else { return }
@@ -64,6 +65,8 @@ enum MusicScanner {
             for _ in 0..<readWidth { start() }
             while let (n, outcome) = await group.next() {
                 job.finish(n, outcome, now: now)
+                done += 1
+                if done % 32 == 0 || done == toRead.count { progress?(job.partial.unchanged + done) }
                 start()
             }
         }

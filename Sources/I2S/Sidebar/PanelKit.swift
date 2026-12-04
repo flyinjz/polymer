@@ -77,3 +77,32 @@ func panelDuration(_ seconds: Int) -> String {
     let h = seconds / 3600, m = seconds % 3600 / 60
     return h > 0 ? "\(h) hr \(m) min" : "\(m) min"
 }
+
+/// A track's, album's or artist's cover at `size` points: the decoded embedded picture (decoded
+/// once off the main actor at the bucketed size, then cached by the library), the generated
+/// square for fixture keys ("rec:n"), or a plain square until it's ready or when there is none.
+struct CoverView: View {
+    let library: MusicLibrary
+    let key: String?
+    let size: Double
+    let type: PanelType
+    /// Decode size; nil for the size on screen.
+    var pixels: Int? = nil
+    @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        if let key, key.hasPrefix("rec:") {
+            CoverArt(index: Int(key.dropFirst(4)) ?? 0, size: size, type: type)
+        } else if let image {
+            Image(image).resizable().frame(width: size, height: size)
+        } else {
+            theme.colors.surfaceElevated.frame(width: size, height: size)
+        }
+    }
+
+    private var image: RenderImage? {
+        _ = library.coverVersion                    // redraw when a decode finishes
+        return library.cover(key, pixels: pixels ?? Int(size * max(scale, 1)))
+    }
+}
