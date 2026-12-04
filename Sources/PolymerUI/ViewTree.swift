@@ -29,6 +29,8 @@ public final class ViewTree {
     private var lastList: DisplayList?
     private var spareList: DisplayList?
     private var frameCanvas: Canvas?
+    /// `frameCanvas` as 8-bit pixels; only the parts that changed are converted again.
+    private var frameBitmap: Bitmap?
     private var frameBackground: Color?
 
     /// True while a context menu overlay is currently open.
@@ -190,19 +192,30 @@ public final class ViewTree {
                 canvas.clear(r, to: background)
                 canvas.draw(list, in: r)
             }
+            canvas.keepBlurs(of: list)
+            if var bitmap = frameBitmap {
+                frameBitmap = nil   // unique again once the caller let go of the last frame
+                for b in plan.blits { bitmap.scroll(b.rect, dx: b.dx, dy: b.dy) }
+                for r in plan.damage { canvas.copy(r, into: &bitmap) }
+                frameBitmap = bitmap
+            } else {
+                frameBitmap = canvas.bitmap
+            }
             frameCanvas = canvas
         } else {
             var canvas = Canvas(width: w, height: h, scale: scale, background: background)
             canvas.glyphCache = glyphCache
+            canvas.keepsBlurs = true
             canvas.draw(list)
             scrollBlits = []
             damage = w > 0 && h > 0 ? [list.fullRect] : []
             frameCanvas = canvas
+            frameBitmap = canvas.bitmap
             frameBackground = background
         }
         spareList = lastList
         lastList = list
-        return frameCanvas!.bitmap
+        return frameBitmap!
     }
 
     /// The element tree as text: role, frame in points, and details, one element per line.

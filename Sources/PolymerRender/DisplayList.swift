@@ -278,6 +278,9 @@ public struct DisplayList: Sendable {
     /// every other item, added, removed or moved past another, damages its
     /// bounds. A pixel outside the damage is therefore covered by the same
     /// items in the same order in both frames.
+    /// A backdrop blur is damaged whole only when something drawn before it
+    /// changed under it; otherwise drawing the damage needs a canvas that
+    /// `keepsBlurs`, which copies the blur's unchanged result.
     public func damage(since old: DisplayList) -> [PixelRect] {
         guard old.width == width, old.height == height, old.scale == scale else { return [fullRect] }
         let a = old.items, b = items
@@ -287,7 +290,9 @@ public struct DisplayList: Sendable {
         while endA > start, endB > start, a[endA - 1] == b[endB - 1] { endA -= 1; endB -= 1 }
         if start == endA, start == endB { return [] }
 
-        var rects: [PixelRect] = []
+        // Each changed item's bounds and where it is drawn: 2j for new item j,
+        // 2j+1 for an old item that was drawn after the item matched to new item j.
+        var changed: [(rect: PixelRect, order: Int)] = []
         // New items by value, with the next unmatched place of each.
         var places: [DisplayItem: (indices: [Int], next: Int)] = [:]
         for j in start..<endB { places[b[j], default: ([], 0)].indices.append(j) }
@@ -306,14 +311,21 @@ public struct DisplayList: Sendable {
                 }
                 places[a[i]] = p
             }
-            rects.append(a[i].bounds)
+            changed.append((a[i].bounds, 2 * last + 1))
         }
-        for j in start..<endB where !matched[j - start] { rects.append(b[j].bounds) }
-        return expandForBackdropBlurs(PixelRect.merged(rects, within: fullRect))
+        for j in start..<endB where !matched[j - start] { changed.append((b[j].bounds, 2 * j)) }
+        // A blur whose backdrop changed (something drawn before it, under it) is redrawn
+        // whole; one with only things on top of it changed is copied from the kept result.
+        for (k, item) in b.enumerated() {
+            guard case .backdropBlur = item.operation else { continue }
+            if changed.contains(where: { $0.order < 2 * k && $0.rect.intersects(item.bounds) }) { changed.append((item.bounds, 2 * k)) }
+        }
+        return PixelRect.merged(changed.map(\.rect), within: fullRect)
     }
 
     /// Expands damage to cover any backdropBlur it touches so pre-blur pixels
     /// are freshly drawn before the blur runs (avoids double-blur seams).
+    /// Used with scroll blits; `damage(since:)` expands only blurs whose backdrop changed.
     private func expandForBackdropBlurs(_ initial: [PixelRect]) -> [PixelRect] {
         guard !initial.isEmpty else { return [] }
         var out = initial
@@ -559,6 +571,11 @@ extension PixelRect {
                 if out[i].touches(r) { r = r.union(out.remove(at: i)); i = 0 } else { i += 1 }
             }
             out.append(r)
+        }
+        // Many separate pieces (a scrolled list's rows and columns): one rectangle around them all,
+        // rather than pairing them up one join at a time (cubic in the count).
+        if out.count > 32 {
+            return [out.dropFirst().reduce(out[0]) { $0.union($1) }]
         }
         while out.count > 8 {
             var best = (0, 1, Int.max)

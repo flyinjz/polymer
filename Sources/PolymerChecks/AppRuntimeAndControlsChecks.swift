@@ -316,6 +316,18 @@ public let appRuntimeAndControlsChecks: [Check] = [
         c.note("frames=\(runner.renderedFrames.count), shortcuts=\(probe.shortcutRuns), clicks=\(probe.buttonClicks)")
     },
 
+    Check("app.frame-damage") { c in
+        // Frames tell the window what changed, so it presents only that (nothing for a pointer move that changes nothing).
+        let host = WindowHost(windowConfig: WindowConfig(initialSize: Size(width: 120, height: 60))) {
+            VStack { Rectangle().frame(width: 40, height: 10); Circle().frame(width: 10, height: 10) }
+        }
+        let first = host.renderFrame()
+        c.expectEqual(first.damage, [PixelRect(x: 0, y: 0, width: first.width, height: first.height)], "the first frame is all damage")
+        host.handle(.pointerMoved(Point(x: 5, y: 5)))
+        let second = host.renderFrame()
+        c.expectEqual(second.damage, [], "a pointer move that changes nothing presents nothing")
+        c.expect(second.pixels == first.pixels, "and the pixels are the same")
+    },
     Check("design.controls-extra") { c in
         let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
         let model = ControlsExtraModel()

@@ -57,6 +57,24 @@ public struct Bitmap: Hashable, Sendable {
         return (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3])
     }
 
+    /// Moves the pixels inside `rect` by (`dx`, `dy`), as `Canvas.scroll` does;
+    /// pixels moved out of `rect` are dropped, the strip left behind keeps its old pixels.
+    public mutating func scroll(_ rect: PixelRect, dx: Int, dy: Int) {
+        let r = rect.clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
+        guard !r.isEmpty, dx != 0 || dy != 0, abs(dx) < r.width, abs(dy) < r.height else { return }
+        let w = width, rowBytes = (r.width - abs(dx)) * 4, rows = r.height - abs(dy)
+        let dstX = dx >= 0 ? r.x + dx : r.x, srcX = dx >= 0 ? r.x : r.x - dx
+        let dstY = dy >= 0 ? r.y + dy : r.y, srcY = dy >= 0 ? r.y : r.y - dy
+        pixels.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress else { return }
+            // Bottom-up when moving down so no source row is overwritten before it is read; memmove handles dx.
+            for k in 0..<rows {
+                let row = dy > 0 ? rows - 1 - k : k
+                (base + ((dstY + row) * w + dstX) * 4).copyMemory(from: base + ((srcY + row) * w + srcX) * 4, byteCount: rowBytes)
+            }
+        }
+    }
+
     /// Luma of each pixel as 0...1 sRGB-encoded grey (for grey images: the grey value).
     public var grey: [Double] {
         var out = [Double](repeating: 0, count: width * height)

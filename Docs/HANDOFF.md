@@ -49,9 +49,13 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
 - `Sources/PolymerPlatformWindows/WindowsServices.swift` (whole file UNVERIFIED) plus the WM_DROPFILES/DragAcceptFiles lines in `Win32Window.swift` and the `installServices` line in `Backend.swift`: known folders, IFileOpenDialog/IFileSaveDialog vtable calls (IUO vs Optional on `lpVtbl` members, `CLSID_*`/`IID_*` link to uuid.lib, `SIGDN_FILESYSPATH` type), tray icon (`NOTIFYICONDATAW` field names), RegisterHotKey media keys, SetThreadExecutionState. Then by hand: open/save/folder dialogs, media keys, tray menu, a balloon, `powercfg /requests` while preventing sleep, drop a file from Explorer. Windows has no SMTC (now playing) or jump list yet.
 - `Sources/PolymerPlatformLinux/LinuxServices.swift`: not compiled (no Linux here); XDG paths only.
 
+- `Win32Window.swift`: implement `runWindow(…onOpen:)` (pass the `Win32WindowState` session) so state changed by timers/tasks redraws, and present only `FrameBuffer.damage` (InvalidateRect per rect, skip when empty), as the Mac view now does (DECISIONS 2026-12-04).
+
 ## Mac side (OS services)
 
 - `MacServices.swift` compiles; never run for real (checks use fakes). Try once by hand in a bundled app: media keys and Control Center now playing, menu bar and Dock menu, a notification (needs a bundle id), `pmset -g assertions` while playing, a Finder drop, unplugging headphones (device-change handler).
+
+- Mac view present path (`MacWindow.swift`, 2026-12-04: render once per run-loop pass, partial `setNeedsDisplay`, draw only dirty pixels) is built but not yet watched in a real window: check by hand that frames are upright, nothing is left stale after scroll/resize, and the seek bar moves while playing without touching the mouse.
 
 ## Key Architectural Invariants & Decisions
 

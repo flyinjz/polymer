@@ -3,6 +3,7 @@ import PolymerBase
 import PolymerPlatform
 import PolymerRender
 import PolymerUI
+import Synchronization
 
 /// Top-level application contract for launching a native or headless Polymer window.
 @MainActor
@@ -72,6 +73,8 @@ public final class WindowHost {
     public var mediaCommandHandler: (@MainActor (MediaCommand) -> Bool)?
     /// `commands.revision` when the system menu was last sent.
     var publishedMenuRevision = -1
+    /// The open window, while `run` runs.
+    private weak var session: (any WindowSession)?
 
     public var needsAnimation: Bool { tree.hasActiveAnimations }
 
@@ -252,7 +255,7 @@ public final class WindowHost {
     public func renderFrame() -> FrameBuffer {
         let bitmap = tree.render(background: backgroundColor)
         frameCount += 1
-        return FrameBuffer(width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels)
+        return FrameBuffer(width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels, damage: tree.damage)
     }
 
     /// Runs the window event/render loop using `runner` (or `Platform.windowRunner` when nil).
@@ -274,6 +277,20 @@ public final class WindowHost {
             },
             needsAnimation: { [weak self] in
                 self?.needsAnimation ?? false
+            },
+            onOpen: { [weak self] session in
+                guard let self else { return }
+                self.session = session
+                // State changed off an event (a playback timer, a task): draw again. Coalesced: one
+                // request in flight at a time; the frame evaluates whatever is queued by then.
+                let pending = Mutex(false)
+                self.tree.onInvalidate { [weak self] in
+                    guard pending.withLock({ p in defer { p = true }; return !p }) else { return }
+                    Task { @MainActor [weak self] in
+                        pending.withLock { $0 = false }
+                        self?.session?.requestRedraw()
+                    }
+                }
             }
         )
     }

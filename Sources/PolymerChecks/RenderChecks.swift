@@ -181,6 +181,42 @@ import PolymerRender
         full2.draw(l2)
         c.expect(full1.bitmap == full2.bitmap, "backdropBlur partial redraw equals full draw")
     },
+    Check("render.blur-kept") { c in
+        // A window-wide blur behind everything (art behind glass): a label changing on top of it
+        // redraws only the label, copying the kept blur; a change under it redraws the blur.
+        func frame(stripe: Double, label: Double) -> DisplayList {
+            var l = DisplayList(width: 128, height: 128, scale: 2)
+            l.fill(Rect(x: 0, y: 0, width: 64, height: 64), .black)
+            l.fill(Rect(x: stripe, y: 0, width: 8, height: 64), .white)
+            l.backdropBlur(Rect(x: 0, y: 0, width: 64, height: 64), radius: 6)
+            l.fill(Rect(x: 8, y: 8, width: 48, height: 48), Color(white: 0.06, opacity: 0.5))
+            l.fill(Rect(x: 12, y: 40, width: label, height: 4), Color(white: 0.9))
+            return l
+        }
+        let a = frame(stripe: 20, label: 10), b = frame(stripe: 20, label: 14), d = frame(stripe: 26, label: 14)
+        var kept = Canvas(width: 128, height: 128, scale: 2, background: .black)
+        kept.keepsBlurs = true
+        kept.draw(a)
+        var out = kept.bitmap
+        let dmg = b.damage(since: a)
+        c.expect(!dmg.isEmpty && dmg.reduce(0) { $0 + $1.width * $1.height } <= 28 * 8, "a change on top of the blur damages only itself: \(dmg)")
+        for r in dmg { kept.clear(r, to: .black); kept.draw(b, in: r); kept.copy(r, into: &out) }
+        var whole = Canvas(width: 128, height: 128, scale: 2, background: .black)
+        whole.draw(b)
+        c.expect(kept.bitmap == whole.bitmap, "the kept blur's partial redraw equals a full draw")
+        c.expect(out == whole.bitmap, "converting only the damage gives the same bytes as converting everything")
+        let under = d.damage(since: b)
+        c.expect(under.contains { $0.x <= 0 && $0.y <= 0 && $0.width >= 128 && $0.height >= 128 }, "a change under the blur redraws all of it: \(under)")
+        for r in under { kept.clear(r, to: .black); kept.draw(d, in: r) }
+        whole = Canvas(width: 128, height: 128, scale: 2, background: .black)
+        whole.draw(d)
+        c.expect(kept.bitmap == whole.bitmap, "after a change under the blur, partial equals full")
+        // The 8-bit copy scrolls like the canvas.
+        var scrolled = whole.bitmap, canvas = whole
+        canvas.scroll(PixelRect(x: 10, y: 20, width: 60, height: 70), dx: 3, dy: -9)
+        scrolled.scroll(PixelRect(x: 10, y: 20, width: 60, height: 70), dx: 3, dy: -9)
+        c.expect(scrolled == canvas.bitmap, "Bitmap.scroll moves pixels as Canvas.scroll does")
+    },
     Check("render.scroll-blit") { c in
         func frame(offsetY: Double, highlightRow: Int = -1) -> DisplayList {
             var l = DisplayList(width: 100, height: 100, scale: 2)

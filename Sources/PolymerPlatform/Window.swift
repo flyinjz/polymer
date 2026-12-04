@@ -118,11 +118,15 @@ public struct FrameBuffer: Equatable, Sendable {
     public var width: Int
     public var height: Int
     public var pixels: [UInt8]
+    /// Pixels that changed since the frame before; nil when unknown (present all of it).
+    /// Empty when nothing changed, so a window can skip presenting.
+    public var damage: [PixelRect]?
 
-    public init(width: Int, height: Int, pixels: [UInt8]) {
+    public init(width: Int, height: Int, pixels: [UInt8], damage: [PixelRect]? = nil) {
         self.width = max(0, width)
         self.height = max(0, height)
         self.pixels = pixels
+        self.damage = damage
     }
 
     public static let empty = FrameBuffer(width: 0, height: 0, pixels: [])
@@ -188,6 +192,31 @@ public protocol WindowRunner: Sendable {
         renderFrame: @escaping @MainActor () -> FrameBuffer,
         needsAnimation: @escaping @MainActor () -> Bool
     ) throws
+
+    /// The same, and `onOpen` receives the open window, so the host can call
+    /// `requestRedraw()` when state changes outside an event (a timer, a task).
+    @MainActor
+    func runWindow(
+        options: WindowOptions,
+        onEvent: @escaping @MainActor (WindowEvent) -> Void,
+        renderFrame: @escaping @MainActor () -> FrameBuffer,
+        needsAnimation: @escaping @MainActor () -> Bool,
+        onOpen: @escaping @MainActor (any WindowSession) -> Void
+    ) throws
+}
+
+extension WindowRunner {
+    /// Runners without a session to hand out redraw only after events.
+    @MainActor
+    public func runWindow(
+        options: WindowOptions,
+        onEvent: @escaping @MainActor (WindowEvent) -> Void,
+        renderFrame: @escaping @MainActor () -> FrameBuffer,
+        needsAnimation: @escaping @MainActor () -> Bool,
+        onOpen: @escaping @MainActor (any WindowSession) -> Void
+    ) throws {
+        try runWindow(options: options, onEvent: onEvent, renderFrame: renderFrame, needsAnimation: needsAnimation)
+    }
 }
 
 /// Deterministic headless `WindowRunner` that replays a scripted `[WindowEvent]` sequence,

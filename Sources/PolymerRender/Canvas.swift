@@ -14,6 +14,11 @@ public struct Canvas {
     public private(set) var pixels: [Float]
     /// Glyph masks kept between draws; nil rasterises every glyph afresh (same pixels either way).
     public var glyphCache: GlyphCache?
+    /// Keep each backdrop blur's result between `draw(_:in:)` calls, so a region
+    /// that covers only part of a blur whose backdrop did not change copies it
+    /// instead of blurring again (`DisplayList.damage(since:)` says when that holds).
+    public var keepsBlurs = false
+    private var keptBlurs: [DisplayItem: [Float]] = [:]
     /// Drawing is limited to this pixel rectangle.
     public private(set) var clip: PixelRect
     /// Added to every position drawn, in points (a scroll view moves its content this way).
@@ -76,11 +81,31 @@ public struct Canvas {
         let ix0 = max(clip.x, Int(x0.rounded(.down))), iy0 = max(clip.y, Int(y0.rounded(.down)))
         let ix1 = min(clip.x + clip.width, Int(x1.rounded(.up))), iy1 = min(clip.y + clip.height, Int(y1.rounded(.up)))
         guard ix0 < ix1, iy0 < iy1 else { return }
-        for y in iy0..<iy1 {
-            let cy = min(Double(y + 1), y1) - max(Double(y), y0)
-            for x in ix0..<ix1 {
-                let cx = min(Double(x + 1), x1) - max(Double(x), x0)
-                blend((y * width + x) * 4, color, Float(cx * cy))
+        // `blend` inlined over a pointer: the same arithmetic, without per-pixel
+        // range and bounds checks (rect fills cover most pixels; debug builds crawl otherwise).
+        let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
+        let w = width
+        pixels.withUnsafeMutableBufferPointer { buf in
+            guard let p = buf.baseAddress else { return }
+            var y = iy0
+            while y < iy1 {
+                let top = Double(y), bottom = Double(y + 1)
+                let cy = (y1 < bottom ? y1 : bottom) - (top < y0 ? y0 : top)
+                var x = ix0, i = (y * w + ix0) * 4
+                while x < ix1 {
+                    let left = Double(x), right = Double(x + 1)
+                    let cx = (x1 < right ? x1 : right) - (left < x0 ? x0 : left)
+                    let a = op * Float(cx * cy)
+                    if a > 0 {
+                        let k = 1 - a
+                        p[i] = cr * a + p[i] * k
+                        p[i + 1] = cg * a + p[i + 1] * k
+                        p[i + 2] = cb * a + p[i + 2] * k
+                        p[i + 3] = a + p[i + 3] * k
+                    }
+                    x += 1; i += 4
+                }
+                y += 1
             }
         }
     }
@@ -97,11 +122,32 @@ public struct Canvas {
         let y0 = max(m.top, clip.y), y1 = min(m.top + m.height, clip.y + clip.height)
         let x0 = max(m.left, clip.x), x1 = min(m.left + m.width, clip.x + clip.width)
         guard x0 < x1, y0 < y1 else { return }
-        for y in y0..<y1 {
-            let row = (y - m.top) * m.width - m.left
-            for x in x0..<x1 {
-                let c = m.coverage[row + x]
-                if c > 0 { blend((y * width + x) * 4, color, c) }
+        // `blend` inlined over pointers, as in `fill(_:_:)`.
+        let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
+        let w = width
+        m.coverage.withUnsafeBufferPointer { cov in
+            pixels.withUnsafeMutableBufferPointer { buf in
+                guard let p = buf.baseAddress, let mc = cov.baseAddress else { return }
+                var y = y0
+                while y < y1 {
+                    let row = (y - m.top) * m.width - m.left
+                    var x = x0, i = (y * w + x0) * 4
+                    while x < x1 {
+                        let c = mc[row + x]
+                        if c > 0 {
+                            let a = op * c
+                            if a > 0 {
+                                let k = 1 - a
+                                p[i] = cr * a + p[i] * k
+                                p[i + 1] = cg * a + p[i + 1] * k
+                                p[i + 2] = cb * a + p[i + 2] * k
+                                p[i + 3] = a + p[i + 3] * k
+                            }
+                        }
+                        x += 1; i += 4
+                    }
+                    y += 1
+                }
             }
         }
     }
@@ -204,26 +250,62 @@ public struct Canvas {
     public mutating func backdropBlur(_ rect: Rect, radius: Double) {
         guard radius > 0, !rect.isEmpty else { return }
         let box = PixelRect.covering(rect, origin: origin, scale: scale).clamped(to: clip)
-        guard !box.isEmpty else { return }
+        guard !box.isEmpty, let buf = blurred(box, radius: radius) else { return }
+        write(buf, of: box, in: box)
+    }
+
+    /// The pixels of `box` blurred, as a `box`-sized buffer; nil when the radius rounds to nothing.
+    private func blurred(_ box: PixelRect, radius: Double) -> [Float]? {
         let radii = Self.gaussBoxRadii(sigma: radius * scale)
-        guard radii.0 > 0 || radii.1 > 0 || radii.2 > 0 else { return }
+        guard radii.0 > 0 || radii.1 > 0 || radii.2 > 0 else { return nil }
         let bw = box.width, bh = box.height
         var bufA = [Float](repeating: 0, count: bw * bh * 4)
         var bufB = [Float](repeating: 0, count: bw * bh * 4)
-        for y in 0..<bh {
-            let srcRow = ((box.y + y) * width + box.x) * 4
-            let dstRow = y * bw * 4
-            for i in 0..<(bw * 4) { bufA[dstRow + i] = pixels[srcRow + i] }
+        let w = width
+        pixels.withUnsafeBufferPointer { src in
+            bufA.withUnsafeMutableBufferPointer { dst in
+                guard let s = src.baseAddress, let d = dst.baseAddress else { return }
+                for y in 0..<bh { (d + y * bw * 4).update(from: s + ((box.y + y) * w + box.x) * 4, count: bw * 4) }
+            }
         }
         for r in [radii.0, radii.1, radii.2] where r > 0 {
             Self.boxBlurH(src: bufA, dst: &bufB, w: bw, h: bh, r: r)
             Self.boxBlurV(src: bufB, dst: &bufA, w: bw, h: bh, r: r)
         }
-        for y in 0..<bh {
-            let dstRow = ((box.y + y) * width + box.x) * 4
-            let srcRow = y * bw * 4
-            for i in 0..<(bw * 4) { pixels[dstRow + i] = bufA[srcRow + i] }
+        return bufA
+    }
+
+    /// Copies the part `rect` of `buf` (a `box`-sized buffer) into the pixels.
+    private mutating func write(_ buf: [Float], of box: PixelRect, in rect: PixelRect) {
+        let w = width
+        buf.withUnsafeBufferPointer { src in
+            pixels.withUnsafeMutableBufferPointer { dst in
+                guard let s = src.baseAddress, let d = dst.baseAddress else { return }
+                for y in rect.y..<(rect.y + rect.height) {
+                    (d + (y * w + rect.x) * 4).update(from: s + ((y - box.y) * box.width + (rect.x - box.x)) * 4, count: rect.width * 4)
+                }
+            }
         }
+    }
+
+    /// The blurred backdrop of `item` over its whole bounds: blurred now when `region`
+    /// covers them (and kept), else the kept result, else nil.
+    private mutating func keptBlur(_ item: DisplayItem, radius: Double, region: PixelRect) -> [Float]? {
+        guard keepsBlurs else { return nil }
+        let box = item.bounds.clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
+        if region.contains(box) {
+            let buf = blurred(box, radius: radius)
+            keptBlurs[item] = buf
+            return buf
+        }
+        return keptBlurs[item]
+    }
+
+    /// Forgets kept blurs that `list` no longer draws.
+    public mutating func keepBlurs(of list: DisplayList) {
+        guard !keptBlurs.isEmpty else { return }
+        let live = Set(list.items.lazy.filter { if case .backdropBlur = $0.operation { return true }; return false })
+        keptBlurs = keptBlurs.filter { live.contains($0.key) }
     }
 
     /// Three box radii approximating a Gaussian of standard deviation `sigma` pixels.
@@ -240,35 +322,48 @@ public struct Canvas {
         return (0 < m ? rl : ru, 1 < m ? rl : ru, 2 < m ? rl : ru)
     }
 
+    // Box blurs over pointers. Each output value is summed in the same order as a
+    // plain per-pixel loop, so the result is identical; the vertical pass walks
+    // rows with one running sum per column, so memory is read in order.
     private static func boxBlurH(src: [Float], dst: inout [Float], w: Int, h: Int, r: Int) {
         let inv = Float(1) / Float(2 * r + 1)
-        for y in 0..<h {
-            let row = y * w * 4
-            let f0 = src[row], f1 = src[row + 1], f2 = src[row + 2], f3 = src[row + 3]
-            let lOff = row + (w - 1) * 4
-            let l0 = src[lOff], l1 = src[lOff + 1], l2 = src[lOff + 2], l3 = src[lOff + 3]
-            var a0 = Float(r + 1) * f0, a1 = Float(r + 1) * f1, a2 = Float(r + 1) * f2, a3 = Float(r + 1) * f3
-            for j in 0..<r {
-                let o = row + min(j, w - 1) * 4
-                a0 += src[o]; a1 += src[o + 1]; a2 += src[o + 2]; a3 += src[o + 3]
-            }
-            for x in 0..<w {
-                let addIdx = x + r
-                let remIdx = x - r - 1
-                if addIdx < w {
-                    let o = row + addIdx * 4
-                    a0 += src[o]; a1 += src[o + 1]; a2 += src[o + 2]; a3 += src[o + 3]
-                } else {
-                    a0 += l0; a1 += l1; a2 += l2; a3 += l3
+        src.withUnsafeBufferPointer { sb in
+            dst.withUnsafeMutableBufferPointer { db in
+                guard let s = sb.baseAddress, let d = db.baseAddress else { return }
+                var y = 0
+                while y < h {
+                    let row = y * w * 4
+                    let f0 = s[row], f1 = s[row + 1], f2 = s[row + 2], f3 = s[row + 3]
+                    let lOff = row + (w - 1) * 4
+                    let l0 = s[lOff], l1 = s[lOff + 1], l2 = s[lOff + 2], l3 = s[lOff + 3]
+                    var a0 = Float(r + 1) * f0, a1 = Float(r + 1) * f1, a2 = Float(r + 1) * f2, a3 = Float(r + 1) * f3
+                    var j = 0
+                    while j < r {
+                        let o = row + (j < w - 1 ? j : w - 1) * 4
+                        a0 += s[o]; a1 += s[o + 1]; a2 += s[o + 2]; a3 += s[o + 3]
+                        j += 1
+                    }
+                    var x = 0
+                    while x < w {
+                        let addIdx = x + r, remIdx = x - r - 1
+                        if addIdx < w {
+                            let o = row + addIdx * 4
+                            a0 += s[o]; a1 += s[o + 1]; a2 += s[o + 2]; a3 += s[o + 3]
+                        } else {
+                            a0 += l0; a1 += l1; a2 += l2; a3 += l3
+                        }
+                        if remIdx >= 0 {
+                            let o = row + remIdx * 4
+                            a0 -= s[o]; a1 -= s[o + 1]; a2 -= s[o + 2]; a3 -= s[o + 3]
+                        } else {
+                            a0 -= f0; a1 -= f1; a2 -= f2; a3 -= f3
+                        }
+                        let o = row + x * 4
+                        d[o] = a0 * inv; d[o + 1] = a1 * inv; d[o + 2] = a2 * inv; d[o + 3] = a3 * inv
+                        x += 1
+                    }
+                    y += 1
                 }
-                if remIdx >= 0 {
-                    let o = row + remIdx * 4
-                    a0 -= src[o]; a1 -= src[o + 1]; a2 -= src[o + 2]; a3 -= src[o + 3]
-                } else {
-                    a0 -= f0; a1 -= f1; a2 -= f2; a3 -= f3
-                }
-                let o = row + x * 4
-                dst[o] = a0 * inv; dst[o + 1] = a1 * inv; dst[o + 2] = a2 * inv; dst[o + 3] = a3 * inv
             }
         }
     }
@@ -276,33 +371,37 @@ public struct Canvas {
     private static func boxBlurV(src: [Float], dst: inout [Float], w: Int, h: Int, r: Int) {
         let inv = Float(1) / Float(2 * r + 1)
         let stride = w * 4
-        for x in 0..<w {
-            let col = x * 4
-            let f0 = src[col], f1 = src[col + 1], f2 = src[col + 2], f3 = src[col + 3]
-            let lOff = (h - 1) * stride + col
-            let l0 = src[lOff], l1 = src[lOff + 1], l2 = src[lOff + 2], l3 = src[lOff + 3]
-            var a0 = Float(r + 1) * f0, a1 = Float(r + 1) * f1, a2 = Float(r + 1) * f2, a3 = Float(r + 1) * f3
-            for j in 0..<r {
-                let o = min(j, h - 1) * stride + col
-                a0 += src[o]; a1 += src[o + 1]; a2 += src[o + 2]; a3 += src[o + 3]
-            }
-            for y in 0..<h {
-                let addIdx = y + r
-                let remIdx = y - r - 1
-                if addIdx < h {
-                    let o = addIdx * stride + col
-                    a0 += src[o]; a1 += src[o + 1]; a2 += src[o + 2]; a3 += src[o + 3]
-                } else {
-                    a0 += l0; a1 += l1; a2 += l2; a3 += l3
+        var acc = [Float](repeating: 0, count: stride)
+        src.withUnsafeBufferPointer { sb in
+            dst.withUnsafeMutableBufferPointer { db in
+                acc.withUnsafeMutableBufferPointer { ab in
+                    guard let s = sb.baseAddress, let d = db.baseAddress, let a = ab.baseAddress else { return }
+                    let first = s, last = s + (h - 1) * stride
+                    var i = 0
+                    while i < stride { a[i] = Float(r + 1) * first[i]; i += 1 }
+                    var j = 0
+                    while j < r {
+                        let row = s + (j < h - 1 ? j : h - 1) * stride
+                        i = 0
+                        while i < stride { a[i] += row[i]; i += 1 }
+                        j += 1
+                    }
+                    var y = 0
+                    while y < h {
+                        let addIdx = y + r, remIdx = y - r - 1
+                        let add = addIdx < h ? s + addIdx * stride : last
+                        let rem = remIdx >= 0 ? s + remIdx * stride : first
+                        let out = d + y * stride
+                        i = 0
+                        while i < stride {
+                            let v = a[i] + add[i] - rem[i]
+                            a[i] = v
+                            out[i] = v * inv
+                            i += 1
+                        }
+                        y += 1
+                    }
                 }
-                if remIdx >= 0 {
-                    let o = remIdx * stride + col
-                    a0 -= src[o]; a1 -= src[o + 1]; a2 -= src[o + 2]; a3 -= src[o + 3]
-                } else {
-                    a0 -= f0; a1 -= f1; a2 -= f2; a3 -= f3
-                }
-                let o = y * stride + col
-                dst[o] = a0 * inv; dst[o + 1] = a1 * inv; dst[o + 2] = a2 * inv; dst[o + 3] = a3 * inv
             }
         }
     }
@@ -345,7 +444,17 @@ public struct Canvas {
         let savedClip = clip, savedOrigin = origin
         var cachedClipPaths: [Path] = []
         var cachedClipMask = CoverageMask.empty
-        for item in list.items where item.bounds.intersects(region) {
+        // A kept blur covering the whole region overwrites everything drawn before it: start there.
+        var first = 0
+        if keepsBlurs, !keptBlurs.isEmpty {
+            for k in list.items.indices.reversed() {
+                let item = list.items[k]
+                guard case .backdropBlur = item.operation, item.clipPaths.isEmpty else { continue }
+                let box = item.bounds.clamped(to: canvasRect)
+                if box.contains(region), !region.contains(box), keptBlurs[item] != nil { first = k; break }
+            }
+        }
+        for item in list.items[first...] where item.bounds.intersects(region) {
             clip = item.clip.clamped(to: region)
             origin = item.origin
             if item.clipPaths.isEmpty {
@@ -354,14 +463,21 @@ public struct Canvas {
                 case .path(let p, let c): fill(p, c)
                 case .glyphs(let g): drawGlyphs(g.glyphs, font: g.font, size: g.size, at: g.position, color: g.color, options: g.options)
                 case .image(let img, let r, let op, let f): drawImage(img, in: r, opacity: op, filter: f)
-                case .backdropBlur(let r, let radius): backdropBlur(r, radius: radius)
+                case .backdropBlur(let r, let radius):
+                    if let buf = keptBlur(item, radius: radius, region: region) {
+                        let box = item.bounds.clamped(to: canvasRect)
+                        let w = box.clamped(to: clip)
+                        if !w.isEmpty { write(buf, of: box, in: w) }
+                    } else {
+                        backdropBlur(r, radius: radius)
+                    }
                 }
             } else {
                 if item.clipPaths != cachedClipPaths {
                     cachedClipPaths = item.clipPaths
                     cachedClipMask = clipCoverageMask(for: item.clipPaths)
                 }
-                drawClipped(item, activeClip: clip, clipMask: cachedClipMask)
+                drawClipped(item, activeClip: clip, clipMask: cachedClipMask, region: region)
             }
         }
         clip = savedClip; origin = savedOrigin
@@ -423,7 +539,7 @@ public struct Canvas {
         return CoverageMask(left: rect.x, top: rect.y, width: rw, height: rh, coverage: combined)
     }
 
-    private mutating func drawClipped(_ item: DisplayItem, activeClip: PixelRect, clipMask: CoverageMask) {
+    private mutating func drawClipped(_ item: DisplayItem, activeClip: PixelRect, clipMask: CoverageMask, region: PixelRect) {
         guard clipMask.width > 0, clipMask.height > 0 else { return }
         let maskRect = PixelRect(x: clipMask.left, y: clipMask.top, width: clipMask.width, height: clipMask.height)
         let effectiveClip = activeClip.clamped(to: maskRect)
@@ -441,7 +557,8 @@ public struct Canvas {
         case .image(let img, let r, let op, let f):
             drawImageClipped(img, in: r, opacity: op, filter: f, clipMask: clipMask, clip: effectiveClip)
         case .backdropBlur(let r, let radius):
-            backdropBlurClipped(r, radius: radius, blurBounds: item.bounds, clipMask: clipMask, writeClip: effectiveClip)
+            let kept = keptBlur(item, radius: radius, region: region)
+            backdropBlurClipped(r, radius: radius, blurBounds: item.bounds, clipMask: clipMask, writeClip: effectiveClip, kept: kept)
         }
     }
 
@@ -549,27 +666,14 @@ public struct Canvas {
     }
 
     private mutating func backdropBlurClipped(_ rect: Rect, radius: Double, blurBounds: PixelRect,
-                                              clipMask: CoverageMask, writeClip: PixelRect) {
+                                              clipMask: CoverageMask, writeClip: PixelRect, kept: [Float]?) {
         guard radius > 0, !rect.isEmpty else { return }
         let canvasRect = PixelRect(x: 0, y: 0, width: width, height: height)
         let blurBox = blurBounds.clamped(to: canvasRect)
         guard !blurBox.isEmpty else { return }
         let writeBox = blurBox.clamped(to: writeClip)
-        guard !writeBox.isEmpty else { return }
-        let radii = Self.gaussBoxRadii(sigma: radius * scale)
-        guard radii.0 > 0 || radii.1 > 0 || radii.2 > 0 else { return }
-        let bw = blurBox.width, bh = blurBox.height
-        var bufA = [Float](repeating: 0, count: bw * bh * 4)
-        var bufB = [Float](repeating: 0, count: bw * bh * 4)
-        for y in 0..<bh {
-            let srcRow = ((blurBox.y + y) * width + blurBox.x) * 4
-            let dstRow = y * bw * 4
-            for i in 0..<(bw * 4) { bufA[dstRow + i] = pixels[srcRow + i] }
-        }
-        for r in [radii.0, radii.1, radii.2] where r > 0 {
-            Self.boxBlurH(src: bufA, dst: &bufB, w: bw, h: bh, r: r)
-            Self.boxBlurV(src: bufB, dst: &bufA, w: bw, h: bh, r: r)
-        }
+        guard !writeBox.isEmpty, let bufA = kept ?? blurred(blurBox, radius: radius) else { return }
+        let bw = blurBox.width
         for y in writeBox.y..<(writeBox.y + writeBox.height) {
             let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
             let blurRow = (y - blurBox.y) * bw
@@ -599,35 +703,58 @@ public struct Canvas {
         let r = region.clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
         guard !r.isEmpty else { return }
         let a = Float(color.opacity)
-        let px: (Float, Float, Float, Float) = a > 0 ? (Float(color.red) * a, Float(color.green) * a, Float(color.blue) * a, a) : (0, 0, 0, 0)
-        for y in r.y..<(r.y + r.height) {
-            for x in r.x..<(r.x + r.width) {
-                let i = (y * width + x) * 4
-                pixels[i] = px.0; pixels[i + 1] = px.1; pixels[i + 2] = px.2; pixels[i + 3] = px.3
+        let px = a > 0 ? SIMD4<Float>(Float(color.red) * a, Float(color.green) * a, Float(color.blue) * a, a) : .zero
+        let w = width
+        pixels.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress else { return }
+            for y in r.y..<(r.y + r.height) {
+                var i = (y * w + r.x) * 16
+                let end = i + r.width * 16
+                while i < end { (base + i).storeBytes(of: px, as: SIMD4<Float>.self); i += 16 }
             }
         }
     }
 
     /// 8-bit sRGB, straight alpha.
     public var bitmap: Bitmap {
-        var out = [UInt8](repeating: 0, count: width * height * 4)
+        var out = Bitmap(width: width, height: height)
+        copy(PixelRect(x: 0, y: 0, width: width, height: height), into: &out)
+        return out
+    }
+
+    /// Converts the pixels of `region` into `out` (same size as the canvas) as
+    /// 8-bit straight alpha, leaving the rest of `out` as it was. A window
+    /// keeps one `Bitmap` and converts only what changed each frame.
+    public func copy(_ region: PixelRect, into out: inout Bitmap) {
+        let r = region.clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
+        guard !r.isEmpty, out.width == width, out.height == height else { return }
+        let w = width
         // Pointer loop: runs over every pixel; ranges and array subscripts are slow in debug builds.
-        let n = min(pixels.count, out.count)
         pixels.withUnsafeBufferPointer { src in
-            out.withUnsafeMutableBufferPointer { dst in
+            out.pixels.withUnsafeMutableBufferPointer { dst in
                 guard let p = src.baseAddress, let o = dst.baseAddress else { return }
-                var i = 0
-                while i + 3 < n {
-                    let a = p[i + 3]
-                    let inv: Float = a > 0 ? 1 / a : 0
-                    o[i] = UInt8(min(max(p[i] * inv * 255 + 0.5, 0), 255))
-                    o[i + 1] = UInt8(min(max(p[i + 1] * inv * 255 + 0.5, 0), 255))
-                    o[i + 2] = UInt8(min(max(p[i + 2] * inv * 255 + 0.5, 0), 255))
-                    o[i + 3] = UInt8(min(max(a * 255 + 0.5, 0), 255))
-                    i += 4
+                for y in r.y..<(r.y + r.height) {
+                    var i = (y * w + r.x) * 4
+                    let end = i + r.width * 4
+                    while i < end {
+                        let a = p[i + 3]
+                        if a == 1 {   // opaque, the usual case: no division (x * 1 is exact, so the same bytes)
+                            o[i] = UInt8(min(max(p[i] * 255 + 0.5, 0), 255))
+                            o[i + 1] = UInt8(min(max(p[i + 1] * 255 + 0.5, 0), 255))
+                            o[i + 2] = UInt8(min(max(p[i + 2] * 255 + 0.5, 0), 255))
+                            o[i + 3] = 255
+                            i += 4
+                            continue
+                        }
+                        let inv: Float = a > 0 ? 1 / a : 0
+                        o[i] = UInt8(min(max(p[i] * inv * 255 + 0.5, 0), 255))
+                        o[i + 1] = UInt8(min(max(p[i + 1] * inv * 255 + 0.5, 0), 255))
+                        o[i + 2] = UInt8(min(max(p[i + 2] * inv * 255 + 0.5, 0), 255))
+                        o[i + 3] = UInt8(min(max(a * 255 + 0.5, 0), 255))
+                        i += 4
+                    }
                 }
             }
         }
-        return Bitmap(width: width, height: height, pixels: out)
     }
 }

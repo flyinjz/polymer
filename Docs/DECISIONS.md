@@ -228,3 +228,20 @@ face may already have been made; add one line-pair per new decision.
   `--ignore-color` matches exact RGB in either image. `app.purity` now
   scans the whole package (not only `Sources/`) and refuses a
   `.package(` other than Polymer in a manifest (stricter, never looser).
+- 2026-12-04: frames cost only what changed. Measured headless on the
+  i2s playing window (1240x780 @2x, release; i2s `--self-test perf`):
+  every frame converted the whole float canvas to 8-bit (19 ms, any
+  change); a window-wide `BackdropBlur` made every change under or over it
+  redraw and re-blur the whole window (130 ms). Now `ViewTree` keeps the
+  8-bit frame and converts/scrolls only damage; `damage(since:)` expands a
+  blur only when something drawn *before* it changed under it, and a
+  canvas with `keepsBlurs` copies the kept blur result for partial
+  redraws (memory: one float buffer per blur, traded for 100+ ms a
+  frame); a kept blur covering the region skips everything under it; box
+  blurs run row-wise over pointers (identical sums). Over 32 damage
+  pieces merge into one box (pairwise merging was cubic). `FrameBuffer`
+  carries `damage`; the Mac view renders once per run-loop pass after
+  events and invalidates only damaged rects (nothing for no-op pointer
+  moves), drawing only those pixels. `WindowRunner.runWindow(…onOpen:)`
+  hands the host its session so state changed off-event (a playback
+  timer) requests a redraw; runners without it keep the old behaviour.

@@ -113,6 +113,8 @@ public struct AppCommandLine: Equatable, Sendable {
     public var scale: Double?
     /// `--data <dir>`: `Platform.paths` all point under this folder (`AppPaths.scratch`).
     public var dataDirectory: String?
+    /// `--music <dir>`: the folder a music app scans instead of the user's Music folder.
+    public var musicDirectory: String?
     /// `--headless-render <out.png>`.
     public var renderPath: String?
     /// `--tree`: print the element tree.
@@ -130,7 +132,7 @@ public struct AppCommandLine: Equatable, Sendable {
     public var isHeadless: Bool { renderPath != nil || printTree || listScreens || selfTest != nil }
 
     // Options that take a value. Another option (for example `--window <id>`) is added here and in `parse`.
-    static let valueOptions: Set<String> = Set(["--screen", "--size", "--scale", "--data", "--headless-render", "--self-test"] + HeadlessStep.options)
+    static let valueOptions: Set<String> = Set(["--screen", "--size", "--scale", "--data", "--music", "--headless-render", "--self-test"] + HeadlessStep.options)
     static let flagOptions: Set<String> = ["--tree", "--list-screens"]
 
     public static let usage = """
@@ -142,6 +144,7 @@ public struct AppCommandLine: Equatable, Sendable {
           --screen <name>               Use a named screen instead of the window body.
           --size WxH --scale N          Size in points and pixels per point.
           --data <dir>                  Keep all app data under <dir>, never the real folders (also for a window run).
+          --music <dir>                 Scan <dir> instead of the user's Music folder (music apps).
           --click "text"  --click-id id  --right-click "text"  --right-click-id id
           --key K  --scroll N  --hover "text"  --press "text"
                                         Input steps, applied in order before rendering or printing.
@@ -167,6 +170,7 @@ public struct AppCommandLine: Equatable, Sendable {
             switch a {
             case "--screen": cl.screen = v
             case "--data": cl.dataDirectory = v
+            case "--music": cl.musicDirectory = v
             case "--headless-render": cl.renderPath = v
             case "--self-test": cl.selfTest = v
             case "--scale":

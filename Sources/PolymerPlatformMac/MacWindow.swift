@@ -33,6 +33,17 @@ public struct MacWindowRunner: WindowRunner {
         renderFrame: @escaping @MainActor () -> FrameBuffer,
         needsAnimation: @escaping @MainActor () -> Bool
     ) throws {
+        try runWindow(options: options, onEvent: onEvent, renderFrame: renderFrame, needsAnimation: needsAnimation, onOpen: { _ in })
+    }
+
+    @MainActor
+    public func runWindow(
+        options: WindowOptions,
+        onEvent: @escaping @MainActor (WindowEvent) -> Void,
+        renderFrame: @escaping @MainActor () -> FrameBuffer,
+        needsAnimation: @escaping @MainActor () -> Bool,
+        onOpen: @escaping @MainActor (any WindowSession) -> Void
+    ) throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
 
@@ -80,6 +91,7 @@ public struct MacWindowRunner: WindowRunner {
         onEvent(.resized(size: Size(width: Double(contentRect.width), height: Double(contentRect.height)), scale: scale))
         hostView.needsDisplay = true
         hostView.syncAnimationTimer()
+        onOpen(hostView)
 
         app.run()
         // Keep delegate alive through the run loop.
@@ -118,6 +130,9 @@ private final class MacPolymerView: NSView, WindowSession {
     private var animationTimer: Timer?
     private var lastTickTimestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var closedDispatched = false
+    /// The last rendered frame, drawn from in `draw(_:)`; nil when it must be rendered again.
+    private var frameBuffer: FrameBuffer?
+    private var renderScheduled = false
 
     var title: String {
         get { window?.title ?? "" }
@@ -167,7 +182,36 @@ private final class MacPolymerView: NSView, WindowSession {
     override var acceptsFirstResponder: Bool { true }
 
     func requestRedraw() {
-        needsDisplay = true
+        scheduleRender()
+    }
+
+    /// Renders once after the events already queued are handled, then marks only
+    /// the pixels that changed for display (nothing when nothing changed).
+    private func scheduleRender() {
+        guard !renderScheduled else { return }
+        renderScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.renderNow() }
+        }
+    }
+
+    private func renderNow() {
+        renderScheduled = false
+        let old = frameBuffer
+        let fb = renderFrame()
+        frameBuffer = fb
+        guard let old, old.width == fb.width, old.height == fb.height, let damage = fb.damage else {
+            needsDisplay = true
+            return
+        }
+        let s = pixelScale(fb)
+        for r in damage {
+            setNeedsDisplay(NSRect(x: Double(r.x) / s, y: Double(r.y) / s, width: Double(r.width) / s, height: Double(r.height) / s))
+        }
+    }
+
+    private func pixelScale(_ fb: FrameBuffer) -> Double {
+        bounds.width > 0 ? Double(fb.width) / Double(bounds.width) : 1
     }
 
     func close() {
@@ -177,6 +221,7 @@ private final class MacPolymerView: NSView, WindowSession {
     func emitResize() {
         let scale = Double(window?.backingScaleFactor ?? 1.0)
         onEvent(.resized(size: Size(width: Double(bounds.width), height: Double(bounds.height)), scale: scale))
+        frameBuffer = nil
         needsDisplay = true
         syncAnimationTimer()
     }
@@ -203,7 +248,7 @@ private final class MacPolymerView: NSView, WindowSession {
         let dt = min(max(now - lastTickTimestamp, 1e-4), 0.1)
         lastTickTimestamp = now
         onEvent(.tick(dt: dt))
-        needsDisplay = true
+        scheduleRender()
         syncAnimationTimer()
     }
 
@@ -216,20 +261,32 @@ private final class MacPolymerView: NSView, WindowSession {
         }
     }
 
+    /// Copies only the dirty pixels of the last frame into a small image and draws that.
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let fb = renderFrame()
-        guard !fb.isEmpty else { return }
-
-        let data = Data(fb.pixels)
+        if frameBuffer == nil { renderNow() }
+        guard let fb = frameBuffer, !fb.isEmpty else { return }
+        let s = pixelScale(fb)
+        let x0 = max(0, Int((Double(dirtyRect.minX) * s).rounded(.down))), y0 = max(0, Int((Double(dirtyRect.minY) * s).rounded(.down)))
+        let x1 = min(fb.width, Int((Double(dirtyRect.maxX) * s).rounded(.up))), y1 = min(fb.height, Int((Double(dirtyRect.maxY) * s).rounded(.up)))
+        guard x0 < x1, y0 < y1 else { return }
+        let w = x1 - x0, h = y1 - y0
+        var data = Data(count: w * h * 4)
+        data.withUnsafeMutableBytes { dst in
+            fb.pixels.withUnsafeBytes { src in
+                for row in 0..<h {
+                    (dst.baseAddress! + row * w * 4).copyMemory(from: src.baseAddress! + ((y0 + row) * fb.width + x0) * 4, byteCount: w * 4)
+                }
+            }
+        }
         guard let provider = CGDataProvider(data: data as CFData) else { return }
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
         guard let image = CGImage(
-            width: fb.width,
-            height: fb.height,
+            width: w,
+            height: h,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
-            bytesPerRow: fb.width * 4,
+            bytesPerRow: w * 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: bitmapInfo,
             provider: provider,
@@ -238,11 +295,12 @@ private final class MacPolymerView: NSView, WindowSession {
             intent: .defaultIntent
         ) else { return }
 
+        let rect = CGRect(x: Double(x0) / s, y: Double(y0) / s, width: Double(w) / s, height: Double(h) / s)
         ctx.saveGState()
-        // Compensate for isFlipped = true so the top-down RGBA framebuffer renders upright.
+        // Compensate for isFlipped = true so the top-down RGBA rows render upright.
         ctx.translateBy(x: 0, y: bounds.height)
         ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(image, in: bounds)
+        ctx.draw(image, in: CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height))
         ctx.restoreGState()
     }
 
@@ -253,7 +311,7 @@ private final class MacPolymerView: NSView, WindowSession {
 
     private func dispatchAndRefresh(_ event: WindowEvent) {
         onEvent(event)
-        needsDisplay = true
+        scheduleRender()
         syncAnimationTimer()
     }
 
