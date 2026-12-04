@@ -1,13 +1,27 @@
 import Polymer
 
-// Deterministic scratch library for headless renders and checks:
-// "Artist N", "Record N-M", "Echo N M" (artist N, record M, track K). No files, no randomness.
+// Deterministic scratch library for headless renders and checks. No files, no randomness.
+// `tracks(artists:albumsPerArtist:tracksPerAlbum:)`: "Artist N", "Record N-M", "Echo N M K".
+// `library()`: the 400-song library of the reference images: "Artist N", "Record N-M",
+// "Echo K N" (track K of artist N), with genres, years, formats, plays and covers.
 
 struct FixtureTrack: Equatable {
     let artist: String
     let album: String
     let title: String
     let number: Int
+    /// Length shown in lists, in seconds (the audio itself is `ScratchLibrary.trackSeconds`).
+    var seconds = 180
+    var genre = "Ambient"
+    var year = 1960
+    var format = "FLAC"
+    var bitDepth = 16
+    var sampleRate = 44_100
+    var plays = 0
+    var liked = false
+    var addedDaysAgo = 365
+    /// Index of the album's generated cover (`CoverArt`), "REC n".
+    var cover = 0
 }
 
 enum ScratchLibrary {
@@ -20,6 +34,37 @@ enum ScratchLibrary {
                     out.append(FixtureTrack(artist: "Artist \(n)", album: "Record \(n)-\(m)", title: "Echo \(n) \(m) \(k)", number: k))
                 }
             }
+        }
+        return out
+    }
+
+    static let genres = ["Folk", "Electronic", "Ambient", "Jazz", "Rock", "Pop", "Hip-Hop"]
+
+    /// 400 songs on 53 albums by 37 artists; 75 liked, 5 never played. Same every run.
+    static func library(songs: Int = 400) -> [FixtureTrack] {
+        var out: [FixtureTrack] = []
+        out.reserveCapacity(songs)
+        var album = 0, artist = 0
+        while out.count < songs {
+            let albums = artist % 7 == 0 || artist % 7 == 2 || artist % 7 == 4 ? 2 : 1
+            for m in 0..<albums where out.count < songs {
+                let count = album < 3 ? [7, 6, 9][album] : 5 + (album * 5 + 2) % 6
+                for k in 0..<min(count, songs - out.count) {
+                    let i = out.count
+                    let feat = k == 1 && album % 9 == 0 || k == 5 && album % 9 == 1 || k == 6 && album % 11 == 2
+                    out.append(FixtureTrack(
+                        artist: feat ? "Artist \(artist) feat. Artist \((artist + 5) % 37)" : "Artist \(artist)",
+                        album: "Record \(artist)-\(m)", title: "Echo \(k) \(artist)", number: k + 1,
+                        seconds: 180 + 7 * k,
+                        genre: genres[(i * 5 + album * 3 + k * k) % genres.count],
+                        year: 1960 + album % 60,
+                        plays: i % 80 == 79 ? 0 : 2 + (i * 7) % 9,
+                        liked: i % 16 == 3 || i % 16 == 8 || i % 16 == 13,
+                        cover: album))
+                }
+                album += 1
+            }
+            artist += 1
         }
         return out
     }

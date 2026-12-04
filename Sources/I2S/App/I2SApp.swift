@@ -25,9 +25,8 @@ struct I2S: PolymerApplication {
         screens.register(name: "main-default", description: "Library of 72 songs, nothing playing", defaultSize: size) {
             MainWindow(player: Player(tracks: ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6), outputEnabled: false), fonts: fonts)
         }
-        screens.register(name: "main-playing", description: "Track 3 playing at 0:09", defaultSize: size) {
-            let tracks = ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6)
-            return MainWindow(player: Player.preview(tracks: tracks, current: 2, position: 9, playing: true), fonts: fonts)
+        screens.register(name: "main-playing", description: "Library of 400 songs, the first playing at 0:02", defaultSize: size) {
+            MainWindow(player: Player.preview(tracks: ScratchLibrary.library(), current: 0, position: 2, playing: true), fonts: fonts)
         }
     }
 
@@ -41,6 +40,7 @@ struct I2S: PolymerApplication {
                 && tracks.last?.title == "Echo 2 2 3"
             return ok ? [] : ["got \(tracks.count) tracks, first \(String(describing: tracks.first))"]
         },
+        AppSelfTest("modes", description: "Shuffle, repeat and volume") { Player.modeChecks() },
         AppSelfTest("player", description: "Playback advances, is audible, pauses, seeks and goes gapless to the next track") {
             let p = Player(tracks: ScratchLibrary.tracks(artists: 1, albumsPerArtist: 1, tracksPerAlbum: 3), outputEnabled: false)
             var problems: [String] = []
