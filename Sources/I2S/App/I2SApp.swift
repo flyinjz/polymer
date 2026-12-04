@@ -3,6 +3,7 @@
 //   swift run I2S --list-screens
 //   swift run I2S --self-test fixtures
 import Polymer
+import I2SCore
 
 @main
 struct I2S: PolymerApplication {
@@ -31,7 +32,10 @@ struct I2S: PolymerApplication {
     }
 
     var selfTests: [AppSelfTest] {
-        [AppSelfTest("fixtures", description: "Scratch library names are deterministic") {
+        [AppSelfTest("core", description: "The ported core's checks (data rules, themes, settings)") {
+            CoreChecks.run(dir: "/tmp/i2s-core-check")
+        },
+        AppSelfTest("fixtures", description: "Scratch library names are deterministic") {
             let tracks = ScratchLibrary.tracks(artists: 2, albumsPerArtist: 2, tracksPerAlbum: 3)
             let ok = tracks.count == 12 && tracks.first == FixtureTrack(artist: "Artist 1", album: "Record 1-1", title: "Echo 1 1 1", number: 1)
                 && tracks.last?.title == "Echo 2 2 3"

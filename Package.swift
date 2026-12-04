@@ -7,9 +7,13 @@ let package = Package(
     platforms: [.macOS(.v15)],
     dependencies: [.package(name: "Polymer", path: "../polymer")],
     targets: [
+        .target(
+            name: "I2SCore",
+            dependencies: [.product(name: "Polymer", package: "Polymer")]
+        ),
         .executableTarget(
             name: "I2S",
-            dependencies: [.product(name: "Polymer", package: "Polymer")]
+            dependencies: ["I2SCore", .product(name: "Polymer", package: "Polymer")]
         ),
     ]
 )
