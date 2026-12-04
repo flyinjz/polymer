@@ -61,7 +61,7 @@ public struct Check {
 public enum Checks {
     /// Every check, grouped by module, in dependency order.
     public static var all: [Check] {
-        baseChecks
+        baseChecks + collationChecks
             + textChecks + textAdvancedChecks
             + renderChecks + clipPathChecks
             + uiChecks + editingAndGridChecks

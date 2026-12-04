@@ -74,7 +74,7 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
   AAC decoder (did not compile), SHA256/UUID (P-base), `polymer diff` tool (`ImageDiff.swift`,
   `DiffCommand.swift`, `AppToolsChecks.swift`: type-checker timeout in the pixel loop). Redo these.
 - Kept, builds, checks pass (83): JPEG decoder + `ImageDecode.swift`, Clock/FileWatch/Workspace.
-- P-base: Codable (`JSONEncoder/Decoder`), `Date`/`Calendar`, SHA-256, UUID, `Format`, binary plist reader are in with Foundation-golden checks (`base.*`, commit 30f31fb); Collation is being written (see below).
+- P-base: Codable (`JSONEncoder/Decoder`), `Date`/`Calendar`, SHA-256, UUID, `Format`, binary plist reader are in with Foundation-golden checks (`base.*`, commit 30f31fb); Collation (`Collation.compare/fold`, generated table via `Tools/GenCollation.py`, `collation.*` checks) is in. Known mismatches vs Foundation (ß+letter, ẞ/ſ, Greek/Cyrillic accents, kana variants, rare symbols) are not in the checks.
 - Not started: P-windows, P-ui, P-design (Table, Menu, Sheet), P-audio, then i2s packages B..S.
 - Text debt: `text.coretext` wrapped cases are judged against single-line cases, not the 1.2
   bound (see DECISIONS.md). Owner to decide: tune the rasteriser or accept.
@@ -90,7 +90,7 @@ Run it (opens a real window and plays through the default output; owner only, ag
 
 **Do first, in order (stop at the first thing that is not working end to end):**
 1. DONE (2026-12-04, commit 76ecf41 in `~/i2s`, signed with `-c user.signingkey=8FDBF5E546CF3D68`): skeleton (package A). `@main I2S`, screen `main-empty` (placeholder text), self-test `fixtures`, `Resources/Fonts` (31 faces) and `Tests/Reference` (90 PNGs) copied from meimei; `I2S --screen main-empty --data /tmp/x --size 1240x780 --scale 2 --headless-render out.png` renders 2480x1560; `polymer check app.purity --path ~/i2s` passes (verified it fails on a planted `#if os`). Not yet in A: generated cover images in `Fixtures/`, per-screen masks; fonts are found relative to the repo root (cwd).
-2. Base types (P-base): Codable JSON, UUID, Date, Format, Collation, SHA-256 (redo; set-aside files in `/private/tmp/polymer-quarantine`), then the I2SCore port (B) with its 114 checks.
+2. P-base is done. Next: the I2SCore port (B) with its 114 checks.
 3. Table + Menu (P-design G1, G2), then main window shell, track table, player bar: the first screen that plays a fixture track (`main-playing` reference).
 4. Everything else follows `Docs/I2S_PORT.md` order. Redo `polymer diff` (fix the pixel-loop type-check timeout: split the closure into a plain function over `UnsafeBufferPointer`s).
 
