@@ -245,3 +245,11 @@ face may already have been made; add one line-pair per new decision.
   moves), drawing only those pixels. `WindowRunner.runWindow(…onOpen:)`
   hands the host its session so state changed off-event (a playback
   timer) requests a redraw; runners without it keep the old behaviour.
+- 2026-12-04: reduced-resolution blur for large radii tried and not landed
+  (patch kept outside the repo). Area-average by f = sigma/8, 3-box blur
+  small, bilinear upscale: 120 pt @2x window blur 95 ms -> 7-9 ms release,
+  but against the full-resolution blur on hard-edged blocks it differs by
+  max 3.3-9.8, mean 0.11-2.2 (of 255), worst at corners: the full blur
+  clamps edges on each of its 3 passes, which the small image only
+  approximates (padding once is worse: max ~40). Not shipped until it
+  matches to rounding; next try per-pass edge-cell correction or f = sigma/16.
