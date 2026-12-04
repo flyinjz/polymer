@@ -16,8 +16,8 @@ struct BarSlider: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Color(white: 1, opacity: 0.05).frame(width: width, height: 3)
-            Color(white: 1, opacity: 0.24).frame(width: width * fraction, height: 3)
+            Color(white: 1, opacity: 0.13).frame(width: width, height: 3)
+            Color(white: 1, opacity: 0.62).frame(width: width * fraction, height: 3)
         }
         .frame(width: width, height: 14, alignment: .leading)
         .background(Color(white: 0, opacity: 0.0001))

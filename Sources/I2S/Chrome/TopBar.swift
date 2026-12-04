@@ -27,12 +27,12 @@ struct TopBar: View {
 
     /// One of the three window squares.
     private var square: some View {
-        Color(white: 1, opacity: 0.015).frame(width: 12.5, height: 12.5).border(Color(hex: 0x3B333F), width: 1)
+        Color(hex: 0x2A2A2A).frame(width: 12.5, height: 12.5).border(Color(hex: 0x636363), width: 1)
     }
 
     /// A box with its left part filled: the sidebar toggle.
     private var sidebarIcon: some View {
-        let c = Color(hex: 0x4C474F)
+        let c = Color(hex: 0x939393)
         return HStack(spacing: 0) {
             c.frame(width: 4)
             Color(white: 0, opacity: 0.0001)
@@ -65,6 +65,6 @@ struct TopBar: View {
         .padding(EdgeInsets(top: 0, leading: 7, bottom: 0, trailing: 11))
         .frame(width: 380, height: 26)
         .background(theme.colors.surfaceElevated)
-        .border(Color(hex: 0x2D2731))
+        .border(theme.colors.border)
     }
 }

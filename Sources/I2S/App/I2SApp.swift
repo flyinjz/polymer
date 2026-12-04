@@ -37,6 +37,9 @@ struct I2S: PolymerApplication {
             return ok ? [] : ["got \(tracks.count) tracks, first \(String(describing: tracks.first))"]
         },
         AppSelfTest("modes", description: "Shuffle, repeat and volume") { Player.modeChecks() },
+        AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
+            Player.perfChecks(fonts: fonts)
+        },
         AppSelfTest("player", description: "Playback advances, is audible, pauses, seeks and goes gapless to the next track") {
             let p = Player(tracks: ScratchLibrary.tracks(artists: 1, albumsPerArtist: 1, tracksPerAlbum: 3), outputEnabled: false)
             var problems: [String] = []

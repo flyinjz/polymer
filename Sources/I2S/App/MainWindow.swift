@@ -43,8 +43,29 @@ struct MainWindow: View {
         }
         .padding(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
         .foregroundStyle(Theme.i2s.colors.textPrimary)
-        .background(Theme.i2s.colors.background)
+        .background(ArtBackdrop(player: player, fonts: fonts))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .theme(.i2s)
+    }
+}
+
+/// Behind the panels: the window colour, tinted by the playing track's cover, blurred and faded
+/// to half strength so it shows only as a soft wash through the panels.
+private struct ArtBackdrop: View {
+    let player: Player
+    let fonts: UIFonts
+
+    var body: some View {
+        ZStack {
+            Theme.i2s.colors.background
+            if let c = player.current {
+                CoverArt(index: player.tracks[c].cover, size: 1240, type: PanelType(fonts: fonts))
+                    .opacity(0.55)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                BackdropBlur(radius: 120).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 }

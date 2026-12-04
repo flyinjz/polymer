@@ -35,7 +35,7 @@ struct PanelBox<Content: View>: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
-            .background(Color(white: 0, opacity: 0.28))
+            .background(Color(white: 0, opacity: 0.55))
             .border(theme.colors.border)
             .overlay(ZStack {
                 tick(.topLeading); tick(.topTrailing); tick(.bottomLeading); tick(.bottomTrailing)
@@ -43,7 +43,7 @@ struct PanelBox<Content: View>: View {
     }
 
     private func tick(_ corner: Alignment) -> some View {
-        let color = theme.colors.textDisabled
+        let color = theme.colors.textSecondary
         return ZStack(alignment: corner) {
             color.frame(width: 6, height: 1)
             color.frame(width: 1, height: 6)

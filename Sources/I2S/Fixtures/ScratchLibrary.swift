@@ -71,7 +71,7 @@ enum ScratchLibrary {
 }
 
 extension ScratchLibrary {
-    /// Seconds of audio per fixture track.
+    /// Seconds of audio per fixture track when no length is given (short, for checks).
     static let trackSeconds = 24.0
 
     /// Pitch of track `index`: a pentatonic ladder from A3, so neighbours sound different.
@@ -83,14 +83,16 @@ extension ScratchLibrary {
 
     /// Stereo interleaved samples for `frameCount` frames from `start`: a soft sine with a short
     /// fade at both ends, slightly different phase per ear so the stereo field is not mono.
-    static func tone(index: Int, start: Int, frameCount: Int, sampleRate: Double) -> [Double] {
+    /// `seconds` is the track's length (`FixtureTrack.seconds` for real-length playback); samples
+    /// are made only for the chunk asked for, so a 3-minute track costs no more up front than a short one.
+    static func tone(index: Int, start: Int, frameCount: Int, sampleRate: Double, seconds: Double = trackSeconds) -> [Double] {
         let f = frequency(index: index)
-        let total = Int(trackSeconds * sampleRate), fade = Int(0.02 * sampleRate)
+        let total = Int(seconds * sampleRate), fade = Int(0.02 * sampleRate)
         var out = [Double](repeating: 0, count: frameCount * 2)
         for i in 0..<frameCount {
             let n = start + i
             let t = Double(n) / sampleRate
-            let env = min(1, Double(min(n, total - n)) / Double(fade))
+            let env = max(0, min(1, Double(min(n, total - n)) / Double(fade)))
             let a = 0.18 * env
             out[2 * i] = a * Math.sin(2 * Double.pi * f * t)
             out[2 * i + 1] = a * Math.sin(2 * Double.pi * f * 1.002 * t)

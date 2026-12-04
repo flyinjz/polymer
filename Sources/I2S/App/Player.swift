@@ -151,7 +151,9 @@ final class Player {
             engine.enqueue(source(repeatMode == .one ? order[orderPos] : order[(orderPos + 1) % order.count]))
             queued += 1
         }
-        position = Double(s.framePosition) / Self.sampleRate
+        // Set only on change: each set re-evaluates the views that show it.
+        let p = Double(s.framePosition) / Self.sampleRate
+        if p != position { position = p }
         if isPlaying && (s.state == .stopped || s.state == .ended) { isPlaying = false }
     }
 
@@ -232,6 +234,48 @@ extension Player {
         p.setVolume(0)
         let silent = run(0.2)
         if abs(half / loud - 0.25) > 0.02 || silent != 0 { problems.append("volume peaks \(loud), \(half), \(silent)") }
+        return problems
+    }
+}
+
+extension Player {
+    /// Frame costs of the main window, headless: what a position tick, a scroll, a hover and a click
+    /// cost to evaluate, lay out and draw. Prints times; fails when a position tick re-evaluates more
+    /// than the views that show the position.
+    static func perfChecks(fonts: UIFonts) -> [String] {
+        var problems: [String] = []
+        let p = Player.preview(tracks: ScratchLibrary.library(), current: 0, position: 2, playing: true)
+        var env = EnvironmentValues()
+        env.displayScale = 2
+        let tree = ViewTree(MainWindow(player: p, fonts: fonts), environment: env)
+        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
+        func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
+        func time(_ label: String, _ n: Int, _ step: (Int) -> Void) -> Int {
+            let b0 = tree.bodyEvaluations
+            var upd = Duration.zero, total = Duration.zero
+            for i in 0..<n {
+                step(i)
+                let t0 = Platform.clock.uptime
+                tree.update()
+                let t1 = Platform.clock.uptime
+                _ = tree.render(background: Theme.i2s.colors.background)
+                let t2 = Platform.clock.uptime
+                upd += t1 - t0; total += t2 - t0
+            }
+            let bodies = (tree.bodyEvaluations - b0) / n
+            Platform.process.writeStandardError("perf \(label): \(bodies) bodies, update \(Format.decimal(ms(upd) / Double(n), places: 2)) ms, frame \(Format.decimal(ms(total) / Double(n), places: 2)) ms\n")
+            return bodies
+        }
+        _ = time("first frame", 1) { _ in }
+        let tick = time("position tick", 20) { i in p.position = 2 + Double(i + 1) * 0.1 }
+        _ = time("second tick", 20) { i in p.position = 5 + Double(i + 1) }
+        let mid = Point(x: 700, y: 500)
+        _ = time("scroll 21pt", 20) { _ in _ = tree.scroll(at: mid, dy: 21) }
+        _ = time("hover row", 20) { i in tree.pointerMoved(to: Point(x: 700, y: 400 + Double(i % 2) * 21)) }
+        let titles = (0..<5).compactMap { tree.point(ofText: p.tracks[22 + $0].title) }
+        _ = time("click row", titles.count) { i in _ = tree.click(at: titles[i]) }
+        if titles.count != 5 || p.current != 26 { problems.append("clicking rows did not play them (\(titles.count) found, current \(String(describing: p.current)))") }
+        if tick > 6 { problems.append("a position tick re-evaluated \(tick) view bodies; only the seek bar and time labels should") }
         return problems
     }
 }

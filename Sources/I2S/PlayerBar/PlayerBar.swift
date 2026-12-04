@@ -5,6 +5,8 @@ import Polymer
 struct PlayerBar: View {
     let player: Player
     let fonts: UIFonts
+    /// The level the volume icon restores after muting.
+    @State private var unmuted = 1.0
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -66,8 +68,9 @@ struct PlayerBar: View {
             Text(Glyph.queue).frame(width: 30)
             Text(Glyph.equalizer).frame(width: 30)
             IconButton(glyph: player.volume > 0 ? Glyph.volume : Glyph.volumeOff, font: fonts.icon) {
-                player.setVolume(player.volume > 0 ? 0 : 1)
+                if player.volume > 0 { unmuted = player.volume; player.setVolume(0) } else { player.setVolume(unmuted) }
             }
+            .accessibilityIdentifier("mute")
             .padding(EdgeInsets(top: 0, leading: 3.5, bottom: 0, trailing: 0))
             BarSlider(value: player.volume, range: 0...1, width: 84) { player.setVolume($0) }
         }

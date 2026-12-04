@@ -1,0 +1,368 @@
+// The user's music: every playable file under the music folder, kept in a JSON
+// file in the app's own data folder, updated by rescans and a folder watch.
+//
+// API (everything else in Music/ is internal to it):
+//
+//   let library = MusicLibrary()              data: <app data>/i2s-polymer (`--data <dir>`: <dir>/i2s-polymer)
+//                                             music: `--music <dir>`, else the user's Music folder
+//   library.load()                            reads library.json (fast; call once at launch)
+//   await library.rescan()                    walks the music folder off the main actor; reads only new
+//                                             and changed files (size + mtime); drops missing ones; saves
+//   try library.startWatching()               new, changed and removed files update the library by themselves
+//   library.tracks / albums / artists         library order (artist, album, disc, track); albums and artists
+//                                             by name; text order is Collation.compare everywhere
+//   library.trackCount, totalDuration, likedCount, skipped (unplayable audio by kind), lastScan, isScanning
+//   library.sorted(by: .title, ascending: true)   a table column sort
+//   library.track(id:), tracks(inAlbum:)
+//   library.setLiked(ids, true), recordPlay(id)   saved in the background
+//   library.cover(track.coverKey, pixels: 128)    decoded, downsized cover; nil until decoded off the main
+//                                             actor, then `coverVersion` changes (observe it to redraw)
+//   library.source(for: track)                an AudioTrackSource for GaplessPlaybackEngine: no I/O here;
+//                                             decodes in blocks on the engine's pump task; seeks work
+//
+// rescanNow(), apply(changes:), saveNow() and coverNow() are the same work done synchronously,
+// for checks and headless runs. Never point a check at the real Music or data folders.
+import Polymer
+
+@MainActor
+@Observable
+final class MusicLibrary {
+    static let folderName = "i2s-polymer"
+    static let coverSizes = [64, 128, 256, 512, 1024]
+    static let coverCacheLimit = 600
+
+    /// `<app data>/i2s-polymer`: the platform's app-support folder, or `--data <dir>` (Polymer points app data there).
+    static func defaultDataFolder() -> String { Path.join(Platform.paths.appData, folderName) }
+
+    /// `--music <dir>` if given, else the user's Music folder.
+    static func musicFolder(arguments: [String] = Platform.process.arguments) -> String {
+        if let i = arguments.firstIndex(of: "--music"), i + 1 < arguments.count { return arguments[i + 1] }
+        return Platform.paths.music
+    }
+
+    let dataFolder: String
+    let musicFolder: String
+
+    /// Every track, in library order.
+    private(set) var tracks: [MusicTrack] = []
+    private(set) var albums: [MusicAlbum] = []
+    private(set) var artists: [MusicArtist] = []
+    private(set) var totalDuration = 0.0
+    private(set) var likedCount = 0
+    private(set) var isScanning = false
+    /// What the last scan or watch update did (its `tracks` left empty).
+    private(set) var lastScan: MusicScanResult?
+    /// Set when library.json could not be read; the file is kept beside it as library.json.broken.
+    private(set) var loadError: String?
+    /// Changes whenever a cover finishes decoding.
+    private(set) var coverVersion = 0
+
+    var trackCount: Int { tracks.count }
+    /// Audio files under the music folder that Polymer can't play, by kind ("aac", "ogg", ...).
+    var skipped: [String: Int] { lastScan?.skipped ?? [:] }
+    var libraryFile: String { Path.join(dataFolder, "library.json") }
+
+    @ObservationIgnored let artwork: ArtworkStore
+    @ObservationIgnored private let files: any FileSystem
+    @ObservationIgnored private let watcher: any FileWatcher
+    @ObservationIgnored private var index: [UUID: Int] = [:]
+    @ObservationIgnored private var watch: ClockTimer?
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var covers: [String: RenderImage] = [:]
+    @ObservationIgnored private var coverOrder: [String] = []
+    @ObservationIgnored private var coverPending: Set<String> = []
+
+    init(dataFolder: String = MusicLibrary.defaultDataFolder(), musicFolder: String = MusicLibrary.musicFolder(),
+         files: any FileSystem = Platform.files, watcher: any FileWatcher = Platform.fileWatcher) {
+        self.dataFolder = dataFolder
+        self.musicFolder = musicFolder
+        self.files = files
+        self.watcher = watcher
+        artwork = ArtworkStore(folder: Path.join(dataFolder, "Artwork"), files: files)
+    }
+
+    // MARK: Reading
+
+    func track(id: UUID) -> MusicTrack? { index[id].map { tracks[$0] } }
+
+    func tracks(inAlbum key: String) -> [MusicTrack] {
+        albums.first { $0.key == key }?.trackIDs.compactMap { track(id: $0) } ?? []
+    }
+
+    func sorted(by column: MusicSort, ascending: Bool = true) -> [MusicTrack] { column.sorted(tracks, ascending: ascending) }
+
+    func source(for track: MusicTrack) -> AudioTrackSource { MusicPlayback.source(for: track, files: files) }
+
+    // MARK: Loading, scanning, watching
+
+    func load() {
+        guard files.exists(libraryFile) else { return }
+        do {
+            let saved = try JSONDecoder().decode(LibraryFile.self, from: try files.read(libraryFile))
+            install(MusicLibraryContents.make(saved.tracks))
+        } catch {
+            loadError = "\(libraryFile) could not be read (\(error)); it was moved to library.json.broken and the library starts empty."
+            try? files.move(libraryFile, to: libraryFile + ".broken")
+        }
+    }
+
+    /// Walks the music folder and reads new and changed files off the main actor, after any update already running.
+    func rescan() async { await schedule(nil).value }
+
+    func startWatching() throws(FileError) {
+        guard watch == nil else { return }
+        watch = try watcher.watch(musicFolder, latency: .seconds(1)) { [weak self] changes in
+            self?.schedule(changes)
+        }
+    }
+
+    func stopWatching() { watch?.cancel(); watch = nil }
+
+    /// `rescan()` done on the calling (main) actor, reading one file at a time.
+    func rescanNow() { apply(changes: nil) }
+
+    /// Applies watch changes (nil: a full rescan) on the main actor at once.
+    func apply(changes: [FileChange]?) {
+        let plan = Self.plan(changes, folder: musicFolder, files: files)
+        var result = MusicScanner.scan(plan.entries, root: musicFolder, known: Self.byPath(tracks), files: files,
+                                       artwork: artwork, now: Self.now())
+        let merged = Self.merge(tracks, &result, plan)
+        finish(MusicLibraryContents.make(merged), result, full: plan.full)
+        saveNow()
+    }
+
+    @discardableResult
+    private func schedule(_ changes: [FileChange]?) -> Task<Void, Never> {
+        let previous = work
+        let task = Task { [weak self] in
+            await previous?.value
+            await self?.update(changes)
+        }
+        work = task
+        return task
+    }
+
+    private func update(_ changes: [FileChange]?) async {
+        isScanning = true
+        let known = tracks, folder = musicFolder, files = files, artwork = artwork, now = Self.now()
+        let (contents, result, full) = await Task.detached {
+            let plan = Self.plan(changes, folder: folder, files: files)
+            var result = await MusicScanner.scanConcurrently(plan.entries, root: folder, known: Self.byPath(known),
+                                                             files: files, artwork: artwork, now: now)
+            let merged = Self.merge(known, &result, plan)
+            return (MusicLibraryContents.make(merged), result, plan.full)
+        }.value
+        finish(contents, result, full: full)
+        isScanning = false
+        save()
+    }
+
+    private func finish(_ contents: MusicLibraryContents, _ result: MusicScanResult, full: Bool) {
+        install(contents)
+        var report = result
+        report.tracks = []
+        lastScan = report
+        if full {
+            let used = Set(tracks.compactMap(\.coverKey)), artwork = artwork
+            Task.detached { artwork.prune(keeping: used) }
+        }
+    }
+
+    /// Takes new contents; likes and plays changed on the main actor meanwhile win.
+    private func install(_ c: MusicLibraryContents) {
+        var list = c.tracks
+        var liked = 0
+        for i in list.indices {
+            if let j = index[list[i].id] {
+                list[i].plays = tracks[j].plays; list[i].lastPlayed = tracks[j].lastPlayed; list[i].liked = tracks[j].liked
+            }
+            if list[i].liked { liked += 1 }
+        }
+        var newIndex: [UUID: Int] = [:]
+        newIndex.reserveCapacity(list.count)
+        for (i, t) in list.enumerated() { newIndex[t.id] = i }
+        index = newIndex
+        tracks = list
+        albums = c.albums
+        artists = c.artists
+        totalDuration = c.totalDuration
+        likedCount = liked
+    }
+
+    struct Plan: Sendable {
+        var entries: [FileEntry]
+        /// Paths reported removed (files or folders).
+        var gone: [String]
+        var full: Bool
+    }
+
+    /// What to read for `changes`: the whole folder for nil or a `.rescan`, else the changed files and folders.
+    nonisolated static func plan(_ changes: [FileChange]?, folder: String, files: any FileSystem) -> Plan {
+        guard let changes, !changes.contains(where: { $0.kind == .rescan }) else {
+            return Plan(entries: (try? files.walk(folder)) ?? [], gone: [], full: true)
+        }
+        var plan = Plan(entries: [], gone: [], full: false)
+        for c in changes {
+            guard c.kind != .removed, let info = try? files.info(c.path) else { plan.gone.append(c.path); continue }
+            if info.isDirectory { plan.entries += (try? files.walk(c.path)) ?? [] } else { plan.entries.append(FileEntry(path: c.path, info: info)) }
+        }
+        return plan
+    }
+
+    /// The known tracks with the scanned ones in place of what was looked at, and gone paths dropped.
+    nonisolated static func merge(_ known: [MusicTrack], _ result: inout MusicScanResult, _ plan: Plan) -> [MusicTrack] {
+        var merged = result.tracks
+        if !plan.full {
+            let looked = Set(plan.entries.map(\.path))
+            for t in known where !looked.contains(t.path) {
+                if plan.gone.contains(where: { t.path == $0 || t.path.hasPrefix($0 + "/") }) { continue }
+                merged.append(t)
+            }
+        }
+        result.removed = known.count + result.added - merged.count
+        return merged
+    }
+
+    nonisolated static func byPath(_ tracks: [MusicTrack]) -> [String: MusicTrack] {
+        var out: [String: MusicTrack] = [:]
+        out.reserveCapacity(tracks.count)
+        for t in tracks { out[t.path] = t }
+        return out
+    }
+
+    nonisolated static func now() -> Date { Date(timeIntervalSince1970: Platform.clock.wallTime) }
+
+    // MARK: Editing and saving
+
+    func setLiked(_ ids: Set<UUID>, _ liked: Bool) {
+        for id in ids {
+            guard let i = index[id], tracks[i].liked != liked else { continue }
+            tracks[i].liked = liked
+            likedCount += liked ? 1 : -1
+        }
+        save()
+    }
+
+    func recordPlay(_ id: UUID, at date: Date? = nil) {
+        guard let i = index[id] else { return }
+        tracks[i].plays += 1
+        tracks[i].lastPlayed = date ?? Self.now()
+        save()
+    }
+
+    /// Writes library.json off the main actor, after any write still going.
+    func save() {
+        let file = LibraryFile(tracks: tracks), folder = dataFolder, path = libraryFile, files = files, previous = saving
+        saving = Task.detached {
+            await previous?.value
+            Self.write(file, folder: folder, path: path, files: files)
+        }
+    }
+
+    func saveNow() { Self.write(LibraryFile(tracks: tracks), folder: dataFolder, path: libraryFile, files: files) }
+
+    nonisolated private static func write(_ file: LibraryFile, folder: String, path: String, files: any FileSystem) {
+        guard let bytes = try? JSONEncoder().encode(file) else { return }
+        try? files.createDirectory(folder)
+        try? files.writeAtomically(bytes, to: path)
+    }
+
+    // MARK: Covers
+
+    static func coverSize(_ pixels: Int) -> Int { coverSizes.first { pixels <= $0 } ?? coverSizes[coverSizes.count - 1] }
+
+    /// The cover for `key` at least `pixels` on its long side (bucketed), if decoded; otherwise
+    /// starts decoding it off the main actor and returns nil (`coverVersion` changes when it's ready).
+    func cover(_ key: String?, pixels: Int) -> RenderImage? {
+        guard let key else { return nil }
+        let size = Self.coverSize(pixels), id = "\(size)|\(key)"
+        if let image = covers[id] { return image }
+        guard coverPending.insert(id).inserted else { return nil }     // decoding, or failed before
+        let artwork = artwork
+        Task { [weak self] in
+            let image = await Task.detached { Self.decodeCover(artwork.load(key), size: size) }.value
+            self?.cache(id, image)
+        }
+        return nil
+    }
+
+    /// `cover` decoded on the calling actor at once.
+    func coverNow(_ key: String?, pixels: Int) -> RenderImage? {
+        guard let key else { return nil }
+        let size = Self.coverSize(pixels), id = "\(size)|\(key)"
+        if let image = covers[id] { return image }
+        let image = Self.decodeCover(artwork.load(key), size: size)
+        cache(id, image)
+        return image
+    }
+
+    private func cache(_ id: String, _ image: RenderImage?) {
+        guard let image else { return }                                 // stays pending: a broken image is not retried
+        coverPending.remove(id)
+        covers[id] = image
+        coverOrder.append(id)
+        if coverOrder.count > Self.coverCacheLimit { covers[coverOrder.removeFirst()] = nil }
+        coverVersion += 1
+    }
+
+    nonisolated static func decodeCover(_ bytes: [UInt8]?, size: Int) -> RenderImage? {
+        guard let bytes, let bitmap = try? RenderImage.decodeImage(bytes) else { return nil }
+        return RenderImage(bitmap.thumbnail(maxPixel: size))
+    }
+}
+
+/// library.json.
+struct LibraryFile: Codable, Sendable {
+    var version = 1
+    var tracks: [MusicTrack]
+}
+
+/// Tracks in library order with the albums, artists and totals derived from them.
+struct MusicLibraryContents: Sendable {
+    var tracks: [MusicTrack] = []
+    var albums: [MusicAlbum] = []
+    var artists: [MusicArtist] = []
+    var totalDuration = 0.0
+
+    static func make(_ unsorted: [MusicTrack]) -> MusicLibraryContents {
+        var c = MusicLibraryContents()
+        c.tracks = unsorted.sorted(by: MusicTrack.libraryOrder)
+        var byAlbum: [String: [Int]] = [:], albumOrder: [String] = []
+        var byArtist: [String: (names: [String], albums: Set<String>, tracks: Int, cover: String?)] = [:]
+        for (i, t) in c.tracks.enumerated() {
+            let key = t.albumKey
+            if byAlbum[key] == nil { albumOrder.append(key) }
+            byAlbum[key, default: []].append(i)
+            let artistKey = Collation.fold(t.displayArtist)
+            var a = byArtist[artistKey] ?? ([], [], 0, nil)
+            a.names.append(t.displayArtist); a.albums.insert(key); a.tracks += 1
+            if a.cover == nil { a.cover = t.coverKey }
+            byArtist[artistKey] = a
+            c.totalDuration += t.duration
+        }
+        c.albums = albumOrder.map { key in
+            let members = byAlbum[key]!.map { c.tracks[$0] }.sorted(by: MusicTrack.albumOrder)
+            return MusicAlbum(key: key, title: mostCommon(members.map(\.displayAlbum)), artist: mostCommon(members.map(\.displayArtist)),
+                              year: members.lazy.compactMap(\.year).first,
+                              coverKey: members.lazy.compactMap(\.coverKey).first,
+                              trackIDs: members.map(\.id), duration: members.reduce(0) { $0 + $1.duration })
+        }.sorted {
+            let t = Collation.compare($0.title, $1.title)
+            return t == .equal ? Collation.compare($0.artist, $1.artist) == .less : t == .less
+        }
+        c.artists = byArtist.map { MusicArtist(name: mostCommon($0.value.names), albumCount: $0.value.albums.count, trackCount: $0.value.tracks, coverKey: $0.value.cover) }
+            .sorted { Collation.compare($0.name, $1.name) == .less }
+        return c
+    }
+
+    /// The spelling most tracks use ("Alpha" over one "alpha"); the first on a tie.
+    static func mostCommon(_ names: [String]) -> String {
+        var counts: [String: Int] = [:], best = names[0]
+        for n in names {
+            counts[n, default: 0] += 1
+            if counts[n]! > counts[best]! { best = n }
+        }
+        return best
+    }
+}
