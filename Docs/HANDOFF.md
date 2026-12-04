@@ -78,3 +78,24 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
   (Table, Menu, Sheet), P-audio, then i2s packages A..S.
 - Text debt: `text.coretext` wrapped cases are judged against single-line cases, not the 1.2
   bound (see DECISIONS.md). Owner to decide: tune the rasteriser or accept.
+
+## Brief for the next agent (read this, then work)
+
+**Goal:** a working pure-Polymer i2s on the Mac that matches the SwiftUI app (`~/meimei`, read-only) screen for screen. Local features only; networking/crypto/extra formats are Phase 2. Plan: `Docs/I2S_PORT.md` §3 (gaps) and §4 (packages). New app: `~/i2s`, local git repo, no remote, `import Polymer` only, no `#if os`.
+
+**Do first, in order (stop at the first thing that is not working end to end):**
+1. Create `~/i2s` skeleton (package A): `@main` app, one window, `--headless-render`, `app.purity` passes on it.
+2. Base types (P-base): Codable JSON, UUID, Date, Format, Collation, SHA-256 (redo; set-aside files in `/private/tmp/polymer-quarantine`), then the I2SCore port (B) with its 114 checks.
+3. Table + Menu (P-design G1, G2), then main window shell, track table, player bar: the first screen that plays a fixture track (`main-playing` reference).
+4. Everything else follows `Docs/I2S_PORT.md` order. Redo `polymer diff` (fix the pixel-loop type-check timeout: split the closure into a plain function over `UnsafeBufferPointer`s).
+
+**Efficiency rules (these are requirements, not tips):**
+- Context is the budget. Read the handoff and only the `I2S_PORT.md` rows for your package. Never read whole large files: `grep -n` first, then `Read` with offset/limit. Never re-read a file after editing it.
+- Run one package at a time yourself. Spawn a subagent only for a wide search or an independent package with disjoint files; at most 2 running at once; give each a brief under 15 lines with file paths, the done-check, and "report in 5 lines". Prefer a cheaper model for read-only work.
+- Build and test with `bash Tools/check.sh debug <filter>` (quiet: errors and summary only) or `swift build --scratch-path` + filtered `polymer check <filter>`. Never run the unfiltered suite until before a commit. Never paste raw logs; `| grep -E "error:|passed|failed" | head`.
+- Text before images: `polymer tree`, then one cropped `polymer zoom`; never view full screenshots unless a region differs.
+- Karpathy rules: state assumptions, least code that works, surgical edits, define the check first, loop until it passes. No speculative abstractions.
+- Keep the tree building at all times; commit small, signed, author `xpgr`, no attribution (passphrase is the owner's; if signing fails leave uncommitted and note it here).
+- Never loosen a check or tolerance to pass it, and if a tool is refused by a safety check, stop and report instead of routing around it.
+- Update this file (keep under 150 lines) when you stop: what works, what is next. Move finished notes to `ARCHITECTURE.md`/`DECISIONS.md`.
+- Watch usage: after each package, say how far into the 5-hour budget you are in one line; at ~70% stop starting new work, make the tree build, commit, update this file.
