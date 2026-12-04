@@ -74,10 +74,15 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
   AAC decoder (did not compile), SHA256/UUID (P-base), `polymer diff` tool (`ImageDiff.swift`,
   `DiffCommand.swift`, `AppToolsChecks.swift`: type-checker timeout in the pixel loop). Redo these.
 - Kept, builds, checks pass (83): JPEG decoder + `ImageDecode.swift`, Clock/FileWatch/Workspace.
-- Not started: P-base rest (Codable, Date, Format, Collation), P-windows, P-ui, P-design
-  (Table, Menu, Sheet), P-audio, then i2s packages A..S.
+- P-base: Codable (`JSONEncoder/Decoder`), `Date`/`Calendar`, SHA-256, UUID, `Format`, binary plist reader are in with Foundation-golden checks (`base.*`, commit 30f31fb); Collation is being written (see below).
+- Not started: P-windows, P-ui, P-design (Table, Menu, Sheet), P-audio, then i2s packages B..S.
 - Text debt: `text.coretext` wrapped cases are judged against single-line cases, not the 1.2
   bound (see DECISIONS.md). Owner to decide: tune the rasteriser or accept.
+
+## i2s demo (2026-12-04, `~/i2s` commit 92c402d)
+
+Run it (opens a real window and plays through the default output; owner only, agents never do this):
+`cd ~/i2s && swift run I2S`. It shows 72 generated songs; click a row to play, prev/play/next and a seek slider work, tracks advance gapless. Headless: `I2S --self-test player` (audible, pause silent, seek, gapless), screens `main-empty|main-default|main-playing`. Not yet heard on a real device (Mac CoreAudio stream is unverified). Shortcuts: plain `LazyVStack` rows instead of the real Table (G1), the player's UI refresh is a 100 ms Task, and the pump is a detached Task (the audio callback only renders).
 
 ## Brief for the next agent (read this, then work)
 
