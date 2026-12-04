@@ -84,7 +84,7 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
 **Goal:** a working pure-Polymer i2s on the Mac that matches the SwiftUI app (`~/meimei`, read-only) screen for screen. Local features only; networking/crypto/extra formats are Phase 2. Plan: `Docs/I2S_PORT.md` §3 (gaps) and §4 (packages). New app: `~/i2s`, local git repo, no remote, `import Polymer` only, no `#if os`.
 
 **Do first, in order (stop at the first thing that is not working end to end):**
-1. Create `~/i2s` skeleton (package A): `@main` app, one window, `--headless-render`, `app.purity` passes on it.
+1. DONE (2026-12-04, commit 76ecf41 in `~/i2s`, signed with `-c user.signingkey=8FDBF5E546CF3D68`): skeleton (package A). `@main I2S`, screen `main-empty` (placeholder text), self-test `fixtures`, `Resources/Fonts` (31 faces) and `Tests/Reference` (90 PNGs) copied from meimei; `I2S --screen main-empty --data /tmp/x --size 1240x780 --scale 2 --headless-render out.png` renders 2480x1560; `polymer check app.purity --path ~/i2s` passes (verified it fails on a planted `#if os`). Not yet in A: generated cover images in `Fixtures/`, per-screen masks; fonts are found relative to the repo root (cwd).
 2. Base types (P-base): Codable JSON, UUID, Date, Format, Collation, SHA-256 (redo; set-aside files in `/private/tmp/polymer-quarantine`), then the I2SCore port (B) with its 114 checks.
 3. Table + Menu (P-design G1, G2), then main window shell, track table, player bar: the first screen that plays a fixture track (`main-playing` reference).
 4. Everything else follows `Docs/I2S_PORT.md` order. Redo `polymer diff` (fix the pixel-loop type-check timeout: split the closure into a plain function over `UnsafeBufferPointer`s).
