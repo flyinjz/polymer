@@ -6,22 +6,27 @@ import Polymer
 
 @main
 struct I2S: PolymerApplication {
-    let font: Font
-
-    init() {
-        font = Font(Fonts.face("Geist-Regular.otf"), size: 13)
-    }
+    let fonts = UIFonts()
+    let player = Player(tracks: ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
 
     var windowConfig: WindowConfig {
         WindowConfig(id: "main", title: "i2s", initialSize: Size(width: 1240, height: 780))
     }
 
-    func makeBody() -> some View { MainWindow(font: font) }
+    func makeBody() -> some View { MainWindow(player: player, fonts: fonts) }
 
     func registerScreens(in screens: ScreenRegistry) {
-        let font = font
-        screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: windowConfig.initialSize) {
-            MainWindow(font: font)
+        let fonts = fonts
+        let size = windowConfig.initialSize
+        screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
+            MainWindow(player: Player(tracks: [], outputEnabled: false), fonts: fonts)
+        }
+        screens.register(name: "main-default", description: "Library of 72 songs, nothing playing", defaultSize: size) {
+            MainWindow(player: Player(tracks: ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6), outputEnabled: false), fonts: fonts)
+        }
+        screens.register(name: "main-playing", description: "Track 3 playing at 0:09", defaultSize: size) {
+            let tracks = ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6)
+            return MainWindow(player: Player.preview(tracks: tracks, current: 2, position: 9, playing: true), fonts: fonts)
         }
     }
 
@@ -31,19 +36,24 @@ struct I2S: PolymerApplication {
             let ok = tracks.count == 12 && tracks.first == FixtureTrack(artist: "Artist 1", album: "Record 1-1", title: "Echo 1 1 1", number: 1)
                 && tracks.last?.title == "Echo 2 2 3"
             return ok ? [] : ["got \(tracks.count) tracks, first \(String(describing: tracks.first))"]
+        },
+        AppSelfTest("player", description: "Playback advances, is audible, pauses, seeks and goes gapless to the next track") {
+            let p = Player(tracks: ScratchLibrary.tracks(artists: 1, albumsPerArtist: 1, tracksPerAlbum: 3), outputEnabled: false)
+            var problems: [String] = []
+            p.play(0)
+            var peak = 0.0
+            for _ in 0..<250 { peak = max(peak, p.renderForTest(frames: 960)) }       // 5 s, callbacks as a device makes them
+            if peak < 0.1 { problems.append("silent, peak \(peak)") }
+            if p.current != 0 || abs(p.position - 5) > 0.2 { problems.append("after 5 s: track \(String(describing: p.current)) at \(p.position)") }
+            p.toggle()
+            let silent = p.renderForTest(frames: 960)
+            if silent != 0 { problems.append("paused but peak \(silent)") }
+            p.toggle(); p.seek(23)
+            for _ in 0..<100 { _ = p.renderForTest(frames: 960) }                       // 2 s: crosses into track 2
+            if p.current != 1 { problems.append("no gapless advance, track \(String(describing: p.current))") }
+            p.next()
+            if p.current != 2 { problems.append("next gave \(String(describing: p.current))") }
+            return problems
         }]
-    }
-}
-
-/// Placeholder shell until the main window package lands.
-struct MainWindow: View {
-    let font: Font
-
-    var body: some View {
-        Text("No music yet")
-            .foregroundStyle(Color(white: 0.6))
-            .font(font)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(white: 0.08))
     }
 }
