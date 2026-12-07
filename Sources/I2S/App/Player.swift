@@ -8,9 +8,6 @@ import Polymer
 @Observable
 final class Player {
     static let sampleRate = 48_000.0
-    /// Frames one read-ahead pump may add. Never `.max`: PolymerAudio computes
-    /// `(maxFrames - written) * channels` while resampling, which overflows.
-    nonisolated static let pumpLimit = 1 << 24
 
     enum Repeat: Sendable { case off, all, one }
 
@@ -39,11 +36,6 @@ final class Player {
     @ObservationIgnored private var enginePos = 0
     /// Engine queue length, to know when the next track must be appended.
     @ObservationIgnored private var queued = 0
-    /// The last seek, in file frames, and the engine track it was in. The engine counts a seek
-    /// in the file's frames and playback after it in output frames (48 kHz), so the position is
-    /// `seekFrame / fileRate + (framePosition - seekFrame) / 48000` until the track changes.
-    @ObservationIgnored private var seekFrame = 0
-    @ObservationIgnored private var seekTrack = -1
 
     init(library: MusicLibrary, outputEnabled: Bool = true) {
         self.library = library
@@ -114,7 +106,6 @@ final class Player {
         let s = min(max(seconds, 0), max(duration - 0.05, 0))
         let frame = Int(s * Double(queue[c].sampleRate))
         engine.seek(toFrame: frame)
-        seekFrame = frame; seekTrack = enginePos
         position = s
     }
 
@@ -149,14 +140,11 @@ final class Player {
     /// Queues from `orderPos` and starts there at `seconds`; a start from the top counts as a play.
     private func start(atSeconds seconds: Double = 0, counts: Bool = true) {
         let i = order[orderPos]
-        // Repeating, the track after this one is queued now: PolymerAudio does not go on to a
-        // track enqueued after its read-ahead has reached the end of the queue.
-        let ahead = repeatMode == .one ? [i, i] : Array(order[orderPos...]) + (repeatMode == .all ? [order[0]] : [])
+        let ahead = repeatMode == .one ? [i] : Array(order[orderPos...])
         engine.setQueue(ahead.map(source), startIndex: 0)
         let frame = Int(seconds * Double(queue[i].sampleRate))
         if frame > 0 { engine.seek(toFrame: frame, trackIndex: 0) }
         enginePos = 0; queued = ahead.count
-        seekFrame = frame; seekTrack = 0
         currentIndex = i; position = seconds
         if counts { library.recordPlay(queue[i].id) }
     }
@@ -183,10 +171,8 @@ final class Player {
             queued += 1
         }
         // Set only on change: each set re-evaluates the views that show it.
-        var p = Double(s.framePosition) / Self.sampleRate
-        if s.trackIndex == seekTrack, seekFrame > 0, let c = currentIndex {
-            p = Double(seekFrame) / Double(queue[c].sampleRate) + Double(s.framePosition - seekFrame) / Self.sampleRate
-        }
+        // The engine counts position in the playing file's frames.
+        let p = currentIndex.map { Double(s.framePosition) / Double(queue[$0].sampleRate) } ?? 0
         if p != position { position = p }
         if isPlaying && (s.state == .stopped || s.state == .ended) { isPlaying = false }
     }
@@ -196,7 +182,7 @@ final class Player {
         var buf = [Double](repeating: 0, count: frames * 2)
         var peak = 0.0
         buf.withUnsafeMutableBufferPointer { p in
-            engine.pumpReadAhead(maxFrames: Player.pumpLimit)
+            engine.pumpReadAhead()
             engine.renderOutput(into: AudioBufferView(samples: p, channelCount: 2, frameCapacity: frames), frameCount: frames)
             for v in p { peak = max(peak, abs(v)) }
         }
@@ -221,7 +207,7 @@ final class Player {
         }
         tasks.append(Task.detached { [engine] in
             while !Task.isCancelled {
-                engine.pumpReadAhead(maxFrames: Player.pumpLimit)
+                engine.pumpReadAhead()
                 try? await Task.sleep(nanoseconds: 5_000_000)
             }
         })
