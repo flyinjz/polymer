@@ -39,23 +39,18 @@ struct PlayerBar: View {
     }
 
     private var nowPlaying: some View {
-        HStack(spacing: 14.5) {
-            if let c = player.current {
-                CoverArt(index: player.tracks[c].cover, size: 44, type: PanelType(fonts: fonts))
+        let track = player.current
+        return HStack(spacing: 14.5) {
+            if let track {
+                CoverView(library: player.library, key: track.coverKey, size: 44, type: PanelType(fonts: fonts))
             } else {
                 theme.colors.surfaceElevated.frame(width: 44, height: 44)
             }
             VStack(spacing: 0) {
-                Text(title).font(fonts.title).foregroundStyle(theme.colors.textPrimary).lineLimit(1).frame(height: 17)
-                Text(subtitle).font(fonts.status).foregroundStyle(theme.colors.textSecondary).lineLimit(1).frame(height: 17)
-                HStack(spacing: 8) {
-                    Text(Format.clock(Int(player.position))).frame(width: 30, alignment: .trailing)
-                    BarSlider(value: player.position, range: 0...player.duration, width: 335) { player.seek($0) }
-                    Text("-" + Format.clock(Int(player.duration - player.position))).frame(width: 30, alignment: .leading)
-                }
-                .font(fonts.time)
-                .foregroundStyle(theme.colors.textMuted)
-                .frame(height: 18)
+                Text(track?.title ?? "Nothing playing").font(fonts.title).foregroundStyle(theme.colors.textPrimary).lineLimit(1).frame(height: 17)
+                Text(track.map { "\($0.displayArtist) — \($0.displayAlbum)" } ?? " ").font(fonts.status)
+                    .foregroundStyle(theme.colors.textSecondary).lineLimit(1).frame(height: 17)
+                PlayerTimeline(player: player, font: fonts.time).frame(height: 18)
             }
             .frame(width: 412)
             .padding(EdgeInsets(top: 3, leading: 0, bottom: 0, trailing: 0))
@@ -79,6 +74,22 @@ struct PlayerBar: View {
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
     }
 
-    private var title: String { player.current.map { player.tracks[$0].title } ?? "Nothing playing" }
-    private var subtitle: String { player.current.map { "\(player.tracks[$0].artist) — \(player.tracks[$0].album)" } ?? " " }
+}
+
+/// Elapsed time, the seek bar and time left: the only views a position tick re-evaluates.
+private struct PlayerTimeline: View {
+    let player: Player
+    let font: Font
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let position = player.position, duration = player.duration
+        HStack(spacing: 8) {
+            Text(Format.clock(Int(position))).frame(width: 30, alignment: .trailing)
+            BarSlider(value: position, range: 0...max(duration, 0.001), width: 335) { player.seek($0) }
+            Text("-" + Format.clock(Int(max(duration - position, 0)))).frame(width: 30, alignment: .leading)
+        }
+        .font(font)
+        .foregroundStyle(theme.colors.textMuted)
+    }
 }

@@ -1,20 +1,25 @@
 import Polymer
 
-/// The boxed strip at the bottom: track count, total length and how many are shown.
+/// The boxed strip at the bottom: track count, total length and how many are shown; while a
+/// scan runs, how many files it has looked at.
 struct StatusBar: View {
-    let player: Player
+    let browser: Browser
     let fonts: UIFonts
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let count = Format.grouped(player.tracks.count)
+        let library = browser.library
         PanelBox {
             HStack(spacing: 12.5) {
-                Text("\(count) tracks")
+                Text("\(Format.grouped(library.trackCount)) tracks")
                 separator
-                Text(panelDuration(player.tracks.reduce(0) { $0 + $1.seconds }))
+                Text(panelDuration(Int(library.totalDuration)))
                 separator
-                Text("\(count) shown").foregroundStyle(theme.colors.textMuted)
+                Text("\(Format.grouped(browser.shownCount)) shown").foregroundStyle(theme.colors.textMuted)
+                if library.isScanning {
+                    separator
+                    Text("Scanning… \(Format.grouped(library.scanned)) files").foregroundStyle(theme.colors.textMuted)
+                }
             }
             .font(fonts.status)
             .foregroundStyle(theme.colors.textSecondary)

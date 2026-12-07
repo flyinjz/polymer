@@ -26,22 +26,11 @@
 // rescanNow(), apply(changes:), saveNow() and coverNow() are the same work done synchronously,
 // for checks and headless runs. Never point a check at the real Music or data folders.
 //
-// LIVE-APP WIRING (unfinished, 2026-12-04). Done and building: chooseMusicFolder, scanned
-// (progress), revision, preview(tracks:) here; scan progress in MusicScanner; Library/Browser.swift
-// (sections, Collation filter, header-click sort via sortBy, cached rows, shownCount) and
-// CoverView in Sidebar/PanelKit.swift (cached covers, "rec:n" fixture squares) are written but
-// not used yet. NOT done: the live app still shows fixtures. Next: (1) Player on MusicTrack:
-// play(track, in: browser.rows), library.source(for:), duration from the track, recordPlay on
-// each start; position = seekBase/fileRate + (framePosition - seekBase)/48000, because the
-// engine counts a seek in file frames and playback after it in output frames (Polymer bug when
-// resampling). (2) ScratchLibrary returns [MusicTrack] (cover key "rec:n") and
-// ScratchLibrary.musicLibrary(tracks) for --screen captures only. (3) Panels read library/browser;
-// app makeBody: load(), then rescan() + startWatching() in the background, or rescanNow() when
-// headless; empty state "Your library is empty" with the folder and Choose Folder…
-// (Platform.fileDialogs.openFolder -> chooseMusicFolder). (4) Perf: move PlayerBar's
-// HStack(spacing: 8) (times + BarSlider) into a small view that reads player.position;
-// `--self-test perf` fails now (11 bodies per tick, needs <= 6). (5) Register
-// MusicSelfTests.all in I2SApp.selfTests (not registered yet) and add end-to-end tests.
+// LIVE-APP WIRING (done 2026-12-07): the app makes one MusicLibrary, a Player on it
+// (play(track, in: browser.rows), library.source(for:), recordPlay on each start, seek-unit
+// compensation) and a Browser; makeBody calls open(headless:). Panels read library/browser;
+// fixtures (ScratchLibrary.musicLibrary, in memory) are only for --screen captures and perf.
+// End-to-end self-tests: App/AppSelfTests.swift.
 import Polymer
 
 @MainActor
@@ -155,6 +144,21 @@ final class MusicLibrary {
     }
 
     func stopWatching() { watch?.cancel(); watch = nil }
+
+    /// Launch, once: the saved library at once, then a rescan and the folder watch in the
+    /// background. Headless runs rescan on the spot and do not watch.
+    func open(headless: Bool) {
+        guard !opened else { return }
+        opened = true
+        load()
+        if headless { rescanNow(); return }
+        Task { [weak self] in
+            await self?.rescan()
+            try? self?.startWatching()
+        }
+    }
+
+    @ObservationIgnored private var opened = false
 
     /// Shows `tracks` as the library without reading or saving anything (headless fixture screens).
     func preview(tracks: [MusicTrack]) { install(MusicLibraryContents.make(tracks)) }

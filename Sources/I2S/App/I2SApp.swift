@@ -7,25 +7,48 @@ import Polymer
 @main
 struct I2S: PolymerApplication {
     let fonts = UIFonts()
-    let player = Player(tracks: ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
+    /// The user's music (`--music` / `--data` point it at scratch folders).
+    let library: MusicLibrary
+    let player: Player
+    let browser: Browser
+
+    init() {
+        library = MusicLibrary()
+        player = Player(library: library, outputEnabled: !Self.isHeadless)
+        browser = Browser(library: library)
+    }
+
+    /// A headless run (render, tree, self-test): no audio device, no folder watch.
+    static var isHeadless: Bool {
+        (try? AppCommandLine.parse(Array(Platform.process.arguments.dropFirst())))?.isHeadless ?? false
+    }
 
     var windowConfig: WindowConfig {
         WindowConfig(id: "main", title: "i2s", initialSize: Size(width: 1240, height: 780))
     }
 
-    func makeBody() -> some View { MainWindow(player: player, fonts: fonts) }
+    /// The live window: the saved library at once, then a rescan and the folder watch.
+    func makeBody() -> some View {
+        library.open(headless: Self.isHeadless)
+        return MainWindow(player: player, browser: browser, fonts: fonts)
+    }
 
+    /// Fixture screens for headless captures; they never read or write a real folder.
     func registerScreens(in screens: ScreenRegistry) {
         let fonts = fonts
         let size = windowConfig.initialSize
+        func window(_ library: MusicLibrary, _ player: Player? = nil) -> MainWindow {
+            MainWindow(player: player ?? Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts)
+        }
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
-            MainWindow(player: Player(tracks: [], outputEnabled: false), fonts: fonts)
+            window(ScratchLibrary.musicLibrary([]))
         }
         screens.register(name: "main-default", description: "Library of 72 songs, nothing playing", defaultSize: size) {
-            MainWindow(player: Player(tracks: ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6), outputEnabled: false), fonts: fonts)
+            window(ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6)))
         }
         screens.register(name: "main-playing", description: "Library of 400 songs, the first playing at 0:02", defaultSize: size) {
-            MainWindow(player: Player.preview(tracks: ScratchLibrary.library(), current: 0, position: 2, playing: true), fonts: fonts)
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
         }
     }
 
@@ -36,27 +59,8 @@ struct I2S: PolymerApplication {
                 && tracks.last?.title == "Echo 2 2 3"
             return ok ? [] : ["got \(tracks.count) tracks, first \(String(describing: tracks.first))"]
         },
-        AppSelfTest("modes", description: "Shuffle, repeat and volume") { Player.modeChecks() },
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             Player.perfChecks(fonts: fonts)
-        },
-        AppSelfTest("player", description: "Playback advances, is audible, pauses, seeks and goes gapless to the next track") {
-            let p = Player(tracks: ScratchLibrary.tracks(artists: 1, albumsPerArtist: 1, tracksPerAlbum: 3), outputEnabled: false)
-            var problems: [String] = []
-            p.play(0)
-            var peak = 0.0
-            for _ in 0..<250 { peak = max(peak, p.renderForTest(frames: 960)) }       // 5 s, callbacks as a device makes them
-            if peak < 0.1 { problems.append("silent, peak \(peak)") }
-            if p.current != 0 || abs(p.position - 5) > 0.2 { problems.append("after 5 s: track \(String(describing: p.current)) at \(p.position)") }
-            p.toggle()
-            let silent = p.renderForTest(frames: 960)
-            if silent != 0 { problems.append("paused but peak \(silent)") }
-            p.toggle(); p.seek(23)
-            for _ in 0..<100 { _ = p.renderForTest(frames: 960) }                       // 2 s: crosses into track 2
-            if p.current != 1 { problems.append("no gapless advance, track \(String(describing: p.current))") }
-            p.next()
-            if p.current != 2 { problems.append("next gave \(String(describing: p.current))") }
-            return problems
-        }]
+        }] + AppSelfTests.all(fonts: fonts)
     }
 }

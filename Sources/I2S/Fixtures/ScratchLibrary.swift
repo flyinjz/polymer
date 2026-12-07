@@ -100,3 +100,30 @@ extension ScratchLibrary {
         return out
     }
 }
+
+extension ScratchLibrary {
+    /// Fixture songs as library tracks with the generated covers ("rec:n") and no files. For
+    /// `--screen` captures and perf checks only: the live app shows the user's own music.
+    static func musicTracks(_ fixtures: [FixtureTrack]) -> [MusicTrack] {
+        let now = MusicLibrary.now().timeIntervalSinceReferenceDate
+        return fixtures.enumerated().map { n, f in
+            var bytes = [UInt8](repeating: 0, count: 16)
+            bytes[14] = UInt8(n >> 8 & 0xFF); bytes[15] = UInt8(n & 0xFF)
+            let base = f.artist.split(separator: " feat. ").first.map(String.init) ?? f.artist
+            return MusicTrack(id: UUID(bytes: bytes), path: "/fixtures/Music/\(n).flac", title: f.title, artist: f.artist,
+                              album: f.album, albumArtist: base, trackNumber: f.number, discNumber: 1, year: f.year,
+                              genre: f.genre, duration: Double(f.seconds), format: f.format, bitDepth: f.bitDepth,
+                              sampleRate: f.sampleRate, channels: 2, frames: f.seconds * f.sampleRate, size: 0, modified: 0,
+                              added: Date(timeIntervalSinceReferenceDate: now - Double(f.addedDaysAgo) * 86_400),
+                              plays: f.plays, lastPlayed: nil, liked: f.liked, coverKey: "rec:\(f.cover)")
+        }
+    }
+
+    /// A library of `fixtures` held in memory: it never reads or writes a real folder.
+    @MainActor static func musicLibrary(_ fixtures: [FixtureTrack]) -> MusicLibrary {
+        let lib = MusicLibrary(dataFolder: "/fixtures/Data", musicFolder: "/fixtures/Music",
+                               files: InMemoryFileSystem(), watcher: HeadlessFileWatcher())
+        lib.preview(tracks: musicTracks(fixtures))
+        return lib
+    }
+}

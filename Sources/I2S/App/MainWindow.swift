@@ -26,6 +26,7 @@ struct UIFonts {
 /// The main window: top strip, player bar, the three columns and the status bar, 6 pt apart.
 struct MainWindow: View {
     let player: Player
+    let browser: Browser
     let fonts: UIFonts
     @State private var sidebarVisible = true
 
@@ -34,12 +35,12 @@ struct MainWindow: View {
             TopBar(fonts: fonts, sidebarVisible: $sidebarVisible)
             PlayerBar(player: player, fonts: fonts)
             HStack(spacing: 6) {
-                if sidebarVisible { SidebarPanel(player: player, fonts: fonts).frame(width: 307) }
-                LibraryPanel(player: player, fonts: fonts).frame(maxWidth: .infinity)
-                RightPanel(player: player, fonts: fonts).frame(width: 250)
+                if sidebarVisible { SidebarPanel(player: player, browser: browser, fonts: fonts).frame(width: 307) }
+                LibraryPanel(player: player, browser: browser, fonts: fonts).frame(maxWidth: .infinity)
+                RightPanel(browser: browser, fonts: fonts).frame(width: 250)
             }
             .frame(maxHeight: .infinity)
-            StatusBar(player: player, fonts: fonts)
+            StatusBar(browser: browser, fonts: fonts)
         }
         .padding(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
         .foregroundStyle(Theme.i2s.colors.textPrimary)
@@ -58,8 +59,8 @@ private struct ArtBackdrop: View {
     var body: some View {
         ZStack {
             Theme.i2s.colors.background
-            if let c = player.current {
-                CoverArt(index: player.tracks[c].cover, size: 1240, type: PanelType(fonts: fonts))
+            if let track = player.current {
+                CoverView(library: player.library, key: track.coverKey, size: 1240, type: PanelType(fonts: fonts), pixels: 256)
                     .opacity(0.55)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 BackdropBlur(radius: 120).frame(maxWidth: .infinity, maxHeight: .infinity)
