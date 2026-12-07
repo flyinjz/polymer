@@ -253,3 +253,13 @@ face may already have been made; add one line-pair per new decision.
   clamps edges on each of its 3 passes, which the small image only
   approximates (padding once is worse: max ~40). Not shipped until it
   matches to rounding; next try per-pass edge-cell correction or f = sigma/16.
+- 2026-12-07: reduced-resolution blur landed (f = sigma/8, sigma >= 16 px). Per axis the 3
+  clamped passes run on f-pixel cells as fractional boxes of matching variance, with one end
+  cell per pass holding that pass's exact full-resolution edge value (summed from the edge
+  pixels), then linear interpolation. Error vs full resolution: max 0.17, mean <= 0.03 (/255;
+  `render.blur-downscale`). 120 pt @2x window: release 31 -> 5.7 ms, debug 569 -> 77 ms.
+
+## PlaybackEngine fixes from the i2s app (2026-12-07)
+- `snapshot().framePosition`/`totalFrames` are always in the current track's file frames (the unit `seek(toFrame:)` takes), monotonic across seeks; they used to mix file and output frames when resampling. Why: apps derive time from them without knowing the output rate.
+- `pumpReadAhead()` default `maxFrames: .max` no longer overflows when resampling.
+- `enqueue` after read-ahead passed the queue end continues gaplessly into the new track; if playback had ended it pauses at the new track's start so `play()` continues from it (our decision).

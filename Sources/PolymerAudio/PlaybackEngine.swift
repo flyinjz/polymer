@@ -193,6 +193,7 @@ private struct TrackBoundaryEvent: Sendable {
     var trackIndex: Int
     var totalFrames: Int
     var initialTrackFrame: Int
+    var fileFramesPerOutputFrame: Double
 }
 
 // MARK: - Gapless Playback Engine
@@ -237,12 +238,17 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     private let consumerReadingRing = Atomic<Int>(-1)
     private let producerEndOfStream = Atomic<Bool>(false)
     private let seekInitialTrackFrame = Atomic<Int>(0)
+    private let seekFileFramesPerOutputFrameBits = Atomic<UInt64>(1.0.bitPattern)
 
     // Pre-allocated audio-thread scratch buffer and audio-thread-only consumer cursors.
     private let pullScratch: AudioBufferStorage
     private var consumerGeneration: Int = 0
     private var consumedStreamFrames: Int = 0
-    private var consumerTrackFrame: Int = 0
+    // Track position = consumerBaseFrame + consumerOutFrames * consumerRatio (file frames).
+    private var consumerBaseFrame: Int = 0
+    private var consumerOutFrames: Int = 0
+    private var consumerRatio: Double = 1.0
+    private var consumerTotalFrames: Int = 0
     private var pendingBoundary: TrackBoundaryEvent? = nil
 
     // Lock-free atomic transport & telemetry state.
@@ -322,14 +328,32 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         resetStreamPosition(trackIndex: clampedIdx, frame: 0, prefill: false)
     }
 
-    /// Appends a track to the end of the playlist queue.
+    /// Appends a track to the end of the playlist queue. If read-ahead had already passed the
+    /// end of the queue, it continues gaplessly into the new track; if playback had already
+    /// ended, the engine pauses at the start of the new track, so `play()` continues from it.
     public func enqueue(_ track: AudioTrackSource) {
         let wasEmpty = queue.isEmpty
         queue.append(track)
         if wasEmpty {
             resetStreamPosition(trackIndex: 0, frame: 0, prefill: false)
-        } else {
-            producerEndOfStream.store(false, ordering: .releasing)
+            return
+        }
+        let index = queue.count - 1
+        if producerTrackIndex == index {
+            // advanceProducerTrack found no track here, so the boundary was never announced.
+            let idx = activeRingIndex.load(ordering: .acquiring)
+            _ = boundaryRing(at: idx).push(TrackBoundaryEvent(
+                streamFrame: producerStreamFramesWritten,
+                trackIndex: index,
+                totalFrames: track.totalFrames,
+                initialTrackFrame: 0,
+                fileFramesPerOutputFrame: fileFramesPerOutputFrame(track)
+            ))
+        }
+        producerEndOfStream.store(false, ordering: .releasing)
+        if state == .ended {
+            resetStreamPosition(trackIndex: index, frame: 0, prefill: false)
+            stateRaw.store(PlaybackState.paused.rawValue, ordering: .releasing)
         }
     }
 
@@ -387,6 +411,8 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     }
 
     /// Returns a lock-free snapshot of transport state, position, metering, and underrun telemetry.
+    /// `framePosition` and `totalFrames` are in the current track's file frames (the unit of
+    /// `seek(toFrame:)`), whatever the output rate.
     public func snapshot() -> PlaybackSnapshot {
         PlaybackSnapshot(
             state: state,
@@ -433,7 +459,10 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         resamplerPendingOffset = 0
         producerEndOfStream.store(queue.isEmpty, ordering: .releasing)
 
-        let total = (trackIndex >= 0 && trackIndex < queue.count) ? outputFrameCount(for: queue[trackIndex]) : 0
+        let valid = trackIndex >= 0 && trackIndex < queue.count
+        let total = valid ? queue[trackIndex].totalFrames : 0
+        let ratio = valid ? fileFramesPerOutputFrame(queue[trackIndex]) : 1.0
+        seekFileFramesPerOutputFrameBits.store(ratio.bitPattern, ordering: .releasing)
         currentTrackIndexAtomic.store(trackIndex, ordering: .releasing)
         currentFramePositionAtomic.store(frame, ordering: .releasing)
         currentTotalFramesAtomic.store(total, ordering: .releasing)
@@ -464,7 +493,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         // First flush any previously resampled overflow frames.
         if resamplerPendingOffset < resamplerPendingOut.count {
             let remainingSamples = resamplerPendingOut.count - resamplerPendingOffset
-            let maxSamples = min(remainingSamples, min(ring.availableToWrite, (maxFrames - framesWrittenTotal) * ch))
+            let maxSamples = min(remainingSamples, min(ring.availableToWrite / ch, maxFrames) * ch)
             let alignedSamples = (maxSamples / ch) * ch
             if alignedSamples > 0 {
                 let written = resamplerPendingOut.withUnsafeBufferPointer { buf in
@@ -521,11 +550,10 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         return AudioMath.dbToLinear(rgDB + replayGainPreampDB)
     }
 
-    private func outputFrameCount(for track: AudioTrackSource) -> Int {
-        if abs(track.format.sampleRate - outputFormat.sampleRate) <= 1e-6 {
-            return track.totalFrames
-        }
-        return Int((Double(track.totalFrames) * outputFormat.sampleRate / track.format.sampleRate).rounded())
+    /// File frames advanced per output frame: exactly 1 at the native rate.
+    private func fileFramesPerOutputFrame(_ track: AudioTrackSource) -> Double {
+        if abs(track.format.sampleRate - outputFormat.sampleRate) <= 1e-6 { return 1.0 }
+        return track.format.sampleRate / outputFormat.sampleRate
     }
 
     private func effectiveCrossfadeFrames(trackA: AudioTrackSource, trackB: AudioTrackSource) -> Int {
@@ -731,12 +759,13 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         producerTrackIndex += 1
         producerFrameCursor = initialNextFrame
         if producerTrackIndex < queue.count {
-            let nextTotal = outputFrameCount(for: queue[producerTrackIndex])
+            let next = queue[producerTrackIndex]
             _ = boundaries.push(TrackBoundaryEvent(
                 streamFrame: producerStreamFramesWritten,
                 trackIndex: producerTrackIndex,
-                totalFrames: nextTotal,
-                initialTrackFrame: initialNextFrame
+                totalFrames: next.totalFrames,
+                initialTrackFrame: initialNextFrame,
+                fileFramesPerOutputFrame: fileFramesPerOutputFrame(next)
             ))
         } else {
             producerEndOfStream.store(true, ordering: .releasing)
@@ -855,7 +884,10 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         if gen != consumerGeneration {
             consumerGeneration = gen
             consumedStreamFrames = 0
-            consumerTrackFrame = seekInitialTrackFrame.load(ordering: .acquiring)
+            consumerBaseFrame = seekInitialTrackFrame.load(ordering: .acquiring)
+            consumerOutFrames = 0
+            consumerRatio = Double(bitPattern: seekFileFramesPerOutputFrameBits.load(ordering: .acquiring))
+            consumerTotalFrames = currentTotalFramesAtomic.load(ordering: .acquiring)
             pendingBoundary = nil
         }
 
@@ -878,7 +910,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
         let framesRead = ch > 0 ? (samplesRead / ch) : 0
         consumedStreamFrames += framesRead
-        consumerTrackFrame += framesRead
+        consumerOutFrames += framesRead
 
         // Advance lock-free track boundary telemetry without allocating.
         while true {
@@ -890,13 +922,17 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
                 currentTrackIndexAtomic.store(ev.trackIndex, ordering: .releasing)
                 currentTotalFramesAtomic.store(ev.totalFrames, ordering: .releasing)
                 trackChangeCounter.wrappingAdd(1, ordering: .relaxed)
-                consumerTrackFrame = ev.initialTrackFrame + (consumedStreamFrames - ev.streamFrame)
+                consumerBaseFrame = ev.initialTrackFrame
+                consumerOutFrames = consumedStreamFrames - ev.streamFrame
+                consumerRatio = ev.fileFramesPerOutputFrame
+                consumerTotalFrames = ev.totalFrames
                 pendingBoundary = nil
             } else {
                 break
             }
         }
-        currentFramePositionAtomic.store(consumerTrackFrame, ordering: .releasing)
+        let position = min(consumerTotalFrames, consumerBaseFrame + Int(Double(consumerOutFrames) * consumerRatio))
+        currentFramePositionAtomic.store(position, ordering: .releasing)
 
         // Distinguish true end-of-stream from real-time buffer underrun.
         if samplesRead < neededSamples {

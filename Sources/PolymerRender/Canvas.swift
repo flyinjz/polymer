@@ -19,6 +19,7 @@ public struct Canvas {
     /// instead of blurring again (`DisplayList.damage(since:)` says when that holds).
     public var keepsBlurs = false
     private var keptBlurs: [DisplayItem: [Float]] = [:]
+    private var blurScratch = BlurScratch()
     /// Drawing is limited to this pixel rectangle.
     public private(set) var clip: PixelRect
     /// Added to every position drawn, in points (a scroll view moves its content this way).
@@ -247,32 +248,307 @@ public struct Canvas {
     /// Blurs the canvas pixels already drawn inside `rect` (points, clamped to
     /// the current clip) using a 3-pass separable box approximation to a
     /// Gaussian of standard deviation `radius` points (dark glass backdrop).
+    /// Large radii are blurred at reduced resolution (`blurDownscale(sigma:)`).
     public mutating func backdropBlur(_ rect: Rect, radius: Double) {
         guard radius > 0, !rect.isEmpty else { return }
         let box = PixelRect.covering(rect, origin: origin, scale: scale).clamped(to: clip)
-        guard !box.isEmpty, let buf = blurred(box, radius: radius) else { return }
-        write(buf, of: box, in: box)
+        guard !box.isEmpty else { return }
+        var out: [Float] = []
+        swap(&out, &blurScratch.out)
+        if blurred(box, radius: radius, into: &out) { write(out, of: box, in: box) }
+        swap(&out, &blurScratch.out)
     }
 
-    /// The pixels of `box` blurred, as a `box`-sized buffer; nil when the radius rounds to nothing.
-    private func blurred(_ box: PixelRect, radius: Double) -> [Float]? {
-        let radii = Self.gaussBoxRadii(sigma: radius * scale)
-        guard radii.0 > 0 || radii.1 > 0 || radii.2 > 0 else { return nil }
-        let bw = box.width, bh = box.height
-        var bufA = [Float](repeating: 0, count: bw * bh * 4)
-        var bufB = [Float](repeating: 0, count: bw * bh * 4)
+    /// Blurs the pixels of `box` into `out` (resized to `box` only when its size
+    /// changes); false when the radius rounds to nothing. Allocation-free once
+    /// the buffers have their size.
+    private mutating func blurred(_ box: PixelRect, radius: Double, into out: inout [Float]) -> Bool {
+        let sigma = radius * scale
+        let f = Self.blurDownscale(sigma: sigma, width: box.width, height: box.height)
+        var s = BlurScratch()
+        swap(&s, &blurScratch)
         let w = width
-        pixels.withUnsafeBufferPointer { src in
-            bufA.withUnsafeMutableBufferPointer { dst in
-                guard let s = src.baseAddress, let d = dst.baseAddress else { return }
-                for y in 0..<bh { (d + y * bw * 4).update(from: s + ((box.y + y) * w + box.x) * 4, count: bw * 4) }
+        let done = pixels.withUnsafeBufferPointer { p in
+            Self.blur(p.baseAddress! + (box.y * w + box.x) * 4, rowStride: w * 4, width: box.width, height: box.height,
+                      sigma: sigma, downscale: f, scratch: &s, into: &out)
+        }
+        swap(&s, &blurScratch)
+        return done
+    }
+
+    /// The factor a blur of standard deviation `sigma` pixels over a `width` x `height`
+    /// box is computed at: 1 (full resolution) below 16 pixels, else about
+    /// `sigma / 8`, so the reduced blur keeps a deviation of 8 or more pixels and
+    /// matches the full-resolution one to rounding (`render.blur-downscale`
+    /// measures it). The box keeps at least 8 pixels across at the reduced size.
+    public static func blurDownscale(sigma: Double, width: Int, height: Int) -> Int {
+        let f = Int(sigma / blurLowSigma)
+        return max(1, min(f, min(width, height) / 8))
+    }
+    static let blurLowSigma = 8.0
+
+    /// `pixels` (premultiplied RGBA, `width` x `height`) blurred as `backdropBlur`
+    /// does, at the given reduced resolution (1 = full). For checks and tools
+    /// comparing factors; the canvas picks one with `blurDownscale`.
+    public static func blurred(_ pixels: [Float], width: Int, height: Int, sigma: Double, downscale: Int) -> [Float] {
+        var s = BlurScratch(), out: [Float] = []
+        let done = pixels.withUnsafeBufferPointer { p in
+            blur(p.baseAddress!, rowStride: width * 4, width: width, height: height, sigma: sigma,
+                 downscale: downscale, scratch: &s, into: &out)
+        }
+        return done ? out : pixels
+    }
+
+    /// Blurs `bw` x `bh` pixels read from `src` (rows `rowStride` floats apart) into `out`.
+    /// At `downscale` f > 1 the same passes run on f x f cell averages (`reducedBlur`).
+    private static func blur(_ src: UnsafePointer<Float>, rowStride: Int, width bw: Int, height bh: Int, sigma: Double,
+                             downscale f: Int, scratch s: inout BlurScratch, into out: inout [Float]) -> Bool {
+        let n = bw * bh * 4
+        let radii = gaussBoxRadii(sigma: sigma)
+        guard radii.0 > 0 || radii.1 > 0 || radii.2 > 0 else { return false }
+        if out.count != n { out = [Float](repeating: 0, count: n) }
+        if f > 1 {
+            reducedBlur(src, rowStride: rowStride, width: bw, height: bh, radii: radii, f: f, scratch: &s, into: &out)
+            return true
+        }
+        if s.b.count < n { s.b = [Float](repeating: 0, count: n) }
+        out.withUnsafeMutableBufferPointer { d in
+            for y in 0..<bh { (d.baseAddress! + y * bw * 4).update(from: src + y * rowStride, count: bw * 4) }
+        }
+        boxBlur3(&out, w: bw, h: bh, radii: radii, scratch: &s)
+        return true
+    }
+
+    /// The three clamped box passes at 1/f resolution. Per axis (the passes are separable and
+    /// commute): f-pixel cell averages; each pass a box of fractional width in cells with the
+    /// variance of its full-resolution box (the last less the averaging's, so the result holds
+    /// values at cell centres); one cell past each end holding what that pass's clamp repeats,
+    /// the full-resolution edge value, summed exactly from the edge pixels (`edgeWeights`);
+    /// then linear interpolation between cell centres, the end cells included.
+    private static func reducedBlur(_ src: UnsafePointer<Float>, rowStride: Int, width bw: Int, height bh: Int,
+                                    radii: (Int, Int, Int), f: Int, scratch s: inout BlurScratch, into out: inout [Float]) {
+        let lw = (bw + f - 1) / f, lh = (bh + f - 1) / f
+        let cw = lw + 2, ch = lh + 2, rowF = bw * 4, lrow = cw * 4
+        let rows = lh + 6, lanes = rows * 4   // cell rows, then the six edge rows
+        let lenX = min(bw, radii.0 + radii.1 + 1), lenY = min(bh, radii.0 + radii.1 + 1)
+        let ff = Double(f * f)
+        func pass(_ r: Int, less: Double = 0) -> CellBox {
+            cellBox(variance: max(0, (Double((2 * r + 1) * (2 * r + 1)) - 1) / 12 - less) / ff)
+        }
+        let boxes = (pass(radii.0), pass(radii.1), pass(radii.2, less: (ff - 1) / 12))
+        // Work buffer: edge weights; 4 edge rows + lh rows of row sums at full width (later the
+        // rows interpolated across); cells column-major for the horizontal passes (two) and their
+        // edge values; cells row-major (ch rows + 6 edge rows) and ch rows for the vertical passes.
+        let oWY = 2 * lenX + 1, oZ = oWY + 2 * lenY + 1, oT = oZ + (4 + lh) * rowF, oE = oT + 2 * cw * lanes
+        let oLow = oE + 6 * lanes, oV = oLow + (ch + 6) * lrow, oAcc = oV + ch * lrow
+        let oTX = oAcc + max(lanes, lrow), total = oTX + bw
+        if s.work.count < total { s.work = [Float](repeating: 0, count: total) }
+        if s.ix.count < bw { s.ix = [Int](repeating: 0, count: bw) }
+        s.work.withUnsafeMutableBufferPointer { wb in
+            s.ix.withUnsafeMutableBufferPointer { ib in
+                out.withUnsafeMutableBufferPointer { ob in
+                    let w = wb.baseAddress!, ix = ib.baseAddress!, o = ob.baseAddress!
+                    let wx = w, wy = w + oWY, z = w + oZ, e = w + oE, low = w + oLow, acc = w + oAcc, tx = w + oTX
+                    edgeWeights(n: bw, radii: radii, len: lenX, into: wx)
+                    edgeWeights(n: bh, radii: radii, len: lenY, into: wy)
+                    // Rows summed per cell (the last cell repeats the last row), and z rows 0-3: the
+                    // rows the second and third vertical passes repeat past the top and the bottom.
+                    z.update(repeating: 0, count: 4 * rowF)
+                    var y = 0
+                    while y < lh * f {
+                        let r = src + min(y, bh - 1) * rowStride, zr = z + (4 + y / f) * rowF
+                        if y % f == 0 { zr.update(from: r, count: rowF) } else { add(r, to: zr, rowF) }
+                        if y < bh, y < lenY { weigh(r, wy[y], wy[lenY + y], z, z + rowF, rowF) }
+                        if y < bh, bh - 1 - y < lenY { weigh(r, wy[bh - 1 - y], wy[lenY + bh - 1 - y], z + 2 * rowF, z + 3 * rowF, rowF) }
+                        y += 1
+                    }
+                    // Each row's cells, column-major (cell c of row i at (c * rows + i) * 4), and its
+                    // edge values: e holds left values of the three passes, then right ones.
+                    var cur = w + oT, other = cur + cw * lanes
+                    for i in 0..<rows {
+                        let row: UnsafePointer<Float>, scale: Float
+                        switch i - lh {
+                        case 0: row = src; scale = 1
+                        case 1, 2: row = UnsafePointer(z + (i - lh - 1) * rowF); scale = 1
+                        case 3: row = src + (bh - 1) * rowStride; scale = 1
+                        case 4, 5: row = UnsafePointer(z + (i - lh - 2) * rowF); scale = 1
+                        default: row = UnsafePointer(z + (4 + i) * rowF); scale = 1 / Float(f)
+                        }
+                        let cellScale = scale / Float(f), end = row + rowF
+                        var c = 1, p = row
+                        while c <= lw {
+                            var c0: Float = 0, c1: Float = 0, c2: Float = 0, c3: Float = 0
+                            var k = 0
+                            while k < f {
+                                c0 += p[0]; c1 += p[1]; c2 += p[2]; c3 += p[3]
+                                if p + 4 < end { p += 4 }
+                                k += 1
+                            }
+                            let q = cur + (c * rows + i) * 4
+                            q[0] = c0 * cellScale; q[1] = c1 * cellScale; q[2] = c2 * cellScale; q[3] = c3 * cellScale
+                            c += 1
+                        }
+                        for side in 0..<2 {
+                            let first = side == 0 ? row : end - 4, step = side == 0 ? 4 : -4
+                            for k in 0..<3 {
+                                let q = e + (side * 3 + k) * lanes + i * 4
+                                if k == 0 {
+                                    q[0] = first[0] * scale; q[1] = first[1] * scale; q[2] = first[2] * scale; q[3] = first[3] * scale
+                                    continue
+                                }
+                                let wt = wx + (k - 1) * lenX
+                                var c0: Float = 0, c1: Float = 0, c2: Float = 0, c3: Float = 0
+                                var t = 0, v = first
+                                while t < lenX {
+                                    let a = wt[t]
+                                    c0 += v[0] * a; c1 += v[1] * a; c2 += v[2] * a; c3 += v[3] * a
+                                    v += step; t += 1
+                                }
+                                q[0] = c0 * scale; q[1] = c1 * scale; q[2] = c2 * scale; q[3] = c3 * scale
+                            }
+                        }
+                    }
+                    // Horizontal passes, all rows at once, the end cells set to each pass's edge values.
+                    for k in 0..<3 {
+                        cur.update(from: e + k * lanes, count: lanes)
+                        (cur + (cw - 1) * lanes).update(from: e + (3 + k) * lanes, count: lanes)
+                        boxCells(cur, other, cells: cw, lanes: lanes, k == 0 ? boxes.0 : k == 1 ? boxes.1 : boxes.2, acc: acc)
+                        swap(&cur, &other)
+                    }
+                    // Back to row-major: cell rows 1...lh, then the edge rows.
+                    for c in 0..<cw {
+                        for i in 0..<rows {
+                            let q = cur + (c * rows + i) * 4, d = low + (i < lh ? i + 1 : ch + i - lh) * lrow + c * 4
+                            d[0] = q[0]; d[1] = q[1]; d[2] = q[2]; d[3] = q[3]
+                        }
+                    }
+                    // Vertical passes, the end rows set to each pass's edge rows.
+                    let edges = low + ch * lrow
+                    cur = low; other = w + oV
+                    for k in 0..<3 {
+                        cur.update(from: edges + k * lrow, count: lrow)
+                        (cur + (ch - 1) * lrow).update(from: edges + (3 + k) * lrow, count: lrow)
+                        boxCells(cur, other, cells: ch, lanes: lrow, k == 0 ? boxes.0 : k == 1 ? boxes.1 : boxes.2, acc: acc)
+                        swap(&cur, &other)
+                    }
+                    // Linear interpolation: pixel x lies at cell (x + 0.5) / f - 0.5, plus the end cell.
+                    // Every row of cells across first (into z), then each output row between two.
+                    let invF = 1 / Double(f)
+                    for x in 0..<bw {
+                        let u = (Double(x) + 0.5) * invF + 0.5, i0 = Int(u)
+                        ix[x] = i0 * 4; tx[x] = Float(u - Double(i0))
+                    }
+                    for j in 0..<ch {
+                        let r = cur + j * lrow
+                        var d = z + j * rowF, x = 0
+                        while x < bw {
+                            let p = r + ix[x], t = tx[x]
+                            d[0] = p[0] + (p[4] - p[0]) * t; d[1] = p[1] + (p[5] - p[1]) * t
+                            d[2] = p[2] + (p[6] - p[2]) * t; d[3] = p[3] + (p[7] - p[3]) * t
+                            d += 4; x += 1
+                        }
+                    }
+                    y = 0
+                    while y < bh {
+                        let v = (Double(y) + 0.5) * invF + 0.5, j0 = Int(v), b = Float(v - Double(j0)), a = 1 - b
+                        let r0 = z + j0 * rowF, r1 = r0 + rowF, d = o + y * rowF
+                        var k = 0
+                        while k < rowF {
+                            d[k] = r0[k] * a + r1[k] * b; d[k + 1] = r0[k + 1] * a + r1[k + 1] * b
+                            d[k + 2] = r0[k + 2] * a + r1[k + 2] * b; d[k + 3] = r0[k + 3] * a + r1[k + 3] * b
+                            k += 4
+                        }
+                        y += 1
+                    }
+                }
             }
         }
-        for r in [radii.0, radii.1, radii.2] where r > 0 {
-            Self.boxBlurH(src: bufA, dst: &bufB, w: bw, h: bh, r: r)
-            Self.boxBlurV(src: bufB, dst: &bufA, w: bw, h: bh, r: r)
+    }
+
+    /// Adds `count` floats of `row` to `d`.
+    private static func add(_ row: UnsafePointer<Float>, to d: UnsafeMutablePointer<Float>, _ count: Int) {
+        var k = 0
+        while k < count { d[k] += row[k]; d[k + 1] += row[k + 1]; d[k + 2] += row[k + 2]; d[k + 3] += row[k + 3]; k += 4 }
+    }
+
+    /// Adds `row` (`count` floats) times `a` to `da` and times `b` to `db`.
+    private static func weigh(_ row: UnsafePointer<Float>, _ a: Float, _ b: Float,
+                              _ da: UnsafeMutablePointer<Float>, _ db: UnsafeMutablePointer<Float>, _ count: Int) {
+        var k = 0
+        while k < count { let v = row[k]; da[k] += v * a; db[k] += v * b; k += 1 }
+    }
+
+    /// Weights over the first `len` pixels of a line of `n` (into `w`: `len` for the second pass,
+    /// `len` for the third, one spare) whose sums are the values the second and third clamped
+    /// passes repeat past its start: the first and second passes' outputs at pixel 0.
+    private static func edgeWeights(n: Int, radii r: (Int, Int, Int), len: Int, into w: UnsafeMutablePointer<Float>) {
+        w.update(repeating: 0, count: 2 * len + 1)
+        let inv0 = 1 / Float(2 * r.0 + 1), inv1 = 1 / Float(2 * r.1 + 1)
+        for d in -r.0...r.0 { w[min(max(d, 0), n - 1)] += inv0 }
+        // The third: inv1 times the first pass's outputs at pixels -r.1...r.1 clamped, each a box
+        // of r.0 around it clamped; added as a difference array, then summed.
+        let d3 = w + len
+        for j in -r.1...r.1 {
+            let i = min(max(j, 0), n - 1), lo = i - r.0, hi = i + r.0
+            if lo < 0 { d3[0] += Float(-lo); d3[1] -= Float(-lo) }
+            if hi > n - 1 { d3[n - 1] += Float(hi - n + 1); d3[n] -= Float(hi - n + 1) }
+            d3[max(lo, 0)] += 1; d3[min(hi, n - 1) + 1] -= 1
         }
-        return bufA
+        var run: Float = 0
+        for t in 0..<len { run += d3[t]; d3[t] = run * inv0 * inv1 }
+    }
+
+    /// A box of fractional width over cells: weight 1 within `m` cells, `beta` at m + 1, times `inv`.
+    private struct CellBox { var m: Int, beta: Float, inv: Float }
+
+    /// The fractional box whose variance is `v` (cells squared).
+    private static func cellBox(variance v: Double) -> CellBox {
+        var m = 0
+        while Double((m + 1) * (m + 2)) / 3 <= v { m += 1 }
+        let mm = Double(m)
+        let b = (v * (2 * mm + 1) - mm * (mm + 1) * (2 * mm + 1) / 3) / (2 * (mm + 1) * (mm + 1) - 2 * v)
+        return CellBox(m: m, beta: Float(b), inv: Float(1 / (2 * mm + 1 + 2 * b)))
+    }
+
+    /// One box pass from `s` to `d` over `cells` cells of `lanes` floats each, reads clamped
+    /// to the first and last cell.
+    private static func boxCells(_ s: UnsafePointer<Float>, _ d: UnsafeMutablePointer<Float>, cells: Int, lanes: Int,
+                                 _ p: CellBox, acc: UnsafeMutablePointer<Float>) {
+        let last = cells - 1, beta = p.beta, inv = p.inv
+        func cell(_ j: Int) -> UnsafePointer<Float> { s + min(max(j, 0), last) * lanes }
+        acc.update(repeating: 0, count: lanes)
+        for j in -p.m...p.m {
+            let c = cell(j)
+            var i = 0
+            while i < lanes { acc[i] += c[i]; i += 1 }
+        }
+        for j in 0..<cells {
+            let lo = cell(j - p.m - 1), hi = cell(j + p.m + 1), drop = cell(j - p.m), o = d + j * lanes
+            var i = 0
+            while i < lanes {
+                o[i] = (acc[i] + beta * (lo[i] + hi[i])) * inv
+                acc[i] += hi[i] - drop[i]
+                i += 1
+            }
+        }
+    }
+
+    /// The three box passes (horizontal then vertical each) over `buf`, using `scratch` as the other buffer.
+    private static func boxBlur3(_ buf: inout [Float], w: Int, h: Int, radii: (Int, Int, Int), scratch s: inout BlurScratch) {
+        var b: [Float] = [], acc: [Float] = []
+        swap(&b, &s.b); swap(&acc, &s.acc)
+        boxBlur3(&buf, w: w, h: h, radii: radii, scratch: &b, acc: &acc)
+        swap(&b, &s.b); swap(&acc, &s.acc)
+    }
+
+    private static func boxBlur3(_ buf: inout [Float], w: Int, h: Int, radii: (Int, Int, Int), scratch b: inout [Float], acc: inout [Float]) {
+        if acc.count < w * 4 { acc = [Float](repeating: 0, count: w * 4) }
+        for k in 0..<3 {
+            let r = k == 0 ? radii.0 : k == 1 ? radii.1 : radii.2
+            guard r > 0 else { continue }
+            boxBlurH(src: buf, dst: &b, w: w, h: h, r: r)
+            boxBlurV(src: b, dst: &buf, w: w, h: h, r: r, acc: &acc)
+        }
     }
 
     /// Copies the part `rect` of `buf` (a `box`-sized buffer) into the pixels.
@@ -294,7 +570,8 @@ public struct Canvas {
         guard keepsBlurs else { return nil }
         let box = item.bounds.clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
         if region.contains(box) {
-            let buf = blurred(box, radius: radius)
+            var buf = keptBlurs.removeValue(forKey: item) ?? []
+            guard blurred(box, radius: radius, into: &buf) else { return nil }
             keptBlurs[item] = buf
             return buf
         }
@@ -368,10 +645,9 @@ public struct Canvas {
         }
     }
 
-    private static func boxBlurV(src: [Float], dst: inout [Float], w: Int, h: Int, r: Int) {
+    private static func boxBlurV(src: [Float], dst: inout [Float], w: Int, h: Int, r: Int, acc: inout [Float]) {
         let inv = Float(1) / Float(2 * r + 1)
         let stride = w * 4
-        var acc = [Float](repeating: 0, count: stride)
         src.withUnsafeBufferPointer { sb in
             dst.withUnsafeMutableBufferPointer { db in
                 acc.withUnsafeMutableBufferPointer { ab in
@@ -672,7 +948,11 @@ public struct Canvas {
         let blurBox = blurBounds.clamped(to: canvasRect)
         guard !blurBox.isEmpty else { return }
         let writeBox = blurBox.clamped(to: writeClip)
-        guard !writeBox.isEmpty, let bufA = kept ?? blurred(blurBox, radius: radius) else { return }
+        guard !writeBox.isEmpty else { return }
+        var bufA: [Float] = []
+        if let kept { bufA = kept } else { swap(&bufA, &blurScratch.out) }
+        defer { if kept == nil { swap(&bufA, &blurScratch.out) } }
+        guard kept != nil || blurred(blurBox, radius: radius, into: &bufA) else { return }
         let bw = blurBox.width
         for y in writeBox.y..<(writeBox.y + writeBox.height) {
             let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
@@ -757,4 +1037,10 @@ public struct Canvas {
             }
         }
     }
+}
+
+/// Buffers a blur reuses between calls, so blurring allocates only when a size changes.
+struct BlurScratch {
+    var out: [Float] = [], b: [Float] = [], acc: [Float] = [], work: [Float] = []
+    var ix: [Int] = []
 }
