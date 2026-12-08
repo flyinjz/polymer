@@ -18,7 +18,9 @@ let package = Package(
         // Platform interfaces (files, process) and the per-OS backends.
         // Backends are the only place `#if os(...)` is allowed.
         .target(name: "PolymerPlatform", dependencies: ["PolymerBase"]),
-        .target(name: "PolymerPlatformWindows", dependencies: ["PolymerPlatform"]),
+        // uuid: the FOLDERID_*, CLSID_* and IID_* GUIDs WindowsServices uses (UNVERIFIED: may already be autolinked).
+        .target(name: "PolymerPlatformWindows", dependencies: ["PolymerPlatform"],
+                linkerSettings: [.linkedLibrary("uuid", .when(platforms: [.windows]))]),
         .target(name: "PolymerPlatformMac", dependencies: ["PolymerPlatform"]),
         .target(name: "PolymerPlatformLinux", dependencies: ["PolymerPlatform"]),
 

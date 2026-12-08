@@ -2,6 +2,9 @@
 // presentation, dark title bar via DwmSetWindowAttribute, and UTF-16 clipboard.
 #if os(Windows)
 import WinSDK
+// Linked for the main-queue handle below: main-actor jobs (tasks, timers) run on
+// libdispatch's main queue, which nothing drains in a plain Win32 message loop.
+import Dispatch
 import PolymerBase
 import PolymerPlatform
 
@@ -62,14 +65,34 @@ public struct WindowsWindowRunner: WindowRunner {
         renderFrame: @escaping @MainActor () -> FrameBuffer,
         needsAnimation: @escaping @MainActor () -> Bool
     ) throws {
+        try runWindow(options: options, onEvent: onEvent, renderFrame: renderFrame, needsAnimation: needsAnimation, onOpen: { _ in })
+    }
+
+    @MainActor
+    public func runWindow(
+        options: WindowOptions,
+        onEvent: @escaping @MainActor (WindowEvent) -> Void,
+        renderFrame: @escaping @MainActor () -> FrameBuffer,
+        needsAnimation: @escaping @MainActor () -> Bool,
+        onOpen: @escaping @MainActor (any WindowSession) -> Void
+    ) throws {
         try Win32WindowHost.run(
             options: options,
             onEvent: onEvent,
             renderFrame: renderFrame,
-            needsAnimation: needsAnimation
+            needsAnimation: needsAnimation,
+            onOpen: onOpen
         )
     }
 }
+
+// UNVERIFIED: written without a Windows compiler. libdispatch's runloop hooks (the ones
+// CoreFoundation's run loop uses on Windows): an event signalled when the main queue has
+// work, and the call that drains it. Plain C functions with no or one pointer argument.
+@_silgen_name("_dispatch_get_main_queue_handle_4CF")
+private func dispatchMainQueueHandle() -> HANDLE?
+@_silgen_name("_dispatch_main_queue_callback_4CF")
+private func dispatchMainQueueDrain(_ message: UnsafeMutableRawPointer?)
 
 @MainActor
 private final class Win32WindowState: WindowSession {
@@ -84,8 +107,12 @@ private final class Win32WindowState: WindowSession {
     var timerRunning: Bool = false
     var lastTickCounter: Int64 = 0
     var perfFrequency: Double = 1.0
+    /// The last rendered frame as top-down BGRA, kept between frames: only damage is converted.
     var bgraScratch: [UInt8] = []
     var closedDispatched: Bool = false
+    /// The last rendered frame; nil when it must be rendered again in full (first paint, resize).
+    var frameBuffer: FrameBuffer?
+    var renderScheduled = false
 
     var title: String {
         didSet {
@@ -119,8 +146,74 @@ private final class Win32WindowState: WindowSession {
     }
 
     func requestRedraw() {
+        scheduleRender()
+    }
+
+    /// Marks a render due; the message loop renders once after the queued messages are handled.
+    func scheduleRender() {
+        renderScheduled = true
+    }
+
+    /// Drops the kept frame and repaints all of it (first paint, resize).
+    func invalidateAll() {
+        frameBuffer = nil
+        renderScheduled = false
         guard let hwnd else { return }
         _ = InvalidateRect(hwnd, nil, false)
+    }
+
+    /// Renders once, then invalidates only the damaged pixels (nothing when nothing changed).
+    func renderNow() {
+        renderScheduled = false
+        guard let hwnd else { return }
+        let old = frameBuffer
+        let fb = renderFrame()
+        frameBuffer = fb
+        guard !fb.isEmpty else { return }
+        guard let old, old.width == fb.width, old.height == fb.height, let damage = fb.damage,
+              bgraScratch.count >= fb.width * fb.height * 4 else {
+            convert(fb, x0: 0, y0: 0, x1: fb.width, y1: fb.height)
+            _ = InvalidateRect(hwnd, nil, false)
+            return
+        }
+        var client = RECT()
+        _ = GetClientRect(hwnd, &client)
+        let sx = Double(max(1, client.right - client.left)) / Double(fb.width)
+        let sy = Double(max(1, client.bottom - client.top)) / Double(fb.height)
+        for r in damage {
+            let x0 = max(0, r.x), y0 = max(0, r.y)
+            let x1 = min(fb.width, r.x + r.width), y1 = min(fb.height, r.y + r.height)
+            guard x0 < x1, y0 < y1 else { continue }
+            convert(fb, x0: x0, y0: y0, x1: x1, y1: y1)
+            var rc = RECT(
+                left: LONG((Double(x0) * sx).rounded(.down)), top: LONG((Double(y0) * sy).rounded(.down)),
+                right: LONG((Double(x1) * sx).rounded(.up)), bottom: LONG((Double(y1) * sy).rounded(.up))
+            )
+            _ = InvalidateRect(hwnd, &rc, false)
+        }
+    }
+
+    /// Converts RGBA8 to the top-down BGRA8 GDI expects, for one pixel rect.
+    private func convert(_ fb: FrameBuffer, x0: Int, y0: Int, x1: Int, y1: Int) {
+        let byteCount = fb.width * fb.height * 4
+        if bgraScratch.count != byteCount {
+            bgraScratch = [UInt8](repeating: 0, count: byteCount)
+        }
+        fb.pixels.withUnsafeBufferPointer { src in
+            bgraScratch.withUnsafeMutableBufferPointer { dst in
+                for y in y0..<y1 {
+                    var i = (y * fb.width + x0) * 4
+                    let end = (y * fb.width + x1) * 4
+                    while i < end {
+                        dst[i] = src[i + 2]
+                        dst[i + 1] = src[i + 1]
+                        dst[i + 2] = src[i]
+                        dst[i + 3] = src[i + 3]
+                        i += 4
+                    }
+                }
+            }
+        }
     }
 
     func close() {
@@ -156,25 +249,17 @@ private final class Win32WindowState: WindowSession {
             }
         }
         onEvent(.tick(dt: dt))
-        requestRedraw()
+        // WM_TIMER only arrives once the queue is empty, so this is already a batch end
+        // (and it also renders inside modal loops: live resize, menus).
+        renderNow()
         syncAnimationTimer()
     }
 
+    /// Blits the kept frame; BeginPaint clips this to the invalidated rects, so GDI copies
+    /// only those pixels.
     func presentFrame(hdc: HDC) {
-        let fb = renderFrame()
-        guard !fb.isEmpty else { return }
-        let pixelCount = fb.width * fb.height
-        let byteCount = pixelCount * 4
-        if bgraScratch.count < byteCount {
-            bgraScratch = [UInt8](repeating: 0, count: byteCount)
-        }
-        // Convert RGBA8 to top-down BGRA8 expected by Win32 GDI StretchDIBits.
-        for i in stride(from: 0, to: byteCount, by: 4) {
-            bgraScratch[i] = fb.pixels[i + 2]
-            bgraScratch[i + 1] = fb.pixels[i + 1]
-            bgraScratch[i + 2] = fb.pixels[i]
-            bgraScratch[i + 3] = fb.pixels[i + 3]
-        }
+        if frameBuffer == nil { renderNow() }
+        guard let fb = frameBuffer, !fb.isEmpty, bgraScratch.count >= fb.width * fb.height * 4 else { return }
 
         var bmi = BITMAPINFO()
         bmi.bmiHeader.biSize = DWORD(MemoryLayout<BITMAPINFOHEADER>.size)
@@ -220,7 +305,8 @@ private enum Win32WindowHost {
         options: WindowOptions,
         onEvent: @escaping @MainActor (WindowEvent) -> Void,
         renderFrame: @escaping @MainActor () -> FrameBuffer,
-        needsAnimation: @escaping @MainActor () -> Bool
+        needsAnimation: @escaping @MainActor () -> Bool,
+        onOpen: @escaping @MainActor (any WindowSession) -> Void
     ) throws {
         let hInstance = GetModuleHandleW(nil)
         let wideClass = Array(className.utf16) + [0]
@@ -296,13 +382,31 @@ private enum Win32WindowHost {
         let logicalW = Double(max(1, client.right - client.left)) / state.scale
         let logicalH = Double(max(1, client.bottom - client.top)) / state.scale
         onEvent(.resized(size: Size(width: logicalW, height: logicalH), scale: state.scale))
-        state.requestRedraw()
+        state.invalidateAll()
         state.syncAnimationTimer()
+        onOpen(state)
 
+        // UNVERIFIED: written without a Windows compiler. Handle every queued message, render
+        // once if anything asked for it, then sleep until a message or main-queue work arrives.
+        let mainQueue = dispatchMainQueueHandle()
         var msg = MSG()
-        while GetMessageW(&msg, nil, 0, 0) {
-            _ = TranslateMessage(&msg)
-            _ = DispatchMessageW(&msg)
+        var quit = false
+        while !quit {
+            while PeekMessageW(&msg, nil, 0, 0, UINT(PM_REMOVE)) {
+                if msg.message == UINT(WM_QUIT) { quit = true; break }
+                _ = TranslateMessage(&msg)
+                _ = DispatchMessageW(&msg)
+            }
+            if quit { break }
+            if state.renderScheduled { state.renderNow() }
+            if mainQueue != nil {
+                var handle: HANDLE? = mainQueue
+                // 0xFFFFFFFF = INFINITE, 0x04FF = QS_ALLINPUT, 0x0004 = MWMO_INPUTAVAILABLE.
+                let woke = MsgWaitForMultipleObjectsEx(1, &handle, 0xFFFF_FFFF, 0x04FF, 0x0004)
+                if woke == 0 { dispatchMainQueueDrain(nil) } // WAIT_OBJECT_0: the main queue has work.
+            } else {
+                _ = WaitMessage()
+            }
         }
 
         windows.removeValue(forKey: key(for: hwnd))
@@ -378,7 +482,7 @@ private enum Win32WindowHost {
                 if dpi > 0 { state.scale = Double(dpi) / 96.0 }
                 let size = Size(width: Double(w) / state.scale, height: Double(h) / state.scale)
                 state.onEvent(.resized(size: size, scale: state.scale))
-                state.requestRedraw()
+                state.invalidateAll()
                 state.syncAnimationTimer()
             }
             return 0
@@ -411,52 +515,52 @@ private enum Win32WindowHost {
                 state.trackingMouseLeave = true
             }
             state.onEvent(.pointerMoved(pointFromLParam(lParam, scale: state.scale)))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
         case UINT(WM_MOUSELEAVE):
             state.trackingMouseLeave = false
             state.onEvent(.pointerExited)
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
         case UINT(WM_LBUTTONDOWN):
             _ = SetCapture(hwnd)
             state.onEvent(.pointerDown(pointFromLParam(lParam, scale: state.scale), .left))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
         case UINT(WM_LBUTTONUP):
             _ = ReleaseCapture()
             state.onEvent(.pointerUp(pointFromLParam(lParam, scale: state.scale), .left))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
         case UINT(WM_RBUTTONDOWN):
             state.onEvent(.pointerDown(pointFromLParam(lParam, scale: state.scale), .right))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
         case UINT(WM_RBUTTONUP):
             state.onEvent(.pointerUp(pointFromLParam(lParam, scale: state.scale), .right))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
         case UINT(WM_MBUTTONDOWN):
             state.onEvent(.pointerDown(pointFromLParam(lParam, scale: state.scale), .middle))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
         case UINT(WM_MBUTTONUP):
             state.onEvent(.pointerUp(pointFromLParam(lParam, scale: state.scale), .middle))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
@@ -474,7 +578,7 @@ private enum Win32WindowHost {
             } else {
                 state.onEvent(.scroll(at: loc, dx: -step, dy: 0))
             }
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
@@ -500,7 +604,7 @@ private enum Win32WindowHost {
                     isDown: isDown
                 )
                 state.onEvent(.key(ev))
-                state.requestRedraw()
+                state.scheduleRender()
                 state.syncAnimationTimer()
                 return 0
             }
@@ -521,7 +625,7 @@ private enum Win32WindowHost {
                     isDown: true
                 )
                 state.onEvent(.key(ev))
-                state.requestRedraw()
+                state.scheduleRender()
                 state.syncAnimationTimer()
                 return 0
             }
@@ -543,7 +647,7 @@ private enum Win32WindowHost {
             _ = DragQueryPoint(drop, &pt)
             guard !paths.isEmpty else { return 0 }
             state.onEvent(.filesDropped(paths: paths, at: Point(x: Double(pt.x) / state.scale, y: Double(pt.y) / state.scale)))
-            state.requestRedraw()
+            state.scheduleRender()
             state.syncAnimationTimer()
             return 0
 
