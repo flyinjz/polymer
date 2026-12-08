@@ -225,6 +225,15 @@ Images.
   number is the R,G,B mean, as in `text.coretext`). Checks: `app.tools.*`;
   `app.purity` scans every Swift file of each `Examples/*` package and of
   packages given with `polymer check app.purity --path <dir>`.
+- Windows (G4/G5, `PolymerApp/Scene.swift`). `WindowManager` holds a factory per
+  id (main from `makeBody`, the rest from `windows: [Window]`); `open(id)` builds
+  a `WindowHost` with `openWindow`/`dismissWindow`/`windowControl` in its
+  environment, applies the saved frame, and calls `WindowRunner.openWindow`
+  (non-blocking); `run()` opens main and calls `runEventLoop()`. Host callbacks
+  (`onFrameChanged`, `onFocusChanged`, `onClosed`) keep `focusedID` and the
+  frames store. `HeadlessWindowServer` (PolymerPlatform) is the test backend:
+  it logs open/focus/close/zoom/drag and renders each window on request.
+  `--window <id>` opens one there. Checks: `app.windows.*`, `app.commandline.window`.
 
 ## How the view tree works (session 2)
 
@@ -277,6 +286,29 @@ Read this before changing `PolymerUI`.
   the nearest enclosing `Button` or tap handler. A `Button` is clickable
   across its whole label area, a tap handler only where something is
   drawn.
+
+## Views that change on their own (Canvas, TimelineView, transitions)
+
+- **Canvas** (`Canvas.swift`): the renderer writes `GraphicsContext` commands
+  (rect, path, glyphs, canvas-local) into the node's array; `draw` replays them
+  translated and clipped to the frame. It runs again only after a resolve or a
+  resize. Strokes become filled quads plus joint octagons, wound alike.
+- **TimelineView** (`Timeline.swift`): an `AnimatableTicking` node keeping its
+  resolve context; `tick` rebuilds its child and re-places it in its own frame
+  when the size is unchanged (else invalidates upward and requests layout).
+  `isOnScreen` walks ancestors' clips; `draw` re-registers it.
+- **GeometryReader** rebuilds its child in `placeChildren` when the size changes.
+- **Transitions** (`Transition.swift`): `TransitionNode` animates one amount per
+  part (1 to 0 in, 0 to 1 out). Removal keeps it in `TreeState.leaving`, drawn
+  by `ViewTree.render` after the root (`drawOverlays`, with the drag preview).
+  `MatchedGeometryNode` re-places its child at an interpolated frame each tick;
+  `@Namespace` storage keeps each id's last screen frame.
+- **Scroll reader** (`ScrollReader.swift`): `scrollTo` walks the reader's
+  subtree for `IDNode`/`ForEachNode` ids or a `LazyForEachNode` id
+  (`LazyStackNode.itemRect`), then `ScrollNode.scroll(to:animation:)` (a glide
+  stepped by `tick`). Drag and drop: `DragDrop.swift`, on `DragGesture`.
+- A node whose own `draw` must run cannot be a `PassthroughNode`: stacks draw
+  the flattened leaves of passthroughs directly.
 
 ## Display list and damage (session 4)
 

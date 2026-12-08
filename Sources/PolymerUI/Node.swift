@@ -204,6 +204,8 @@ class Node {
     var focusesOnClick: Bool { false }
     /// Handles a key press that reached this node; `.ignored` passes it to the parent.
     func handle(_ press: KeyPress) -> KeyPress.Result { .ignored }
+    /// Called when the node gains (true) or loses (false) keyboard focus.
+    func focusChanged(_ focused: Bool) {}
 
     /// True for nodes that cut their content to their frame (scroll views, `.clipped()`).
     var clipsContent: Bool { false }

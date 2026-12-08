@@ -36,6 +36,8 @@ public struct TextRenderingOptions: Hashable, Sendable {
 /// line was laid out in (pixels or points), relative to the line's origin.
 public struct PositionedGlyph: Hashable, Sendable {
     public var glyph: GlyphID
+    /// Index of the styled run the glyph belongs to (`TextLayout.lines(runs:)`); 0 for plain text.
+    public var run: UInt16 = 0
     public var x: Double
     public var advance: Double
     /// Index, within its paragraph, of the first character the glyph stands for (a ligature stands for several).
@@ -58,9 +60,17 @@ public enum TextLayout {
     /// Glyphs for one line at `pixelSize` per em: character map, advances and pair kerning.
     /// `features` turns default OpenType features off (for example `liga` or `calt`).
     /// Glyphs come in display order: right-to-left runs (Arabic, Hebrew) are reversed.
-    public static func line(_ text: String, font: FontFace, pixelSize: Double, features: FontFeatures = .default) -> [PositionedGlyph] {
+    /// `style` adds letter spacing and tabular figures.
+    public static func line(_ text: String, font: FontFace, pixelSize: Double, features: FontFeatures = .default,
+                            style: TextStyle = .plain) -> [PositionedGlyph] {
         let scalars = Array(text.unicodeScalars)
-        return VisualOrder.reorder(line(scalars[...], font: font, pixelSize: pixelSize, features: features), scalars)
+        if style == .plain {
+            return VisualOrder.reorder(line(scalars[...], font: font, pixelSize: pixelSize, features: features), scalars)
+        }
+        var st = style
+        if st.features == .default { st.features = features }
+        let r = TextRun(text, font: font, pixelSize: pixelSize, style: st)
+        return VisualOrder.reorder(styled(line(scalars[...], font: font, pixelSize: pixelSize, features: st.shapingFeatures), r, scalars[...]), scalars)
     }
 
     static func line(_ scalars: ArraySlice<Unicode.Scalar>, font: FontFace, pixelSize: Double,
@@ -95,8 +105,21 @@ public enum TextLayout {
     /// With a `lineLimit`, text that doesn't fit ends in an ellipsis. Always returns
     /// at least one line.
     public static func lines(_ text: String, font: FontFace, pixelSize: Double, maxWidth: Double? = nil,
-                             lineLimit: Int? = nil) -> [TextLine] {
-        let scalars = Array(text.unicodeScalars)
+                             lineLimit: Int? = nil, style: TextStyle = .plain,
+                             truncation: TextTruncationMode = .tail) -> [TextLine] {
+        lines(runs: [TextRun(text, font: font, pixelSize: pixelSize, style: style)], maxWidth: maxWidth,
+              lineLimit: lineLimit, truncation: truncation)
+    }
+
+    /// Lines of styled runs set one after another (SwiftUI `Text + Text`).
+    /// Each glyph's `run` names the run it came from; the runs wrap as one
+    /// paragraph. `truncation` says where the last allowed line is cut.
+    public static func lines(runs: [TextRun], maxWidth: Double? = nil, lineLimit: Int? = nil,
+                             truncation: TextTruncationMode = .tail) -> [TextLine] {
+        guard !runs.isEmpty else { return [TextLine(glyphs: [], width: 0)] }
+        var scalars: [Unicode.Scalar] = []
+        var starts: [Int] = [0]
+        for r in runs { scalars += r.text.unicodeScalars; starts.append(scalars.count) }
         var lines: [TextLine] = []
         let limit = max(1, lineLimit ?? Int.max)
         var start = 0
@@ -105,7 +128,7 @@ public enum TextLayout {
             var end = start
             while end < scalars.count, !isHardBreak(scalars[end]) { end += 1 }
             let para = Array(scalars[start..<end])
-            let glyphs = line(para[...], font: font, pixelSize: pixelSize)
+            let glyphs = shapeParagraph(runs, starts: starts, scalars, start..<end)
             let breaks = maxWidth != nil ? UnicodeLineBreak.breakOpportunities(in: para) : []
             var nextStart = end
             if end < scalars.count {
@@ -122,7 +145,9 @@ public enum TextLayout {
                     ?? (end: glyphs.count, next: glyphs.count)
                 // The last allowed line, with text left over, is cut with an ellipsis.
                 if lines.count == limit - 1, e.next < glyphs.count || !lastParagraph {
-                    lines.append(truncated(glyphs, para, from: s, maxWidth: maxWidth, font: font, pixelSize: pixelSize))
+                    lines.append(truncation == .tail
+                        ? truncated(glyphs, para, from: s, maxWidth: maxWidth, runs: runs)
+                        : truncated(glyphs, para, from: s, maxWidth: maxWidth, runs: runs, mode: truncation))
                     return lines
                 }
                 var l = slice(glyphs, s..<e.end)
@@ -188,7 +213,7 @@ public enum TextLayout {
     static func slice(_ g: [PositionedGlyph], _ r: Range<Int>) -> TextLine {
         guard !r.isEmpty else { return TextLine(glyphs: [], width: 0) }
         let x0 = g[r.lowerBound].x
-        let glyphs = g[r].map { PositionedGlyph(glyph: $0.glyph, x: $0.x - x0, advance: $0.advance, cluster: $0.cluster) }
+        let glyphs = g[r].map { var q = $0; q.x -= x0; return q }
         return TextLine(glyphs: glyphs, width: width(glyphs))
     }
 
@@ -202,8 +227,9 @@ public enum TextLayout {
 
     /// The last allowed line when text is left over: as many glyphs as fit before an ellipsis.
     static func truncated(_ g: [PositionedGlyph], _ text: [Unicode.Scalar], from s: Int, maxWidth: Double?,
-                          font: FontFace, pixelSize: Double) -> TextLine {
-        let dotsWidth = width(ellipsis(font: font, pixelSize: pixelSize, at: 0))
+                          runs: [TextRun]) -> TextLine {
+        let run = g.indices.contains(s) ? Int(g[s].run) : 0
+        let dotsWidth = width(ellipsis(runs[run], at: 0))
         var e = g.count
         if let maxWidth, s < g.count {
             let x0 = g[s].x
@@ -213,7 +239,7 @@ public enum TextLayout {
         while e > s, isSpace(text[g[e - 1].cluster]) { e -= 1 }
         var l = slice(g, s..<e)
         l.glyphs = VisualOrder.reorder(l.glyphs, text)
-        l.glyphs += ellipsis(font: font, pixelSize: pixelSize, at: l.width)
+        l.glyphs += ellipsis(runs[run], at: l.width).map { var d = $0; d.run = UInt16(run); return d }
         l.width = width(l.glyphs)
         l.truncated = true
         return l

@@ -44,7 +44,9 @@ public struct PolymerTextField: View {
         self.onSubmit = onSubmit
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.textfield") }
+
+    @ViewBuilder private var controlBody: some View {
         let radius = theme.radii.small
         let bw = theme.borders.borderWidth
         let hPad = theme.spacing.sm * customizeScale
@@ -124,7 +126,9 @@ public struct PolymerSegmentedControl<Option: Hashable & Sendable>: View {
         self._selection = selection
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.segmented") }
+
+    @ViewBuilder private var controlBody: some View {
         let radius = theme.radii.small
         let bw = theme.borders.borderWidth
         let borderColor = isEnabled ? theme.colors.border : theme.colors.hairline
@@ -245,7 +249,9 @@ public struct PolymerProgressBar: View {
         self.trackHeight = max(2, height)
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.progress") }
+
+    @ViewBuilder private var controlBody: some View {
         let w = trackWidth * customizeScale
         let h = trackHeight * customizeScale
         let fillW = w * value
@@ -307,7 +313,9 @@ public struct PolymerBadge: View {
         self.tone = tone
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.badge") }
+
+    @ViewBuilder private var controlBody: some View {
         let palette = resolvedPalette
         let radius = theme.radii.small
         let bw = theme.borders.borderWidth
@@ -370,7 +378,9 @@ public struct PolymerTabs<Tab: Hashable & Sendable, Content: View>: View {
         self.content = content
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.tabs") }
+
+    @ViewBuilder private var controlBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom, spacing: theme.spacing.sm * customizeScale) {
                 ForEach(0..<tabs.count) { idx in
@@ -464,7 +474,9 @@ public struct PolymerPopover<Content: View>: View {
         self.content = content()
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.popover") }
+
+    @ViewBuilder private var controlBody: some View {
         let radius = theme.radii.medium
         let bw = theme.borders.borderWidth
 

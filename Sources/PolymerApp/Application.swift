@@ -20,6 +20,9 @@ public protocol PolymerApplication {
     func registerScreens(in screens: ScreenRegistry)
     /// App checks run by `--self-test <name>`. Default: none.
     var selfTests: [AppSelfTest] { get }
+    /// Windows besides the main one (equalizer, mini player, settings), opened with
+    /// `@Environment(\.openWindow)`. Default: none.
+    var windows: [Window] { get }
 }
 
 extension PolymerApplication {
@@ -27,6 +30,7 @@ extension PolymerApplication {
     public var commands: CommandRegistry { CommandRegistry() }
     public var settings: SettingsStore { SettingsStore() }
     public var backgroundColor: Color { Color(hex: 0x0A0A0B) }
+    public var windows: [Window] { [] }
 
     /// Creates a `WindowHost` bound to this application's body, commands, and settings.
     public func makeHost(environment: EnvironmentValues = EnvironmentValues()) -> WindowHost {
@@ -73,8 +77,16 @@ public final class WindowHost {
     public var mediaCommandHandler: (@MainActor (MediaCommand) -> Bool)?
     /// `commands.revision` when the system menu was last sent.
     var publishedMenuRevision = -1
-    /// The open window, while `run` runs.
-    private weak var session: (any WindowSession)?
+    /// The open window, while it is open.
+    public private(set) weak var session: (any WindowSession)?
+    /// Modifier keys held, as the window last reported them (`.modifiersChanged`).
+    public private(set) var modifiers: WindowModifiers = []
+    /// True while this window is the key window.
+    public private(set) var isFocused = false
+    /// Set by `WindowManager`: the user moved or resized the window; the window closed.
+    var onFrameChanged: (@MainActor (Rect) -> Void)?
+    var onFocusChanged: (@MainActor (Bool) -> Void)?
+    var onClosed: (@MainActor () -> Void)?
 
     public var needsAnimation: Bool { tree.hasActiveAnimations }
 
@@ -94,7 +106,30 @@ public final class WindowHost {
             resizable: windowConfig.resizable,
             darkGlass: darkGlass,
             minWidth: minWidth,
-            minHeight: minHeight
+            minHeight: minHeight,
+            id: windowConfig.id,
+            titleBarHidden: windowConfig.titleBarHidden,
+            windowButtonsHidden: windowConfig.windowButtonsHidden,
+            floating: windowConfig.floating
+        )
+    }
+
+    /// `modifiers` as PolymerUI's `EventModifiers`.
+    public var eventModifiers: EventModifiers {
+        var m: EventModifiers = []
+        if modifiers.contains(.shift) { m.insert(.shift) }
+        if modifiers.contains(.control) { m.insert(.control) }
+        if modifiers.contains(.option) { m.insert(.option) }
+        if modifiers.contains(.command) { m.insert(.command) }
+        return m
+    }
+
+    /// Events in and frames out, for `WindowRunner.openWindow`.
+    public var handlers: WindowHandlers {
+        WindowHandlers(
+            onEvent: { [weak self] in self?.handle($0) },
+            renderFrame: { [weak self] in self?.renderFrame() ?? .empty },
+            needsAnimation: { [weak self] in self?.needsAnimation ?? false }
         )
     }
 
@@ -111,12 +146,14 @@ public final class WindowHost {
             env.displayScale = windowConfig.scale
         }
         env.commandRegistry = commands
+        env.textClipboard = PlatformTextClipboard()
         env.settingsStore = settings
 
         let tree = ViewTree(content(), environment: env)
         tree.proposedSize = ProposedViewSize(windowConfig.initialSize)
 
         self.tree = tree
+        commands.registerTextEditing(tree)
         self.windowConfig = windowConfig
         self.commands = commands
         self.settings = settings
@@ -149,6 +186,7 @@ public final class WindowHost {
             env.displayScale = windowConfig.scale
         }
         env.commandRegistry = commands
+        env.textClipboard = PlatformTextClipboard()
         env.settingsStore = settings
         tree.environment = env
         if tree.proposedSize == .unspecified {
@@ -156,6 +194,7 @@ public final class WindowHost {
         }
 
         self.tree = tree
+        commands.registerTextEditing(tree)
         self.windowConfig = windowConfig
         self.commands = commands
         self.settings = settings
@@ -201,23 +240,38 @@ public final class WindowHost {
         case .pointerMoved(let point):
             tree.pointerMoved(to: point)
 
-        case .pointerDown(let point, let button):
+        case .pointerDown(let point, let button, let clickCount):
             switch button {
             case .left:
-                _ = tree.pointerDown(at: point)
+                _ = tree.pointerDown(at: point, modifiers: eventModifiers, clickCount: clickCount)
             case .right:
                 _ = tree.secondaryClick(at: point)
             case .middle:
                 break
+            case .back:
+                _ = commands.execute(.goBack)
+            case .forward:
+                _ = commands.execute(.goForward)
             }
 
         case .pointerUp(let point, let button):
             switch button {
             case .left:
                 _ = tree.pointerUp(at: point)
-            case .right, .middle:
+            case .right, .middle, .back, .forward:
                 break
             }
+
+        case .modifiersChanged(let mods):
+            modifiers = mods
+            tree.modifierFlags = eventModifiers
+
+        case .frameChanged(let frame):
+            onFrameChanged?(frame)
+
+        case .focusChanged(let focused):
+            isFocused = focused
+            onFocusChanged?(focused)
 
         case .pointerExited:
             tree.pointerExited()
@@ -248,6 +302,8 @@ public final class WindowHost {
             isClosed = true
             tree.dismissContextMenu()
             tree.pointerExited()
+            onClosed?()
+            session = nil
         }
     }
 
@@ -278,20 +334,33 @@ public final class WindowHost {
             needsAnimation: { [weak self] in
                 self?.needsAnimation ?? false
             },
-            onOpen: { [weak self] session in
-                guard let self else { return }
-                self.session = session
-                // State changed off an event (a playback timer, a task): draw again. Coalesced: one
-                // request in flight at a time; the frame evaluates whatever is queued by then.
-                let pending = Mutex(false)
-                self.tree.onInvalidate { [weak self] in
-                    guard pending.withLock({ p in defer { p = true }; return !p }) else { return }
-                    Task { @MainActor [weak self] in
-                        pending.withLock { $0 = false }
-                        self?.session?.requestRedraw()
-                    }
-                }
-            }
+            onOpen: { [weak self] session in self?.attach(session) }
         )
     }
+
+    /// Binds the open window: state changed off an event (a playback timer, a task) draws
+    /// again. Coalesced: one request in flight at a time; the frame evaluates whatever is
+    /// queued by then.
+    public func attach(_ session: any WindowSession) {
+        self.session = session
+        isClosed = false
+        guard !invalidateHooked else { return }
+        invalidateHooked = true
+        let pending = Mutex(false)
+        tree.onInvalidate { [weak self] in
+            guard pending.withLock({ p in defer { p = true }; return !p }) else { return }
+            Task { @MainActor [weak self] in
+                pending.withLock { $0 = false }
+                self?.session?.requestRedraw()
+            }
+        }
+    }
+    private var invalidateHooked = false
+}
+
+extension CommandID {
+    /// Run by the mouse's back side button (bind ⌘[ to it too).
+    public static let goBack: CommandID = "go.back"
+    /// Run by the mouse's forward side button (bind ⌘] to it too).
+    public static let goForward: CommandID = "go.forward"
 }

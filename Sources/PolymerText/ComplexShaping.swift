@@ -81,10 +81,10 @@ extension FontFace {
         glyphs.reserveCapacity(scalars.count)
         for (k, s) in scalars.enumerated() { glyphs.append(ShapedGlyph(glyph: glyph(for: s), cluster: k)) }
         if let substitution {
-            if features.off.isEmpty {
+            if features.off.isEmpty && features.on.isEmpty {
                 substitution.apply(data, &glyphs)
             } else {
-                substitution.apply(data, &glyphs, lookups: substitution.lookups(data, without: features.off))
+                substitution.apply(data, &glyphs, lookups: substitution.lookups(data, without: features.off, adding: features.on))
             }
         }
         return glyphs

@@ -47,7 +47,24 @@ final class ScrollNode: Node, AnimatableTicking {
     private var physics: ScrollPhysics = .standard
     private var remainder: Point = .zero
 
-    var isAnimating: Bool { velocity != .zero }
+    /// An animated move to an offset (`ScrollViewProxy.scrollTo` inside `withAnimation`).
+    private var glide = AnimatedPoint(.zero)
+
+    var isAnimating: Bool { velocity != .zero || glide.isActive }
+
+    /// Moves the content to `target` (clamped), gliding with `animation` when given.
+    /// Returns true when there is anything to step with `tick(_:)`.
+    func scroll(to target: Point, animation: Animation?) -> Bool {
+        stopFling()
+        let to = clamped(target)
+        guard let animation, to != offset else {
+            glide = AnimatedPoint(to)
+            _ = scroll(dx: to.x - offset.x, dy: to.y - offset.y)
+            return false
+        }
+        glide = AnimatedPoint(offset)
+        return glide.set(to, animation: animation)
+    }
 
     func startFling(vx: Double, vy: Double, physics: ScrollPhysics) {
         self.physics = physics
@@ -55,9 +72,15 @@ final class ScrollNode: Node, AnimatableTicking {
         self.velocity = Point(x: axes.contains(.horizontal) ? vx : 0, y: axes.contains(.vertical) ? vy : 0)
     }
 
-    func stopFling() { velocity = .zero; remainder = .zero }
+    func stopFling() { velocity = .zero; remainder = .zero; glide = AnimatedPoint(offset) }
 
     func tick(_ dt: Double) -> Bool {
+        if glide.isActive {
+            let active = glide.step(dt)
+            let to = clamped(glide.current)
+            _ = scroll(dx: to.x - offset.x, dy: to.y - offset.y)
+            return active
+        }
         guard velocity != .zero else { return false }
         let step = physics.step(vx: velocity.x, vy: velocity.y, dt: dt)
         let wantX = remainder.x + step.dx, wantY = remainder.y + step.dy

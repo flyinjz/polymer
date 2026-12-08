@@ -76,13 +76,24 @@ public struct WindowsWindowRunner: WindowRunner {
         needsAnimation: @escaping @MainActor () -> Bool,
         onOpen: @escaping @MainActor (any WindowSession) -> Void
     ) throws {
-        try Win32WindowHost.run(
+        let session = try openWindow(
             options: options,
-            onEvent: onEvent,
-            renderFrame: renderFrame,
-            needsAnimation: needsAnimation,
-            onOpen: onOpen
+            handlers: WindowHandlers(onEvent: onEvent, renderFrame: renderFrame, needsAnimation: needsAnimation)
         )
+        onOpen(session)
+        try runEventLoop()
+    }
+
+    // UNVERIFIED: written without a Windows compiler (multi-window split of the old run()).
+    @MainActor
+    public func openWindow(options: WindowOptions, handlers: WindowHandlers) throws -> any WindowSession {
+        try Win32WindowHost.open(options: options, handlers: handlers)
+    }
+
+    /// Runs the message loop until the last Polymer window is destroyed.
+    @MainActor
+    public func runEventLoop() throws {
+        Win32WindowHost.runLoop()
     }
 }
 
@@ -124,17 +135,19 @@ private final class Win32WindowState: WindowSession {
 
     var cursor: CursorShape = .arrow
 
-    init(
-        options: WindowOptions,
-        onEvent: @escaping @MainActor (WindowEvent) -> Void,
-        renderFrame: @escaping @MainActor () -> FrameBuffer,
-        needsAnimation: @escaping @MainActor () -> Bool
-    ) {
+    /// Modifier keys last reported with `.modifiersChanged`.
+    var modifiers: WindowModifiers = []
+    /// Set by `beginDrag`: the OS move loop ate the button-up, so WM_LBUTTONDOWN sends it.
+    var dragTookMouseUp = false
+    /// Style and placement before full screen; nil when not full screen.
+    var fullScreenRestore: (style: LONG_PTR, placement: WINDOWPLACEMENT)?
+
+    init(options: WindowOptions, handlers: WindowHandlers) {
         self.options = options
         self.title = options.title
-        self.onEvent = onEvent
-        self.renderFrame = renderFrame
-        self.needsAnimation = needsAnimation
+        self.onEvent = handlers.onEvent
+        self.renderFrame = handlers.renderFrame
+        self.needsAnimation = handlers.needsAnimation
         var freq = LARGE_INTEGER()
         if QueryPerformanceFrequency(&freq), freq.QuadPart > 0 {
             self.perfFrequency = Double(freq.QuadPart)
@@ -221,6 +234,96 @@ private final class Win32WindowState: WindowSession {
         _ = DestroyWindow(hwnd)
     }
 
+    // UNVERIFIED: written without a Windows compiler. Window frames are in points from the
+    // top-left of the main display (virtual-screen pixels / scale), the content area only.
+    var windowFrame: Rect {
+        guard let hwnd else { return .zero }
+        var client = RECT()
+        _ = GetClientRect(hwnd, &client)
+        var topLeft = POINT(x: 0, y: 0)
+        _ = ClientToScreen(hwnd, &topLeft)
+        return Rect(x: Double(topLeft.x) / scale, y: Double(topLeft.y) / scale,
+                    width: Double(client.right - client.left) / scale, height: Double(client.bottom - client.top) / scale)
+    }
+
+    func setWindowFrame(_ frame: Rect) {
+        guard let hwnd else { return }
+        var rc = RECT(left: LONG((frame.minX * scale).rounded()), top: LONG((frame.minY * scale).rounded()),
+                      right: LONG((frame.maxX * scale).rounded()), bottom: LONG((frame.maxY * scale).rounded()))
+        if !options.titleBarHidden {
+            let style = DWORD(truncatingIfNeeded: GetWindowLongPtrW(hwnd, GWL_STYLE))
+            let exStyle = DWORD(truncatingIfNeeded: GetWindowLongPtrW(hwnd, GWL_EXSTYLE))
+            _ = AdjustWindowRectEx(&rc, style, false, exStyle)
+        }
+        _ = SetWindowPos(hwnd, nil, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                         UINT(SWP_NOZORDER | SWP_NOACTIVATE))
+    }
+
+    func minimize() {
+        guard let hwnd else { return }
+        _ = ShowWindow(hwnd, SW_MINIMIZE)
+    }
+
+    func zoom() {
+        guard let hwnd else { return }
+        _ = ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE)
+    }
+
+    var isFullScreen: Bool { fullScreenRestore != nil }
+
+    /// Borderless over the whole monitor, and back (style and placement restored).
+    func toggleFullScreen() {
+        guard let hwnd else { return }
+        if let restore = fullScreenRestore {
+            fullScreenRestore = nil
+            _ = SetWindowLongPtrW(hwnd, GWL_STYLE, restore.style)
+            var placement = restore.placement
+            _ = SetWindowPlacement(hwnd, &placement)
+            _ = SetWindowPos(hwnd, nil, 0, 0, 0, 0,
+                             UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED))
+            return
+        }
+        var placement = WINDOWPLACEMENT()
+        placement.length = UINT(MemoryLayout<WINDOWPLACEMENT>.size)
+        _ = GetWindowPlacement(hwnd, &placement)
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE)
+        var info = MONITORINFO()
+        info.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)
+        guard GetMonitorInfoW(MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTOPRIMARY)), &info) else { return }
+        fullScreenRestore = (style, placement)
+        _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~LONG_PTR(WS_CAPTION | WS_THICKFRAME))
+        let m = info.rcMonitor
+        _ = SetWindowPos(hwnd, nil, m.left, m.top, m.right - m.left, m.bottom - m.top,
+                         UINT(SWP_NOOWNERZORDER | SWP_FRAMECHANGED))
+    }
+
+    func focus() {
+        guard let hwnd else { return }
+        if IsIconic(hwnd) { _ = ShowWindow(hwnd, SW_RESTORE) }
+        _ = SetForegroundWindow(hwnd)
+    }
+
+    /// Hands the press to the OS move loop as if on a title bar (snap and Aero Shake included).
+    func beginDrag() {
+        guard let hwnd else { return }
+        _ = ReleaseCapture()
+        _ = SendMessageW(hwnd, UINT(WM_NCLBUTTONDOWN), WPARAM(HTCAPTION), 0)
+        dragTookMouseUp = true
+    }
+
+    /// Reports the held modifiers when they changed since the last report.
+    func syncModifiers() {
+        let mods = Win32WindowHost.currentModifiers()
+        var m: WindowModifiers = []
+        if mods.shift { m.insert(.shift) }
+        if mods.control { m.insert(.control) }
+        if mods.option { m.insert(.option) }
+        if mods.command { m.insert(.command) }
+        guard m != modifiers else { return }
+        modifiers = m
+        onEvent(.modifiersChanged(m))
+    }
+
     func syncAnimationTimer() {
         guard let hwnd else { return }
         let want = needsAnimation()
@@ -301,20 +404,14 @@ private enum Win32WindowHost {
         UInt(bitPattern: hwnd)
     }
 
-    static func run(
-        options: WindowOptions,
-        onEvent: @escaping @MainActor (WindowEvent) -> Void,
-        renderFrame: @escaping @MainActor () -> FrameBuffer,
-        needsAnimation: @escaping @MainActor () -> Bool,
-        onOpen: @escaping @MainActor (any WindowSession) -> Void
-    ) throws {
+    static func open(options: WindowOptions, handlers: WindowHandlers) throws -> Win32WindowState {
         let hInstance = GetModuleHandleW(nil)
         let wideClass = Array(className.utf16) + [0]
 
         if !classRegistered {
             var wc = WNDCLASSEXW()
             wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
-            wc.style = UINT(CS_HREDRAW | CS_VREDRAW)
+            wc.style = UINT(CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS)
             wc.lpfnWndProc = polymerWin32WndProc
             wc.hInstance = hInstance
             wc.hCursor = LoadCursorW(nil, UnsafePointer<UInt16>(bitPattern: 32512)) // IDC_ARROW
@@ -333,15 +430,23 @@ private enum Win32WindowHost {
         if options.resizable {
             style |= DWORD(WS_THICKFRAME | WS_MAXIMIZEBOX)
         }
+        // A hidden title bar keeps the caption styles (snap, minimise animation, taskbar
+        // behaviour); WM_NCCALCSIZE gives the whole window to the client area instead.
+        if options.windowButtonsHidden && !options.titleBarHidden {
+            style &= ~DWORD(WS_SYSMENU)
+        }
+        let exStyle = options.floating ? DWORD(WS_EX_TOPMOST) : 0
 
         var rect = RECT(left: 0, top: 0, right: LONG(options.width), bottom: LONG(options.height))
-        _ = AdjustWindowRectEx(&rect, style, false, 0)
+        if !options.titleBarHidden {
+            _ = AdjustWindowRectEx(&rect, style, false, exStyle)
+        }
         let winW = Int32(rect.right - rect.left)
         let winH = Int32(rect.bottom - rect.top)
 
         let wideTitle = Array(options.title.utf16) + [0]
         guard let hwnd = CreateWindowExW(
-            0,
+            exStyle,
             wideClass,
             wideTitle,
             style,
@@ -357,12 +462,7 @@ private enum Win32WindowHost {
             throw WindowError("CreateWindowExW failed with error \(GetLastError())")
         }
 
-        let state = Win32WindowState(
-            options: options,
-            onEvent: onEvent,
-            renderFrame: renderFrame,
-            needsAnimation: needsAnimation
-        )
+        let state = Win32WindowState(options: options, handlers: handlers)
         state.hwnd = hwnd
         let dpi = GetDpiForWindow(hwnd)
         state.scale = dpi > 0 ? Double(dpi) / 96.0 : 1.0
@@ -373,6 +473,20 @@ private enum Win32WindowHost {
         if options.darkGlass {
             enableDarkTitleBar(hwnd: hwnd)
         }
+        if options.titleBarHidden {
+            // Recompute the frame now that WM_NCCALCSIZE answers for this window.
+            _ = SetWindowPos(hwnd, nil, 0, 0, 0, 0,
+                             UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED))
+        }
+        // UNVERIFIED: a saved position is used only when some monitor shows it.
+        if let origin = options.origin {
+            let saved = Rect(origin: origin, size: Size(width: Double(options.width), height: Double(options.height)))
+            var px = RECT(left: LONG(saved.minX * state.scale), top: LONG(saved.minY * state.scale),
+                          right: LONG(saved.maxX * state.scale), bottom: LONG(saved.maxY * state.scale))
+            if MonitorFromRect(&px, DWORD(MONITOR_DEFAULTTONULL)) != nil {
+                state.setWindowFrame(saved)
+            }
+        }
 
         _ = ShowWindow(hwnd, SW_SHOWDEFAULT)
         _ = UpdateWindow(hwnd)
@@ -381,13 +495,17 @@ private enum Win32WindowHost {
         _ = GetClientRect(hwnd, &client)
         let logicalW = Double(max(1, client.right - client.left)) / state.scale
         let logicalH = Double(max(1, client.bottom - client.top)) / state.scale
-        onEvent(.resized(size: Size(width: logicalW, height: logicalH), scale: state.scale))
+        state.onEvent(.resized(size: Size(width: logicalW, height: logicalH), scale: state.scale))
         state.invalidateAll()
         state.syncAnimationTimer()
-        onOpen(state)
+        return state
+    }
 
-        // UNVERIFIED: written without a Windows compiler. Handle every queued message, render
-        // once if anything asked for it, then sleep until a message or main-queue work arrives.
+    /// Handles every queued message, renders each window that asked once, then sleeps until
+    /// a message or main-queue work arrives. Returns when the last window is destroyed.
+    static func runLoop() {
+        guard !windows.isEmpty else { return }
+        // UNVERIFIED: written without a Windows compiler.
         let mainQueue = dispatchMainQueueHandle()
         var msg = MSG()
         var quit = false
@@ -398,7 +516,7 @@ private enum Win32WindowHost {
                 _ = DispatchMessageW(&msg)
             }
             if quit { break }
-            if state.renderScheduled { state.renderNow() }
+            for state in windows.values where state.renderScheduled { state.renderNow() }
             if mainQueue != nil {
                 var handle: HANDLE? = mainQueue
                 // 0xFFFFFFFF = INFINITE, 0x04FF = QS_ALLINPUT, 0x0004 = MWMO_INPUTAVAILABLE.
@@ -408,8 +526,6 @@ private enum Win32WindowHost {
                 _ = WaitMessage()
             }
         }
-
-        windows.removeValue(forKey: key(for: hwnd))
     }
 
     private static func enableDarkTitleBar(hwnd: HWND) {
@@ -494,6 +610,66 @@ private enum Win32WindowHost {
                 return 0
             }
 
+        case UINT(WM_NCCALCSIZE):
+            // UNVERIFIED: no title bar: the client area is the whole window (inset by the
+            // frame when maximised, which Windows sizes past the monitor edge).
+            if state.options.titleBarHidden && wParam != 0 {
+                if IsZoomed(hwnd), let params = UnsafeMutablePointer<NCCALCSIZE_PARAMS>(bitPattern: Int(truncatingIfNeeded: lParam)) {
+                    let dpi = GetDpiForWindow(hwnd)
+                    let border = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+                    params.pointee.rgrc.0.left += border
+                    params.pointee.rgrc.0.top += border
+                    params.pointee.rgrc.0.right -= border
+                    params.pointee.rgrc.0.bottom -= border
+                }
+                return 0
+            }
+
+        case UINT(WM_NCHITTEST):
+            // UNVERIFIED: resize edges for a window without a title bar (6 pt in from each edge).
+            if state.options.titleBarHidden && state.options.resizable && !IsZoomed(hwnd) && !state.isFullScreen {
+                var pt = POINT(
+                    x: LONG(Int16(truncatingIfNeeded: Int(truncatingIfNeeded: lParam) & 0xFFFF)),
+                    y: LONG(Int16(truncatingIfNeeded: (Int(truncatingIfNeeded: lParam) >> 16) & 0xFFFF))
+                )
+                _ = ScreenToClient(hwnd, &pt)
+                var client = RECT()
+                _ = GetClientRect(hwnd, &client)
+                let edge = LONG(6 * state.scale)
+                let left = pt.x < edge, right = pt.x >= client.right - edge
+                let top = pt.y < edge, bottom = pt.y >= client.bottom - edge
+                // HTLEFT 10, HTRIGHT 11, HTTOP 12, HTTOPLEFT 13, HTTOPRIGHT 14, HTBOTTOM 15, HTBOTTOMLEFT 16, HTBOTTOMRIGHT 17.
+                if top && left { return 13 }
+                if top && right { return 14 }
+                if bottom && left { return 16 }
+                if bottom && right { return 17 }
+                if left { return 10 }
+                if right { return 11 }
+                if top { return 12 }
+                if bottom { return 15 }
+                return 1 // HTCLIENT
+            }
+
+        case UINT(WM_EXITSIZEMOVE):
+            state.onEvent(.frameChanged(state.windowFrame))
+            return 0
+
+        case UINT(WM_ACTIVATE):
+            // LOWORD(wParam) is WA_INACTIVE (0) when another window takes the focus.
+            state.onEvent(.focusChanged((Int(truncatingIfNeeded: wParam) & 0xFFFF) != 0))
+            state.scheduleRender()
+
+        case UINT(WM_XBUTTONDOWN), UINT(WM_XBUTTONUP):
+            // UNVERIFIED: HIWORD(wParam) is XBUTTON1 (1, back) or XBUTTON2 (2, forward).
+            state.syncModifiers()
+            let which = (Int(truncatingIfNeeded: wParam) >> 16) & 0xFFFF
+            let button: WindowMouseButton = which == 1 ? .back : .forward
+            let p = pointFromLParam(lParam, scale: state.scale)
+            state.onEvent(uMsg == UINT(WM_XBUTTONDOWN) ? .pointerDown(p, button) : .pointerUp(p, button))
+            state.scheduleRender()
+            state.syncAnimationTimer()
+            return 1 // TRUE: handled, as WM_XBUTTON* expects.
+
         case UINT(WM_PAINT):
             var ps = PAINTSTRUCT()
             if let hdc = BeginPaint(hwnd, &ps) {
@@ -514,6 +690,7 @@ private enum Win32WindowHost {
                 _ = TrackMouseEvent(&tme)
                 state.trackingMouseLeave = true
             }
+            state.syncModifiers()
             state.onEvent(.pointerMoved(pointFromLParam(lParam, scale: state.scale)))
             state.scheduleRender()
             state.syncAnimationTimer()
@@ -526,9 +703,21 @@ private enum Win32WindowHost {
             state.syncAnimationTimer()
             return 0
 
-        case UINT(WM_LBUTTONDOWN):
+        case UINT(WM_LBUTTONDOWN), UINT(WM_LBUTTONDBLCLK):
+            // CS_DBLCLKS turns the second press of a double-click into WM_LBUTTONDBLCLK.
             _ = SetCapture(hwnd)
-            state.onEvent(.pointerDown(pointFromLParam(lParam, scale: state.scale), .left))
+            state.syncModifiers()
+            state.dragTookMouseUp = false
+            let clicks = uMsg == UINT(WM_LBUTTONDBLCLK) ? 2 : 1
+            state.onEvent(.pointerDown(pointFromLParam(lParam, scale: state.scale), .left, clickCount: clicks))
+            if state.dragTookMouseUp {
+                // beginDrag ran the OS move loop, which ate WM_LBUTTONUP.
+                state.dragTookMouseUp = false
+                var pt = POINT()
+                _ = GetCursorPos(&pt)
+                _ = ScreenToClient(hwnd, &pt)
+                state.onEvent(.pointerUp(Point(x: Double(pt.x) / state.scale, y: Double(pt.y) / state.scale), .left))
+            }
             state.scheduleRender()
             state.syncAnimationTimer()
             return 0
@@ -541,6 +730,7 @@ private enum Win32WindowHost {
             return 0
 
         case UINT(WM_RBUTTONDOWN):
+            state.syncModifiers()
             state.onEvent(.pointerDown(pointFromLParam(lParam, scale: state.scale), .right))
             state.scheduleRender()
             state.syncAnimationTimer()
@@ -565,6 +755,7 @@ private enum Win32WindowHost {
             return 0
 
         case UINT(WM_MOUSEWHEEL), UINT(WM_MOUSEHWHEEL):
+            state.syncModifiers()
             var pt = POINT(
                 x: LONG(Int16(truncatingIfNeeded: Int(truncatingIfNeeded: lParam) & 0xFFFF)),
                 y: LONG(Int16(truncatingIfNeeded: (Int(truncatingIfNeeded: lParam) >> 16) & 0xFFFF))
@@ -585,6 +776,7 @@ private enum Win32WindowHost {
         case UINT(WM_KEYDOWN), UINT(WM_SYSKEYDOWN), UINT(WM_KEYUP), UINT(WM_SYSKEYUP):
             let isDown = (uMsg == UINT(WM_KEYDOWN) || uMsg == UINT(WM_SYSKEYDOWN))
             let isRepeat = isDown && ((lParam & (1 << 30)) != 0)
+            state.syncModifiers()
             let mods = currentModifiers()
             if let mapped = mapVirtualKey(UInt32(truncatingIfNeeded: wParam)) {
                 let chars: String
@@ -666,7 +858,8 @@ private enum Win32WindowHost {
                 state.closedDispatched = true
                 state.onEvent(.closed)
             }
-            PostQuitMessage(0)
+            windows.removeValue(forKey: key(for: hwnd))
+            if windows.isEmpty { PostQuitMessage(0) }
             return 0
 
         default:

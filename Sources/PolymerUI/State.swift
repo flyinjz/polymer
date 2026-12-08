@@ -163,6 +163,9 @@ final class InvalidationQueue: Sendable {
     var isEmpty: Bool { pending.withLock { $0.isEmpty } }
 
     func onPush(_ w: (@Sendable () -> Void)?) { wake.withLock { $0 = w } }
+
+    /// Tells the host a frame is wanted (layout or drawing changed outside state).
+    func requestFrame() { wake.withLock { $0 }?() }
 }
 
 /// One per view with a body: the link from "something it read changed" back to the view.
@@ -213,6 +216,12 @@ final class TreeState {
     var animatables: [WeakAnimatable] = []
     /// Deferred callbacks (such as `.onChange`) drained after each resolve pass.
     var pendingCallbacks: [@MainActor () -> Void] = []
+    /// The animation of the view being resolved, for views removed while it resolves (`.transition`).
+    var passAnimation: Animation?
+    /// Views leaving with a transition, drawn until it ends.
+    var leaving: [TransitionNode] = []
+    /// The in-app drag in progress (`.draggable`).
+    var drag: DragSession?
 
     func registerAnimatable(_ node: any AnimatableTicking) {
         if !animatables.contains(where: { $0.node === node }) {

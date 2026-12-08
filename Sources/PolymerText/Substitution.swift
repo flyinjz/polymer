@@ -78,7 +78,9 @@ enum OpenTypeLayout {
 public struct FontFeatures: Hashable, Sendable {
     /// Tags of default features turned off, such as "liga" or "calt".
     public var off: Set<String>
-    public init(off: Set<String> = []) { self.off = off }
+    /// Tags of optional features turned on, such as "tnum" (tabular figures).
+    public var on: Set<String>
+    public init(off: Set<String> = [], on: Set<String> = []) { self.off = off; self.on = on }
     public static let `default` = FontFeatures()
 }
 
@@ -189,9 +191,18 @@ public struct Substitution: Sendable {
     }
 
     /// Lookups of the default features except the tags in `off`.
-    func lookups(_ d: [UInt8], without off: Set<String>) -> [Int] {
-        let tags = Substitution.defaultFeatures.filter { !off.contains(OpenTypeLayout.tagString($0)) }
+    /// Lookups of the default features except the tags in `off`, plus the features in `on`.
+    func lookups(_ d: [UInt8], without off: Set<String>, adding on: Set<String> = []) -> [Int] {
+        var tags = Substitution.defaultFeatures.filter { !off.contains(OpenTypeLayout.tagString($0)) }
+        for t in on.sorted() where t.utf8.count == 4 {
+            tags.append(t.utf8.reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
+        }
         return OpenTypeLayout.lookups(d, table: gsub, features: tags)
+    }
+
+    /// True when the font has the feature `tag` (for example "tnum").
+    func hasFeature(_ d: [UInt8], _ tag: String) -> Bool {
+        !OpenTypeLayout.lookups(d, table: gsub, features: [tag.utf8.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }]).isEmpty
     }
 
     func apply(_ d: [UInt8], _ g: inout [ShapedGlyph]) {

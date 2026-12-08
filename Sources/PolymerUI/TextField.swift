@@ -7,6 +7,9 @@ import PolymerRender
 @MainActor
 protocol TextEditableNode: Node {
     var isTextEditableEnabled: Bool { get }
+    /// Runs a standard edit action (cut, copy, paste, select all); false when it can't run now.
+    @discardableResult func perform(_ action: TextEditAction) -> Bool
+    func canPerform(_ action: TextEditAction) -> Bool
     func textPointerDown(at screenPoint: Point)
     func textPointerDragged(to screenPoint: Point)
     func textPointerUp(at screenPoint: Point)
@@ -15,6 +18,7 @@ protocol TextEditableNode: Node {
 private enum TextControlBinding {
     case string(Binding<String>)
     case state(Binding<TextEditorState>)
+    case number(Binding<Double>, NumberFieldFormat, ClosedRange<Double>?, Double?)
 }
 
 /// Filters a key press's characters down to printable text (excluding control codes and PUA key codes).
@@ -37,6 +41,25 @@ public struct TextField: View, PrimitiveView {
     let placeholder: String
     private let binding: TextControlBinding
     let onSubmit: (@MainActor () -> Void)?
+    var isSecure = false
+    var completion: (@MainActor (String) -> String?)?
+
+    /// A number field: typing edits text; Return or leaving the field parses it,
+    /// clamps it to `range` and writes `value`, then shows it in `format`. With
+    /// a `step`, Up and Down add or take one step.
+    public init(_ placeholder: String = "", value: Binding<Double>, format: NumberFieldFormat = .number,
+                in range: ClosedRange<Double>? = nil, step: Double? = nil, onSubmit: (@MainActor () -> Void)? = nil) {
+        self.placeholder = placeholder
+        self.binding = .number(value, format, range, step)
+        self.onSubmit = onSubmit
+    }
+
+    /// Offers an inline completion: `complete` gets the text and returns the
+    /// full suggested text (starting with it) or nil. The rest is shown dimmed
+    /// after the caret; Tab or Right Arrow at the end accepts it.
+    public func textInputCompletion(_ complete: @escaping @MainActor (String) -> String?) -> TextField {
+        var t = self; t.completion = complete; return t
+    }
 
     public init(_ placeholder: String = "", text: Binding<String>, onSubmit: (@MainActor () -> Void)? = nil) {
         self.placeholder = placeholder
@@ -60,6 +83,16 @@ public struct TextField: View, PrimitiveView {
         n.isEnabled = e.isEnabled
         n.onSubmit = onSubmit
         n.tree = c.tree
+        n.isSecure = isSecure
+        n.style = e.textAttributes.style
+        n.shadow = e.textAttributes.shadow
+        n.selectsAllOnFocus = e.selectsAllOnFocus
+        n.focusShortcut = e.focusShortcut
+        n.clipboard = e.textClipboard
+        n.menuEnvironment = e
+        n.completion = completion
+        n.clearCompletionCache()
+        n.number = nil
 
         switch binding {
         case .string(let b):
@@ -80,6 +113,30 @@ public struct TextField: View, PrimitiveView {
             n.writeBack = { st in
                 if b.wrappedValue != st { b.wrappedValue = st }
             }
+        case .number(let b, let format, let range, let step):
+            n.writeBack = nil
+            let commit: @MainActor (String) -> String = { text in
+                var v = format.value(text) ?? b.wrappedValue
+                if let range { v = min(max(v, range.lowerBound), range.upperBound) }
+                if b.wrappedValue != v { b.wrappedValue = v }
+                return format.string(v)
+            }
+            var stepper: (@MainActor (String, Int) -> String)? = nil
+            if let step {
+                stepper = { text, k in
+                    var v = (format.value(text) ?? b.wrappedValue) + Double(k) * step
+                    if let range { v = min(max(v, range.lowerBound), range.upperBound) }
+                    if b.wrappedValue != v { b.wrappedValue = v }
+                    return format.string(v)
+                }
+            }
+            n.number = NumberFieldNodeConfig(commit: commit, step: stepper)
+            // The shown text follows the value except while the field is being edited.
+            let shown = format.string(b.wrappedValue)
+            if !n.isFocused, shown != n.editorState.text {
+                n.editorState = TextEditorState(shown)
+                n.invalidateShapedLine()
+            }
         }
         return n
     }
@@ -97,6 +154,20 @@ final class TextFieldNode: Node, TextEditableNode {
     var options: TextRenderingOptions = .standard
     var isEnabled: Bool = true
     weak var tree: TreeState?
+    /// `SecureField`: shows a bullet per character and never copies or cuts.
+    var isSecure = false {
+        didSet { if isSecure != oldValue { invalidateShapedLine() } }
+    }
+    var style: TextStyle = .plain {
+        didSet { if style != oldValue { invalidateShapedLine() } }
+    }
+    var shadow: TextShadow?
+    var selectsAllOnFocus = false
+    var focusShortcut: FocusShortcut?
+    var clipboard: any TextClipboard = InMemoryTextClipboard.shared
+    var menuEnvironment = EnvironmentValues()
+    var completion: (@MainActor (String) -> String?)?
+    var number: NumberFieldNodeConfig?
 
     private(set) var scrollOffsetX: Double = 0
     private var cachedLineText: String = ""
@@ -105,7 +176,61 @@ final class TextFieldNode: Node, TextEditableNode {
     private let caretWidth: Double = 1
 
     override var role: String { "TextField" }
-    override var detail: String { "\"\(editorState.text)\"" }
+    override var detail: String { "\"\(isSecure ? shownText : editorState.text)\"" }
+
+    /// What the field shows: the text, or a bullet per character when secure.
+    var shownText: String {
+        isSecure ? String(repeating: "\u{2022}", count: editorState.text.count) : editorState.text
+    }
+
+    /// The rest of the inline completion, shown after the text when the caret is at the end.
+    var completionSuffix: String? {
+        guard let completion, isFocused, editorState.selection.isCollapsed, editorState.markedText == nil else { return nil }
+        let t = editorState.text
+        guard !t.isEmpty, editorState.selection.caret == t.count else { return nil }
+        if let c = lastCompletion, c.text == t { return c.suffix }
+        var suffix: String? = nil
+        if let full = completion(t), full.count > t.count, full.hasPrefix(t) { suffix = String(full.dropFirst(t.count)) }
+        lastCompletion = (t, suffix)
+        return suffix
+    }
+    func clearCompletionCache() { lastCompletion = nil }
+    /// The last completion asked for, so drawing doesn't ask again for the same text.
+    private var lastCompletion: (text: String, suffix: String?)?
+
+    override func focusChanged(_ focused: Bool) {
+        if focused {
+            if selectsAllOnFocus { editorState.selectAll(); invalidateShapedLine() }
+        } else if let number {
+            let shown = number.commit(editorState.text)
+            if shown != editorState.text { editorState = TextEditorState(shown); commitChange() }
+        }
+    }
+
+    func canPerform(_ action: TextEditAction) -> Bool {
+        guard isEnabled else { return false }
+        switch action {
+        case .cut, .copy: return !isSecure && !editorState.selection.isCollapsed
+        case .paste: return clipboard.string()?.isEmpty == false
+        case .selectAll: return !editorState.text.isEmpty
+        }
+    }
+
+    @discardableResult
+    func perform(_ action: TextEditAction) -> Bool {
+        guard canPerform(action) else { return false }
+        switch action {
+        case .copy: if let s = editorState.copy() { clipboard.setString(s) }
+        case .cut: if let s = editorState.cut() { clipboard.setString(s) }
+        case .paste:
+            // One line: line breaks become spaces.
+            let s = clipboard.string() ?? ""
+            editorState.paste(String(s.map { $0.isNewline ? " " : $0 }))
+        case .selectAll: editorState.selectAll()
+        }
+        commitChange()
+        return true
+    }
     override var acceptsFocus: Bool { isEnabled }
     override var focusesOnClick: Bool { isEnabled }
     override var isHitTarget: Bool { true }
@@ -125,7 +250,7 @@ final class TextFieldNode: Node, TextEditableNode {
         guard let font else { return nil }
         let currentText = editorState.text
         if let cachedLine, cachedLineText == currentText { return cachedLine }
-        let line = ShapedLine.shape(currentText, font: font.face, pixelSize: font.size, baseOffset: 0)
+        let line = ShapedLine.shape(shownText, font: font.face, pixelSize: font.size, baseOffset: 0, style: style)
         cachedLineText = currentText
         cachedLine = line
         return line
@@ -206,6 +331,9 @@ final class TextFieldNode: Node, TextEditableNode {
                 editorState.selectAll()
                 commitChange()
                 return .handled
+            case "x": perform(.cut); return .handled
+            case "c": perform(.copy); return .handled
+            case "v": perform(.paste); return .handled
             case "z":
                 if shift { editorState.redo() } else { editorState.undo() }
                 commitChange()
@@ -237,6 +365,18 @@ final class TextFieldNode: Node, TextEditableNode {
             }
         }
 
+        if let suffix = completionSuffix, press.key == .tab || press.key == .rightArrow, mods.isEmpty {
+            editorState.insertText(suffix)
+            commitChange()
+            return .handled
+        }
+        if let number, let step = number.step, press.key == .upArrow || press.key == .downArrow {
+            let shown = step(editorState.text, press.key == .upArrow ? 1 : -1)
+            editorState = TextEditorState(shown)
+            editorState.setCaret(shown.count)
+            commitChange()
+            return .handled
+        }
         switch press.key {
         case .tab:
             return .ignored
@@ -252,6 +392,10 @@ final class TextFieldNode: Node, TextEditableNode {
                 editorState.commitMarkedText()
                 commitChange()
             } else {
+                if let number {
+                    let shown = number.commit(editorState.text)
+                    if shown != editorState.text { editorState = TextEditorState(shown); editorState.setCaret(shown.count); commitChange() }
+                }
                 onSubmit?()
             }
             return .handled
@@ -300,6 +444,16 @@ final class TextFieldNode: Node, TextEditableNode {
 
     // MARK: Drawing
 
+    private var cachedCompletion: (text: String, glyphs: [PositionedGlyph])?
+
+    /// Glyphs of the completion's rest, kept while it stays the same.
+    private func completionGlyphs(_ suffix: String, _ font: Font) -> [PositionedGlyph] {
+        if let c = cachedCompletion, c.text == suffix { return c.glyphs }
+        let g = TextLayout.line(suffix, font: font.face, pixelSize: font.size, style: style)
+        cachedCompletion = (suffix, g)
+        return g
+    }
+
     override func draw(_ list: inout DisplayList) {
         guard let font, list.isVisible(frame) else { return }
         let lh = lineHeight(font)
@@ -313,8 +467,8 @@ final class TextFieldNode: Node, TextEditableNode {
                 if !placeholder.isEmpty {
                     let phGlyphs = TextLayout.line(placeholder, font: font.face, pixelSize: font.size)
                     let px = ((frame.minX + insetX) * scale).rounded() / scale
-                    c.drawGlyphs(phGlyphs, font: font.face, size: font.size, at: Point(x: px, y: baseline),
-                                 color: effectiveColor.opacity(0.42), options: options)
+                    c.drawText(phGlyphs, font: font.face, size: font.size, at: Point(x: px, y: baseline),
+                               color: effectiveColor.opacity(0.42), options: options, shadow: shadow)
                 }
             } else if let line = shapedLine() {
                 if !editorState.selection.isCollapsed {
@@ -325,8 +479,13 @@ final class TextFieldNode: Node, TextEditableNode {
                     c.fill(selRect, effectiveColor.opacity(isFocused ? 0.28 : 0.14))
                 }
                 let tx = (originX * scale).rounded() / scale
-                c.drawGlyphs(line.glyphs, font: font.face, size: font.size, at: Point(x: tx, y: baseline),
-                             color: effectiveColor, options: options)
+                c.drawText(line.glyphs, font: font.face, size: font.size, at: Point(x: tx, y: baseline),
+                           color: effectiveColor, options: options, shadow: shadow)
+                if let suffix = completionSuffix {
+                    let g = completionGlyphs(suffix, font)
+                    c.drawGlyphs(g, font: font.face, size: font.size, at: Point(x: tx + line.width, y: baseline),
+                                 color: effectiveColor.opacity(0.42), options: options)
+                }
                 if let marked = editorState.markedText, !marked.range.isEmpty {
                     let mx0 = originX + line.caretPosition(at: marked.range.lowerBound)
                     let mx1 = originX + line.caretPosition(at: marked.range.upperBound)
@@ -366,6 +525,7 @@ public struct TextEditor: View, PrimitiveView {
         n.options = e.textRendering
         n.isEnabled = e.isEnabled
         n.tree = c.tree
+        n.clipboard = c.environment.textClipboard
 
         switch binding {
         case .string(let b):
@@ -386,6 +546,8 @@ public struct TextEditor: View, PrimitiveView {
             n.writeBack = { st in
                 if b.wrappedValue != st { b.wrappedValue = st }
             }
+        case .number:
+            break
         }
         return n
     }
@@ -417,6 +579,29 @@ final class TextEditorNode: Node, TextEditableNode {
     override var isHitTarget: Bool { true }
     override var clipsContent: Bool { true }
     var isTextEditableEnabled: Bool { isEnabled }
+    var clipboard: any TextClipboard = InMemoryTextClipboard.shared
+
+    func canPerform(_ action: TextEditAction) -> Bool {
+        guard isEnabled else { return false }
+        switch action {
+        case .cut, .copy: return !editorState.selection.isCollapsed
+        case .paste: return clipboard.string()?.isEmpty == false
+        case .selectAll: return !editorState.text.isEmpty
+        }
+    }
+
+    @discardableResult
+    func perform(_ action: TextEditAction) -> Bool {
+        guard canPerform(action) else { return false }
+        switch action {
+        case .copy: if let s = editorState.copy() { clipboard.setString(s) }
+        case .cut: if let s = editorState.cut() { clipboard.setString(s) }
+        case .paste: editorState.paste(clipboard.string() ?? "")
+        case .selectAll: editorState.selectAll()
+        }
+        commitChange()
+        return true
+    }
     var isFocused: Bool { tree?.focused === self }
 
     func invalidateWrappedLines() {
@@ -539,6 +724,9 @@ final class TextEditorNode: Node, TextEditableNode {
                 editorState.selectAll()
                 commitChange()
                 return .handled
+            case "x": perform(.cut); return .handled
+            case "c": perform(.copy); return .handled
+            case "v": perform(.paste); return .handled
             case "z":
                 if shift { editorState.redo() } else { editorState.undo() }
                 commitChange()

@@ -174,7 +174,7 @@ struct FocusableView<Content: View>: View, PrimitiveView {
     let content: Content, isFocusable: Bool
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? FocusableNode) ?? FocusableNode()
-        n.isFocusable = isFocusable && c.environment.isEnabled
+        n.isFocusable = isFocusable && c.environment.isEnabled && c.environment.allowsHitTesting
         n.setChild(0, content, c)
         return n
     }
@@ -251,7 +251,9 @@ extension TreeState {
     /// Moves focus to `node` (nil clears it), updates every `.focused` binding
     /// to match, and scrolls enclosing scroll views so the focused view is visible.
     func setFocus(_ node: Node?) {
+        let old = focused
         focused = node
+        if old !== node { old?.focusChanged(false); node?.focusChanged(true) }
         pruneBindings()
         let all = focusBindings.compactMap(\.node)
         // Clear first, then set, so an optional shared by several views ends on the new one.

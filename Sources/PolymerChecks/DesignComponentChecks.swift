@@ -1,0 +1,594 @@
+// Checks for the PolymerDesign components the i2s port needs: the Customize
+// engine (G35), Table (G1), Menu (G2), Sheet (G3) and Tooltip (G13). The demo
+// screens here are also `polymer render`/`polymer tree` screens.
+import Observation
+import PolymerApp
+import PolymerBase
+import PolymerDesign
+import PolymerPlatform
+import PolymerRender
+import PolymerText
+import PolymerUI
+
+// MARK: Demo screens
+
+/// Names of the design demo screens, for `polymer render <name>`.
+public let designScreenNames = ["customize", "table", "menu", "sheet", "tooltip"]
+
+/// A design demo screen by name, as a live tree.
+@MainActor
+public func designScreenTree(_ name: String, root: String, scale: Double = 1) throws -> ViewTree? {
+    var e = EnvironmentValues()
+    e.displayScale = scale
+    let font = Font(try TextReference.font(root: root, "Geist-Regular.otf"), size: 13)
+    switch name {
+    case "customize":
+        let state = CustomizeState()
+        state.isCustomizing = true
+        state.select("header")
+        return ViewTree(CustomizeScreen(font: font).theme(.pgr).customizeState(state), environment: e)
+    case "table":
+        let model = TableModel(count: 100_000)
+        model.selection = [2]
+        model.playing = 4
+        let t = ViewTree(TableScreen(model: model, font: font).theme(.pgr), environment: e)
+        t.proposedSize = ProposedViewSize(Size(width: 640, height: 400))
+        return t
+    case "menu":
+        let model = MenuModel()
+        let t = ViewTree(MenuScreen(model: model, font: font).theme(.pgr), environment: e)
+        t.proposedSize = ProposedViewSize(Size(width: 520, height: 320))
+        t.click(text: "Sort")
+        if let p = t.point(ofText: "Group by") { t.pointerMoved(to: p) }
+        return t
+    case "sheet":
+        let model = SheetModel()
+        model.presented = true
+        let t = ViewTree(SheetScreen(model: model, font: font).theme(.pgr), environment: e)
+        t.proposedSize = ProposedViewSize(Size(width: 560, height: 360))
+        return t
+    case "tooltip":
+        let t = ViewTree(TooltipScreen(font: font).theme(.pgr), environment: e)
+        if let p = t.point(ofText: "Shuffle") { t.pointerMoved(to: p) }
+        _ = t.tick(0.5); _ = t.tick(0.5)
+        return t
+    default: return nil
+    }
+}
+
+struct CustomizeScreen: View {
+    let font: Font
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.spacing.sm) {
+            Text("Library").customizable("header")
+            PolymerPanel {
+                VStack(alignment: .leading, spacing: theme.spacing.xs) {
+                    Text("Track title").customizable("title")
+                    Button("Play") {}.buttonStyle(.polymerPrimary)
+                }
+            }
+            .customizable("panel")
+            Text("1,204 tracks").foregroundStyle(theme.colors.textSecondary).customizable("footer")
+        }
+        .font(font)
+        .padding(12)
+        .frame(width: 260, height: 180, alignment: .topLeading)
+        .background(theme.colors.background)
+    }
+}
+
+/// An app-defined style payload, shaped like i2s's `ElementStyle`.
+private struct DemoStyle: Codable, Equatable {
+    var borderSides: [String]?
+    var ticks: Bool?
+    var depth: Int?
+    var tracking: Double?
+    var weight: String?
+}
+
+private struct DemoPaneLayout: Codable, Equatable {
+    var columns: [Double]
+    var stacks: [[String]]
+}
+
+// MARK: Checks
+
+@MainActor
+public let designComponentChecks: [Check] = [
+    Check("design.customize.engine") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let state = CustomizeState()
+        let tree = ViewTree(CustomizeScreen(font: font).theme(.pgr).customizeState(state))
+        let bg = Theme.pgr.colors.background
+        let baseline = tree.render(background: bg)
+
+        // Off: clicks reach the content, nothing is selected.
+        c.expect(tree.click(id: "header") == false, "outside Customize mode a plain text takes no click")
+        c.expectEqual(state.selection, [], "nothing selected outside Customize mode")
+
+        // Select, multi-select (shift/cmd toggles), hover.
+        state.isCustomizing = true
+        c.expect(tree.click(id: "header"), "click selects in Customize mode")
+        c.expectEqual(state.selection, ["header"], "click selects one target")
+        tree.click(id: "footer", modifiers: .shift)
+        c.expectEqual(state.selection, ["header", "footer"], "shift-click adds to the selection")
+        tree.click(id: "footer", modifiers: .command)
+        c.expectEqual(state.selection, ["header"], "cmd-click on a selected target removes it")
+        tree.click(id: "title")
+        c.expectEqual(state.selection, ["title"], "an inner customizable wins over the panel around it")
+        if let p = tree.point(ofID: "footer") { tree.pointerMoved(to: p) }
+        c.expectEqual(state.hoveredTarget, "footer", "hover tracks the target under the pointer")
+        let outlined = tree.render(background: bg)
+        c.expect(outlined != baseline, "Customize mode draws outlines")
+
+        // Apply an app-defined style to the selection; undo/redo.
+        state.select("header")
+        state.select("footer", modifiers: .shift)
+        let style = DemoStyle(borderSides: ["top", "bottom"], ticks: true, depth: 2, tracking: 0.5, weight: "bold")
+        state.setStyle(style, for: state.selection)
+        c.expectEqual(state.style(DemoStyle.self, for: "header"), style, "style payload stored on the first selected")
+        c.expectEqual(state.style(DemoStyle.self, for: "#footer"), style, "and on the second, found with or without #")
+        c.expect(state.canUndo, "the change can be undone")
+        state.undo()
+        c.expect(state.style(DemoStyle.self, for: "header") == nil, "undo removes the style")
+        c.expect(state.canRedo, "and can be redone")
+        state.redo()
+        c.expectEqual(state.style(DemoStyle.self, for: "footer"), style, "redo restores it")
+        var thin = style
+        thin.depth = 1
+        state.setStyles(["header": thin, "footer": style], coalesce: "slider")
+        state.setStyles(["header": thin, "footer": thin], coalesce: "slider")
+        c.expectEqual(state.style(DemoStyle.self, for: "footer"), thin, "per-key payloads in one call")
+        state.undo()
+        c.expectEqual(state.style(DemoStyle.self, for: "header")?.depth, 2, "a coalesced slider drag is one undo step")
+        state.redo()
+        state.undo()
+
+        // Scroll-to-scale on the selection (one undo step for the gesture), drag to move.
+        state.select("header")
+        if let p = tree.point(ofID: "header") {
+            c.expect(tree.scroll(at: p, dy: -10), "scroll wheel over a selected target is taken")
+            tree.scroll(at: p, dy: -10)
+        }
+        c.expectClose(state.customization(for: "header").scale, 1.1, tolerance: 0.011, "two wheel steps scale by about 1.05 each")
+        state.endGesture()
+        state.undo()
+        c.expectClose(state.customization(for: "header").scale, 1, tolerance: 1e-9, "one undo reverts the whole scroll gesture")
+        if let p = tree.point(ofID: "header") {
+            tree.pointerDown(at: p)
+            tree.pointerMoved(to: Point(x: p.x + 10, y: p.y))
+            tree.pointerMoved(to: Point(x: p.x + 20, y: p.y + 4))
+            tree.pointerUp(at: Point(x: p.x + 20, y: p.y + 4))
+        }
+        c.expectEqual(state.customization(for: "header").offset, Point(x: 20, y: 4), "dragging moves the target")
+        state.undo()
+        c.expectEqual(state.customization(for: "header").offset, .zero, "one undo reverts the whole drag")
+
+        // Hidden is not drawn; every Polymer control is customizable by kind.
+        state.isCustomizing = false
+        state.hide("footer")
+        c.expect(!tree.elementTree.contains("1,204 tracks"), "a hidden element is not built")
+        let hidden = tree.render(background: bg)
+        c.expect(hidden != baseline, "and not drawn")
+        state.unhide("footer")
+        c.expect(tree.render(background: bg) == baseline, "unhiding restores the pixels")
+        state.hide("polymer.button")
+        c.expect(!tree.elementTree.contains("\"Play\""), "hiding the polymer.button kind hides every Polymer button")
+        state.unhide("polymer.button")
+
+        // Sections and app-defined layouts.
+        let defaults = ["latest", "recent", "list"]
+        state.moveSection("list", in: "albums", defaults: defaults, to: 0)
+        c.expectEqual(state.sectionOrder("albums", defaults: defaults), ["list", "latest", "recent"], "section moved first")
+        c.expectEqual(state.sectionOrder("albums", defaults: ["recent", "list", "new"]), ["list", "recent", "new"],
+                      "stored order drops removed sections and appends new ones")
+        state.hide("recent")
+        c.expectEqual(state.visibleSections("albums", defaults: defaults), ["list", "latest"], "hidden section left out")
+        let layout = DemoPaneLayout(columns: [0.3, 0.7], stacks: [["browse"], ["library", "lyrics"]])
+        state.setLayout(layout, named: "panes")
+        c.expectEqual(state.layout(DemoPaneLayout.self, named: "panes"), layout, "pane layout stored")
+
+        // Workspaces.
+        state.saveWorkspace("Wide")
+        let saved = state.document
+        state.resetAll()
+        c.expect(state.document.isEmpty, "reset clears the document")
+        c.expect(state.applyWorkspace("Wide"), "workspace applies")
+        c.expectEqual(state.document, saved, "workspace round trip")
+        c.expectEqual(state.workspaceNames, ["Wide"], "workspace listed")
+
+        // Export/import round trip and persisted JSON.
+        let exported = state.exportJSON()
+        let reparsed = try JSON.parse(exported.serialized)
+        let other = CustomizeState()
+        c.expectEqual(other.importJSON(reparsed), [], "nothing skipped on a clean import")
+        c.expectEqual(other.document, state.document, "import restores the document")
+        c.expectEqual(other.exportJSON().serialized, exported.serialized, "export is byte-deterministic")
+        let path = PolymerPlatform.Path.join(c.outputDirectory, "design/customize-engine.json")
+        try Platform.files.createDirectory(PolymerPlatform.Path.join(c.outputDirectory, "design"))
+        let settings = SettingsStore(filePath: path)
+        state.save(to: settings)
+        try settings.save()
+        let reloaded = SettingsStore(filePath: path)
+        try reloaded.load()
+        let restored = CustomizeState()
+        restored.load(from: reloaded)
+        c.expectEqual(restored.document, state.document, "persisted JSON round trip")
+        c.expectEqual(restored.workspaceNames, ["Wide"], "workspaces persist")
+        c.expect(!restored.canUndo, "loading starts a fresh undo history")
+
+        // Lenient import: unknown elements and malformed entries are skipped, the rest kept.
+        let messy = try JSON.parse("""
+            {"version": 2, "future": true,
+             "elements": {"#header": {"scale": 1.5, "style": {"ticks": true}}, "ghost": {"isHidden": true}, "footer": 5},
+             "sections": {"albums": ["list", 3], "artists": "x"}}
+            """)
+        let lenient = CustomizeState()
+        let skipped = lenient.importJSON(messy, knownIDs: ["header", "footer"])
+        c.expectEqual(Set(skipped), ["ghost", "footer", "sections.artists"], "skipped entries reported")
+        c.expectClose(lenient.customization(for: "header").scale, 1.5, tolerance: 1e-9, "known element imported")
+        c.expectEqual(lenient.style(DemoStyle.self, for: "header"), DemoStyle(ticks: true), "its style imported")
+        c.expectEqual(lenient.sectionOrder("albums", defaults: defaults), ["list", "latest", "recent"], "bad ids in a list dropped")
+        let v1 = CustomizeState()
+        v1.importJSON(try JSON.parse("{\"#hero\": {\"isHidden\": true}}"))
+        c.expect(v1.customization(for: "hero").isHidden, "the first (bare map) format still imports")
+    },
+]
+
+// MARK: Table, Menu, Sheet, Tooltip demo screens
+
+@MainActor
+@Observable
+final class TableModel {
+    var count: Int
+    var selection: Set<Int> = []
+    var sort: TableSort? = nil
+    var playing: Int? = nil
+    var activated: [Int] = []
+    var resized: [String: Double] = [:]
+    var moved: [(String, Int)] = []
+    var menuRan: [Set<Int>] = []
+    init(count: Int) { self.count = count }
+}
+
+struct TableScreen: View {
+    let model: TableModel
+    let font: Font
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let columns: [TableColumn<Int>] = [
+            TableColumn("#", id: "number", width: .fixed(model.resized["number"] ?? 60), alignment: .trailing) { "\($0 + 1)" },
+            TableColumn("Title", width: .flexible(min: 120, weight: 2)) { "Track \($0)" },
+            TableColumn("Artist", width: .flexible(min: 80)) { "Artist \($0 % 97) with a rather long name that cannot fit in its column" },
+        ]
+        PolymerTable(rowCount: model.count, row: { $0 }, id: { $0 }, columns: columns,
+                     selection: Binding(get: { model.selection }, set: { model.selection = $0 }),
+                     sort: Binding(get: { model.sort }, set: { model.sort = $0 }),
+                     playingRow: model.playing, striped: true,
+                     onActivate: { model.activated.append($0) },
+                     onColumnResize: { model.resized[$0] = $1 },
+                     onColumnMove: { model.moved.append(($0, $1)) },
+                     menu: { sel in [
+                         .action("Play Next") { model.menuRan.append(sel) },
+                         .divider,
+                         .action("Remove", destructive: true) {},
+                     ] })
+            .font(font)
+            .background(theme.colors.background)
+    }
+}
+
+@MainActor
+@Observable
+final class MenuModel {
+    var ran: [String] = []
+    var shuffle = true
+}
+
+struct MenuScreen: View {
+    let model: MenuModel
+    let font: Font
+    @Environment(\.theme) private var theme
+
+    var entries: [MenuEntry] {
+        [
+            .header("Sort"),
+            .action("Title", shortcut: "Cmd+1", checked: true) { model.ran.append("Title") },
+            .action("Artist", shortcut: "Cmd+2") { model.ran.append("Artist") },
+            .action("Locked", enabled: false) { model.ran.append("Locked") },
+            .divider,
+            .submenu("Group by", [
+                .action("Album") { model.ran.append("Album") },
+                .action("Year") { model.ran.append("Year") },
+            ]),
+            .action("Shuffle", checked: model.shuffle) { model.shuffle.toggle(); model.ran.append("Shuffle") },
+        ]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PolymerMenu("Sort", entries: entries)
+            Text("Right-click here")
+                .padding(8)
+                .border(theme.colors.border, width: 1)
+                .polymerContextMenu { entries }
+        }
+        .font(font)
+        .padding(12)
+        .frame(width: 520, height: 320, alignment: .topLeading)
+        .background(theme.colors.background)
+    }
+}
+
+@MainActor
+@Observable
+final class SheetModel {
+    var presented = false
+    var behind = 0
+    var created = 0
+    var cancelled = 0
+    var name = "New Playlist"
+}
+
+struct SheetScreen: View {
+    let model: SheetModel
+    let font: Font
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button("Open") { model.presented = true }.buttonStyle(.polymerSecondary)
+            Button("Behind") { model.behind += 1 }.buttonStyle(.polymerSecondary)
+        }
+        .padding(12)
+        .frame(width: 560, height: 360, alignment: .topLeading)
+        .background(theme.colors.background)
+        .polymerSheet(isPresented: Binding(get: { model.presented }, set: { model.presented = $0 }),
+                      title: "New Playlist",
+                      buttons: [SheetButton("Cancel", role: .cancel) { model.cancelled += 1 },
+                                SheetButton("Create", role: .primary) { model.created += 1 }]) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Name").foregroundStyle(theme.colors.textSecondary)
+                PolymerTextField("Name", text: Binding(get: { model.name }, set: { model.name = $0 }))
+            }
+        }
+        .font(font)
+    }
+}
+
+struct TooltipScreen: View {
+    let font: Font
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Shuffle").padding(6).border(theme.colors.border, width: 1).help("Play the queue in random order")
+            Text("Repeat").padding(6).border(theme.colors.border, width: 1).help("Repeat the queue")
+        }
+        .font(font)
+        .padding(12)
+        .frame(width: 360, height: 120, alignment: .topLeading)
+        .background(theme.colors.background)
+    }
+}
+
+private func countLines(_ dump: String, _ needle: String) -> Int {
+    dump.split(separator: "\n").reduce(0) { $0 + ($1.contains(needle) ? 1 : 0) }
+}
+
+@MainActor
+public let designWidgetChecks: [Check] = [
+    Check("design.table") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let model = TableModel(count: 100_000)
+        let tree = ViewTree(TableScreen(model: model, font: font).theme(.pgr))
+        tree.proposedSize = ProposedViewSize(Size(width: 640, height: 400))
+        let dump = tree.elementTree
+        // (400 - 24 header - 1 line) / 24 → 16 rows fit, plus one partly shown.
+        c.expectEqual(countLines(dump, "TableRowView"), 17, "only the rows that fit are built for 100,000 rows")
+        c.expect(dump.contains("\"Track 0\"") && !dump.contains("\"Track 20\""), "the first rows are shown")
+        let artist = dump.split(separator: "\n").first { $0.contains("\"Artist 0 ") }.map(String.init) ?? ""
+        let width = artist.split(separator: ",").dropFirst(2).first.flatMap { Double(String($0.drop { $0 == " " }.prefix { $0 != "x" })) } ?? -1
+        c.expect(width > 0 && width <= 206 - 12, "a long cell is cut to its column and ends in an ellipsis (width \(width)): \(artist)")
+
+        // Sort by header click.
+        c.expect(tree.click(text: "Title"), "header click sorts")
+        c.expectEqual(model.sort, TableSort(column: "Title", ascending: true), "ascending first")
+        c.expect(tree.elementTree.contains("\"↑\""), "the header shows ↑")
+        tree.click(text: "Title")
+        c.expectEqual(model.sort, TableSort(column: "Title", ascending: false), "second click flips")
+        c.expect(tree.elementTree.contains("\"↓\""), "the header shows ↓")
+
+        // Selection: click, shift range, cmd toggle, double-click.
+        tree.click(text: "Track 3")
+        c.expectEqual(model.selection, [3], "click selects one row")
+        tree.click(text: "Track 6", modifiers: .shift)
+        c.expectEqual(model.selection, [3, 4, 5, 6], "shift-click extends from the anchor")
+        tree.click(text: "Track 4", modifiers: .command)
+        c.expectEqual(model.selection, [3, 5, 6], "cmd-click toggles a row")
+        tree.click(text: "Track 8", count: 2)
+        c.expectEqual(model.activated, [8], "double-click activates the row")
+        c.expectEqual(model.selection, [8], "and selects it")
+
+        // Keyboard.
+        c.expect(tree.key("down"), "down arrow handled while the table has focus")
+        c.expectEqual(model.selection, [9], "down moves the selection")
+        tree.key("shift+down"); tree.key("shift+down")
+        c.expectEqual(model.selection, [9, 10, 11], "shift+down extends it")
+        tree.key("return")
+        c.expectEqual(model.activated, [8, 11], "Return activates the cursor row")
+        tree.key("end")
+        c.expectEqual(model.selection, [99_999], "End selects the last row")
+        c.expect(tree.elementTree.contains("\"Track 99999\""), "and scrolls it into view")
+        c.expect(countLines(tree.elementTree, "TableRowView") <= 17, "built rows stay bounded at the end")
+        tree.key("pageup")
+        c.expectEqual(model.selection, [99_985], "Page Up moves the 15 rows that fit less one")
+        tree.key("home")
+        c.expectEqual(model.selection, [0], "Home selects the first row")
+        c.expect(tree.elementTree.contains("\"Track 0\""), "and scrolls to the top")
+        tree.key("cmd+a")
+        c.expectEqual(model.selection.count, 100_000, "cmd+A selects every row")
+
+        // Wheel scrolling.
+        c.expect(tree.scroll(at: Point(x: 300, y: 200), dy: 24 * 1000), "the wheel scrolls the table")
+        c.expect(tree.elementTree.contains("\"Track 1000\""), "row 1000 is at the top after scrolling 1000 rows")
+        c.expect(!tree.scroll(at: Point(x: 300, y: 200), dy: -1e9) || tree.elementTree.contains("\"Track 0\""), "scrolling clamps at the top")
+
+        // Right-click menu from the selection.
+        model.selection = [1]
+        c.expect(tree.rightClick(text: "Track 2"), "right-click opens the row menu")
+        c.expectEqual(model.selection, [2], "right-click on an unselected row selects it")
+        c.expect(tree.click(text: "Play Next"), "menu item runs")
+        c.expectEqual(model.menuRan, [[2]], "the menu acts on the selection")
+        c.expect(!tree.hasOpenContextMenu, "the menu closes after the item ran")
+
+        // Playing marker draws; header hooks.
+        let before = tree.render(background: Theme.pgr.colors.background)
+        model.playing = 1
+        c.expect(tree.render(background: Theme.pgr.colors.background) != before, "the playing row is marked")
+        tree.pointerDown(at: Point(x: 57, y: 12))
+        tree.pointerMoved(to: Point(x: 70, y: 12))
+        tree.pointerMoved(to: Point(x: 87, y: 12))
+        tree.pointerUp(at: Point(x: 87, y: 12))
+        c.expectEqual(model.resized["number"], 90, "dragging a header edge reports the new width")
+        c.expect(model.moved.isEmpty, "resizing is not a column move")
+        if let p = tree.point(ofText: "Title") {
+            tree.pointerDown(at: p)
+            tree.pointerMoved(to: Point(x: p.x + 100, y: p.y))
+            tree.pointerMoved(to: Point(x: p.x + 300, y: p.y))
+            tree.pointerUp(at: Point(x: p.x + 300, y: p.y))
+        }
+        c.expectEqual(model.moved.first?.0, "Title", "dragging a header reports a move")
+        c.expectEqual(model.moved.first?.1, 2, "past the next column's middle")
+    },
+
+    Check("design.table.perf") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let model = TableModel(count: 100_000)
+        let tree = ViewTree(TableScreen(model: model, font: font).theme(.pgr))
+        tree.proposedSize = ProposedViewSize(Size(width: 640, height: 400))
+        let bg = Theme.pgr.colors.background
+        _ = tree.render(background: bg)
+        // Within a row: pixels move, no body runs.
+        var evals = tree.bodyEvaluations
+        tree.scroll(at: Point(x: 300, y: 200), dy: 10)
+        _ = tree.render(background: bg)
+        let insideRow = tree.bodyEvaluations - evals
+
+        c.expect(insideRow <= 10, "scrolling within a row runs no row bodies, only the table, header and scroll bar (\(insideRow) bodies)")
+        // Across 300 frames of 7pt: bodies per frame bounded by the rows that fit.
+        let clock = ContinuousClock()
+        evals = tree.bodyEvaluations
+        var worst = 0
+        let start = clock.now
+        for _ in 0..<300 {
+            let e = tree.bodyEvaluations
+            tree.scroll(at: Point(x: 300, y: 200), dy: 7)
+            _ = tree.render(background: bg)
+            worst = max(worst, tree.bodyEvaluations - e)
+        }
+        let elapsed = clock.now - start
+        let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+        c.expect(worst <= 17 * 3 + 2, "a frame evaluates at most a few bodies per visible row (worst \(worst))")
+        c.expectEqual(countLines(tree.elementTree, "TableRowView"), 17, "built rows stay bounded after scrolling 2,100pt")
+        c.note(String(format: "table 100k rows: %.3f ms per scrolled frame (scroll + render, 640x400)", ms / 300))
+    },
+
+    Check("design.menu") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let model = MenuModel()
+        let tree = ViewTree(MenuScreen(model: model, font: font).theme(.pgr))
+        tree.proposedSize = ProposedViewSize(Size(width: 520, height: 320))
+        let closed = tree.render(background: Theme.pgr.colors.background)
+        c.expect(tree.click(text: "Sort"), "the menu button opens its menu")
+        c.expect(tree.hasOpenContextMenu, "menu open")
+        let dump = tree.elementTree
+        c.expect(dump.contains("\"Title\"") && dump.contains("\"Cmd+1\""), "rows show titles and the shortcuts column")
+        c.expect(tree.render(background: Theme.pgr.colors.background) != closed, "the open menu draws")
+        c.expect(!tree.click(text: "Locked"), "a disabled row takes no click")
+        c.expectEqual(model.ran, [], "and runs nothing")
+        // Submenu on hover.
+        if let p = tree.point(ofText: "Group by") { tree.pointerMoved(to: p) }
+        c.expect(tree.elementTree.contains("\"Album\""), "hovering a submenu row opens it")
+        c.expect(tree.click(text: "Year"), "a submenu row runs")
+        c.expectEqual(model.ran, ["Year"], "the submenu action ran")
+        c.expect(!tree.hasOpenContextMenu, "and the menu closed")
+        // Keyboard: arrows skip headers, disabled rows and dividers; → opens a submenu; Return runs.
+        tree.click(text: "Sort")
+        tree.key("down"); tree.key("down"); tree.key("down")
+        tree.key("return")
+        c.expectEqual(model.ran.last, "Year", "Return on a submenu row runs nothing")
+        c.expect(tree.hasOpenContextMenu, "opening a submenu keeps the menu open")
+        c.expect(tree.elementTree.contains("\"Album\""), "down ×3 lands on Group by and Return opens it")
+        tree.key("return")
+        c.expectEqual(model.ran.last, "Album", "Return runs the first submenu row")
+        tree.click(text: "Sort")
+        tree.key("s")
+        tree.key("return")
+        c.expectEqual(model.ran.last, "Shuffle", "type-select jumps to the row starting with the letter")
+        c.expect(!model.shuffle, "checked row toggled")
+        // Escape and outside click close.
+        tree.click(text: "Sort")
+        c.expect(tree.key("escape"), "Escape is handled")
+        c.expect(!tree.hasOpenContextMenu, "Escape closes the menu")
+        tree.click(text: "Sort")
+        tree.click(at: Point(x: 500, y: 300))
+        c.expect(!tree.hasOpenContextMenu, "a click outside closes the menu")
+        // Right-click opens the same menu.
+        c.expect(tree.rightClick(text: "Right-click here"), "right-click opens the context menu")
+        c.expect(tree.click(text: "Artist"), "its row runs")
+        c.expectEqual(model.ran.last, "Artist", "the context menu action ran")
+    },
+
+    Check("design.sheet") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let model = SheetModel()
+        let tree = ViewTree(SheetScreen(model: model, font: font).theme(.pgr))
+        tree.proposedSize = ProposedViewSize(Size(width: 560, height: 360))
+        c.expect(tree.click(text: "Behind"), "the view works before the sheet opens")
+        c.expectEqual(model.behind, 1, "button ran")
+        tree.click(text: "Open")
+        c.expect(tree.elementTree.contains("\"New Playlist\""), "the sheet shows its title")
+        c.expect(tree.elementTree.contains("focused"), "focus moves into the sheet")
+        tree.click(text: "Behind")
+        c.expectEqual(model.behind, 1, "the view under the dim takes no clicks")
+        for _ in 0..<6 {
+            tree.key("tab")
+            let line = tree.elementTree.split(separator: "\n").first { $0.contains("focused") }.map(String.init) ?? ""
+            c.expect(!line.contains("Behind") && !line.contains("Open"), "Tab keeps focus inside the sheet: \(line)")
+        }
+        tree.key("escape")
+        c.expect(!model.presented, "Escape closes the sheet")
+        c.expectEqual(model.cancelled, 1, "through the cancel button")
+        tree.click(text: "Open")
+        tree.key("return")
+        c.expectEqual(model.created, 1, "Return runs the primary button")
+        c.expect(!model.presented, "and closes the sheet")
+        tree.click(text: "Open")
+        tree.click(text: "Create")
+        c.expectEqual(model.created, 2, "clicking a sheet button runs it")
+        c.expect(tree.click(text: "Behind"), "after closing, the view works again")
+        c.expectEqual(model.behind, 2, "button ran again")
+    },
+
+    Check("design.tooltip") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let tree = ViewTree(TooltipScreen(font: font).theme(.pgr))
+        let bg = Theme.pgr.colors.background
+        let plain = tree.render(background: bg)
+        c.expect(!tree.elementTree.contains("random order"), "no tooltip is built before hovering")
+        if let p = tree.point(ofText: "Shuffle") { tree.pointerMoved(to: p) }
+        c.expect(tree.elementTree.contains("\"Play the queue in random order\""), "hovering builds the tooltip")
+        c.expect(tree.render(background: bg) == plain, "it is not drawn before the delay")
+        _ = tree.tick(Tooltip.delay / 2)
+        c.expect(tree.render(background: bg) == plain, "nor halfway through it")
+        _ = tree.tick(Tooltip.delay)
+        c.expect(tree.render(background: bg) != plain, "it shows after the delay")
+        tree.pointerMoved(to: Point(x: 350, y: 110))
+        c.expect(!tree.elementTree.contains("random order"), "leaving removes it at once")
+        c.expect(tree.render(background: bg) == plain, "and nothing is left drawn")
+    },
+]

@@ -17,6 +17,11 @@ public final class ViewTree {
     private var pointer: Point?
     /// The button or tap handler the pointer went down on.
     private weak var pressedNode: Node?
+    /// Modifier keys and click count of the last `pointerDown`, given to `.onClick` handlers.
+    private var pressModifiers: EventModifiers = []
+    private var pressCount = 1
+    /// Modifier keys the host last reported held; used by `scroll(at:dx:dy:)`.
+    public var modifierFlags: EventModifiers = []
     /// Active drag gesture session (candidate or in-progress).
     private var activeDrag: ActiveDragSession?
     /// Active text control being pointer-dragged for caret/selection.
@@ -28,7 +33,7 @@ public final class ViewTree {
     /// The last frame: what it drew, its pixels and background.
     private var lastList: DisplayList?
     private var spareList: DisplayList?
-    private var frameCanvas: Canvas?
+    private var frameCanvas: PolymerRender.Canvas?
     /// `frameCanvas` as 8-bit pixels; only the parts that changed are converted again.
     private var frameBitmap: Bitmap?
     private var frameBackground: Color?
@@ -78,6 +83,10 @@ public final class ViewTree {
     @discardableResult
     public func update() -> Bool {
         var changed = updateOnce()
+        // Size-change actions queued by layout: run them and lay out what they changed.
+        for _ in 0..<4 where !state.pendingCallbacks.isEmpty {
+            if updateOnce() { changed = true }
+        }
         // Views may have set a @FocusState, or the focused view may have left; settle focus, then evaluate what that changed.
         for _ in 0..<4 {
             if !state.syncFocus(root: root) { break }
@@ -180,6 +189,7 @@ public final class ViewTree {
         spareList = nil
         list.removeAll()
         root?.draw(&list)
+        if !state.leaving.isEmpty || state.drag != nil { state.drawOverlays(&list) }
         contextMenuRoot?.draw(&list)
         if var canvas = frameCanvas, canvas.width == w, canvas.height == h, canvas.scale == scale,
            frameBackground == background, let old = lastList {
@@ -203,7 +213,7 @@ public final class ViewTree {
             }
             frameCanvas = canvas
         } else {
-            var canvas = Canvas(width: w, height: h, scale: scale, background: background)
+            var canvas = PolymerRender.Canvas(width: w, height: h, scale: scale, background: background)
             canvas.glyphCache = glyphCache
             canvas.keepsBlurs = true
             canvas.draw(list)
@@ -233,9 +243,9 @@ public final class ViewTree {
     /// goes down and comes up. Returns true when a button or tap handler ran
     /// or focus moved.
     @discardableResult
-    public func click(at point: Point) -> Bool {
+    public func click(at point: Point, modifiers: EventModifiers = [], count: Int = 1) -> Bool {
         pointerMoved(to: point)
-        let focusMoved = pointerDown(at: point)
+        let focusMoved = pointerDown(at: point, modifiers: modifiers, clickCount: count)
         return pointerUp(at: point) || focusMoved
     }
 
@@ -301,8 +311,10 @@ public final class ViewTree {
     /// focus (buttons do not, as on macOS); a button under it shows as
     /// pressed. Returns true when focus moved or an open context menu was dismissed.
     @discardableResult
-    public func pointerDown(at point: Point) -> Bool {
+    public func pointerDown(at point: Point, modifiers: EventModifiers = [], clickCount: Int = 1) -> Bool {
         if pointer != point { pointerMoved(to: point) }
+        pressModifiers = modifiers
+        pressCount = max(1, clickCount)
         activeDrag = nil
         activeTextNode = nil
 
@@ -314,7 +326,7 @@ public final class ViewTree {
             var n: Node? = hit
             pressedNode = nil
             while let node = n {
-                if let t = node as? TapNode, t.isButton, !t.isEnabled { break }
+                if let t = node as? TapNode, t.isButton, !t.isEnabled, !t.isInert { break }
                 if node.tapAction != nil { pressedNode = node; break }
                 n = node.parent
             }
@@ -323,6 +335,19 @@ public final class ViewTree {
         }
 
         let hit = root?.hitTest(point)
+        // A `.popupMenu` around the press (with no tap handler nearer) opens below its view.
+        var m = hit
+        while let node = m {
+            if node.tapAction != nil { break }
+            if let cm = node as? ContextMenuNode, cm.opensOnPrimaryClick, cm.isEnabled {
+                // A passthrough node inside a stack is not placed itself; what it contains is.
+                let f = cm.flattened.reduce(Rect.zero) { $0.isEmpty ? $1.screenFrame : $0.union($1.screenFrame) }
+                openMenu(cm, location: point, anchor: Point(x: f.minX, y: f.maxY))
+                pressedNode = nil
+                return true
+            }
+            m = node.parent
+        }
         var focusMoved = false
         var n = hit
         while let node = n {
@@ -375,7 +400,7 @@ public final class ViewTree {
             n = hit
             while let node = n {
                 // A disabled button swallows the press rather than passing it outward.
-                if let t = node as? TapNode, t.isButton, !t.isEnabled { break }
+                if let t = node as? TapNode, t.isButton, !t.isEnabled, !t.isInert { break }
                 if node.tapAction != nil { pressedNode = node; break }
                 n = node.parent
             }
@@ -429,7 +454,11 @@ public final class ViewTree {
             over = h != nil
         }
         guard over, node.isMounted, let action = node.tapAction else { return false }
-        action()
+        if let ca = b?.clickAction {
+            ca(PointerClick(location: point, modifiers: pressModifiers, count: pressCount))
+        } else {
+            action()
+        }
         if inMenu { dismissContextMenu() }
         return true
     }
@@ -453,20 +482,60 @@ public final class ViewTree {
         let hit = root?.hitTest(point)
         var n = hit
         while let node = n {
-            if let cm = node as? ContextMenuNode, cm.isEnabled, let makeMenu = cm.makeMenu {
-                var env = cm.capturedEnvironment
-                env.contextMenuLocation = point
-                let ctx = ResolveContext(environment: env, stackAxis: nil, tree: state, host: nil)
-                let menuNode = makeMenu(nil, ctx)
-                contextMenuRoot = menuNode
-                contextMenuAnchor = point
-                contextMenuSource = cm
-                layoutContextMenu()
+            if let field = node as? TextFieldNode, field.isEnabled {
+                openTextEditMenu(field, at: point)
+                return true
+            }
+            if let cm = node as? ContextMenuNode, cm.isEnabled, !cm.opensOnPrimaryClick, cm.makeMenu != nil {
+                openMenu(cm, location: point, anchor: point)
                 return true
             }
             n = node.parent
         }
         return false
+    }
+
+    private var menuGeneration = 0
+
+    /// Opens a text field's edit menu (Cut, Copy, Paste, Select All).
+    private func openTextEditMenu(_ field: TextFieldNode, at point: Point) {
+        var env = field.menuEnvironment
+        env.contextMenuLocation = point
+        menuGeneration += 1
+        env.dismiss = DismissAction(id: menuGeneration) { [weak self] in self?.dismissContextMenu() }
+        let ctx = ResolveContext(environment: env, stackAxis: nil, tree: state, host: nil)
+        contextMenuRoot = reconcile(ContextMenuSurface(menuContent: TextEditMenu(target: field)), nil, ctx)
+        contextMenuAnchor = point
+        contextMenuSource = nil
+        layoutContextMenu()
+    }
+
+    /// Runs a standard edit action on the focused text field or editor.
+    /// Returns false when nothing editable has focus or the action can't run now.
+    @discardableResult
+    public func performTextEdit(_ action: TextEditAction) -> Bool {
+        update()
+        guard let t = state.focused as? any TextEditableNode, t.perform(action) else { return false }
+        return true
+    }
+
+    /// True when the focused text field or editor can run `action` now (menus dim the rest).
+    public func canPerformTextEdit(_ action: TextEditAction) -> Bool {
+        (state.focused as? any TextEditableNode)?.canPerform(action) ?? false
+    }
+
+    private func openMenu(_ cm: ContextMenuNode, location: Point, anchor: Point) {
+        guard let makeMenu = cm.makeMenu else { return }
+        dismissContextMenu()
+        var env = cm.capturedEnvironment
+        env.contextMenuLocation = location
+        menuGeneration += 1
+        env.dismiss = DismissAction(id: menuGeneration) { [weak self] in self?.dismissContextMenu() }
+        let ctx = ResolveContext(environment: env, stackAxis: nil, tree: state, host: nil)
+        contextMenuRoot = makeMenu(nil, ctx)
+        contextMenuAnchor = anchor
+        contextMenuSource = cm
+        layoutContextMenu()
     }
 
     /// Alias for `secondaryClick(at:)`.
@@ -509,6 +578,9 @@ public final class ViewTree {
     @discardableResult
     public func key(_ press: KeyPress) -> Bool {
         update()
+        if let menu = contextMenuRoot, let k = menu.first(where: { $0 is KeyPressNode }), k.handle(press) == .handled {
+            return true
+        }
         if contextMenuRoot != nil, press.key == .escape, press.phase == .down {
             dismissContextMenu()
             return true
@@ -517,6 +589,12 @@ public final class ViewTree {
         while let node = n {
             if node.handle(press) == .handled { return true }
             n = node.parent
+        }
+        if press.phase == .down, !press.modifiers.isEmpty, let field = root?.first(where: {
+            ($0 as? TextFieldNode).map { $0.acceptsFocus && $0.focusShortcut?.matches(press) == true } ?? false
+        }) {
+            state.setFocus(field)
+            return true
         }
         guard press.key == .tab, press.phase == .down, press.modifiers.subtracting(.shift).isEmpty else { return false }
         return moveFocus(backward: press.modifiers.contains(.shift))
@@ -615,9 +693,9 @@ public final class ViewTree {
 
     /// Clicks the middle of the first element with `.accessibilityIdentifier(id)`.
     @discardableResult
-    public func click(id: String) -> Bool {
+    public func click(id: String, modifiers: EventModifiers = [], count: Int = 1) -> Bool {
         guard let p = point(ofID: id) else { return false }
-        return click(at: p)
+        return click(at: p, modifiers: modifiers, count: count)
     }
 
     /// The middle of the first element with `.accessibilityIdentifier(id)`, in screen points.
@@ -639,9 +717,9 @@ public final class ViewTree {
     /// Clicks the middle of the first text that reads exactly `text`.
     /// Returns false when there is no such text or nothing handles the click.
     @discardableResult
-    public func click(text: String) -> Bool {
+    public func click(text: String, modifiers: EventModifiers = [], count: Int = 1) -> Bool {
         guard let p = point(ofText: text) else { return false }
-        return click(at: p)
+        return click(at: p, modifiers: modifiers, count: count)
     }
 
     /// The middle of the first text that reads exactly `text`, in screen points; nil when there is none.
@@ -662,8 +740,12 @@ public final class ViewTree {
     @discardableResult
     public func scroll(at point: Point, dx: Double = 0, dy: Double) -> Bool {
         update()
-        var n = root?.hitTest(point)
+        var n = contextMenuRoot?.hitTest(point) ?? root?.hitTest(point)
         while let node = n {
+            if let w = node as? ScrollWheelNode, w.isEnabled, let action = w.action,
+               action(ScrollWheel(location: point, dx: dx, dy: dy, modifiers: modifierFlags)) {
+                return true
+            }
             if let s = node as? ScrollNode {
                 s.stopFling()
                 if s.scroll(dx: dx, dy: dy) {

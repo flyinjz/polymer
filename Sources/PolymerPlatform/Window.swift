@@ -20,6 +20,20 @@ public enum WindowMouseButton: Equatable, Hashable, Sendable {
     case left
     case right
     case middle
+    /// The side buttons most mice have (X1 / X2 on Windows, buttons 3 / 4 on macOS).
+    case back
+    case forward
+}
+
+/// Modifier keys held down, reported with `WindowEvent.modifiersChanged` whenever they change
+/// (on a modifier key, and before a pointer or scroll event that sees a different set).
+public struct WindowModifiers: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let shift = WindowModifiers(rawValue: 1 << 1)
+    public static let control = WindowModifiers(rawValue: 1 << 2)
+    public static let option = WindowModifiers(rawValue: 1 << 3)
+    public static let command = WindowModifiers(rawValue: 1 << 4)
 }
 
 /// A keyboard event delivered by a native or headless window.
@@ -71,7 +85,8 @@ public struct WindowKeyEvent: Equatable, Hashable, Sendable {
 public enum WindowEvent: Equatable, Sendable {
     case resized(size: Size, scale: Double)
     case pointerMoved(Point)
-    case pointerDown(Point, WindowMouseButton)
+    /// `clickCount` is 2 for the second press of a double-click (as the OS counts them).
+    case pointerDown(Point, WindowMouseButton, clickCount: Int = 1)
     case pointerUp(Point, WindowMouseButton)
     case pointerExited
     case scroll(at: Point, dx: Double, dy: Double)
@@ -79,6 +94,13 @@ public enum WindowEvent: Equatable, Sendable {
     case tick(dt: Double)
     /// Files dragged from the OS file manager were dropped at a point (paths use '/').
     case filesDropped(paths: [String], at: Point)
+    /// The held modifier keys changed; pointer and scroll events after it happen with these held.
+    case modifiersChanged(WindowModifiers)
+    /// The user finished moving or resizing the window: its content frame in points,
+    /// origin at the top-left of the main display, y down.
+    case frameChanged(Rect)
+    /// The window became (true) or stopped being (false) the key window.
+    case focusChanged(Bool)
     case closed
 }
 
@@ -91,6 +113,18 @@ public struct WindowOptions: Equatable, Hashable, Sendable {
     public var darkGlass: Bool
     public var minWidth: Int
     public var minHeight: Int
+    /// The app's id for the window (`"main"`, `"equalizer"`); backends use it only for naming.
+    public var id: String
+    /// No title bar: the content fills the window and draws its own title band.
+    /// Resize edges stay when `resizable`.
+    public var titleBarHidden: Bool
+    /// No close/minimise/zoom buttons from the OS (the app draws its own).
+    public var windowButtonsHidden: Bool
+    /// Stays above other apps' windows (a mini player).
+    public var floating: Bool
+    /// Top-left of the content in points from the top-left of the main display, y down;
+    /// nil centres the window. Ignored when it would put the window on no display.
+    public var origin: Point?
 
     public init(
         title: String = "Polymer",
@@ -99,7 +133,12 @@ public struct WindowOptions: Equatable, Hashable, Sendable {
         resizable: Bool = true,
         darkGlass: Bool = true,
         minWidth: Int = 320,
-        minHeight: Int = 240
+        minHeight: Int = 240,
+        id: String = "main",
+        titleBarHidden: Bool = false,
+        windowButtonsHidden: Bool = false,
+        floating: Bool = false,
+        origin: Point? = nil
     ) {
         self.title = title
         self.width = max(1, width)
@@ -108,6 +147,28 @@ public struct WindowOptions: Equatable, Hashable, Sendable {
         self.darkGlass = darkGlass
         self.minWidth = max(1, minWidth)
         self.minHeight = max(1, minHeight)
+        self.id = id
+        self.titleBarHidden = titleBarHidden
+        self.windowButtonsHidden = windowButtonsHidden
+        self.floating = floating
+        self.origin = origin
+    }
+}
+
+/// What a window calls back into: events in, frames out.
+public struct WindowHandlers {
+    public var onEvent: @MainActor (WindowEvent) -> Void
+    public var renderFrame: @MainActor () -> FrameBuffer
+    public var needsAnimation: @MainActor () -> Bool
+
+    public init(
+        onEvent: @escaping @MainActor (WindowEvent) -> Void,
+        renderFrame: @escaping @MainActor () -> FrameBuffer,
+        needsAnimation: @escaping @MainActor () -> Bool
+    ) {
+        self.onEvent = onEvent
+        self.renderFrame = renderFrame
+        self.needsAnimation = needsAnimation
     }
 }
 
@@ -181,6 +242,31 @@ public protocol WindowSession: AnyObject {
     var cursor: CursorShape { get set }
     func requestRedraw()
     func close()
+    /// Content frame in points, origin at the top-left of the main display, y down.
+    var windowFrame: Rect { get }
+    func setWindowFrame(_ frame: Rect)
+    func minimize()
+    /// Maximises, or restores when maximised (the green button; double-click on a title).
+    func zoom()
+    func toggleFullScreen()
+    var isFullScreen: Bool { get }
+    /// Brings the window to the front and makes it key (un-minimising it).
+    func focus()
+    /// Starts moving the window with the pointer. Call while the left button is down
+    /// (from a pointer-down handler); the OS tracks the drag until it is released, and the
+    /// window then sends the pointer-up itself.
+    func beginDrag()
+}
+
+extension WindowSession {
+    public var windowFrame: Rect { .zero }
+    public func setWindowFrame(_ frame: Rect) {}
+    public func minimize() {}
+    public func zoom() {}
+    public func toggleFullScreen() {}
+    public var isFullScreen: Bool { false }
+    public func focus() {}
+    public func beginDrag() {}
 }
 
 /// Opens and drives a window event/render loop until closed.
@@ -203,9 +289,28 @@ public protocol WindowRunner: Sendable {
         needsAnimation: @escaping @MainActor () -> Bool,
         onOpen: @escaping @MainActor (any WindowSession) -> Void
     ) throws
+
+    /// Opens one of several windows; see the default below.
+    @MainActor
+    func openWindow(options: WindowOptions, handlers: WindowHandlers) throws -> any WindowSession
+
+    /// Runs the event loop for windows opened with `openWindow`.
+    @MainActor
+    func runEventLoop() throws
 }
 
 extension WindowRunner {
+    /// Opens a window without blocking; events arrive once `runEventLoop()` runs (or, headless,
+    /// when sent). Several windows may be open at once.
+    @MainActor
+    public func openWindow(options: WindowOptions, handlers: WindowHandlers) throws -> any WindowSession {
+        throw WindowError("\(Self.self) opens one window at a time (runWindow); use MacWindowRunner, WindowsWindowRunner or HeadlessWindowServer for several.")
+    }
+
+    /// Runs the OS event loop until the last open window closes. Headless runners return at once.
+    @MainActor
+    public func runEventLoop() throws {}
+
     /// Runners without a session to hand out redraw only after events.
     @MainActor
     public func runWindow(
@@ -359,6 +464,141 @@ public final class HeadlessWindowRunner: WindowRunner {
             s.renderedFrames = frames
             s.animationTickCount = ticks
         }
+    }
+}
+
+/// One window of a `HeadlessWindowServer`: records what was done to it and renders on request.
+@MainActor
+public final class HeadlessWindow: WindowSession {
+    public let options: WindowOptions
+    let handlers: WindowHandlers
+    weak var server: HeadlessWindowServer?
+    public var title: String
+    public var cursor: CursorShape = .arrow
+    public private(set) var windowFrame: Rect
+    public private(set) var isMinimized = false
+    public private(set) var isZoomed = false
+    public private(set) var isFullScreen = false
+    public private(set) var isClosed = false
+    public private(set) var redrawRequests = 0
+    /// The frame `render()` made last.
+    public private(set) var lastFrame: FrameBuffer?
+
+    init(options: WindowOptions, handlers: WindowHandlers, frame: Rect, server: HeadlessWindowServer) {
+        self.options = options
+        self.handlers = handlers
+        self.title = options.title
+        self.windowFrame = frame
+        self.server = server
+    }
+
+    public var id: String { options.id }
+
+    /// Delivers an event as the OS would.
+    public func send(_ event: WindowEvent) {
+        guard !isClosed else { return }
+        if case .closed = event { close(); return }
+        handlers.onEvent(event)
+    }
+
+    /// Renders the window's current frame.
+    @discardableResult
+    public func render() -> FrameBuffer {
+        let fb = handlers.renderFrame()
+        lastFrame = fb
+        return fb
+    }
+
+    public func requestRedraw() { redrawRequests += 1 }
+
+    public func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        server?.record("close \(id)")
+        handlers.onEvent(.closed)
+        server?.closed(self)
+    }
+
+    public func setWindowFrame(_ frame: Rect) {
+        windowFrame = frame
+        server?.record("frame \(id) \(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.size.width))x\(Int(frame.size.height))")
+        handlers.onEvent(.resized(size: frame.size, scale: server?.scale ?? 1))
+    }
+
+    /// Moves the window as a user drag would, then reports the new frame.
+    public func userMove(to frame: Rect) {
+        setWindowFrame(frame)
+        handlers.onEvent(.frameChanged(frame))
+    }
+
+    public func minimize() { isMinimized = true; server?.record("minimize \(id)") }
+    public func zoom() { isZoomed.toggle(); server?.record("zoom \(id)") }
+    public func toggleFullScreen() { isFullScreen.toggle(); server?.record("fullscreen \(id)") }
+    public func focus() { isMinimized = false; server?.makeKey(self) }
+    public func beginDrag() { server?.record("drag \(id)") }
+}
+
+/// Headless multi-window backend for checks and `--window` runs: windows open, close, focus
+/// and render to images on request; nothing reaches a display. `log` lists every operation
+/// (`open main`, `focus equalizer`, `close equalizer`, `zoom main`, `drag main`, ...).
+@MainActor
+public final class HeadlessWindowServer: WindowRunner {
+    public let scale: Double
+    /// The main display, in points.
+    public var screen: Rect
+    public private(set) var windows: [HeadlessWindow] = []
+    public private(set) var keyWindow: HeadlessWindow?
+    public private(set) var log: [String] = []
+
+    public init(scale: Double = 1, screen: Rect = Rect(x: 0, y: 0, width: 1920, height: 1080)) {
+        self.scale = scale > 0 ? scale : 1
+        self.screen = screen
+    }
+
+    public func window(id: String) -> HeadlessWindow? { windows.first { $0.id == id } }
+
+    func record(_ s: String) { log.append(s) }
+
+    public func openWindow(options: WindowOptions, handlers: WindowHandlers) throws -> any WindowSession {
+        let size = Size(width: Double(options.width), height: Double(options.height))
+        var origin = Point(x: screen.origin.x + (screen.size.width - size.width) / 2,
+                           y: screen.origin.y + (screen.size.height - size.height) / 2)
+        if let o = options.origin, !screen.intersection(Rect(origin: o, size: size)).isEmpty { origin = o }
+        let w = HeadlessWindow(options: options, handlers: handlers, frame: Rect(origin: origin, size: size), server: self)
+        windows.append(w)
+        record("open \(options.id)")
+        handlers.onEvent(.resized(size: size, scale: scale))
+        makeKey(w)
+        return w
+    }
+
+    func makeKey(_ w: HeadlessWindow) {
+        guard !w.isClosed else { return }
+        record("focus \(w.id)")
+        guard keyWindow !== w else { return }
+        keyWindow?.handlers.onEvent(.focusChanged(false))
+        keyWindow = w
+        w.handlers.onEvent(.focusChanged(true))
+    }
+
+    func closed(_ w: HeadlessWindow) {
+        windows.removeAll { $0 === w }
+        if keyWindow === w {
+            keyWindow = nil
+            if let next = windows.last { makeKey(next) }
+        }
+    }
+
+    /// Single-window form: opens, renders one frame and closes.
+    public func runWindow(
+        options: WindowOptions,
+        onEvent: @escaping @MainActor (WindowEvent) -> Void,
+        renderFrame: @escaping @MainActor () -> FrameBuffer,
+        needsAnimation: @escaping @MainActor () -> Bool
+    ) throws {
+        let w = try openWindow(options: options, handlers: WindowHandlers(onEvent: onEvent, renderFrame: renderFrame, needsAnimation: needsAnimation))
+        (w as? HeadlessWindow)?.render()
+        w.close()
     }
 }
 

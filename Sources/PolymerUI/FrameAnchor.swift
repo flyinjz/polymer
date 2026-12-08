@@ -55,3 +55,39 @@ extension EnvironmentValues {
         set { self[ContextMenuLocationKey.self] = newValue }
     }
 }
+
+extension View {
+    /// Runs `action` with the view's size after layout, once at first and again whenever it
+    /// changes (a table learns how many rows fit). The action runs before the frame is drawn;
+    /// state it sets is laid out in the same `update()`.
+    public func onSizeChange(perform action: @escaping @MainActor (Size) -> Void) -> some View {
+        SizeChangeView(content: self, action: action)
+    }
+}
+
+struct SizeChangeView<Content: View>: View, PrimitiveView {
+    let content: Content
+    let action: @MainActor (Size) -> Void
+    func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
+        let n = (existing as? SizeChangeNode) ?? SizeChangeNode()
+        n.action = action
+        n.tree = c.tree
+        n.setChild(0, content, c)
+        return n
+    }
+}
+
+final class SizeChangeNode: Node {
+    var action: (@MainActor (Size) -> Void)?
+    weak var tree: TreeState?
+    private var reported: Size?
+    override var isElement: Bool { false }
+    override func sizeThatFits(_ p: ProposedViewSize) -> Size { children[0].measure(p) }
+    override func placeChildren(in r: Rect) {
+        children[0].place(r)
+        guard r.size != reported, let action, let tree else { return }
+        reported = r.size
+        let s = r.size
+        tree.pendingCallbacks.append { action(s) }
+    }
+}

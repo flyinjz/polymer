@@ -9,7 +9,7 @@ import PolymerDesign
 import PolymerChecks
 
 @MainActor
-let toolScreenNames = sampleScreenNames + ["design"]
+let toolScreenNames = sampleScreenNames + ["design"] + designScreenNames + uiPortScreenNames
 
 /// `polymer zoom <in.png> <out.png> x y width height factor`: crop and enlarge (nearest neighbour), for inspecting pixels.
 func zoomCommand(_ a: [String]) throws {
@@ -131,6 +131,10 @@ func screenTree(_ name: String, scale: Double, steps: [(option: String, value: S
         tree = try buildDesignScreen(root: ".", scale: scale)
     } else if let sample = try sampleTree(name, root: ".", scale: scale) {
         tree = sample
+    } else if let demo = try designScreenTree(name, root: ".", scale: scale) {
+        tree = demo
+    } else if let demo = try uiPortScreenTree(name, root: ".", scale: scale) {
+        tree = demo
     } else {
         print("Unknown screen \"\(name)\". Available: \(toolScreenNames.joined(separator: ", "))")
         Platform.process.exit(2)

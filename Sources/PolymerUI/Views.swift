@@ -5,39 +5,53 @@ import PolymerRender
 
 /// Text in the environment's font and colour. Wraps to the width it is
 /// offered; `lineLimit`, or a height too short for every line, caps the
-/// lines and cuts the rest with an ellipsis.
+/// lines and cuts the rest with an ellipsis (where: `.truncationMode`).
+/// `Text + Text` joins styled parts into one paragraph.
 public struct Text: View, PrimitiveView {
+    struct Run: Equatable { var string: String; var attributes: TextRunAttributes }
     let string: String
+    var attributes = TextRunAttributes()
+    /// Parts joined after the first with `+`.
+    var rest: [Run] = []
     public init(_ string: String) { self.string = string }
 
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? TextNode) ?? TextNode()
         let e = c.environment
-        n.update(string: string, font: e.font, lineLimit: e.lineLimit)
-        n.color = e.foregroundColor
+        let first = resolved(string, attributes, e)
+        let others = rest.isEmpty ? [] : rest.map { resolved($0.string, $0.attributes, e) }
+        n.update(first, others, lineLimit: e.lineLimit, truncation: e.textAttributes.truncationMode)
         n.options = e.textRendering
         n.alignment = e.multilineTextAlignment
+        n.shadow = e.textAttributes.shadow
         return n
     }
 }
 
 final class TextNode: Node {
-    private(set) var string = ""
-    private(set) var font: Font?
+    private(set) var first = ResolvedTextRun(string: "", font: nil, color: .white, style: .plain)
+    /// Runs after the first (`Text + Text`); empty for plain text.
+    private(set) var others: [ResolvedTextRun] = []
     private(set) var lineLimit: Int?
-    var color: Color = .white
+    private(set) var truncation: TextTruncationMode = .tail
+    var string: String { others.isEmpty ? first.string : others.reduce(first.string) { $0 + $1.string } }
+    var font: Font? { first.font }
+    var color: Color { first.color }
     var options: TextRenderingOptions = .standard
     var alignment: TextAlignment = .leading
+    var shadow: TextShadow?
     /// Line layouts for recent widths (points) and line limits; emptied when the text, font or limit changes.
     private var layouts: [(width: Double?, limit: Int?, lines: [TextLine])] = []
     private var configured = false
 
-    func update(string: String, font: Font?, lineLimit: Int?) {
-        if configured, string == self.string, font == self.font, lineLimit == self.lineLimit { return }
+    func update(_ first: ResolvedTextRun, _ others: [ResolvedTextRun], lineLimit: Int?, truncation: TextTruncationMode) {
+        if configured, first == self.first, others == self.others, lineLimit == self.lineLimit, truncation == self.truncation { return }
+        let relayout = !configured || first.string != self.first.string || first.font != self.first.font
+            || first.style != self.first.style || others != self.others || lineLimit != self.lineLimit || truncation != self.truncation
         configured = true
-        self.string = string; self.font = font; self.lineLimit = lineLimit
-        layouts.removeAll(keepingCapacity: true)
-        if font == nil {
+        self.first = first; self.others = others; self.lineLimit = lineLimit; self.truncation = truncation
+        if relayout { layouts.removeAll(keepingCapacity: true); partsCache.removeAll() }
+        if first.font == nil || others.contains(where: { $0.font == nil }) {
             Logger("PolymerUI").warning("Text(\"\(string)\") has no font; set one with .font(Font(face, size:)) on it or an ancestor")
         }
     }
@@ -59,16 +73,50 @@ final class TextNode: Node {
     /// Lines for a width and a line limit; recent answers are kept.
     private func layout(_ font: Font, width: Double?, limit: Int?) -> [TextLine] {
         for l in layouts where l.width == width && l.limit == limit { return l.lines }
-        let l = TextLayout.lines(string, font: font.face, pixelSize: font.size, maxWidth: width, lineLimit: limit)
+        let l: [TextLine]
+        if others.isEmpty {
+            l = TextLayout.lines(first.string, font: font.face, pixelSize: font.size, maxWidth: width, lineLimit: limit,
+                                 style: first.style, truncation: truncation)
+        } else {
+            let runs = ([first] + others).map { TextRun($0.string, font: ($0.font ?? font).face, pixelSize: ($0.font ?? font).size, style: $0.style) }
+            l = TextLayout.lines(runs: runs, maxWidth: width, lineLimit: limit, truncation: truncation)
+        }
         if layouts.count >= 6 { layouts.removeFirst() }
         layouts.append((width, limit, l))
         return l
     }
 
+    /// A styled line split into stretches of one run each; kept per line.
+    private var partsCache: [TextLine: [(run: Int, glyphs: [PositionedGlyph])]] = [:]
+
+    private func parts(_ line: TextLine) -> [(run: Int, glyphs: [PositionedGlyph])] {
+        if let p = partsCache[line] { return p }
+        var out: [(run: Int, glyphs: [PositionedGlyph])] = []
+        var s = 0
+        while s < line.glyphs.count {
+            let r = Int(line.glyphs[s].run)
+            var e = s + 1
+            while e < line.glyphs.count, Int(line.glyphs[e].run) == r { e += 1 }
+            out.append((r, Array(line.glyphs[s..<e])))
+            s = e
+        }
+        if partsCache.count >= 32 { partsCache.removeAll(keepingCapacity: true) }
+        partsCache[line] = out
+        return out
+    }
+
     func ceilToPixel(_ v: Double) -> Double { (v * scale).rounded(.up) / scale }
 
-    /// Distance between baselines: the font's line height rounded up to whole pixels, so lines are evenly spaced.
-    func lineHeight(_ font: Font) -> Double { ceilToPixel(font.lineHeight) }
+    /// Distance between baselines: the tallest run's line height rounded up to whole pixels, so lines are evenly spaced.
+    func lineHeight(_ font: Font) -> Double { ceilToPixel(maxLineHeight(font)) }
+
+    private func maxLineHeight(_ font: Font) -> Double {
+        others.reduce(font.lineHeight) { max($0, $1.font?.lineHeight ?? 0) }
+    }
+
+    private func maxAscent(_ font: Font) -> Double {
+        others.reduce(font.ascent) { max($0, $1.font?.ascent ?? 0) }
+    }
 
     override func sizeThatFits(_ p: ProposedViewSize) -> Size {
         guard let font else { return .zero }
@@ -82,15 +130,25 @@ final class TextNode: Node {
         guard let font, list.isVisible(frame) else { return }
         let ls = lines(font, width: frame.width, height: frame.height)
         let lh = lineHeight(font)
-        let top = frame.minY + (frame.height - lh * Double(ls.count)) / 2 + (lh - font.lineHeight) / 2 + font.ascent
+        let top = frame.minY + (frame.height - lh * Double(ls.count)) / 2 + (lh - maxLineHeight(font)) / 2 + maxAscent(font)
         for (i, line) in ls.enumerated() {
             // Baselines and line starts sit on whole pixels; glyphs keep their exact positions within the line.
             let baseline = ((top + Double(i) * lh) * scale).rounded() / scale
             let slack = max(0, frame.width - line.width)
             let dx: Double = switch alignment { case .leading: 0; case .center: slack / 2; case .trailing: slack }
             let x = ((frame.minX + dx) * scale).rounded() / scale
-            list.drawGlyphs(line.glyphs, font: font.face, size: font.size, at: Point(x: x, y: baseline),
-                              color: color, options: options)
+            if others.isEmpty {
+                list.drawText(line.glyphs, font: font.face, size: font.size, at: Point(x: x, y: baseline),
+                              color: first.color, options: options, shadow: shadow)
+                continue
+            }
+            // One draw per stretch of glyphs from the same run (split once, when laid out).
+            for part in parts(line) {
+                let run = part.run == 0 ? first : others[part.run - 1]
+                let f = run.font ?? font
+                list.drawText(part.glyphs, font: f.face, size: f.size, at: Point(x: x, y: baseline),
+                              color: run.color, options: options, shadow: shadow)
+            }
         }
     }
 }

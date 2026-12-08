@@ -41,6 +41,8 @@ public struct EnvironmentValues {
     public var buttonStyle: any ButtonStyle = PlainButtonStyle()
     /// False inside `.disabled(true)`: buttons, tap handlers and focusable views stop responding.
     public var isEnabled = true
+    /// False inside `.allowsHitTesting(false)`: buttons, tap handlers and drag gestures let clicks pass to what is around them, and buttons and focusable views take no focus.
+    public var allowsHitTesting = true
 
     private var custom: [ObjectIdentifier: Any] = [:]
 
@@ -58,6 +60,7 @@ public struct EnvironmentValues {
         guard font == other.font, foregroundColor == other.foregroundColor, separatorColor == other.separatorColor,
               textRendering == other.textRendering, displayScale == other.displayScale, lineLimit == other.lineLimit,
               multilineTextAlignment == other.multilineTextAlignment, isEnabled == other.isEnabled,
+              allowsHitTesting == other.allowsHitTesting,
               sameStyle(buttonStyle, other.buttonStyle),
               custom.count == other.custom.count else { return false }
         for (k, v) in custom {
@@ -117,6 +120,12 @@ extension View {
     /// `.disabled(false)` does not turn back on what an outer `.disabled(true)` turned off.
     public func disabled(_ disabled: Bool) -> some View {
         EnvironmentModifier(content: self) { if disabled { $0.isEnabled = false } }
+    }
+    /// With false, buttons, tap handlers and drag gestures inside take no clicks (the click goes to
+    /// the handler around them) and nothing inside takes focus. Unlike SwiftUI, an inner `.allowsHitTesting(true)` turns them back on
+    /// (Customize uses that so nested customizable elements stay selectable).
+    public func allowsHitTesting(_ enabled: Bool) -> some View {
+        EnvironmentModifier(content: self) { $0.allowsHitTesting = enabled }
     }
     /// Sets one environment value for this view and everything inside it.
     public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View {

@@ -104,6 +104,7 @@ public struct PolymerButtonStyle: ButtonStyle, Equatable, Hashable, Sendable {
 
     public func makeBody(configuration: Configuration) -> some View {
         PolymerButtonBody(variant: variant, configuration: configuration)
+            .polymerCustomizable("polymer.button")
     }
 }
 
@@ -187,7 +188,9 @@ public struct PolymerToggle: View {
         self._isOn = isOn
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.toggle") }
+
+    @ViewBuilder private var controlBody: some View {
         let trackW = 36.0 * customizeScale
         let trackH = 20.0 * customizeScale
         let thumbSize = 14.0 * customizeScale
@@ -294,7 +297,9 @@ public struct PolymerSlider: View {
         value = next
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.slider") }
+
+    @ViewBuilder private var controlBody: some View {
         let width = trackWidth * customizeScale
         let trackH = 4.0 * customizeScale
         let thumbSize = 12.0 * customizeScale
@@ -413,7 +418,9 @@ public struct PolymerScrollBar: View {
         self.offset = max(0, offset)
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.scrollbar") }
+
+    @ViewBuilder private var controlBody: some View {
         let spec = theme.scrollIndicators
         let effectiveVisibility = visibilityOverride == .automatic ? spec.visibility : visibilityOverride
         let overflows = contentLength > viewportLength + 0.5
@@ -477,7 +484,9 @@ public struct PolymerPanel<Content: View>: View {
         self.content = content()
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.panel") }
+
+    @ViewBuilder private var controlBody: some View {
         let glassOn = useGlass ?? theme.glass.enabled
         let insets = padding ?? EdgeInsets(all: theme.spacing.md)
         let radius = theme.radii.medium
@@ -555,7 +564,9 @@ public struct PolymerContextMenu: View {
         self.init(entries: resolved, minWidth: minWidth, onDismiss: onDismiss)
     }
 
-    public var body: some View {
+    public var body: some View { controlBody.polymerCustomizable("polymer.menu") }
+
+    @ViewBuilder private var controlBody: some View {
         let radius = theme.radii.small
         let bw = theme.borders.borderWidth
 

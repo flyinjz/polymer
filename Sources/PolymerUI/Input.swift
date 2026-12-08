@@ -18,6 +18,7 @@ public struct Button<Label: View>: View, PrimitiveView {
         let n = reuse ?? TapNode(isButton: true)
         n.action = action
         n.isEnabled = c.environment.isEnabled
+        n.isInert = !c.environment.allowsHitTesting
         let style = c.environment.buttonStyle
         if style is PlainButtonStyle {
             n.setChild(0, label, c)
@@ -53,7 +54,9 @@ struct TapView<Content: View>: View, PrimitiveView {
         let reuse = (existing as? TapNode).flatMap { $0.isButton ? nil : $0 }
         let n = reuse ?? TapNode(isButton: false)
         n.action = action
+        n.clickAction = nil
         n.isEnabled = c.environment.isEnabled
+        n.isInert = !c.environment.allowsHitTesting
         n.setChild(0, content, c)
         return n
     }
@@ -62,6 +65,8 @@ struct TapView<Content: View>: View, PrimitiveView {
 final class TapNode: PassthroughNode {
     let isButton: Bool
     var action: (@MainActor () -> Void)?
+    /// Set by `.onClick`: gets the modifiers and click count of a pointer click.
+    var clickAction: (@MainActor (PointerClick) -> Void)?
     /// Whether the pointer is holding the button down; button styles read it as `isPressed`.
     let pressed = StateStorage(false)
     init(isButton: Bool) { self.isButton = isButton; super.init() }
@@ -69,9 +74,11 @@ final class TapNode: PassthroughNode {
     override var role: String { "Button" }
     override var isElement: Bool { isButton }
     var isEnabled = true
+    /// Inside `.allowsHitTesting(false)`: takes no clicks and lets them pass outward.
+    var isInert = false
     override var detail: String { isButton && !isEnabled ? "disabled" : "" }
-    override var tapAction: (@MainActor () -> Void)? { isEnabled ? action : nil }
-    override var acceptsFocus: Bool { isButton && isEnabled }
+    override var tapAction: (@MainActor () -> Void)? { isEnabled && !isInert ? action : nil }
+    override var acceptsFocus: Bool { isButton && isEnabled && !isInert }
 
     /// Space and Return press a focused button.
     override func handle(_ press: KeyPress) -> KeyPress.Result {

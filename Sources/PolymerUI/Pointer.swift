@@ -39,8 +39,8 @@ extension View {
     }
 }
 
-/// Views used inside the framework whose name would only clutter the element tree.
-protocol HiddenFromElementTree {}
+/// Views used inside the framework (here and in PolymerDesign) whose name would only clutter the element tree.
+public protocol HiddenFromElementTree {}
 
 /// The body of a styled button: re-evaluated when `pressed` changes.
 struct StyledButtonBody<S: ButtonStyle>: View, HiddenFromElementTree, LinksNestedProperties {

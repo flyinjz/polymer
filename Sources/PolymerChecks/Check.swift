@@ -62,10 +62,10 @@ public enum Checks {
     /// Every check, grouped by module, in dependency order.
     public static var all: [Check] {
         baseChecks + collationChecks
-            + textChecks + textAdvancedChecks
+            + textChecks + textAdvancedChecks + textFeatureChecks
             + renderChecks + blurChecks + clipPathChecks
-            + uiChecks + editingAndGridChecks
-            + appAndDesignChecks + appRuntimeAndControlsChecks + appPurityChecks + commandLineChecks
+            + uiChecks + editingAndGridChecks + uiPortChecks
+            + appAndDesignChecks + designComponentChecks + designWidgetChecks + appRuntimeAndControlsChecks + appPurityChecks + commandLineChecks + windowChecks
             + audioAndGPUChecks + audioEngineChecks + playbackEngineFixChecks + emojiAndMetadataChecks
             + platformAndGPUShaderChecks + wasapiLogicChecks + gpuMetalChecks + platformServicesChecks
     }

@@ -44,6 +44,16 @@ public struct MacWindowRunner: WindowRunner {
         needsAnimation: @escaping @MainActor () -> Bool,
         onOpen: @escaping @MainActor (any WindowSession) -> Void
     ) throws {
+        let session = try openWindow(
+            options: options,
+            handlers: WindowHandlers(onEvent: onEvent, renderFrame: renderFrame, needsAnimation: needsAnimation)
+        )
+        onOpen(session)
+        try runEventLoop()
+    }
+
+    @MainActor
+    public func openWindow(options: WindowOptions, handlers: WindowHandlers) throws -> any WindowSession {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
 
@@ -51,7 +61,7 @@ public struct MacWindowRunner: WindowRunner {
         if options.resizable {
             styleMask.insert(.resizable)
         }
-        if options.darkGlass {
+        if options.darkGlass || options.titleBarHidden {
             styleMask.insert(.fullSizeContentView)
         }
 
@@ -62,10 +72,32 @@ public struct MacWindowRunner: WindowRunner {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.title = options.title
         window.minSize = NSSize(width: options.minWidth, height: options.minHeight)
         window.acceptsMouseMovedEvents = true
-        window.center()
+        if options.resizable { window.collectionBehavior.insert(.fullScreenPrimary) }
+        if options.floating { window.level = .floating }
+        if options.titleBarHidden {
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+        }
+        if options.windowButtonsHidden {
+            for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(b)?.isHidden = true
+            }
+        }
+        if let origin = options.origin {
+            let frame = window.frameRect(forContentRect: MacWindowGeometry.contentRect(
+                Rect(origin: origin, size: Size(width: Double(options.width), height: Double(options.height)))))
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
+                window.setFrame(frame, display: false)
+            } else {
+                window.center()
+            }
+        } else {
+            window.center()
+        }
 
         if options.darkGlass {
             window.appearance = NSAppearance(named: .darkAqua)
@@ -74,28 +106,51 @@ public struct MacWindowRunner: WindowRunner {
             window.backgroundColor = NSColor(calibratedWhite: 0.05, alpha: 0.96)
         }
 
-        let hostView = MacPolymerView(
-            frame: contentRect,
-            onEvent: onEvent,
-            renderFrame: renderFrame,
-            needsAnimation: needsAnimation
-        )
+        let hostView = MacPolymerView(frame: contentRect, handlers: handlers)
         let delegate = MacWindowDelegate(hostView: hostView)
+        hostView.delegate = delegate
         window.delegate = delegate
         window.contentView = hostView
         window.makeFirstResponder(hostView)
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
+        MacWindowGeometry.open.append(hostView)
 
-        let scale = Double(window.backingScaleFactor)
-        onEvent(.resized(size: Size(width: Double(contentRect.width), height: Double(contentRect.height)), scale: scale))
+        let bounds = hostView.bounds
+        handlers.onEvent(.resized(size: Size(width: Double(bounds.width), height: Double(bounds.height)), scale: Double(window.backingScaleFactor)))
         hostView.needsDisplay = true
         hostView.syncAnimationTimer()
-        onOpen(hostView)
+        return hostView
+    }
 
-        app.run()
-        // Keep delegate alive through the run loop.
-        withExtendedLifetime(delegate) {}
+    /// Runs the AppKit event loop until the last Polymer window closes.
+    @MainActor
+    public func runEventLoop() throws {
+        guard !MacWindowGeometry.open.isEmpty else { return }
+        NSApplication.shared.run()
+    }
+}
+
+/// Converts between Polymer window frames (points, top-left of the main display, y down)
+/// and AppKit screen rects (bottom-left of the main display, y up), and tracks open windows.
+@MainActor
+enum MacWindowGeometry {
+    static var open: [MacPolymerView] = []
+
+    static var mainScreenHeight: Double { Double(NSScreen.screens.first?.frame.height ?? 0) }
+
+    static func contentRect(_ r: Rect) -> NSRect {
+        flip(r, mainHeight: mainScreenHeight)
+    }
+
+    static func polymerRect(_ r: NSRect) -> Rect {
+        let f = flip(Rect(x: Double(r.minX), y: Double(r.minY), width: Double(r.width), height: Double(r.height)), mainHeight: mainScreenHeight)
+        return Rect(x: Double(f.minX), y: Double(f.minY), width: Double(f.width), height: Double(f.height))
+    }
+
+    /// Flipping is its own inverse: y' = H - (y + h).
+    nonisolated static func flip(_ r: Rect, mainHeight: Double) -> NSRect {
+        NSRect(x: r.minX, y: mainHeight - (r.minY + r.height), width: r.width, height: r.height)
     }
 }
 
@@ -115,17 +170,39 @@ private final class MacWindowDelegate: NSObject, NSWindowDelegate {
         hostView.emitResize()
     }
 
+    func windowDidEndLiveResize(_ notification: Notification) {
+        hostView.emitFrameChanged()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        hostView.emitFrameChanged()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        hostView.emit(.focusChanged(true))
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        hostView.emit(.focusChanged(false))
+    }
+
     func windowWillClose(_ notification: Notification) {
         hostView.shutdown()
-        NSApplication.shared.stop(nil)
+        MacWindowGeometry.open.removeAll { $0 === hostView }
+        if MacWindowGeometry.open.isEmpty { NSApplication.shared.stop(nil) }
     }
 }
 
 @MainActor
-private final class MacPolymerView: NSView, WindowSession {
+final class MacPolymerView: NSView, WindowSession {
     private let onEvent: @MainActor (WindowEvent) -> Void
     private let renderFrame: @MainActor () -> FrameBuffer
     private let needsAnimation: @MainActor () -> Bool
+    /// Kept here: `NSWindow.delegate` is weak.
+    fileprivate var delegate: MacWindowDelegate?
+    private var modifiers: WindowModifiers = []
+    /// Set by `beginDrag`: AppKit took the mouse-up, so `mouseDown` sends it.
+    private var dragTookMouseUp = false
 
     private var animationTimer: Timer?
     private var lastTickTimestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
@@ -153,15 +230,10 @@ private final class MacPolymerView: NSView, WindowSession {
         }
     }
 
-    init(
-        frame: NSRect,
-        onEvent: @escaping @MainActor (WindowEvent) -> Void,
-        renderFrame: @escaping @MainActor () -> FrameBuffer,
-        needsAnimation: @escaping @MainActor () -> Bool
-    ) {
-        self.onEvent = onEvent
-        self.renderFrame = renderFrame
-        self.needsAnimation = needsAnimation
+    init(frame: NSRect, handlers: WindowHandlers) {
+        self.onEvent = handlers.onEvent
+        self.renderFrame = handlers.renderFrame
+        self.needsAnimation = handlers.needsAnimation
         super.init(frame: frame)
         let tracking = NSTrackingArea(
             rect: .zero,
@@ -216,6 +288,59 @@ private final class MacPolymerView: NSView, WindowSession {
 
     func close() {
         window?.close()
+    }
+
+    var windowFrame: Rect {
+        guard let window else { return .zero }
+        return MacWindowGeometry.polymerRect(window.contentRect(forFrameRect: window.frame))
+    }
+
+    func setWindowFrame(_ frame: Rect) {
+        guard let window else { return }
+        window.setFrame(window.frameRect(forContentRect: MacWindowGeometry.contentRect(frame)), display: true)
+    }
+
+    func minimize() { window?.miniaturize(nil) }
+    func zoom() { window?.zoom(nil) }
+    func toggleFullScreen() { window?.toggleFullScreen(nil) }
+    var isFullScreen: Bool { window?.styleMask.contains(.fullScreen) ?? false }
+
+    func focus() {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    func beginDrag() {
+        guard let window, let event = NSApplication.shared.currentEvent, event.type == .leftMouseDown else { return }
+        window.performDrag(with: event)
+        dragTookMouseUp = true
+    }
+
+    func emit(_ event: WindowEvent) {
+        dispatchAndRefresh(event)
+    }
+
+    func emitFrameChanged() {
+        guard window != nil else { return }
+        onEvent(.frameChanged(windowFrame))
+    }
+
+    private func syncModifiers(_ flags: NSEvent.ModifierFlags) {
+        var m: WindowModifiers = []
+        if flags.contains(.shift) { m.insert(.shift) }
+        if flags.contains(.control) { m.insert(.control) }
+        if flags.contains(.option) { m.insert(.option) }
+        if flags.contains(.command) { m.insert(.command) }
+        guard m != modifiers else { return }
+        modifiers = m
+        onEvent(.modifiersChanged(m))
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        syncModifiers(event.modifierFlags)
+        scheduleRender()
     }
 
     func emitResize() {
@@ -305,6 +430,7 @@ private final class MacPolymerView: NSView, WindowSession {
     }
 
     private func localPoint(from event: NSEvent) -> Point {
+        syncModifiers(event.modifierFlags)
         let p = convert(event.locationInWindow, from: nil)
         return Point(x: Double(p.x), y: Double(p.y))
     }
@@ -346,7 +472,14 @@ private final class MacPolymerView: NSView, WindowSession {
     }
 
     override func mouseDown(with event: NSEvent) {
-        dispatchAndRefresh(.pointerDown(localPoint(from: event), .left))
+        let p = localPoint(from: event)
+        dragTookMouseUp = false
+        dispatchAndRefresh(.pointerDown(p, .left, clickCount: max(1, event.clickCount)))
+        if dragTookMouseUp {
+            dragTookMouseUp = false
+            let now = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? NSPoint(x: p.x, y: p.y)
+            dispatchAndRefresh(.pointerUp(Point(x: Double(now.x), y: Double(now.y)), .left))
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -362,11 +495,20 @@ private final class MacPolymerView: NSView, WindowSession {
     }
 
     override func otherMouseDown(with event: NSEvent) {
-        dispatchAndRefresh(.pointerDown(localPoint(from: event), .middle))
+        dispatchAndRefresh(.pointerDown(localPoint(from: event), Self.otherButton(event)))
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        dispatchAndRefresh(.pointerUp(localPoint(from: event), .middle))
+        dispatchAndRefresh(.pointerUp(localPoint(from: event), Self.otherButton(event)))
+    }
+
+    /// Button 2 is the middle button; 3 and 4 are the side buttons (back, forward).
+    private static func otherButton(_ event: NSEvent) -> WindowMouseButton {
+        switch event.buttonNumber {
+        case 3: .back
+        case 4: .forward
+        default: .middle
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {

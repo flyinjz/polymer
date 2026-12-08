@@ -336,6 +336,29 @@ final class LazyStackNode: Node {
         }
     }
 
+    /// Where element `i` of `f` is, in layout coordinates, built or not (estimated
+    /// until measured). For `ScrollViewProxy.scrollTo`.
+    func itemRect(_ f: LazyForEachNode, _ i: Int) -> Rect? {
+        ensureStarts()
+        let n = starts.count - 1
+        var k = 0
+        for seg in segments {
+            switch seg {
+            case .node: k += 1
+            case .elements(let g):
+                if g === f, i < g.ids.count {
+                    let j = k + i
+                    let len = starts[j + 1] - starts[j] - (j + 1 < n ? spacing : 0)
+                    return axis == .horizontal
+                        ? Rect(x: frame.minX + starts[j], y: frame.minY, width: len, height: frame.height)
+                        : Rect(x: frame.minX, y: frame.minY + starts[j], width: frame.width, height: len)
+                }
+                k += g.ids.count
+            }
+        }
+        return nil
+    }
+
     /// Called by the enclosing scroll view after it moved. Asks for placement
     /// again only when other items come into view.
     func viewportMoved() {

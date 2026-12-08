@@ -1,0 +1,95 @@
+// GeometryReader: content built from the size it is given. The content is
+// built again only when that size changes (during layout), never per frame.
+import PolymerBase
+
+/// A point in a box as fractions of its width and height (0,0 top-left, 1,1 bottom-right).
+public struct UnitPoint: Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    public init(x: Double, y: Double) { self.x = x; self.y = y }
+    public static let zero = UnitPoint(x: 0, y: 0)
+    public static let center = UnitPoint(x: 0.5, y: 0.5)
+    public static let leading = UnitPoint(x: 0, y: 0.5)
+    public static let trailing = UnitPoint(x: 1, y: 0.5)
+    public static let top = UnitPoint(x: 0.5, y: 0)
+    public static let bottom = UnitPoint(x: 0.5, y: 1)
+    public static let topLeading = UnitPoint(x: 0, y: 0)
+    public static let topTrailing = UnitPoint(x: 1, y: 0)
+    public static let bottomLeading = UnitPoint(x: 0, y: 1)
+    public static let bottomTrailing = UnitPoint(x: 1, y: 1)
+}
+
+/// Which coordinates a frame is given in.
+public enum CoordinateSpace: Hashable, Sendable {
+    /// The view's own: its top-left corner is (0, 0).
+    case local
+    /// The window's (points from its top-left, after scrolling).
+    case global
+}
+
+/// The size a `GeometryReader` was given, and where it is.
+@MainActor
+public struct GeometryProxy {
+    public let size: Size
+    weak var node: Node?
+
+    /// The reader's frame in `space`. `.global` is read from the live tree when called.
+    public func frame(in space: CoordinateSpace) -> Rect {
+        switch space {
+        case .local: return Rect(origin: .zero, size: size)
+        case .global: return node?.screenFrame ?? Rect(origin: .zero, size: size)
+        }
+    }
+}
+
+/// A view that takes all the space offered and builds its content from that size
+/// (SwiftUI's `GeometryReader`). Content sits at the top-left corner.
+///
+///     GeometryReader { proxy in
+///         Cover().frame(width: min(proxy.size.width, proxy.size.height))
+///     }
+public struct GeometryReader<Content: View>: View, PrimitiveView {
+    let content: @MainActor (GeometryProxy) -> Content
+
+    public init(@ViewBuilder content: @escaping @MainActor (GeometryProxy) -> Content) { self.content = content }
+
+    func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
+        let n = (existing as? GeometryReaderNode) ?? GeometryReaderNode()
+        var c = c
+        c.stackAxis = nil
+        let content = content
+        var later = c
+        later.animation = nil   // a rebuild for a new size is not part of the change that built this view
+        n.context = later
+        n.build = { [unowned n] size in n.setChild(0, content(GeometryProxy(size: size, node: n)), n.context!) }
+        n.setChild(0, content(GeometryProxy(size: n.builtSize, node: n)), c)
+        return n
+    }
+}
+
+final class GeometryReaderNode: Node {
+    var context: ResolveContext?
+    var build: ((Size) -> Void)?
+    /// The size the content was last built for.
+    private(set) var builtSize = Size.zero
+
+    override var role: String { "GeometryReader" }
+    override var isElement: Bool { false }
+    override func sizeThatFits(_ p: ProposedViewSize) -> Size { p.replacingUnspecified(Size(width: 10, height: 10)) }
+
+    override func placeChildren(in r: Rect) {
+        if r.size != builtSize {
+            builtSize = r.size
+            build?(r.size)
+        }
+        guard let child = children.first else { return }
+        let s = child.measure(ProposedViewSize(r.size))
+        child.place(Rect(origin: r.origin, size: s))
+    }
+
+    override func unmount() {
+        build = nil
+        context = nil
+        super.unmount()
+    }
+}

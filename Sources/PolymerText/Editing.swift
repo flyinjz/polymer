@@ -374,7 +374,8 @@ public struct ShapedLine: Hashable, Sendable {
     }
 
     /// Shapes a single line (without explicit newlines) and computes per-grapheme caret x positions.
-    public static func shape(_ text: String, font: FontFace, pixelSize: Double, baseOffset: Int = 0) -> ShapedLine {
+    public static func shape(_ text: String, font: FontFace, pixelSize: Double, baseOffset: Int = 0,
+                             style: TextStyle = .plain) -> ShapedLine {
         let chars = Array(text)
         let n = chars.count
         guard n > 0 else {
@@ -395,7 +396,7 @@ public struct ShapedLine: Hashable, Sendable {
         }
         let totalScalars = scalarToGrapheme.count
 
-        let glyphs = TextLayout.line(text, font: font, pixelSize: pixelSize)
+        let glyphs = TextLayout.line(text, font: font, pixelSize: pixelSize, style: style)
         let totalWidth = TextLayout.width(glyphs)
         var positions = [Double](repeating: 0, count: n + 1)
         var assigned = [Bool](repeating: false, count: n + 1)

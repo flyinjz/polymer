@@ -41,7 +41,7 @@ func previewCommand(screen: String, scale: Double, steps: [(option: String, valu
                 tree.update()
             case .pointerMoved(let point):
                 tree.pointerMoved(to: point)
-            case .pointerDown(let point, let button):
+            case .pointerDown(let point, let button, _):
                 if button == .right {
                     _ = tree.secondaryClick(at: point)
                 } else if button == .left {
@@ -67,7 +67,7 @@ func previewCommand(screen: String, scale: Double, steps: [(option: String, valu
                 _ = tree.tick(dt)
             case .filesDropped(let paths, let point):
                 _ = tree.dropFiles(paths, at: point)
-            case .closed:
+            case .closed, .modifiersChanged, .frameChanged, .focusChanged:
                 break
             }
         },

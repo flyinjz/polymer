@@ -584,13 +584,17 @@ struct ContextMenuSurface<MenuContent: View>: View, PrimitiveView {
     let menuContent: MenuContent
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ContextMenuContainerNode) ?? ContextMenuContainerNode()
-        let content = VStack(alignment: .leading, spacing: 2) {
-            menuContent
+        if c.environment.drawsMenuSurface {
+            let content = VStack(alignment: .leading, spacing: 2) {
+                menuContent
+            }
+            .padding(4)
+            .background(Color(white: 0.12, opacity: 0.96))
+            .border(Color(white: 1, opacity: 0.18), width: 1)
+            n.setChild(0, content, c)
+        } else {
+            n.setChild(0, menuContent, c)
         }
-        .padding(4)
-        .background(Color(white: 0.12, opacity: 0.96))
-        .border(Color(white: 1, opacity: 0.18), width: 1)
-        n.setChild(0, content, c)
         return n
     }
 }
@@ -605,6 +609,7 @@ final class ContextMenuContainerNode: Node {
 struct ContextMenuView<Content: View, MenuContent: View>: View, PrimitiveView {
     let content: Content
     let menuItems: @MainActor () -> MenuContent
+    var opensOnPrimaryClick = false
 
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ContextMenuNode) ?? ContextMenuNode()
@@ -614,6 +619,7 @@ struct ContextMenuView<Content: View, MenuContent: View>: View, PrimitiveView {
         }
         n.capturedEnvironment = c.environment
         n.isEnabled = c.environment.isEnabled
+        n.opensOnPrimaryClick = opensOnPrimaryClick
         n.setChild(0, content, c)
         return n
     }
@@ -623,4 +629,9 @@ final class ContextMenuNode: PassthroughNode {
     var makeMenu: (@MainActor (Node?, ResolveContext) -> Node)?
     var capturedEnvironment = EnvironmentValues()
     var isEnabled: Bool = true
+    var opensOnPrimaryClick = false
+    override func hitTest(_ p: Point) -> Node? {
+        if let h = super.hitTest(p) { return h }
+        return opensOnPrimaryClick && isEnabled && contentFrame.contains(p) ? self : nil
+    }
 }

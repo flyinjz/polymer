@@ -71,7 +71,7 @@ struct DragGestureView<Content: View>: View, PrimitiveView {
         let n = (existing as? DragGestureNode) ?? DragGestureNode()
         n.gesture = gesture
         n.priority = priority
-        n.isEnabled = c.environment.isEnabled
+        n.isEnabled = c.environment.isEnabled && c.environment.allowsHitTesting
         n.setChild(0, content, c)
         return n
     }

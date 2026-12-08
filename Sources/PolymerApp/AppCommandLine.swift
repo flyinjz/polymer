@@ -107,6 +107,8 @@ public struct AppCommandLineError: Error, Sendable, CustomStringConvertible {
 public struct AppCommandLine: Equatable, Sendable {
     /// `--screen <name>`: a screen from `registerScreens(in:)` instead of the window body.
     public var screen: String?
+    /// `--window <id>`: one of the app's `windows` (opened headless) instead of the main window.
+    public var window: String?
     /// `--size WxH` in points.
     public var size: Size?
     /// `--scale N` (pixels per point).
@@ -131,8 +133,8 @@ public struct AppCommandLine: Equatable, Sendable {
     /// True when the run opens no window.
     public var isHeadless: Bool { renderPath != nil || printTree || listScreens || selfTest != nil }
 
-    // Options that take a value. Another option (for example `--window <id>`) is added here and in `parse`.
-    static let valueOptions: Set<String> = Set(["--screen", "--size", "--scale", "--data", "--music", "--headless-render", "--self-test"] + HeadlessStep.options)
+    // Options that take a value. Another option is added here and in `parse`.
+    static let valueOptions: Set<String> = Set(["--screen", "--window", "--size", "--scale", "--data", "--music", "--headless-render", "--self-test"] + HeadlessStep.options)
     static let flagOptions: Set<String> = ["--tree", "--list-screens"]
 
     public static let usage = """
@@ -142,6 +144,7 @@ public struct AppCommandLine: Equatable, Sendable {
           --list-screens                List the app's named screens and self-tests.
           --self-test <name>            Run one of the app's self-tests.
           --screen <name>               Use a named screen instead of the window body.
+          --window <id>                 Use one of the app's windows (equalizer, mini player, ...).
           --size WxH --scale N          Size in points and pixels per point.
           --data <dir>                  Keep all app data under <dir>, never the real folders (also for a window run).
           --music <dir>                 Scan <dir> instead of the user's Music folder (music apps).
@@ -169,6 +172,7 @@ public struct AppCommandLine: Equatable, Sendable {
             i += 1
             switch a {
             case "--screen": cl.screen = v
+            case "--window": cl.window = v
             case "--data": cl.dataDirectory = v
             case "--music": cl.musicDirectory = v
             case "--headless-render": cl.renderPath = v
@@ -185,8 +189,11 @@ public struct AppCommandLine: Equatable, Sendable {
             default: cl.steps.append(HeadlessStep(a, v))
             }
         }
-        if !cl.isHeadless && (cl.screen != nil || cl.size != nil || cl.scale != nil || !cl.steps.isEmpty) {
-            throw bad("--screen, --size, --scale and input steps apply to headless runs; add --headless-render out.png or --tree.")
+        if cl.screen != nil && cl.window != nil {
+            throw bad("--screen and --window both pick what to show; give one.")
+        }
+        if !cl.isHeadless && (cl.screen != nil || cl.window != nil || cl.size != nil || cl.scale != nil || !cl.steps.isEmpty) {
+            throw bad("--screen, --window, --size, --scale and input steps apply to headless runs; add --headless-render out.png or --tree.")
         }
         return cl
     }
@@ -226,6 +233,12 @@ extension PolymerApplication {
                 out += "  \(s.name)  \(fmt(s.defaultSize.width))x\(fmt(s.defaultSize.height)) @\(fmt(s.defaultScale))x"
                 out += s.description.isEmpty ? "\n" : "  \(s.description)\n"
             }
+            out += "windows:\n"
+            out += "  \(app.windowConfig.id)  \(fmt(app.windowConfig.initialSize.width))x\(fmt(app.windowConfig.initialSize.height))  \(app.windowConfig.title)\n"
+            for w in app.windows {
+                let c = w.windowConfig
+                out += "  \(c.id)  \(fmt(c.initialSize.width))x\(fmt(c.initialSize.height))  \(c.title)\n"
+            }
             out += "self-tests:\n"
             for t in tests { out += "  \(t.name)" + (t.description.isEmpty ? "\n" : "  \(t.description)\n") }
             return AppRunOutput(text: out, status: 0)
@@ -245,6 +258,7 @@ extension PolymerApplication {
 
         let host: WindowHost
         let inspect: String
+        var manager: WindowManager?  // kept for the run: windows' environment actions reach it weakly
         if let name = cl.screen {
             guard let d = screens.screen(named: name) else {
                 return AppRunOutput(text: "No screen named \"\(name)\". Screens: \(screenList). Apps add screens in `registerScreens(in:)`.\n", status: 2)
@@ -252,6 +266,18 @@ extension PolymerApplication {
             host = WindowHost(tree: d.makeTree(cl.size ?? d.defaultSize, cl.scale ?? d.defaultScale),
                               commands: app.commands, settings: app.settings, backgroundColor: app.backgroundColor)
             inspect = "--screen \(name) --tree"
+        } else if let id = cl.window {
+            // Opened through a headless window server, as a real run would open it.
+            let m = app.makeWindowManager(runner: HeadlessWindowServer(scale: cl.scale ?? 1),
+                                          framesFile: cl.dataDirectory != nil ? app.windowFramesFile : nil)
+            manager = m
+            guard m.open(id), let opened = m.hosts[id] else {
+                return AppRunOutput(text: (m.lastError ?? "Cannot open window \"\(id)\".") + "\n", status: 2)
+            }
+            host = opened
+            if let size = cl.size { host.tree.proposedSize = ProposedViewSize(size) }
+            if let scale = cl.scale { host.tree.environment.displayScale = scale }
+            inspect = "--window \(id) --tree"
         } else {
             host = app.makeHost()
             if let size = cl.size { host.tree.proposedSize = ProposedViewSize(size) }
@@ -271,6 +297,7 @@ extension PolymerApplication {
             }
         }
         if cl.printTree { out += host.tree.elementTree }
+        withExtendedLifetime(manager) {}
         return AppRunOutput(text: out, status: 0)
     }
 }

@@ -8,6 +8,7 @@ extension PolymerApplication {
     /// `--headless-render <out.png>`, `--tree`, `--list-screens`, `--self-test <name>`,
     /// with `--screen <name> --size WxH --scale N --data <dir>` and input steps
     /// (`--click`, `--click-id`, `--right-click-id`, `--key`, `--scroll`, `--hover`, ...).
+    /// `--window <id>` renders one of the app's `windows` instead of the main one.
     /// `--data <dir>` also works for a window run.
     public static func main() {
         PolymerBackends.installDefault()
@@ -23,7 +24,11 @@ extension PolymerApplication {
         }
         if let dir = cl.dataDirectory { Platform.installServices(paths: .scratch(dir)) }
         do {
-            try Self().makeHost().run()
+            guard let runner = Platform.windowRunner else {
+                throw WindowError("No WindowRunner is installed for this OS; run headless (see --help options) instead.")
+            }
+            let app = Self()
+            try app.makeWindowManager(runner: runner, framesFile: app.windowFramesFile).run()
         } catch {
             Platform.process.writeStandardError("\(error)\n")
             Platform.process.exit(1)

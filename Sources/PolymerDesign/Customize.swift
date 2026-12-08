@@ -122,18 +122,85 @@ public struct ElementCustomization: Equatable, Hashable, Sendable {
     }
 }
 
-/// Observable store of element customizations and live Customize-mode state.
+/// Everything Customize stores, as one value: snapshots of it are the undo steps and the workspaces.
+public struct CustomizeDocument: Equatable, Sendable {
+    /// Built-in overrides (hide, scale, move, colours) per target key.
+    public var overrides: [String: ElementCustomization] = [:]
+    /// App-defined style payload per target key (borders, ticks, depth, text, ...), as JSON.
+    public var styles: [String: JSON] = [:]
+    /// Section order per page id.
+    public var sections: [String: [String]] = [:]
+    /// App-defined layouts by name (for example the pane layout), as JSON.
+    public var layouts: [String: JSON] = [:]
+
+    public init() {}
+
+    public var isEmpty: Bool { self == CustomizeDocument() }
+
+    /// Deterministic JSON: `{"elements":{key:{...overrides, "style":payload}}, "sections":{...}, "layouts":{...}}`.
+    public func toJSON() -> JSON {
+        var elements: [String: JSON] = [:]
+        for key in Set(overrides.keys).union(styles.keys) {
+            var obj = overrides[key].flatMap { $0.isDefault ? nil : $0.toJSON().object } ?? [:]
+            if let style = styles[key] { obj["style"] = style }
+            if !obj.isEmpty { elements[key] = .object(obj) }
+        }
+        var out: [String: JSON] = ["elements": .object(elements)]
+        if !sections.isEmpty { out["sections"] = .object(sections.mapValues { .array($0.map { .string($0) }) }) }
+        if !layouts.isEmpty { out["layouts"] = .object(layouts) }
+        return .object(out)
+    }
+
+    /// Reads a document leniently: malformed entries, and elements not in `knownIDs` (when given), are
+    /// skipped and their keys added to `skipped`. A bare `{key: overrides}` map (the first format) also reads.
+    public static func fromJSON(_ json: JSON, knownIDs: Set<String>? = nil, skipped: inout [String]) -> CustomizeDocument {
+        var doc = CustomizeDocument()
+        guard let top = json.object else { skipped.append("(document is not an object)"); return doc }
+        let isV2 = top["elements"] != nil || top["version"] != nil
+        let elements = isV2 ? (top["elements"]?.object ?? [:]) : top
+        for (key, value) in elements {
+            let bare = key.hasPrefix("#") ? String(key.dropFirst()) : key
+            if let knownIDs, !knownIDs.contains(bare), !knownIDs.contains(key) { skipped.append(key); continue }
+            guard let obj = value.object, let c = ElementCustomization.fromJSON(value) else { skipped.append(key); continue }
+            if !c.isDefault { doc.overrides[key] = c }
+            if let style = obj["style"], style.object != nil { doc.styles[key] = style }
+        }
+        if isV2 {
+            for (page, list) in top["sections"]?.object ?? [:] {
+                guard let ids = list.array?.compactMap(\.string) else { skipped.append("sections.\(page)"); continue }
+                doc.sections[page] = ids
+            }
+            for (name, value) in top["layouts"]?.object ?? [:] { doc.layouts[name] = value }
+        }
+        return doc
+    }
+}
+
+/// Observable store of element customizations and live Customize-mode state: selection,
+/// hover, undo/redo, named workspaces and lenient import/export.
 @MainActor
 @Observable
 public final class CustomizeState: Equatable {
     /// True when the user is actively inspecting/editing layout and styles in Customize mode.
     public var isCustomizing: Bool = false
-    /// Currently selected target key while Customize mode is active.
-    public var selectedTarget: String? = nil
-    /// Monotonic counter incremented on every override change so views refresh deterministically.
+    /// Selected target keys, in the order picked; the last is the primary one.
+    public private(set) var selection: [String] = []
+    /// The target under the pointer while customizing.
+    public var hoveredTarget: String? = nil
+    /// Monotonic counter incremented on every change to the document so views refresh deterministically.
     public private(set) var revision: Int = 0
+    /// The current document.
+    public private(set) var document = CustomizeDocument()
+    /// Saved workspaces by name.
+    public private(set) var workspaces: [String: CustomizeDocument] = [:]
+    /// The workspace last saved or applied, if any.
+    public private(set) var activeWorkspace: String? = nil
 
-    private var overrides: [String: ElementCustomization] = [:]
+    @ObservationIgnored private var undoStack: [CustomizeDocument] = []
+    @ObservationIgnored private var redoStack: [CustomizeDocument] = []
+    @ObservationIgnored private var lastCoalesce: String? = nil
+    /// How many undo steps are kept.
+    public static let undoLimit = 200
 
     public init() {}
 
@@ -150,68 +217,111 @@ public final class CustomizeState: Equatable {
         return stablePath
     }
 
-    /// All customized target keys, sorted deterministically.
-    public var targetKeys: [String] {
-        _ = revision
-        return overrides.keys.sorted()
+    // MARK: Selection
+
+    /// The primary selected target (the last picked). Setting it replaces the selection.
+    public var selectedTarget: String? {
+        get { selection.last }
+        set { selection = newValue.map { [$0] } ?? [] }
     }
 
-    /// Snapshot of all non-default overrides.
-    public var allOverrides: [String: ElementCustomization] {
-        _ = revision
-        return overrides
+    /// True when `key` (with or without `#`) is selected.
+    public func isSelected(_ key: String) -> Bool {
+        selection.contains { Self.sameKey($0, key) }
     }
 
-    /// Returns the customization for `key` (or `.default` if none is stored).
-    public func customization(for key: String) -> ElementCustomization {
-        _ = revision
-        if let direct = overrides[key] { return direct }
-        if !key.hasPrefix("#"), let anchored = overrides["#\(key)"] { return anchored }
-        if key.hasPrefix("#"), let bare = overrides[String(key.dropFirst())] { return bare }
-        return .default
-    }
-
-    /// Replaces the customization for `key`. Setting `.default` removes the override.
-    public func set(_ customization: ElementCustomization, for key: String) {
-        var clamped = customization
-        clamped.scale = ElementCustomization.clampScale(clamped.scale)
-        let storageKey = resolveExistingKey(for: key)
-        if clamped.isDefault {
-            if overrides.removeValue(forKey: storageKey) != nil {
-                revision += 1
-            }
-        } else if overrides[storageKey] != clamped {
-            overrides[storageKey] = clamped
-            revision += 1
+    /// Selects `key`. With ⇧ or ⌘ held it is added to (or, if already there, taken out of) the selection.
+    public func select(_ key: String, modifiers: EventModifiers = []) {
+        if modifiers.contains(.shift) || modifiers.contains(.command) {
+            if let i = selection.firstIndex(where: { Self.sameKey($0, key) }) { selection.remove(at: i) } else { selection.append(key) }
+        } else {
+            selection = [key]
         }
     }
 
-    public func hide(_ key: String) {
-        var c = customization(for: key)
-        c.isHidden = true
-        set(c, for: key)
+    public func clearSelection() { selection = [] }
+
+    // MARK: Reading
+
+    /// All customized target keys, sorted deterministically.
+    public var targetKeys: [String] {
+        Set(document.overrides.keys).union(document.styles.keys).sorted()
     }
 
-    public func unhide(_ key: String) {
-        var c = customization(for: key)
-        c.isHidden = false
-        set(c, for: key)
+    /// Snapshot of all non-default overrides.
+    public var allOverrides: [String: ElementCustomization] { document.overrides }
+
+    /// Returns the customization for `key` (or `.default` if none is stored).
+    public func customization(for key: String) -> ElementCustomization {
+        Self.lookup(document.overrides, key) ?? .default
     }
 
-    public func setScale(_ scale: Double, for key: String) {
-        var c = customization(for: key)
-        c.scale = ElementCustomization.clampScale(scale)
-        set(c, for: key)
+    /// The app-defined style payload of `key`, as JSON.
+    public func style(for key: String) -> JSON? { Self.lookup(document.styles, key) }
+
+    /// The style payload of `key` decoded as `T`; nil when there is none or it does not decode.
+    public func style<T: Decodable>(_ type: T.Type, for key: String) -> T? {
+        guard let json = style(for: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: json)
     }
 
-    public func setOffset(_ offset: Point, for key: String) {
-        var c = customization(for: key)
-        c.offset = offset
-        set(c, for: key)
+    /// The app-defined layout stored under `name`, decoded as `T`.
+    public func layout<T: Decodable>(_ type: T.Type, named name: String) -> T? {
+        guard let json = document.layouts[name] else { return nil }
+        return try? JSONDecoder().decode(type, from: json)
     }
+
+    /// The section order of `page`: stored ids that are still in `defaults`, then any new defaults.
+    public func sectionOrder(_ page: String, defaults: [String]) -> [String] {
+        let known = Set(defaults)
+        var seen = Set<String>()
+        var out: [String] = []
+        for id in document.sections[page] ?? [] where known.contains(id) && seen.insert(id).inserted { out.append(id) }
+        for id in defaults where seen.insert(id).inserted { out.append(id) }
+        return out
+    }
+
+    /// `sectionOrder` without hidden sections.
+    public func visibleSections(_ page: String, defaults: [String]) -> [String] {
+        sectionOrder(page, defaults: defaults).filter { !customization(for: $0).isHidden }
+    }
+
+    // MARK: Changing (each call is one undo step)
+
+    /// Replaces the customization for `key`. Setting `.default` removes the override.
+    public func set(_ customization: ElementCustomization, for key: String) {
+        update([key]) { $0 = customization }
+    }
+
+    /// Changes the customization of every key in `keys` as one undo step. Consecutive calls with
+    /// the same `coalesce` tag (a drag, a scroll) merge into one step.
+    public func update(_ keys: [String], coalesce: String? = nil, _ change: (inout ElementCustomization) -> Void) {
+        var next = document
+        for key in keys {
+            let k = Self.storageKey(next.overrides, key)
+            var c = next.overrides[k] ?? .default
+            change(&c)
+            c.scale = ElementCustomization.clampScale(c.scale)
+            if c.isDefault { next.overrides.removeValue(forKey: k) } else { next.overrides[k] = c }
+        }
+        commit(next, coalesce: coalesce)
+    }
+
+    public func hide(_ key: String) { update([key]) { $0.isHidden = true } }
+
+    public func unhide(_ key: String) { update([key]) { $0.isHidden = false } }
+
+    public func setScale(_ scale: Double, for key: String) { update([key]) { $0.scale = scale } }
+
+    public func setOffset(_ offset: Point, for key: String) { update([key]) { $0.offset = offset } }
 
     public func setOffset(x: Double, y: Double, for key: String) {
         setOffset(Point(x: x, y: y), for: key)
+    }
+
+    /// Multiplies the scale of every selected target by `factor` (scroll-to-scale); one undo step per gesture.
+    public func scaleSelection(by factor: Double) {
+        update(selection, coalesce: "scale") { $0.scale = ($0.scale * factor * 100).rounded() / 100 }
     }
 
     public func setStyle(
@@ -222,77 +332,198 @@ public final class CustomizeState: Equatable {
         cornerRadius: Double? = nil,
         for key: String
     ) {
-        var c = customization(for: key)
-        if let foreground { c.foregroundColor = foreground }
-        if let background { c.backgroundColor = background }
-        if let accent { c.accentColor = accent }
-        if let padding { c.paddingOverride = padding }
-        if let cornerRadius { c.cornerRadiusOverride = cornerRadius }
-        set(c, for: key)
+        update([key]) { c in
+            if let foreground { c.foregroundColor = foreground }
+            if let background { c.backgroundColor = background }
+            if let accent { c.accentColor = accent }
+            if let padding { c.paddingOverride = padding }
+            if let cornerRadius { c.cornerRadiusOverride = cornerRadius }
+        }
+    }
+
+    /// Stores the app-defined style payload of `key`; nil (or a value encoding to `{}`) removes it.
+    public func setStyle<T: Encodable>(_ value: T?, for key: String) {
+        setStyle(value, for: [key])
+    }
+
+    /// Stores the same style payload on every key in `keys` (for example the selection) as one undo step.
+    public func setStyle<T: Encodable>(_ value: T?, for keys: [String]) {
+        let json: JSON? = value.flatMap { try? JSONEncoder().encodeJSON($0) }.flatMap { $0.object?.isEmpty == false ? $0 : nil }
+        var next = document
+        for key in keys {
+            let k = Self.storageKey(next.styles, key)
+            if let json { next.styles[k] = json } else { next.styles.removeValue(forKey: k) }
+        }
+        commit(next)
+    }
+
+    /// Stores a different style payload per key as one undo step (each element of a multi-selection
+    /// keeps its own other fields). A value encoding to `{}` removes that key's payload; consecutive
+    /// calls with the same `coalesce` tag (a slider drag) merge into one step.
+    public func setStyles<T: Encodable>(_ values: [String: T], coalesce: String? = nil) {
+        var next = document
+        for (key, value) in values {
+            let k = Self.storageKey(next.styles, key)
+            let json = (try? JSONEncoder().encodeJSON(value)).flatMap { $0.object?.isEmpty == false ? $0 : nil }
+            if let json { next.styles[k] = json } else { next.styles.removeValue(forKey: k) }
+        }
+        commit(next, coalesce: coalesce)
+    }
+
+    /// Stores an app-defined layout under `name`; nil removes it.
+    public func setLayout<T: Encodable>(_ value: T?, named name: String, coalesce: String? = nil) {
+        var next = document
+        next.layouts[name] = value.flatMap { try? JSONEncoder().encodeJSON($0) }
+        commit(next, coalesce: coalesce)
+    }
+
+    /// Moves section `id` of `page` to position `index` in its order.
+    public func moveSection(_ id: String, in page: String, defaults: [String], to index: Int) {
+        var order = sectionOrder(page, defaults: defaults)
+        guard let from = order.firstIndex(of: id) else { return }
+        order.remove(at: from)
+        order.insert(id, at: max(0, min(index, order.count)))
+        var next = document
+        next.sections[page] = order
+        commit(next)
     }
 
     public func reset(_ key: String) {
-        let storageKey = resolveExistingKey(for: key)
-        if overrides.removeValue(forKey: storageKey) != nil {
-            revision += 1
-        }
+        var next = document
+        next.overrides.removeValue(forKey: Self.storageKey(next.overrides, key))
+        next.styles.removeValue(forKey: Self.storageKey(next.styles, key))
+        commit(next)
     }
 
     public func resetAll() {
-        let hadAny = !overrides.isEmpty || selectedTarget != nil
-        overrides.removeAll(keepingCapacity: true)
-        selectedTarget = nil
-        if hadAny {
-            revision += 1
-        }
+        selection = []
+        commit(CustomizeDocument())
+    }
+
+    /// Ends a coalesced change (a drag or scroll), so the next one is its own undo step.
+    public func endGesture() { lastCoalesce = nil }
+
+    // MARK: Undo
+
+    public var canUndo: Bool { _ = revision; return !undoStack.isEmpty }
+    public var canRedo: Bool { _ = revision; return !redoStack.isEmpty }
+
+    public func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(document)
+        replace(prev)
+    }
+
+    public func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(document)
+        replace(next)
+    }
+
+    // MARK: Workspaces
+
+    public var workspaceNames: [String] { workspaces.keys.sorted() }
+
+    /// Saves the current document as workspace `name` (replacing one of that name).
+    public func saveWorkspace(_ name: String) {
+        workspaces[name] = document
+        activeWorkspace = name
+    }
+
+    /// Makes workspace `name` the current document (one undo step). Returns false when there is none.
+    @discardableResult
+    public func applyWorkspace(_ name: String) -> Bool {
+        guard let ws = workspaces[name] else { return false }
+        commit(ws)
+        activeWorkspace = name
+        return true
+    }
+
+    public func deleteWorkspace(_ name: String) {
+        workspaces.removeValue(forKey: name)
+        if activeWorkspace == name { activeWorkspace = nil }
     }
 
     // MARK: Persistence
 
-    /// Deterministic JSON representation of all overrides.
+    /// Deterministic JSON of the document plus `"workspaces"` and `"activeWorkspace"`.
     public func exportJSON() -> JSON {
-        _ = revision
-        var map: [String: JSON] = [:]
-        for key in overrides.keys.sorted() {
-            if let value = overrides[key], !value.isDefault {
-                map[key] = value.toJSON()
-            }
-        }
-        return .object(map)
+        guard case .object(var out) = document.toJSON() else { return .null }
+        out["version"] = .number(2)
+        if !workspaces.isEmpty { out["workspaces"] = .object(workspaces.mapValues { $0.toJSON() }) }
+        if let activeWorkspace { out["activeWorkspace"] = .string(activeWorkspace) }
+        return .object(out)
     }
 
-    /// Replaces overrides from a JSON object created by `exportJSON()`.
-    public func importJSON(_ json: JSON) {
-        guard let map = json.object else { return }
-        var next: [String: ElementCustomization] = [:]
-        for (key, value) in map {
-            if let c = ElementCustomization.fromJSON(value), !c.isDefault {
-                next[key] = c
-            }
+    /// Replaces the document (one undo step) and workspaces from `json`, leniently: malformed entries
+    /// and, when `knownIDs` is given, elements the app does not have are skipped. Returns the skipped keys.
+    @discardableResult
+    public func importJSON(_ json: JSON, knownIDs: Set<String>? = nil) -> [String] {
+        var skipped: [String] = []
+        let doc = CustomizeDocument.fromJSON(json, knownIDs: knownIDs, skipped: &skipped)
+        var ws: [String: CustomizeDocument] = [:]
+        for (name, value) in json["workspaces"]?.object ?? [:] {
+            ws[name] = CustomizeDocument.fromJSON(value, knownIDs: knownIDs, skipped: &skipped)
         }
-        overrides = next
-        revision += 1
+        workspaces = ws
+        activeWorkspace = json["activeWorkspace"]?.string.flatMap { ws[$0] != nil ? $0 : nil }
+        commit(doc)
+        return skipped
     }
 
-    /// Persists overrides into a `SettingsStore` under `key`.
+    /// Persists the document and workspaces into a `SettingsStore` under `key`.
     public func save(to settings: SettingsStore, key: String = "polymer.customize") {
         settings.set(exportJSON(), forKey: key)
     }
 
-    /// Loads overrides from a `SettingsStore` under `key`.
+    /// Loads from a `SettingsStore` under `key`; starts a fresh undo history.
     public func load(from settings: SettingsStore, key: String = "polymer.customize") {
         if let json = settings.json(forKey: key) {
             importJSON(json)
         } else {
+            workspaces = [:]
+            activeWorkspace = nil
             resetAll()
         }
+        undoStack.removeAll()
+        redoStack.removeAll()
     }
 
-    private func resolveExistingKey(for key: String) -> String {
-        if overrides[key] != nil { return key }
-        if !key.hasPrefix("#"), overrides["#\(key)"] != nil { return "#\(key)" }
-        if key.hasPrefix("#"), overrides[String(key.dropFirst())] != nil { return String(key.dropFirst()) }
-        return key
+    // MARK: Internals
+
+    private func commit(_ next: CustomizeDocument, coalesce: String? = nil) {
+        guard next != document else { return }
+        if coalesce == nil || coalesce != lastCoalesce {
+            undoStack.append(document)
+            if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
+        }
+        lastCoalesce = coalesce
+        redoStack.removeAll()
+        document = next
+        revision += 1
+    }
+
+    private func replace(_ doc: CustomizeDocument) {
+        lastCoalesce = nil
+        document = doc
+        revision += 1
+    }
+
+    private static func sameKey(_ a: String, _ b: String) -> Bool {
+        a == b || (a.hasPrefix("#") && a.dropFirst() == b) || (b.hasPrefix("#") && b.dropFirst() == a)
+    }
+
+    private static func lookup<V>(_ map: [String: V], _ key: String) -> V? {
+        if let v = map[key] { return v }
+        if key.hasPrefix("#") { return map[String(key.dropFirst())] }
+        return map["#\(key)"]
+    }
+
+    /// The key `key` is already stored under (with or without `#`), else `key`.
+    private static func storageKey<V>(_ map: [String: V], _ key: String) -> String {
+        if map[key] != nil { return key }
+        let other = key.hasPrefix("#") ? String(key.dropFirst()) : "#\(key)"
+        return map[other] != nil ? other : key
     }
 }
 
@@ -327,22 +558,52 @@ extension View {
 
     /// Makes this view customizable (hide, scale, move, restyle) under `id` using the
     /// active `EnvironmentValues.customizeState`, and attaches `.accessibilityIdentifier(id)`.
+    /// While customizing, clicking it selects it (⇧/⌘ adds to the selection), dragging moves it
+    /// and the scroll wheel scales the selection.
     public func customizable(_ id: String) -> some View {
-        CustomizableView(id: id, content: self)
+        CustomizableView(id: id, marksElement: true, content: self)
+    }
+
+    /// What every Polymer control applies: customizable under its kind (for example
+    /// `polymer.button`), so a style set there reaches every control of that kind. Adds no
+    /// element id and no work when no `CustomizeState` is installed.
+    func polymerCustomizable(_ kind: String) -> some View {
+        CustomizableView(id: kind, marksElement: false, content: self)
     }
 }
 
-struct CustomizableView<Content: View>: View {
+struct CustomizableView<Content: View>: View, HiddenFromElementTree {
     let id: String
+    let marksElement: Bool
     let content: Content
 
     @Environment(\.customizeState) private var state
+
+    var body: some View {
+        if let state {
+            CustomizedContent(id: id, marksElement: marksElement, state: state, content: content)
+        } else if marksElement {
+            content.accessibilityIdentifier(id)
+        } else {
+            content
+        }
+    }
+}
+
+private struct CustomizedContent<Content: View>: View, HiddenFromElementTree {
+    let id: String
+    let marksElement: Bool
+    let state: CustomizeState
+    let content: Content
+
     @Environment(\.theme) private var theme
     @Environment(\.font) private var envFont
     @Environment(\.foregroundColor) private var envForeground
+    @Environment(\.allowsHitTesting) private var hitTesting
+    @State private var dragBase: Point? = nil
 
     var body: some View {
-        let customization = state?.customization(for: id) ?? .default
+        let customization = state.customization(for: id)
         if customization.isHidden {
             EmptyView()
         } else {
@@ -351,19 +612,46 @@ struct CustomizableView<Content: View>: View {
             }
             let effectiveTheme = customization.accentColor.map { theme.withAccent($0) } ?? theme
             let effectiveForeground = customization.foregroundColor ?? envForeground
-            let isCustomizing = state?.isCustomizing ?? false
-            let isSelected = state?.selectedTarget == id || state?.selectedTarget == "#\(id)"
 
-            content
+            let editing = state.isCustomizing
+            // While customizing, the content takes no clicks and the element's own handlers do
+            // (an inner customizable turns its own back on, so the innermost one wins).
+            let styled = content
                 .environment(\.font, scaledFont)
                 .environment(\.foregroundColor, effectiveForeground)
                 .environment(\.theme, effectiveTheme)
                 .environment(\.customizeScale, customization.scale)
                 .padding(customization.paddingOverride ?? .zero)
                 .background(backgroundLayer(customization))
-                .overlay(customizeOutline(isCustomizing: isCustomizing, isSelected: isSelected))
-                .accessibilityIdentifier(id)
-                .offset(customization.offset)
+                .allowsHitTesting(editing ? false : hitTesting)
+                .overlay(outline)
+                .contentShape(Rectangle())
+                .onClick { click in state.select(id, modifiers: click.modifiers) }
+                .onHover { inside in
+                    guard state.isCustomizing else { return }
+                    if inside { state.hoveredTarget = id } else if state.hoveredTarget == id { state.hoveredTarget = nil }
+                }
+                .onScrollWheel { wheel in
+                    guard state.isSelected(id), wheel.dy != 0 else { return false }
+                    state.scaleSelection(by: wheel.dy < 0 ? 1.05 : 1 / 1.05)
+                    return true
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 3)
+                        .onChanged { v in
+                            let base = dragBase ?? state.customization(for: id).offset
+                            if dragBase == nil { dragBase = base }
+                            let p = Point(x: (base.x + v.translation.width).rounded(), y: (base.y + v.translation.height).rounded())
+                            state.update([id], coalesce: "move:\(id)") { $0.offset = p }
+                        }
+                        .onEnded { _ in dragBase = nil; state.endGesture() }
+                )
+                .allowsHitTesting(editing)
+            if marksElement {
+                styled.accessibilityIdentifier(id).offset(customization.offset)
+            } else {
+                styled.offset(customization.offset)
+            }
         }
     }
 
@@ -374,13 +662,14 @@ struct CustomizableView<Content: View>: View {
         }
     }
 
+    /// While customizing: the outline, accent when selected, lighter when hovered.
     @ViewBuilder
-    private func customizeOutline(isCustomizing: Bool, isSelected: Bool) -> some View {
-        if isCustomizing {
-            Color.clear.border(
-                isSelected ? theme.colors.accent : theme.colors.border,
-                width: isSelected ? max(2, theme.borders.borderWidth) : theme.borders.borderWidth
-            )
+    private var outline: some View {
+        if state.isCustomizing {
+            let selected = state.isSelected(id)
+            let hovered = state.hoveredTarget == id
+            let color = selected ? theme.colors.accent : hovered ? theme.colors.textSecondary : theme.colors.border
+            Color.clear.border(color, width: selected ? max(2, theme.borders.borderWidth) : theme.borders.borderWidth)
         }
     }
 }

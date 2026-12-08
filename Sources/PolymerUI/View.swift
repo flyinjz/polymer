@@ -32,6 +32,9 @@ extension PrimitiveView {
 @MainActor
 func reconcile<V: View>(_ view: V, _ existing: Node?, _ c: ResolveContext) -> Node {
     let node: Node
+    let outerAnimation = c.tree.passAnimation
+    c.tree.passAnimation = c.animation
+    defer { c.tree.passAnimation = outerAnimation }
     if let p = view as? PrimitiveView {
         node = p.resolve(existing, c)
     } else if let host = existing as? HostNode<V> {
