@@ -193,7 +193,7 @@ private struct SpectrumLayer: View {
     var body: some View {
         TimelineView(.animation(paused: paused)) { _ in
             Canvas { g, size in
-                analyzer.update()
+                analyzer.refresh()
                 let levels = analyzer.levels, n = levels.count
                 var path = Path()
                 path.move(to: Point(x: 0, y: size.height))

@@ -2,7 +2,7 @@ import Polymer
 
 /// The app's right-click menus: tracks (the table), the player bar, the browse list and the
 /// playlists. Elements put their own entries above "Customize …" (`ElementView`).
-/// Not yet: Play Next and Add to Queue (Player has no queue editing), Get Info (no sheet yet).
+/// Not yet: Get Info (no sheet yet).
 struct AppActions: Equatable {
     let player: Player
     let browser: Browser
@@ -14,8 +14,8 @@ struct AppActions: Equatable {
     /// Entries an element adds above "Customize …".
     @MainActor func entries(for element: CustomElement) -> [MenuEntry] {
         switch element {
-        case .playerBar, .playerTitle, .playerSubtitle, .playerTimes, .transportButtons, .nowPlayingPanel,
-             .nowPlayingTitle, .nowPlayingArtist, .nowPlayingDetails: playerMenu
+        case .playerBar, .playerTitle, .playerSubtitle, .playerTimes, .transportButtons, .playerSideButtons, .nowPlayingPanel,
+             .nowPlayingTitle, .nowPlayingArtist, .nowPlayingDetails, .nowPlayingCover, .lyricsPanel: playerMenu
         default: []
         }
     }
@@ -31,6 +31,7 @@ struct AppActions: Equatable {
             .divider,
             .action("Shuffle", checked: player.shuffle) { player.toggleShuffle() },
             .action(player.repeatMode == .one ? "Repeat One" : "Repeat", checked: player.repeatMode != .off) { player.cycleRepeat() },
+            .action("Up Next…", enabled: player.current != nil) { player.showsUpNext = true },
         ]
         if let t = player.current {
             out += [
@@ -62,8 +63,8 @@ struct AppActions: Equatable {
         var out: [MenuEntry] = [
             .header(many ? "\(targets.count) tracks" : first.title),
             .action("Play", shortcut: "Return") { player.play(first, in: many ? targets : shown) },
-            .action("Play Next", enabled: false) {},
-            .action("Add to Queue", enabled: false) {},
+            .action("Play Next") { player.playNext(targets) },
+            .action("Add to Queue") { player.addToQueue(targets) },
             .divider,
             .action(likeAll ? "Like" : "Unlike") { library.setLiked(Set(list), likeAll) },
             .submenu("Add to Playlist", playlists),

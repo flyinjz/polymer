@@ -85,7 +85,7 @@ final class MusicLibrary {
     var libraryFile: String { Path.join(dataFolder, "library.json") }
 
     @ObservationIgnored let artwork: ArtworkStore
-    @ObservationIgnored private let files: any FileSystem
+    @ObservationIgnored let files: any FileSystem
     @ObservationIgnored private let watcher: any FileWatcher
     @ObservationIgnored private var index: [UUID: Int] = [:]
     @ObservationIgnored private var watch: ClockTimer?

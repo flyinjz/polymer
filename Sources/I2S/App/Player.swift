@@ -22,16 +22,21 @@ final class Player {
     private(set) var repeatMode = Repeat.off
     /// Output level, 0...1 (the gain is its square, so the slider feels even).
     private(set) var volume = 1.0
+    /// The Up Next sheet is open (its button and the sheet host read it).
+    var showsUpNext = false
 
     @ObservationIgnored private let engine: GaplessPlaybackEngine
     @ObservationIgnored private let outputEnabled: Bool
     @ObservationIgnored private var stream: (any AudioOutputStream)?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private(set) var error: String?
-    /// Play order: every queue index once, shuffled or in queue order.
-    @ObservationIgnored private(set) var order: [Int] = []
+    /// Play order: queue indices, shuffled or in queue order, edited by Up Next (Play Next, Add to
+    /// Queue, remove, reorder). Observed only by the Up Next list.
+    private(set) var order: [Int] = []
     /// Where `currentIndex` is in `order`.
-    @ObservationIgnored private var orderPos = 0
+    private(set) var orderPos = 0
+    /// The playing track's lyrics; `refresh` and `seek` move its current line.
+    @ObservationIgnored let lyrics: LyricsStore
     /// The engine's queue position last seen; it only grows while a queue plays.
     @ObservationIgnored private var enginePos = 0
     /// Engine queue length, to know when the next track must be appended.
@@ -41,10 +46,13 @@ final class Player {
     @ObservationIgnored let eq = ParametricEQ(bands: EQProfile.graphicFrequencies.map { .peaking(frequency: $0, q: EQProfile.graphicQ, gainDB: 0) },
                                               sampleRate: Player.sampleRate, channelCount: 2)
     @ObservationIgnored let tap = SpectrumTap()
+    /// The one reader of `tap`: the equalizer graph and the player bar's spectrum share it.
+    @ObservationIgnored lazy var analyzer = SpectrumAnalyzer(tap: tap)
 
     init(library: MusicLibrary, outputEnabled: Bool = true) {
         self.library = library
         self.outputEnabled = outputEnabled
+        lyrics = LyricsStore(files: library.files)
         engine = GaplessPlaybackEngine(outputFormat: AudioFormat(sampleRate: Self.sampleRate, channelCount: 2, bitDepth: 64))
         engine.audioGraph.addNode(preamp)
         engine.audioGraph.addNode(eq)
@@ -71,6 +79,7 @@ final class Player {
         p.queue = library.tracks; p.order = Array(p.queue.indices)
         p.currentIndex = current; p.orderPos = current; p.position = position; p.isPlaying = playing
         p.volume = 0.85
+        p.trackChanged()
         return p
     }
 
@@ -89,7 +98,7 @@ final class Player {
         orderPos = order.firstIndex(of: index) ?? 0
         start()
         engine.play()
-        isPlaying = true
+        if !isPlaying { isPlaying = true }
         startOutput()
     }
 
@@ -104,18 +113,96 @@ final class Player {
         isPlaying.toggle()
     }
 
-    /// The next track in play order; at the end, wraps when repeating, else does nothing.
+    /// The next track in play order; at the end, wraps when repeating, else stops (meimei).
     func next() {
         guard currentIndex != nil else { return }
-        if orderPos + 1 < order.count { orderPos += 1 } else if repeatMode != .off { orderPos = 0 } else { return }
+        if orderPos + 1 < order.count { orderPos += 1 } else if repeatMode != .off { orderPos = 0 } else { stop(); return }
         start()
     }
 
+    /// Past 3 s, or on the first track with repeat off: back to the start of this track.
+    /// Otherwise the track before, wrapping to the last.
     func previous() {
         guard currentIndex != nil else { return }
-        if position > 3 { seek(0); return }
-        if orderPos > 0 { orderPos -= 1 } else if repeatMode == .all { orderPos = order.count - 1 } else { seek(0); return }
+        if position > 3 || (orderPos == 0 && repeatMode == .off) { seek(0); return }
+        orderPos = orderPos > 0 ? orderPos - 1 : order.count - 1
         start()
+    }
+
+    /// Nothing playing: the engine stops and the bar shows "Not Playing".
+    func stop() {
+        engine.stop()
+        isPlaying = false
+        currentIndex = nil
+        position = 0
+        trackChanged()
+    }
+
+    // MARK: Up Next
+
+    /// The tracks after the current one, in play order (`order[orderPos + 1...]`).
+    var upNext: [MusicTrack] {
+        guard currentIndex != nil, orderPos + 1 < order.count else { return [] }
+        return order[(orderPos + 1)...].map { library.track(id: queue[$0].id) ?? queue[$0] }
+    }
+
+    /// Plays `tracks` right after the current one; with nothing playing, plays them.
+    func playNext(_ tracks: [MusicTrack]) { insert(tracks, afterCurrent: true) }
+
+    /// Adds `tracks` at the end of the play order; with nothing playing, plays them.
+    func addToQueue(_ tracks: [MusicTrack]) { insert(tracks, afterCurrent: false) }
+
+    private func insert(_ tracks: [MusicTrack], afterCurrent: Bool) {
+        guard let first = tracks.first else { return }
+        guard currentIndex != nil else { play(first, in: tracks); return }
+        let start = queue.count
+        queue.append(contentsOf: tracks)
+        let added = Array(start..<queue.count)
+        if afterCurrent {
+            order.insert(contentsOf: added, at: orderPos + 1)
+            requeue()
+        } else {
+            order.append(contentsOf: added)
+            if repeatMode == .off {
+                for i in added { engine.enqueue(source(i)) }
+                queued += added.count
+            } else {
+                requeue()
+            }
+        }
+    }
+
+    /// Removes Up Next entry `index` (0 is the track after the current one).
+    func removeUpNext(at index: Int) {
+        let k = orderPos + 1 + index
+        guard currentIndex != nil, order.indices.contains(k) else { return }
+        order.remove(at: k)
+        requeue()
+    }
+
+    /// Moves Up Next entry `from` to `to` (both 0-based in Up Next, `to` after the removal).
+    func moveUpNext(from: Int, to: Int) {
+        let base = orderPos + 1
+        guard currentIndex != nil, order.indices.contains(base + from), from != to else { return }
+        let i = order.remove(at: base + from)
+        order.insert(i, at: base + min(max(to, 0), order.count - base))
+        requeue()
+    }
+
+    /// Empties Up Next: the current track plays to its end.
+    func clearUpNext() {
+        guard currentIndex != nil, orderPos + 1 < order.count else { return }
+        order.removeSubrange((orderPos + 1)...)
+        requeue()
+    }
+
+    /// Plays Up Next entry `index`; the entries before it are skipped, not removed.
+    func jumpUpNext(to index: Int) {
+        let k = orderPos + 1 + index
+        guard currentIndex != nil, order.indices.contains(k) else { return }
+        orderPos = k
+        start()
+        if !isPlaying { engine.play(); isPlaying = true; startOutput() }
     }
 
     func seek(_ seconds: Double) {
@@ -124,6 +211,7 @@ final class Player {
         let frame = Int(s * Double(queue[c].sampleRate))
         engine.seek(toFrame: frame)
         position = s
+        lyrics.sync(position: s)
     }
 
     /// Shuffle on: the tracks after the current one play in a new random order. Off: queue order.
@@ -163,6 +251,7 @@ final class Player {
         if frame > 0 { engine.seek(toFrame: frame, trackIndex: 0) }
         enginePos = 0; queued = ahead.count
         currentIndex = i; position = seconds
+        trackChanged()
         if counts { library.recordPlay(queue[i].id) }
     }
 
@@ -180,7 +269,7 @@ final class Player {
         if s.trackIndex > enginePos {
             if repeatMode != .one { orderPos = (orderPos + s.trackIndex - enginePos) % order.count }
             enginePos = s.trackIndex
-            if currentIndex != order[orderPos] { currentIndex = order[orderPos] }
+            if currentIndex != order[orderPos] { currentIndex = order[orderPos]; trackChanged() }
             library.recordPlay(queue[order[orderPos]].id)
         }
         if enginePos == queued - 1, repeatMode != .off {
@@ -190,7 +279,7 @@ final class Player {
         // Set only on change: each set re-evaluates the views that show it.
         // The engine counts position in the playing file's frames.
         let p = currentIndex.map { Double(s.framePosition) / Double(queue[$0].sampleRate) } ?? 0
-        if p != position { position = p }
+        if p != position { position = p; lyrics.sync(position: p) }
         if isPlaying && (s.state == .stopped || s.state == .ended) { isPlaying = false }
     }
 
@@ -205,6 +294,12 @@ final class Player {
         }
         refresh()
         return peak
+    }
+
+    /// Loads the new track's lyrics (a `.lrc` beside the file, else the tags).
+    private func trackChanged() {
+        lyrics.load(current.map { (path: $0.path, title: $0.title) })
+        lyrics.sync(position: position)
     }
 
     private func startOutput() {

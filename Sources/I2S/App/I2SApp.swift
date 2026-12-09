@@ -15,6 +15,10 @@ struct I2S: PolymerApplication {
     let customize: CustomizeStore
     /// Equalizer settings and presets, saved beside the library (`<data>/equalizer.json`).
     let equalizer: Equalizer
+    /// The theme (`<data>/theme.json`) and the playing cover's accent and backdrop.
+    let themes: ThemeManager
+    /// Preferences (`<data>/settings.json`, meimei's `AppSettingsData`).
+    let settings: AppSettings
 
     init() {
         library = MusicLibrary()
@@ -22,6 +26,10 @@ struct I2S: PolymerApplication {
         player = Player(library: library, outputEnabled: !Self.isHeadless)
         browser = Browser(library: library)
         equalizer = Equalizer(player: player, folder: Self.isHeadless ? nil : library.dataFolder)
+        themes = ThemeManager(folder: Self.isHeadless ? nil : library.dataFolder)
+        settings = AppSettings(folder: Self.isHeadless ? nil : library.dataFolder)
+        let artwork = library.artwork
+        themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? artwork.load(key).flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
     }
 
     /// Equalizer (the player bar's EQ icon) and Mini Player (its right-click menu).
@@ -42,16 +50,20 @@ struct I2S: PolymerApplication {
     /// The live window: the saved library at once, then a rescan and the folder watch.
     func makeBody() -> some View {
         library.open(headless: Self.isHeadless)
-        return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize)
+        return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings)
     }
 
     /// Fixture screens for headless captures; they never read or write a real folder.
     func registerScreens(in screens: ScreenRegistry) {
         let fonts = fonts
         let size = windowConfig.initialSize
-        func window(_ library: MusicLibrary, _ player: Player? = nil, customize: CustomizeStore = CustomizeStore()) -> MainWindow {
-            MainWindow(player: player ?? Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts,
-                       customize: customize)
+        func window(_ library: MusicLibrary, _ player: Player? = nil, customize: CustomizeStore = CustomizeStore(),
+                    theme: AppTheme = AppTheme()) -> MainWindow {
+            let player = player ?? Player(library: library, outputEnabled: false)
+            // A screen is one frame: the cover's accent and backdrop are derived at once.
+            let themes = ThemeManager(theme: theme)
+            themes.ingestNow(key: player.current?.coverKey)
+            return MainWindow(player: player, browser: Browser(library: library), fonts: fonts, customize: customize, themes: themes)
         }
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
             window(ScratchLibrary.musicLibrary([]))
@@ -62,6 +74,16 @@ struct I2S: PolymerApplication {
         screens.register(name: "main-playing", description: "Library of 400 songs, the first playing at 0:02", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
+        }
+        screens.register(name: "main-artbackdrop", description: "As main-playing: the art backdrop, cover accent", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
+        }
+        screens.register(name: "main-solid", description: "As main-playing with the solid backdrop", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            var theme = AppTheme()
+            theme.backdrop = .solid
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: theme)
         }
         for (name, tab) in [("main-customize", InspectorTab.element), ("main-customize-element", .element), ("main-customize-layers", .layers),
                             ("main-customize-global", .global), ("main-customize-spaces", .spaces)] {
@@ -80,6 +102,7 @@ struct I2S: PolymerApplication {
             let player = Player.preview(library: library, current: 0, position: 2, playing: true)
             return WindowRoot(customize: CustomizeStore(), fonts: fonts) { MiniPlayerView(player: player, fonts: fonts) }
         }
+        PlayerScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }
@@ -95,6 +118,6 @@ struct I2S: PolymerApplication {
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             PerfSelfTests.main(fonts: fonts)
         }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
-            + EqualizerSelfTests.all(fonts: fonts)
+            + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
     }
 }

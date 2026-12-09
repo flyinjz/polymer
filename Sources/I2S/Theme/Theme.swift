@@ -1,0 +1,324 @@
+import Polymer
+
+// The i2s theme (owner, 2026-12-09): ONE look, as plain data. `AppTheme` holds every value the
+// window draws with (colour tokens, glass, lines, radii, accent mode, backdrop mode), serialises to
+// JSON (`<data>/theme.json`), and is applied in one place: `AppTheme.resolved` turns it, the
+// cover's accent and the Customize tokens into the runtime `Skin` (meimei's names, so ported views
+// read the same fields), and `Theme.i2s(_:)` (Chrome/I2STheme.swift) into Polymer's tokens.
+// meimei's starter skins, palettes, theme generator and skin picker are not ported. The theme
+// creator (later, in Customize) edits exactly `AppTheme`. Defaults are measured from
+// Tests/Reference/main-default.png.
+
+/// A colour in the theme file: "#RRGGBB" or "#RRGGBBAA".
+struct ThemeColor: Codable, Equatable, Sendable {
+    var hex: UInt32
+    /// Opacity in 1/255 steps, as the file stores it.
+    var alpha8: UInt8
+
+    init(_ hex: UInt32, alpha: Double = 1) {
+        self.hex = hex & 0xFFFFFF
+        alpha8 = UInt8((min(1, max(0, alpha)) * 255).rounded())
+    }
+
+    var alpha: Double { Double(alpha8) / 255 }
+
+    var color: Color { Color(hex: hex, opacity: alpha) }
+
+    init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        var s = Substring(text)
+        if s.first == "#" { s.removeFirst() }
+        guard s.count == 6 || s.count == 8, let v = UInt32(s, radix: 16) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "expected #RRGGBB or #RRGGBBAA, got \(text)"))
+        }
+        if s.count == 6 { self.init(v) } else { self.init(v >> 8, alpha: Double(v & 0xFF) / 255) }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        let a = UInt64(alpha8)
+        try c.encode("#" + Format.hex(UInt64(hex), width: 6) + (a == 255 ? "" : Format.hex(a, width: 2)))
+    }
+}
+
+/// The whole look. Every field has a default; a theme file missing keys (or holding values this
+/// build can't read) keeps the defaults for those (`decodeLeniently`).
+struct AppTheme: LenientDecodable, Equatable, Sendable {
+    enum AccentMode: String, Codable, CaseIterable, Sendable {
+        /// The playing cover's most vivid colour (meimei's From Cover rule); `colors.accent` until one is known.
+        case cover
+        /// Always `colors.accent`.
+        case fixed
+    }
+
+    enum BackdropMode: String, Codable, CaseIterable, Sendable {
+        /// The playing cover, blurred and veiled, behind the panes; `colors.background` when nothing plays.
+        case art
+        /// `colors.background` only.
+        case solid
+    }
+
+    struct Colors: Codable, Equatable, Sendable {
+        /// The window behind the panes.
+        var background = ThemeColor(0x0A0A0A)
+        /// Solid panes (inputs, chips).
+        var surface = ThemeColor(0x121212)
+        /// Raised cards, empty cover squares.
+        var surfaceElevated = ThemeColor(0x151515)
+        var textPrimary = ThemeColor(0xEBEBEB)
+        var textSecondary = ThemeColor(0x939393)
+        var textMuted = ThemeColor(0x606060)
+        var textDisabled = ThemeColor(0x616161)
+        /// The fixed accent, and the cover accent's stand-in.
+        var accent = ThemeColor(0x7961DE)
+        var accentText = ThemeColor(0xF5F3FE)
+        /// 1px lines: pane borders, dividers.
+        var line = ThemeColor(0x282828)
+        /// The corner ticks on the panes (meimei: primary text at half strength; measured brighter).
+        var tick = ThemeColor(0x919191)
+        /// Alternate table rows.
+        var rowAlt = ThemeColor(0xFFFFFF, alpha: 0.025)
+        var hover = ThemeColor(0xFFFFFF, alpha: 0.05)
+        /// Selected rows: the accent at this opacity.
+        var selectionOpacity = 0.1
+    }
+
+    struct Glass: Codable, Equatable, Sendable {
+        /// Control panes (sidebar, rails, bars): black at this opacity over the backdrop.
+        var panelOpacity = 0.55
+        /// The content pane (the library): denser, so it reads as its own layer.
+        var contentOpacity = 0.6
+        /// The faint highlight along a glass pane's top edge (white opacity).
+        var topHighlight = 0.07
+        /// The cover backdrop: blur (standard deviation, in pixels of its 72 px copy), saturation,
+        /// and the black veil over it.
+        var backdropBlur = 6.0
+        var backdropSaturation = 0.9
+        var backdropVeil = 0.45
+    }
+
+    var name = "i2s"
+    var colors = Colors()
+    var glass = Glass()
+    var lineWidth = 1.0
+    /// Corner radius of panes and controls (the pgr look is square).
+    var radius = 0.0
+    var accentMode: AccentMode = .cover
+    var backdrop: BackdropMode = .art
+
+    init() {}
+
+    /// A meimei settings blob's backdrop as this theme's (Album Art → art; anything else → solid).
+    static func importMeimei(settings bytes: [UInt8]) -> AppTheme {
+        var theme = AppTheme()
+        if let json = try? JSON.parse(bytes), let backdrop = json["backdropStyle"]?.string {
+            theme.backdrop = backdrop == "artwork" ? .art : .solid
+        }
+        return theme
+    }
+
+    /// The one place the theme is applied: the runtime skin for this theme, the cover's accent
+    /// (nil: none yet, or the accent mode is fixed) and the Customize tokens (accent override,
+    /// border width, corner ticks; panel opacity when moved off its default).
+    func resolved(coverAccent: Color?, tokens: DesignTokens) -> Skin {
+        let c = colors
+        var accent = c.accent.color, onAccent = c.accentText.color
+        if accentMode == .cover, let coverAccent {
+            accent = coverAccent
+            onAccent = AlbumColorExtractor.textOnAccent(coverAccent)
+        }
+        if let hex = tokens.accent {      // meimei SkinRules: an override picks readable text
+            accent = Color(hex: hex)
+            onAccent = Self.luminance(hex) > 0.55 ? Color.black.opacity(0.85) : .white
+        }
+        let panel = tokens.panelOpacity != DesignTokens().panelOpacity ? tokens.panelOpacity : glass.panelOpacity
+        return Skin(
+            id: name, name: name,
+            bgVoid: c.background.color, bgPanel: c.surface.color, bgRow: .clear, bgRowAlt: c.rowAlt.color,
+            bgRaised: c.surfaceElevated.color, hairline: c.line.color, tick: c.tick.color,
+            textPrimary: c.textPrimary.color, textSecondary: c.textSecondary.color, textTertiary: c.textMuted.color,
+            textDisabled: c.textDisabled.color, textOnAccent: onAccent,
+            accent: accent, accentDim: accent.opacity(0.45), accentGlow: accent,
+            lcdOn: c.textPrimary.color, lcdOff: Color(white: 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: 0.3),
+            selection: accent.opacity(c.selectionOpacity), hover: c.hover.color,
+            backdrop: backdrop, panelOpacity: panel, contentOpacity: glass.contentOpacity + (panel - glass.panelOpacity),
+            topHighlight: glass.topHighlight, borderWidth: tokens.borderWidth * lineWidth, radius: radius,
+            showTicks: tokens.cornerTicks, tickLength: tokens.tickLength
+        )
+    }
+
+    /// WCAG relative luminance of a 24-bit colour.
+    static func luminance(_ hex: UInt32) -> Double {
+        func lin(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow(base: (v + 0.055) / 1.055, 2.4) }
+        let r = Double((hex >> 16) & 0xFF) / 255, g = Double((hex >> 8) & 0xFF) / 255, b = Double(hex & 0xFF) / 255
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+}
+
+/// The resolved colors every view draws with (meimei's `Skin` names). Made only by `AppTheme.resolved`.
+struct Skin: Equatable, Sendable {
+    var id: String
+    var name: String
+
+    // Surfaces, darkest to lightest
+    var bgVoid: Color        // window background
+    var bgPanel: Color       // side panels
+    var bgRow: Color         // table rows
+    var bgRowAlt: Color      // alternating rows
+    var bgRaised: Color      // bars, headers, cards
+    var hairline: Color      // 1px dividers
+    var tick: Color          // corner ticks
+
+    var textPrimary: Color
+    var textSecondary: Color
+    var textTertiary: Color
+    var textDisabled: Color
+    var textOnAccent: Color
+
+    var accent: Color
+    var accentDim: Color
+    var accentGlow: Color
+
+    var lcdOn: Color
+    var lcdOff: Color
+    var lcdBackground: Color
+
+    var selection: Color
+    var hover: Color
+
+    var backdrop: AppTheme.BackdropMode
+    var panelOpacity: Double
+    /// The content layer's veil.
+    var contentOpacity: Double
+    var topHighlight: Double
+    var borderWidth: Double
+    var radius: Double
+    var showTicks: Bool
+    var tickLength: Double
+
+    /// The theme with the default tokens and no cover.
+    static let stock = AppTheme().resolved(coverAccent: nil, tokens: DesignTokens())
+}
+
+/// The theme, and what the playing cover adds to it: the cover accent and the blurred backdrop,
+/// derived once per cover change on a background task (meimei's `ThemeManager.ingestArtwork`).
+@MainActor
+@Observable
+final class ThemeManager {
+    static let fileName = "theme.json"
+
+    var theme: AppTheme {
+        didSet {
+            guard theme != oldValue else { return }
+            save()
+            if needsArtwork(oldValue) != needsArtwork(theme) { ingestArtwork(key: artworkKey, force: true) }
+        }
+    }
+
+    /// The playing cover's accent (nil: none, or not wanted).
+    private(set) var coverAccent: Color?
+    /// The blurred cover for the art backdrop, rendered once per track; nil when not wanted.
+    private(set) var artworkImage: RenderImage?
+
+    @ObservationIgnored private var artworkKey: String?
+    @ObservationIgnored private var ingestGeneration = 0
+    @ObservationIgnored private let file: String?
+    @ObservationIgnored private let files: any FileSystem
+    /// Reads a cover's pixels off the main actor (nil: none); the app points it at the music library.
+    @ObservationIgnored var coverSource: @Sendable (String) -> Bitmap? = { BackdropArtwork.fixtureCover($0) }
+
+    /// `folder` nil: nothing is read or written (screens and tests).
+    init(folder: String? = nil, files: any FileSystem = Platform.files, theme: AppTheme? = nil) {
+        file = folder.map { Path.join($0, Self.fileName) }
+        self.files = files
+        if let theme {
+            self.theme = theme
+        } else if let file, let bytes = try? files.read(file) {
+            self.theme = AppTheme.decodeLeniently(from: bytes)
+        } else {
+            self.theme = AppTheme()
+        }
+    }
+
+    /// The skin for the Customize tokens: the one place views get their colours from.
+    func skin(tokens: DesignTokens) -> Skin { theme.resolved(coverAccent: coverAccent, tokens: tokens) }
+
+    private func save() {
+        guard let file, let json = try? JSONEncoder().encodeJSON(theme) else { return }
+        try? files.createDirectory(Path.parent(file))
+        try? files.writeAtomically(Array(json.pretty.utf8), to: file)
+    }
+
+    private func needsArtwork(_ t: AppTheme) -> Bool { t.accentMode == .cover || t.backdrop == .art }
+
+    /// Feeds the playing track's cover to the theme. Sampling and blurring run off the main
+    /// actor; a newer cover always wins over an older one.
+    func ingestArtwork(key: String?, force: Bool = false) {
+        guard force || key != artworkKey else { return }
+        artworkKey = key
+        ingestGeneration += 1
+        let generation = ingestGeneration
+        guard needsArtwork(theme), let key else {
+            set(image: nil, accent: nil)
+            return
+        }
+        let source = coverSource, glass = theme.glass
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let (image, accent) = Self.ingest(key, source, glass)
+            await self?.applyIngested(image: image, accent: accent, generation: generation)
+        }
+    }
+
+    /// The same work at once, on the caller (headless screens render a single frame).
+    func ingestNow(key: String?) {
+        artworkKey = key
+        ingestGeneration += 1
+        guard needsArtwork(theme), let key else { set(image: nil, accent: nil); return }
+        let (image, accent) = Self.ingest(key, coverSource, theme.glass)
+        set(image: image, accent: accent)
+    }
+
+    /// Only what changed is set: views that read the accent stay put when the next cover has the same one.
+    private func set(image: RenderImage?, accent: Color?) {
+        if image != artworkImage { artworkImage = image }
+        if accent != coverAccent { coverAccent = accent }
+    }
+
+    nonisolated private static func ingest(_ key: String, _ source: (String) -> Bitmap?, _ glass: AppTheme.Glass) -> (RenderImage?, Color?) {
+        guard let cover = source(key) else { return (nil, nil) }
+        let accent = AlbumColorExtractor.accent(from: cover)
+        let backdrop = BackdropArtwork.render(cover).map {
+            RenderImage(BackdropArtwork.blurredForWindow($0, sigma: glass.backdropBlur, saturation: glass.backdropSaturation))
+        }
+        return (backdrop, accent)
+    }
+
+    private func applyIngested(image: RenderImage?, accent: Color?, generation: Int) {
+        guard generation == ingestGeneration, needsArtwork(theme) else { return }
+        set(image: image, accent: accent)
+    }
+}
+
+extension Color {
+    /// The color as 24-bit sRGB.
+    func toHex() -> UInt32 {
+        func ch(_ v: Double) -> UInt32 { UInt32(min(255, max(0, (v * 255).rounded()))) }
+        return (ch(red) << 16) | (ch(green) << 8) | ch(blue)
+    }
+}
+
+/// A 1px divider — panels are separated by hairlines, not shadows.
+/// Horizontal ones stop short of the pane edge so they never run into a corner.
+struct Hairline: View {
+    var color: Color
+    var vertical = false
+    var inset: Double? = nil
+
+    var body: some View {
+        let pad = inset ?? (vertical ? 0 : 12)
+        return color
+            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+            .padding(vertical ? EdgeInsets(top: pad, leading: 0, bottom: pad, trailing: 0)
+                              : EdgeInsets(top: 0, leading: pad, bottom: 0, trailing: pad))
+    }
+}

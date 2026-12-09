@@ -34,7 +34,7 @@ final class Equalizer {
     /// `folder` nil: nothing is read or written.
     init(player: Player, folder: String? = nil, files: any FileSystem = Platform.files) {
         self.player = player
-        analyzer = SpectrumAnalyzer(tap: player.tap)
+        analyzer = player.analyzer
         file = folder.map { Path.join($0, Self.fileName) }
         self.files = files
         load()
@@ -205,7 +205,41 @@ final class SpectrumAnalyzer {
     private var write = 0
     private var ordered = [Double](repeating: 0, count: size)
 
+    /// The player bar's bars (meimei's analyzer): 0…1 per band.
+    private(set) var bands: [Double] = []
+    private var lastRefresh: Duration?
+
     init(tap: SpectrumTap) { self.tap = tap }
+
+    /// `update()` at most once per display frame, for views sharing the analyzer (the equalizer
+    /// graph and the player bar's spectrum both draw from it).
+    func refresh() {
+        let now = Platform.clock.uptime
+        if let last = lastRefresh, now - last < .milliseconds(4) { return }
+        lastRefresh = now
+        update()
+    }
+
+    /// meimei's bar bands from the last `update()`: `count` log-spaced bands from 30 Hz to 16 kHz,
+    /// the peak bin of each, +3 dB/octave tilt, -78…-12 dB scaled to 0…1. Allocates only when
+    /// `count` changes.
+    func barLevels(count: Int, sampleRate: Double = Player.sampleRate) -> [Double] {
+        if bands.count != count { bands = [Double](repeating: 0, count: count) }
+        let binHz = sampleRate / Double(Self.size), low = 30.0, high = min(16_000, sampleRate / 2)
+        let ratio = Math.log(high / low)
+        var lastHi = 0
+        for b in 0..<count {
+            var lo = max(1, min(Self.size / 2 - 1, Int((low * Math.exp(ratio * Double(b) / Double(count)) / binHz).rounded())))
+            var hi = max(1, min(Self.size / 2 - 1, Int((low * Math.exp(ratio * Double(b + 1) / Double(count)) / binHz).rounded())))
+            lo = max(lo, lastHi); hi = max(hi, lo + 1); lastHi = hi
+            var peak = 0.0
+            for k in lo..<min(hi, mags.count) where mags[k] > peak { peak = mags[k] }
+            let center = low * Math.exp(ratio * (Double(b) + 0.5) / Double(count))
+            let db = (peak > 0 ? AudioMath.linearToDB(peak) : -120) + 3 * Math.log(center / 1000) / Math.log(2)
+            bands[b] = min(max((db + 78) / 66, 0), 1)
+        }
+        return bands
+    }
 
     /// Reads what the tap wrote since the last call (keeping the last `size` samples) and
     /// recomputes the levels.

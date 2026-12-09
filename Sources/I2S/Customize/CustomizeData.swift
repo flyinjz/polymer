@@ -16,6 +16,8 @@ enum CustomElement: String, CaseIterable, Sendable {
     case sidebarToggle, searchField, toolbarButtons, transportButtons, playerSideButtons, libraryToolbar
     // Equalizer and Mini Player windows (meimei's eqGraph, eqPanels, eqLabels, miniTitle, miniArtist; the rest i2s only).
     case eqGraph, eqPanels, eqLabels, eqToolbar, miniTitle, miniArtist, miniTimes, miniCover, miniTransport
+    // Player parts (i2s only): the now playing cover, the lyrics badge, the Up Next list.
+    case nowPlayingCover, lyricsBadge, upNextList
 
     enum Kind { case panel, text, controls }
 
@@ -24,7 +26,7 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader,
              .eqGraph, .eqPanels: .panel
         case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
-             .eqToolbar, .miniCover, .miniTransport: .controls
+             .eqToolbar, .miniCover, .miniTransport, .nowPlayingCover, .upNextList: .controls
         default: .text
         }
     }
@@ -73,6 +75,9 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .miniTimes: "mini times"
         case .miniCover: "mini cover"
         case .miniTransport: "mini transport"
+        case .nowPlayingCover: "cover"
+        case .lyricsBadge: "lyrics badge"
+        case .upNextList: "up next"
         }
     }
 

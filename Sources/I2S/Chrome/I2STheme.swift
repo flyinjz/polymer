@@ -1,26 +1,46 @@
 import Polymer
 
+// The resolved theme (Theme/Theme.swift: `AppTheme.resolved`) as Polymer theme tokens, under the
+// names the views already read: background = bgVoid, surface = bgPanel, surfaceElevated = bgRaised,
+// surfaceGlass = black at the panel opacity, textMuted = textTertiary, accentText = textOnAccent,
+// border / hairline / separator = hairline.
+
 extension Theme {
-    /// The i2s look: pgr geometry on a neutral near-black window, grays and one violet accent.
-    /// Measured from Tests/Reference/main-default.png.
-    static let i2s: Theme = {
+    /// The stock look: the default `AppTheme` with the default tokens and no cover.
+    static let i2s: Theme = .i2s(Skin.stock)
+
+    /// Polymer tokens for a styled skin.
+    static func i2s(_ skin: Skin) -> Theme {
         var t = Theme.pgr
         t.name = "i2s"
-        t.colors.background = Color(hex: 0x0A0A0A)
-        t.colors.surface = Color(hex: 0x121212)
-        t.colors.surfaceElevated = Color(hex: 0x151515)
-        t.colors.surfaceGlass = Color(hex: 0x121212, opacity: 0.72)
-        t.colors.textPrimary = Color(hex: 0xEBEBEB)
-        t.colors.textSecondary = Color(hex: 0x939393)
-        t.colors.textMuted = Color(hex: 0x606060)
-        t.colors.textDisabled = Color(hex: 0x616161)
-        t.colors.accent = Color(hex: 0x7961DE)
-        t.colors.accentText = Color(hex: 0xF5F3FE)
-        t.colors.border = Color(hex: 0x282828)
-        t.colors.hairline = Color(hex: 0x282828)
-        t.colors.separator = Color(hex: 0x282828)
-        t.colors.selection = Color(hex: 0x7961DE, opacity: 0.1)
-        t.colors.focusRing = Color(hex: 0x7961DE)
+        t.colors.background = skin.bgVoid
+        t.colors.surface = skin.bgPanel
+        t.colors.surfaceElevated = skin.bgRaised
+        t.colors.surfaceGlass = Color(white: 0, opacity: skin.panelOpacity)
+        t.colors.textPrimary = skin.textPrimary
+        t.colors.textSecondary = skin.textSecondary
+        t.colors.textMuted = skin.textTertiary
+        t.colors.textDisabled = skin.textDisabled
+        t.colors.accent = skin.accent
+        t.colors.accentText = skin.textOnAccent
+        t.colors.border = skin.hairline
+        t.colors.hairline = skin.hairline
+        t.colors.separator = skin.hairline
+        t.colors.selection = skin.selection
+        t.colors.hover = skin.hover
+        t.colors.focusRing = skin.accent
         return t
-    }()
+    }
+}
+
+extension EnvironmentValues {
+    /// The styled skin of the window (glass, ticks, backdrop values the Polymer theme doesn't carry).
+    var skin: Skin {
+        get { self[SkinKey.self] }
+        set { self[SkinKey.self] = newValue }
+    }
+}
+
+private struct SkinKey: EnvironmentKey {
+    static let defaultValue: Skin = .stock
 }

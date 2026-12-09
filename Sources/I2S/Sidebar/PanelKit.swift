@@ -24,14 +24,14 @@ struct PanelType {
     func icon(_ size: Double) -> Font { Font(fonts.icon.face, size: size) }
 }
 
-/// A panel's box: a faint dark fill, a 1px border and brighter corner ticks. With an `element`
-/// it is customizable and takes that element's style (padding, fill, borders per side, ticks,
-/// depth, height) and the window's tokens (panel opacity, border width, ticks).
+/// A panel's box: the theme's glass (Theme/Glass.swift: dark fill, 1px line, top highlight,
+/// corner ticks). With an `element` it is customizable and takes that element's style (padding,
+/// fill, borders per side, ticks, depth, height); the window's tokens arrive through the skin.
 struct PanelBox<Content: View>: View {
     let element: CustomElement?
     let height: Double?
     let content: Content
-    @Environment(\.theme) private var theme
+    @Environment(\.skin) private var skin
     @Environment(\.customizeStore) private var store
 
     init(_ element: CustomElement? = nil, height: Double? = nil, @ViewBuilder content: () -> Content) {
@@ -42,39 +42,28 @@ struct PanelBox<Content: View>: View {
 
     var body: some View {
         let s = element.flatMap { store?.style($0) } ?? ElementStyle()
-        let t = store?.tokens ?? DesignTokens()
         let depth = Double(s.depth ?? 0)
-        let box = content
+        let fill = s.fill.map { Color(hex: $0, opacity: s.fillOpacity ?? 0.5) }
+        let inner = content
             .padding(s.padding ?? 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
-            .background(ZStack {
-                Color(white: 0, opacity: t.panelOpacity)
-                if let fill = s.fill { Color(hex: fill, opacity: s.fillOpacity ?? 0.5) }
-            })
-            .border(theme.colors.border, width: t.borderWidth)
-            .overlay(ZStack {
-                if let border = s.border {
-                    EdgeBorder(sides: s.borderSides ?? .all, width: s.borderWidth ?? 1, color: Color(hex: border))
-                }
-                if s.ticks ?? t.cornerTicks {
-                    tick(.topLeading, t.tickLength); tick(.topTrailing, t.tickLength)
-                    tick(.bottomLeading, t.tickLength); tick(.bottomTrailing, t.tickLength)
-                }
-            }.padding(-1).allowsHitTesting(false))
-            .background(depth > 0 ? Color(white: 0, opacity: 0.35 + depth * 0.1).offset(y: depth * 3).padding(-depth * 2) : nil)
-            .frame(height: s.height ?? height)
-        if let element { box.element(element) } else { box }
-    }
-
-    private func tick(_ corner: Alignment, _ length: Double) -> some View {
-        let color = theme.colors.textSecondary
-        return ZStack(alignment: corner) {
-            color.frame(width: length, height: 1)
-            color.frame(width: 1, height: length)
+        // The library and the EQ graph are the content layer (meimei `contentSurface`); the rest glass.
+        let box = Group {
+            if element == .libraryPanel || element == .eqGraph {
+                inner.contentSurface(skin, fill: fill, ticks: s.ticks)
+            } else {
+                inner.glassSurface(skin, fill: fill, ticks: s.ticks)
+            }
         }
-        .frame(width: length, height: length)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner)
+        .overlay(ZStack {
+            if let border = s.border {
+                EdgeBorder(sides: s.borderSides ?? .all, width: s.borderWidth ?? 1, color: Color(hex: border))
+            }
+        }.allowsHitTesting(false))
+        .background(depth > 0 ? Color(white: 0, opacity: 0.35 + depth * 0.1).offset(y: depth * 3).padding(-depth * 2) : nil)
+        .frame(height: s.height ?? height)
+        if let element { box.element(element) } else { box }
     }
 }
 

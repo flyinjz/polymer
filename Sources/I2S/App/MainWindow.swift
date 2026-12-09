@@ -30,21 +30,29 @@ struct MainWindow: View {
     let browser: Browser
     let fonts: UIFonts
     var customize = CustomizeStore()
+    /// The theme and what the playing cover adds (accent, blurred backdrop); `<data>/theme.json`.
+    var themes = ThemeManager()
+    /// Preferences (`<data>/settings.json`): which panes show.
+    var settings = AppSettings()
     @State private var sidebarVisible = true
 
     var body: some View {
         let t = customize.tokens
-        let theme = t.accent.map { Theme.i2s.withAccent(Color(hex: $0)) } ?? Theme.i2s
+        // The one place the theme is applied: model + cover accent + tokens -> skin -> Polymer tokens.
+        let skin = themes.skin(tokens: t)
+        let theme = Theme.i2s(skin)
         ZStack(alignment: .topTrailing) {
             VStack(spacing: t.gap) {
                 TopBar(fonts: fonts, sidebarVisible: $sidebarVisible, customize: customize)
                 PlayerBar(player: player, fonts: fonts)
-                PaneArea(player: player, browser: browser, fonts: fonts, customize: customize, sidebarVisible: sidebarVisible)
+                PaneArea(player: player, browser: browser, fonts: fonts, customize: customize, settings: settings,
+                         sidebarVisible: sidebarVisible)
                     .frame(maxHeight: .infinity)
                 StatusBar(browser: browser, fonts: fonts)
             }
             .padding(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
+            .environment(\.skin, skin)
             .customizeState(customize.engine)
             .environment(\.customizeStore, customize)
             .environment(\.appActions, AppActions(player: player, browser: browser))
@@ -56,7 +64,7 @@ struct MainWindow: View {
         }
         .font(Font(fonts.mono.face, size: 12))
         .foregroundStyle(theme.colors.textPrimary)
-        .background(ArtBackdrop(player: player, fonts: fonts))
+        .background(WindowBackdrop(skin: skin, themes: themes, player: player))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onKeyPress(keys: [.escape, .upArrow, .downArrow, .leftArrow, .rightArrow]) { press in
             guard customize.isCustomizing else { return .ignored }
@@ -82,13 +90,17 @@ struct PaneArea: View {
     let browser: Browser
     let fonts: UIFonts
     let customize: CustomizeStore
+    let settings: AppSettings
     let sidebarVisible: Bool
     @State private var resizeStart: (frames: [PaneID: Rect], layout: PaneLayout)? = nil
     @Environment(\.theme) private var theme
 
     var body: some View {
         var layout = customize.layout
-        if !sidebarVisible { layout.hidden.formUnion([.nowPlaying, .browse]) }
+        // meimei MainWindowView.isVisible: the sidebar toggle and the panel settings. Lyrics show by
+        // the layout's hidden set (i2s keeps meimei's `showLyrics` there, Customize/CustomizeData.swift).
+        if !sidebarVisible || !settings.data.showSidebar { layout.hidden.formUnion([.nowPlaying, .browse]) }
+        if !settings.data.showAlbumGrid { layout.hidden.insert(.playlists) }
         let gap = customize.tokens.gap, editing = customize.isCustomizing
         return GeometryReader { proxy in
             let frames = PaneGeometry.frames(layout, size: proxy.size, gap: gap)
@@ -120,10 +132,10 @@ struct PaneArea: View {
     private func pane(_ p: PaneID) -> some View {
         let type = PanelType(fonts: fonts)
         switch p {
-        case .nowPlaying: PanelBox(.nowPlayingPanel) { NowPlayingCard(player: player, type: type) }
+        case .nowPlaying: NowPlayingPanel(player: player)
         case .browse: PanelBox(.browsePanel) { LibraryList(browser: browser, type: type) }
         case .library: LibraryPanel(player: player, browser: browser, fonts: fonts)
-        case .lyrics: PanelBox(.lyricsPanel) { LyricsPlaceholder(type: type) }
+        case .lyrics: LyricsPanel(player: player)
         case .playlists: RightPanel(browser: browser, fonts: fonts)
         }
     }
@@ -195,46 +207,5 @@ struct PaneArea: View {
             return .stack(column: c, index: point.y < r.midY ? i : i + 1)
         }
         return nil
-    }
-}
-
-/// The lyrics pane until the lyrics package lands: its label and "Nothing playing".
-private struct LyricsPlaceholder: View {
-    let type: PanelType
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Text("lyrics").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
-                .padding(EdgeInsets(top: 9, leading: 13, bottom: 0, trailing: 0))
-                .element(.sectionLabels)
-            VStack(spacing: 14) {
-                Text(Glyph.lyrics).font(type.icon(24)).foregroundStyle(theme.colors.accent)
-                Text("Nothing playing").styledFont(type.mono(12)).foregroundStyle(theme.colors.textSecondary)
-            }
-            .element(.lyricsText)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}
-
-/// Behind the panels: the window colour, tinted by the playing track's cover, blurred and faded
-/// to half strength so it shows only as a soft wash through the panels.
-private struct ArtBackdrop: View {
-    let player: Player
-    let fonts: UIFonts
-
-    var body: some View {
-        ZStack {
-            Theme.i2s.colors.background
-            if let track = player.current {
-                CoverView(library: player.library, key: track.coverKey, size: 1240, type: PanelType(fonts: fonts), pixels: 256)
-                    .opacity(0.55)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                BackdropBlur(radius: 120).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
     }
 }

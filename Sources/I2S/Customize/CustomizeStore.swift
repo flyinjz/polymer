@@ -126,6 +126,13 @@ final class CustomizeStore {
         }
     }
 
+    /// Shows a hidden pane or hides a shown one (the player bar's lyrics button).
+    func togglePane(_ pane: PaneID) {
+        var l = layout
+        if l.hidden.contains(pane) { l.hidden.remove(pane) } else { l.hidden.insert(pane) }
+        setLayout(l)
+    }
+
     func reset(_ e: CustomElement) { engine.reset(e.key); changed() }
 
     func resetAll() { engine.resetAll(); changed() }
