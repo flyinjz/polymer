@@ -271,6 +271,16 @@ private final class Win32WindowState: WindowSession {
 
     var isFullScreen: Bool { fullScreenRestore != nil }
 
+    func setFloating(_ floating: Bool) {
+        guard let hwnd else { return }
+        _ = SetWindowPos(hwnd, floating ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
+    }
+
+    var isFloating: Bool {
+        guard let hwnd else { return false }
+        return GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & LONG_PTR(WS_EX_TOPMOST) != 0
+    }
+
     /// Borderless over the whole monitor, and back (style and placement restored).
     func toggleFullScreen() {
         guard let hwnd else { return }

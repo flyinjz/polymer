@@ -256,6 +256,9 @@ public protocol WindowSession: AnyObject {
     /// (from a pointer-down handler); the OS tracks the drag until it is released, and the
     /// window then sends the pointer-up itself.
     func beginDrag()
+    /// Keeps the window above other apps' windows (always on top), or stops.
+    func setFloating(_ floating: Bool)
+    var isFloating: Bool { get }
 }
 
 extension WindowSession {
@@ -267,6 +270,8 @@ extension WindowSession {
     public var isFullScreen: Bool { false }
     public func focus() {}
     public func beginDrag() {}
+    public func setFloating(_ floating: Bool) {}
+    public var isFloating: Bool { false }
 }
 
 /// Opens and drives a window event/render loop until closed.
@@ -536,6 +541,8 @@ public final class HeadlessWindow: WindowSession {
     public func toggleFullScreen() { isFullScreen.toggle(); server?.record("fullscreen \(id)") }
     public func focus() { isMinimized = false; server?.makeKey(self) }
     public func beginDrag() { server?.record("drag \(id)") }
+    public private(set) lazy var isFloating = options.floating
+    public func setFloating(_ floating: Bool) { isFloating = floating; server?.record("floating \(id) \(floating)") }
 }
 
 /// Headless multi-window backend for checks and `--window` runs: windows open, close, focus

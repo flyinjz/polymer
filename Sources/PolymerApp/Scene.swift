@@ -381,6 +381,9 @@ public struct WindowControl: Equatable {
     /// Starts moving the window; `WindowDragArea` calls it on pointer down.
     @MainActor public func beginDrag() { manager?.perform(.drag, on: id) }
     @MainActor public var isFullScreen: Bool { manager?.hosts[id]?.session?.isFullScreen ?? false }
+    /// Always on top: keeps the window above other apps' windows (`Window(floating:)` starts it on).
+    @MainActor public func setFloating(_ floating: Bool) { manager?.hosts[id]?.session?.setFloating(floating) }
+    @MainActor public var isFloating: Bool { manager?.hosts[id]?.session?.isFloating ?? false }
     public static func == (a: Self, b: Self) -> Bool { a.manager === b.manager && a.id == b.id }
 }
 

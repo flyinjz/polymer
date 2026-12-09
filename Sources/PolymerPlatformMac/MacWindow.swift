@@ -304,6 +304,8 @@ final class MacPolymerView: NSView, WindowSession {
     func zoom() { window?.zoom(nil) }
     func toggleFullScreen() { window?.toggleFullScreen(nil) }
     var isFullScreen: Bool { window?.styleMask.contains(.fullScreen) ?? false }
+    func setFloating(_ floating: Bool) { window?.level = floating ? .floating : .normal }
+    var isFloating: Bool { window?.level == .floating }
 
     func focus() {
         guard let window else { return }

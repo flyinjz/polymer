@@ -8,6 +8,7 @@
 // - BS2B-style headphone crossfeed with exact mono preservation
 // - Null-test and IEEE 1057 sine-fit THD+N measurement utilities
 import PolymerBase
+import Synchronization
 
 // MARK: - Pure-Swift Audio Math
 
@@ -646,11 +647,22 @@ public final class ParametricEQ: AudioNode {
         for (i, b) in bands.enumerated() {
             self.bands.append(BiquadFilter(name: "Band \(i)", type: b, sampleRate: sampleRate, channelCount: self.currentChannels))
         }
+        resizeLive()
     }
 
     public func addBand(_ type: BiquadType) {
         bands.append(BiquadFilter(name: "Band \(bands.count)", type: type, sampleRate: currentSampleRate, channelCount: currentChannels))
+        resizeLive()
     }
+
+    /// One live slot per band (control thread, before playback; allocates).
+    private func resizeLive() {
+        liveTypes.deallocate()
+        liveTypes = .allocate(capacity: bands.count)
+        liveTypes.initialize(repeating: .peaking(frequency: 1000, q: 1, gainDB: 0))
+    }
+
+    deinit { liveTypes.deallocate() }
 
     public func setBand(_ index: Int, type: BiquadType) {
         guard index >= 0 && index < bands.count else { return }
@@ -673,7 +685,32 @@ public final class ParametricEQ: AudioNode {
         for band in bands { band.reset() }
     }
 
+    // Live changes from a control thread (seqlock): odd while being written.
+    private let liveSequence = Atomic<Int>(0)
+    private var liveApplied = 0
+    private var liveTypes = UnsafeMutableBufferPointer<BiquadType>(start: nil, count: 0)
+
+    /// Sets every band from a control thread while `process` may be running on the audio
+    /// thread; the audio thread takes the new settings at its next block (lock-free, no
+    /// allocation there; filter state is kept, so there is no click). `types.count` must equal
+    /// `bands.count`. Not for use together with `setBand` on the same EQ while it plays.
+    public func setBandsLive(_ types: [BiquadType]) {
+        precondition(types.count == bands.count, "setBandsLive needs one type per band (\(bands.count)), got \(types.count)")
+        liveSequence.wrappingAdd(1, ordering: .acquiringAndReleasing)
+        for i in 0..<types.count { liveTypes[i] = types[i] }
+        liveSequence.wrappingAdd(1, ordering: .releasing)
+    }
+
+    private func takeLiveBands() {
+        let s1 = liveSequence.load(ordering: .acquiring)
+        guard s1 != liveApplied, s1 & 1 == 0 else { return }
+        for i in 0..<min(liveTypes.count, bands.count) { bands[i].configure(liveTypes[i], sampleRate: currentSampleRate) }
+        // A write that overlapped this read is taken again at the next block.
+        if liveSequence.load(ordering: .acquiring) == s1 { liveApplied = s1 }
+    }
+
     public func process(input: AudioBufferView, output: AudioBufferView, frameCount: Int, sampleRate: Double) {
+        takeLiveBands()
         output.copy(from: input, frameCount: frameCount)
         for i in 0..<bands.count {
             let band = bands[i]
