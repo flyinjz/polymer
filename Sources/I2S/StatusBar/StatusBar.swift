@@ -9,7 +9,7 @@ struct StatusBar: View {
 
     var body: some View {
         let library = browser.library
-        PanelBox {
+        PanelBox(.statusBar, height: 26) {
             HStack(spacing: 12.5) {
                 Text("\(Format.grouped(library.trackCount)) tracks")
                 separator
@@ -21,12 +21,12 @@ struct StatusBar: View {
                     Text("Scanning… \(Format.grouped(library.scanned)) files").foregroundStyle(theme.colors.textMuted)
                 }
             }
-            .font(fonts.status)
+            .styledFont(fonts.status)
             .foregroundStyle(theme.colors.textSecondary)
+            .element(.statusText)
             .padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 0))
             .frame(maxHeight: .infinity)
         }
-        .frame(height: 26)
     }
 
     private var separator: some View { theme.colors.separator.frame(width: 1, height: 10) }

@@ -17,12 +17,12 @@ struct RightPanel: View {
                 if covers[s] == nil, let key = t.coverKey { covers[s] = key }
             }
         }
-        return PanelBox {
+        return PanelBox(.collectionRail) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     Text(PanelGlyph.account).font(type.icon(20)).foregroundStyle(theme.colors.textSecondary)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Listener").font(type.mono(12)).frame(height: 16, alignment: .leading)
+                        Text("Listener").styledFont(type.mono(12)).frame(height: 16, alignment: .leading)
                         Text("\(Format.grouped(library.trackCount)) tracks · \(library.albums.count) \(library.albums.count == 1 ? "album" : "albums")").font(type.mono(10))
                             .foregroundStyle(theme.colors.textMuted).lineLimit(1).frame(height: 15, alignment: .leading)
                     }
@@ -31,15 +31,19 @@ struct RightPanel: View {
                 }
                 .padding(EdgeInsets(top: 10, leading: 11.5, bottom: 0, trailing: 17))
                 HStack(spacing: 0) {
-                    Text("playlists").font(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
+                    Text("playlists").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
+                        .element(.sectionLabels)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(PanelGlyph.plus).font(type.icon(15)).foregroundStyle(theme.colors.textMuted)
                 }
                 .frame(height: 20)
                 .padding(EdgeInsets(top: 23, leading: 15, bottom: 5, trailing: 20))
-                ForEach(LibrarySection.smart, id: \.self) { s in
-                    playlist(s, count: counts[s] ?? 0, cover: covers[s], type)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(LibrarySection.smart, id: \.self) { s in
+                        playlist(s, count: counts[s] ?? 0, cover: covers[s], type)
+                    }
                 }
+                .element(.railRows)
             }
         }
         .foregroundStyle(theme.colors.textPrimary)
@@ -58,8 +62,8 @@ struct RightPanel: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(section.title).font(type.mono(12)).lineLimit(1).frame(height: 16, alignment: .leading)
-                Text("Smart · \(count) \(count == 1 ? "song" : "songs")").font(type.mono(10))
+                Text(section.title).styledFont(type.mono(12)).lineLimit(1).frame(height: 16, alignment: .leading)
+                Text("Smart · \(count) \(count == 1 ? "song" : "songs")").styledFont(type.mono(10))
                     .foregroundStyle(theme.colors.textMuted).lineLimit(1).frame(height: 15, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

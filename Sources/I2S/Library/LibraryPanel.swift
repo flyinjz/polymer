@@ -12,12 +12,12 @@ struct LibraryPanel: View {
     var body: some View {
         let type = PanelType(fonts: fonts)
         let library = browser.library
-        PanelBox {
+        PanelBox(.libraryPanel) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(heading).font(type.bold(22)).lineLimit(1).frame(height: 28, alignment: .leading)
-                    Text(countLine).font(type.mono(11)).foregroundStyle(theme.colors.textMuted).frame(height: 17, alignment: .leading)
-                    toolbar(type).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
+                    Text(heading).styledFont(type.bold(22)).lineLimit(1).frame(height: 28, alignment: .leading).element(.libraryTitle)
+                    Text(countLine).styledFont(type.mono(11)).foregroundStyle(theme.colors.textMuted).frame(height: 17, alignment: .leading).element(.librarySummary)
+                    toolbar(type).element(.libraryToolbar).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
                 }
                 .padding(EdgeInsets(top: 16.5, leading: 18.5, bottom: 16, trailing: 17))
                 if library.trackCount == 0 {
@@ -27,10 +27,12 @@ struct LibraryPanel: View {
                     GroupList(browser: browser, type: type)
                 } else {
                     LibraryHeader(browser: browser)
-                        .font(type.mono(10.5))
+                        .styledFont(type.mono(10.5))
+                        .element(.tableHeaderText)
                         .frame(height: 24)
+                        .element(.tableHeader)
                     HairlineDivider()
-                    table(type)
+                    table(type).element(.tableText)
                 }
             }
         }
@@ -247,26 +249,29 @@ private struct LibraryRow: View {
     let type: PanelType
     let play: @MainActor () -> Void
     @Environment(\.theme) private var theme
+    @Environment(\.textLook) private var look
+    @Environment(\.customizeScale) private var scale
 
     var body: some View {
-        let main = isCurrent ? theme.colors.accent : theme.colors.textPrimary
-        let other = isCurrent ? theme.colors.accent : theme.colors.textSecondary
+        let main = look.color(isCurrent ? theme.colors.accent : theme.colors.textPrimary)
+        let other = look.color(isCurrent ? theme.colors.accent : theme.colors.textSecondary)
+        let font = look.font(type.mono(11.5), scale: scale)
         HStack(spacing: 0) {
             Group {
                 if isCurrent {
                     Text(PanelGlyph.speaker).font(type.icon(11)).foregroundStyle(theme.colors.accent).offset(x: 5)
                 } else {
-                    Text(track.trackNumber.map(String.init) ?? "").font(type.mono(11.5)).foregroundStyle(theme.colors.textSecondary)
+                    Text(track.trackNumber.map(String.init) ?? "").font(font).foregroundStyle(look.color(theme.colors.textSecondary))
                 }
             }
             .frame(width: 45, alignment: .trailing)
-            LibraryCell.text(track.title, main, width: nil, type)
-            LibraryCell.text(track.artist.isEmpty ? track.displayArtist : track.artist, other, width: 106, trailing: 25, type)
-            LibraryCell.text(track.displayAlbum, other, width: 127, type)
-            Text(Format.clock(Int(track.duration))).font(type.mono(11.5)).foregroundStyle(other)
+            LibraryCell.text(track.title, main, width: nil, font)
+            LibraryCell.text(track.artist.isEmpty ? track.displayArtist : track.artist, other, width: 106, trailing: 25, font)
+            LibraryCell.text(track.displayAlbum, other, width: 127, font)
+            Text(Format.clock(Int(track.duration))).font(font).foregroundStyle(other)
                 .frame(width: 40, alignment: .trailing).padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4))
-            LibraryCell.text(track.genre, other, width: 86, trailing: 20, type).padding(EdgeInsets(top: 0, leading: 15, bottom: 0, trailing: 0))
-            LibraryCell.text(track.format, other, width: 52, type)
+            LibraryCell.text(track.genre, other, width: 86, trailing: 20, font).padding(EdgeInsets(top: 0, leading: 15, bottom: 0, trailing: 0))
+            LibraryCell.text(track.format, other, width: 52, font)
             Text(PanelGlyph.note).font(type.icon(9)).foregroundStyle(theme.colors.textMuted).frame(width: 28)
         }
         .frame(height: 21)
@@ -277,8 +282,8 @@ private struct LibraryRow: View {
 
 private enum LibraryCell {
     @MainActor @ViewBuilder
-    static func text(_ s: String, _ color: Color, width: Double?, trailing: Double = 4, _ type: PanelType) -> some View {
-        let t = Text(s).font(type.mono(11.5)).foregroundStyle(color).lineLimit(1)
+    static func text(_ s: String, _ color: Color, width: Double?, trailing: Double = 4, _ font: Font) -> some View {
+        let t = Text(s).font(font).foregroundStyle(color).lineLimit(1)
             .padding(EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: trailing))
         if let width {
             t.frame(width: width, alignment: .leading)

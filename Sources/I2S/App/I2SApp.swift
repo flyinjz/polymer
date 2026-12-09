@@ -11,9 +11,12 @@ struct I2S: PolymerApplication {
     let library: MusicLibrary
     let player: Player
     let browser: Browser
+    /// Customize styles, tokens, layout and workspaces, saved beside the library (`--data` moves both).
+    let customize: CustomizeStore
 
     init() {
         library = MusicLibrary()
+        customize = CustomizeStore(folder: Self.isHeadless ? nil : library.dataFolder)
         player = Player(library: library, outputEnabled: !Self.isHeadless)
         browser = Browser(library: library)
     }
@@ -30,15 +33,16 @@ struct I2S: PolymerApplication {
     /// The live window: the saved library at once, then a rescan and the folder watch.
     func makeBody() -> some View {
         library.open(headless: Self.isHeadless)
-        return MainWindow(player: player, browser: browser, fonts: fonts)
+        return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize)
     }
 
     /// Fixture screens for headless captures; they never read or write a real folder.
     func registerScreens(in screens: ScreenRegistry) {
         let fonts = fonts
         let size = windowConfig.initialSize
-        func window(_ library: MusicLibrary, _ player: Player? = nil) -> MainWindow {
-            MainWindow(player: player ?? Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts)
+        func window(_ library: MusicLibrary, _ player: Player? = nil, customize: CustomizeStore = CustomizeStore()) -> MainWindow {
+            MainWindow(player: player ?? Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts,
+                       customize: customize)
         }
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
             window(ScratchLibrary.musicLibrary([]))
@@ -49,6 +53,15 @@ struct I2S: PolymerApplication {
         screens.register(name: "main-playing", description: "Library of 400 songs, the first playing at 0:02", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
+        }
+        for (name, tab) in [("main-customize", InspectorTab.element), ("main-customize-element", .element), ("main-customize-layers", .layers),
+                            ("main-customize-global", .global), ("main-customize-spaces", .spaces)] {
+            screens.register(name: name, description: "Customize with the track title selected, inspector on \(tab.rawValue)", defaultSize: size) {
+                window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(tab: tab))
+            }
+        }
+        screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
+            window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }
     }
 
@@ -61,6 +74,6 @@ struct I2S: PolymerApplication {
         },
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             Player.perfChecks(fonts: fonts)
-        }] + AppSelfTests.all(fonts: fonts)
+        }] + AppSelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
     }
 }

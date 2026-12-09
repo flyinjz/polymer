@@ -1,26 +1,37 @@
 import Polymer
 
 /// The window's top strip: window squares and the sidebar toggle on the left, the search field
-/// centred on the window, and the download / library / theme icons on the right.
+/// centred on the window, and the download / library / Customize icons on the right. While
+/// customizing, the Customize banner takes the search field's place.
 struct TopBar: View {
     let fonts: UIFonts
     @Binding var sidebarVisible: Bool
+    let customize: CustomizeStore
     @State private var query = ""
     @Environment(\.theme) private var theme
 
     var body: some View {
         ZStack {
             HStack(spacing: 0) {
-                HStack(spacing: 6.5) { square; square; square }
+                HStack(spacing: 6.5) { square; square; square }.element(.windowControls)
                 Button { sidebarVisible.toggle() } label: { sidebarIcon }.accessibilityIdentifier("sidebar-toggle")
+                    .element(.sidebarToggle)
                     .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 0))
                 Spacer()
                 HStack(spacing: 6) {
-                    icon(Glyph.download); icon(Glyph.library); icon(Glyph.brush)
+                    icon(Glyph.download); icon(Glyph.library)
+                    Button { customize.isCustomizing.toggle() } label: {
+                        Text(Glyph.brush).font(fonts.icon)
+                            .foregroundStyle(customize.isCustomizing ? theme.colors.accent : theme.colors.textSecondary)
+                            .frame(width: 28, height: 28)
+                    }
+                    .accessibilityIdentifier("customize")
+                    .help("Customize")
                 }
+                .element(.toolbarButtons)
             }
             .padding(EdgeInsets(top: 0, leading: 14.5, bottom: 0, trailing: 6.5))
-            search
+            if customize.isCustomizing { banner } else { search.element(.searchField) }
         }
         .frame(height: 46)
     }
@@ -45,6 +56,34 @@ struct TopBar: View {
     /// A toolbar icon that has nothing to open yet.
     private func icon(_ glyph: String) -> some View {
         Text(glyph).font(fonts.icon).foregroundStyle(theme.colors.textSecondary).frame(width: 28, height: 28)
+    }
+
+    /// "customize", what the pointer can do, and Done.
+    private var banner: some View {
+        let hint: String = {
+            let n = customize.engine.selection.count
+            if n > 1 { return "\(n) selected · edits apply to all · right-click to copy style" }
+            switch customize.primary?.kind {
+            case .text?: return "scroll to size · ↑↓ nudge · ⇧-click adds · right-click for more"
+            case .panel?: return "drag to move · edges resize and snap · ⇧-click adds"
+            case .controls?: return "drag to move · scroll to size · ⇧-click adds"
+            case nil: return "click to select · ⇧-click adds · drag a grip to move a pane · esc to finish"
+            }
+        }()
+        return HStack(spacing: 10) {
+            Text(Glyph.brush).font(fonts.iconSmall).foregroundStyle(theme.colors.accent)
+            Text("customize").font(fonts.search).foregroundStyle(theme.colors.textPrimary)
+            Text(hint).font(fonts.search).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
+            Button { customize.isCustomizing = false } label: {
+                Text("Done").font(fonts.search).foregroundStyle(theme.colors.accentText)
+                    .padding(horizontal: 8).frame(height: 22).background(theme.colors.accent)
+            }
+            .accessibilityIdentifier("customize-done")
+        }
+        .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 2))
+        .frame(height: 28)
+        .background(Color(white: 0, opacity: 0.85))
+        .border(theme.colors.accent.opacity(0.7))
     }
 
     private var search: some View {

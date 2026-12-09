@@ -24,32 +24,73 @@ struct PanelType {
     func icon(_ size: Double) -> Font { Font(fonts.icon.face, size: size) }
 }
 
-/// A panel's box: a faint dark fill, a 1px border and brighter corner ticks.
+/// A panel's box: a faint dark fill, a 1px border and brighter corner ticks. With an `element`
+/// it is customizable and takes that element's style (padding, fill, borders per side, ticks,
+/// depth, height) and the window's tokens (panel opacity, border width, ticks).
 struct PanelBox<Content: View>: View {
+    let element: CustomElement?
+    let height: Double?
     let content: Content
     @Environment(\.theme) private var theme
+    @Environment(\.customizeStore) private var store
 
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
-
-    var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipped()
-            .background(Color(white: 0, opacity: 0.55))
-            .border(theme.colors.border)
-            .overlay(ZStack {
-                tick(.topLeading); tick(.topTrailing); tick(.bottomLeading); tick(.bottomTrailing)
-            }.padding(-1))
+    init(_ element: CustomElement? = nil, height: Double? = nil, @ViewBuilder content: () -> Content) {
+        self.element = element
+        self.height = height
+        self.content = content()
     }
 
-    private func tick(_ corner: Alignment) -> some View {
+    var body: some View {
+        let s = element.flatMap { store?.style($0) } ?? ElementStyle()
+        let t = store?.tokens ?? DesignTokens()
+        let depth = Double(s.depth ?? 0)
+        let box = content
+            .padding(s.padding ?? 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+            .background(ZStack {
+                Color(white: 0, opacity: t.panelOpacity)
+                if let fill = s.fill { Color(hex: fill, opacity: s.fillOpacity ?? 0.5) }
+            })
+            .border(theme.colors.border, width: t.borderWidth)
+            .overlay(ZStack {
+                if let border = s.border {
+                    EdgeBorder(sides: s.borderSides ?? .all, width: s.borderWidth ?? 1, color: Color(hex: border))
+                }
+                if s.ticks ?? t.cornerTicks {
+                    tick(.topLeading, t.tickLength); tick(.topTrailing, t.tickLength)
+                    tick(.bottomLeading, t.tickLength); tick(.bottomTrailing, t.tickLength)
+                }
+            }.padding(-1).allowsHitTesting(false))
+            .background(depth > 0 ? Color(white: 0, opacity: 0.35 + depth * 0.1).offset(y: depth * 3).padding(-depth * 2) : nil)
+            .frame(height: s.height ?? height)
+        if let element { box.element(element) } else { box }
+    }
+
+    private func tick(_ corner: Alignment, _ length: Double) -> some View {
         let color = theme.colors.textSecondary
         return ZStack(alignment: corner) {
-            color.frame(width: 6, height: 1)
-            color.frame(width: 1, height: 6)
+            color.frame(width: length, height: 1)
+            color.frame(width: 1, height: length)
         }
-        .frame(width: 6, height: 6)
+        .frame(width: length, height: length)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner)
+    }
+}
+
+/// A border on chosen sides only.
+private struct EdgeBorder: View {
+    let sides: BorderSides
+    let width: Double
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            if sides.contains(.top) { color.frame(height: width).frame(maxHeight: .infinity, alignment: .top) }
+            if sides.contains(.bottom) { color.frame(height: width).frame(maxHeight: .infinity, alignment: .bottom) }
+            if sides.contains(.leading) { color.frame(width: width).frame(maxWidth: .infinity, alignment: .leading) }
+            if sides.contains(.trailing) { color.frame(width: width).frame(maxWidth: .infinity, alignment: .trailing) }
+        }
     }
 }
 

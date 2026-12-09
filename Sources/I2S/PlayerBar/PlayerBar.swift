@@ -10,7 +10,7 @@ struct PlayerBar: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        PanelBox {
+        PanelBox(.playerBar, height: 58) {
             ZStack {
                 HStack(spacing: 0) {
                     transport
@@ -21,7 +21,6 @@ struct PlayerBar: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(height: 58)
     }
 
     private var transport: some View {
@@ -35,6 +34,7 @@ struct PlayerBar: View {
             IconButton(glyph: player.repeatMode == .one ? Glyph.repeatOne : Glyph.repeatAll, font: fonts.iconSmall,
                        color: player.repeatMode == .off ? nil : on) { player.cycleRepeat() }.accessibilityIdentifier("repeat")
         }
+        .element(.transportButtons)
         .padding(EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 0))
     }
 
@@ -47,10 +47,10 @@ struct PlayerBar: View {
                 theme.colors.surfaceElevated.frame(width: 44, height: 44)
             }
             VStack(spacing: 0) {
-                Text(track?.title ?? "Nothing playing").font(fonts.title).foregroundStyle(theme.colors.textPrimary).lineLimit(1).frame(height: 17)
-                Text(track.map { "\($0.displayArtist) — \($0.displayAlbum)" } ?? " ").font(fonts.status)
-                    .foregroundStyle(theme.colors.textSecondary).lineLimit(1).frame(height: 17)
-                PlayerTimeline(player: player, font: fonts.time).frame(height: 18)
+                Text(track?.title ?? "Nothing playing").styledFont(fonts.title).foregroundStyle(theme.colors.textPrimary).lineLimit(1).frame(height: 17).element(.playerTitle)
+                Text(track.map { "\($0.displayArtist) — \($0.displayAlbum)" } ?? " ").styledFont(fonts.status)
+                    .foregroundStyle(theme.colors.textSecondary).lineLimit(1).frame(height: 17).element(.playerSubtitle)
+                PlayerTimeline(player: player, font: fonts.time).element(.playerTimes).frame(height: 18)
             }
             .frame(width: 412)
             .padding(EdgeInsets(top: 3, leading: 0, bottom: 0, trailing: 0))
@@ -71,6 +71,7 @@ struct PlayerBar: View {
         }
         .font(fonts.icon)
         .foregroundStyle(theme.colors.textSecondary)
+        .element(.playerSideButtons)
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
     }
 
@@ -81,6 +82,8 @@ private struct PlayerTimeline: View {
     let player: Player
     let font: Font
     @Environment(\.theme) private var theme
+    @Environment(\.textLook) private var look
+    @Environment(\.customizeScale) private var scale
 
     var body: some View {
         let position = player.position, duration = player.duration
@@ -89,7 +92,7 @@ private struct PlayerTimeline: View {
             BarSlider(value: position, range: 0...max(duration, 0.001), width: 335) { player.seek($0) }
             Text("-" + Format.clock(Int(max(duration - position, 0)))).frame(width: 30, alignment: .leading)
         }
-        .font(font)
-        .foregroundStyle(theme.colors.textMuted)
+        .font(look.font(font, scale: scale))
+        .foregroundStyle(look.color(theme.colors.textMuted))
     }
 }
