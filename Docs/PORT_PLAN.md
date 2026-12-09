@@ -11,11 +11,11 @@ virtualised lists, `--self-test perf` limits never loosened; measure headless.
 Every element: id + `.customizable` + right-click menu (Customize is the signature feature).
 
 ## Waves (2 agents at a time; each ends with tree building, all self-tests + `polymer check app.purity`, handoff lines)
-1. THEME: Theme/Theme, AlbumTheme (cover-derived palette), Typography, AppSettings, ThemeCatalog; Core SkinRules, Palettes, ThemeGenerator, CustomTheme, SettingsData; Glass.swift, WindowChrome, MainWindowView pane layout (PaneLayouts), AppDialog.
+1. THEME (owner 2026-12-09: the old skins are DROPPED; no ThemeCatalog/SkinRules/ThemeGenerator/CustomTheme/Palettes, no skin picker; one default look + cover-derived accent/backdrop; a new theme creator will live inside the Customize menu, built on a plain serialisable Theme model): Theme/Theme, AlbumTheme (cover-derived palette), Typography, AppSettings; Core SettingsData; Glass.swift, WindowChrome, MainWindowView pane layout (PaneLayouts), AppDialog.
 2. LIBRARY UI: TrackTableView (on PolymerTable), LibraryHeaderView, LibraryChrome, CollectionRailView, SidebarView + SmartPlaylistEditor, StatusBar, ArtworkView/ArtworkStore.
 3. PLAYER: PlayerBarView, NowPlayingPanelView, LyricsPanelView (+LyricsFinder local .lrc), Spectrum/SpectrumView, Up Next, mini + EQ (built, review vs EqualizerView 995 lines).
 4. PAGES: LibraryPages (albums/artists/liked), AlbumDetail, ArtistGridView, ProfilePage, PageParts; ListenHistory logic (no seal), ProfileStats.
-5. OVERLAYS: CommandPaletteView, SettingsView (+Components, Previews, IconSettings, ThemeGeneratorSheet, FontMenu, CustomColorPicker), Customize editor parity (Inspector 754, Overlay 775, Store 416, PaneResize).
+5. OVERLAYS: CommandPaletteView, SettingsView (+Components, Previews, IconSettings, FontMenu (ThemeGeneratorSheet is replaced by the new theme creator in Customize), CustomColorPicker), Customize editor parity (Inspector 754, Overlay 775, Store 416, PaneResize).
 6. LIBRARY MGMT: LibraryManagerView, MetadataPage/Sheets/Editor, DuplicateReviewView, MetadataWriter (tags), Duplicates, MetadataTools.
 7. DOWNLOADS UI on the fake network (S) and Core port leftovers (B: Playlist, SmartPlaylist, LibraryRules, Options, IconPackTables/IconRoles, CustomizeData) with the 114 core checks.
 Phase 2 (not now): networking, Soulseek, online metadata, crypto seal.
