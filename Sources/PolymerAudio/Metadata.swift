@@ -631,6 +631,11 @@ public enum AudioMetadataParser {
                 }
             case "COMM":
                 parseID3COMM(frameSliceBytes, range: frameStart..<fEnd, into: &meta)
+            case "USLT":
+                // Same layout as COMM (encoding, language, description, text); kept as `LYRICS`, the Vorbis key.
+                var lyrics = AudioMetadata(format: meta.format)
+                parseID3COMM(frameSliceBytes, range: frameStart..<fEnd, into: &lyrics)
+                if let text = lyrics.comment { meta.extraTags["LYRICS"] = text }
             case "TXXX":
                 parseID3TXXX(frameSliceBytes, range: frameStart..<fEnd, into: &meta)
             case "APIC":
@@ -1051,6 +1056,8 @@ public enum AudioMetadataParser {
                 meta.genre = readText()
             case 0xA9636D74: // ©cmt
                 meta.comment = readText()
+            case 0xA96C7972: // ©lyr
+                meta.extraTags["LYRICS"] = readText()
             case 0x74726B6E: // trkn
                 if valRange.count >= 4 {
                     let num = Int(bytes.u16(at: valStart + 2))

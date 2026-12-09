@@ -251,6 +251,7 @@ import PolymerAudio
                 ("TXXX", AudioMetadataParser.makeID3TXXXBody(description: "REPLAYGAIN_TRACK_GAIN", value: "-4.20 dB", encoding: 1)),
                 ("TXXX", AudioMetadataParser.makeID3TXXXBody(description: "REPLAYGAIN_TRACK_PEAK", value: "0.912", encoding: 0)),
                 ("TXXX", AudioMetadataParser.makeID3TXXXBody(description: "MOOD", value: "Calm", encoding: 0)),
+                ("USLT", AudioMetadataParser.makeID3COMMBody(language: "eng", shortDescription: "", text: "[00:01.00]First\n[00:02.50]Second", encoding: 1)),
                 ("APIC", AudioMetadataParser.makeID3APICBody(mime: "image/png", pictureType: 3, description: "Cover", imageData: pngArtwork)),
             ],
             trailingAudio: rawMP3
@@ -271,6 +272,7 @@ import PolymerAudio
         c.expectClose(id3v23Meta.replayGainTrackDB ?? 0, -4.2, tolerance: 1e-6, "ID3v2.3 TXXX RG track dB")
         c.expectClose(id3v23Meta.replayGainTrackPeak ?? 0, 0.912, tolerance: 1e-6, "ID3v2.3 TXXX RG track peak")
         c.expectEqual(id3v23Meta.extraTags["MOOD"], "Calm", "ID3v2.3 custom TXXX tag")
+        c.expectEqual(id3v23Meta.extraTags["LYRICS"], "[00:01.00]First\n[00:02.50]Second", "ID3v2.3 USLT lyrics as LYRICS")
         c.expectEqual(id3v23Meta.artworkMIME, "image/png", "ID3v2.3 APIC MIME")
         c.expectEqual(id3v23Meta.artwork, pngArtwork, "ID3v2.3 APIC artwork bytes")
         c.expectEqual(id3v23Meta.sampleRate, 44_100, "ID3v2.3 trailing MP3 frame sampleRate")
