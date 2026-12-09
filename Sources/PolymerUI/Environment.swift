@@ -75,8 +75,19 @@ private func sameValue(_ a: Any, _ b: Any) -> Bool {
     guard ObjectIdentifier(type(of: a)) == ObjectIdentifier(type(of: b)) else { return false }
     if let e = a as? any Equatable { return e.isEqual(to: b) }
     if type(of: a) is AnyObject.Type { return (a as AnyObject) === (b as AnyObject) }
+    // An optional class instance (`Store?`): same when both are nil or the same instance.
+    if let x = a as? any OptionalValue, let y = b as? any OptionalValue {
+        switch (x.wrappedAny, y.wrappedAny) {
+        case (nil, nil): return true
+        case let (u?, v?): return sameValue(u, v)
+        default: return false
+        }
+    }
     return false
 }
+
+private protocol OptionalValue { var wrappedAny: Any? { get } }
+extension Optional: OptionalValue { fileprivate var wrappedAny: Any? { self.map { $0 as Any } } }
 
 /// Button styles: also the same when of one type with no stored properties.
 private func sameStyle<S: ButtonStyle>(_ a: S, _ b: any ButtonStyle) -> Bool {

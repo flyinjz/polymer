@@ -578,31 +578,25 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
     let content: Content
 
     @Environment(\.customizeState) private var state
-
-    var body: some View {
-        if let state {
-            CustomizedContent(id: id, marksElement: marksElement, state: state, content: content)
-        } else if marksElement {
-            content.accessibilityIdentifier(id)
-        } else {
-            content
-        }
-    }
-}
-
-private struct CustomizedContent<Content: View>: View, HiddenFromElementTree {
-    let id: String
-    let marksElement: Bool
-    let state: CustomizeState
-    let content: Content
-
     @Environment(\.theme) private var theme
     @Environment(\.font) private var envFont
     @Environment(\.foregroundColor) private var envForeground
     @Environment(\.allowsHitTesting) private var hitTesting
     @State private var dragBase: Point? = nil
 
+    // One view (not a wrapper around a second one): every customizable element costs one body.
     var body: some View {
+        if let state {
+            customized(state)
+        } else if marksElement {
+            content.accessibilityIdentifier(id)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func customized(_ state: CustomizeState) -> some View {
         let customization = state.customization(for: id)
         if customization.isHidden {
             EmptyView()
@@ -624,7 +618,7 @@ private struct CustomizedContent<Content: View>: View, HiddenFromElementTree {
                 .padding(customization.paddingOverride ?? .zero)
                 .background(backgroundLayer(customization))
                 .allowsHitTesting(editing ? false : hitTesting)
-                .overlay(outline)
+                .overlay(outline(state))
                 .contentShape(Rectangle())
                 .onClick { click in state.select(id, modifiers: click.modifiers) }
                 .onHover { inside in
@@ -664,7 +658,7 @@ private struct CustomizedContent<Content: View>: View, HiddenFromElementTree {
 
     /// While customizing: the outline, accent when selected, lighter when hovered.
     @ViewBuilder
-    private var outline: some View {
+    private func outline(_ state: CustomizeState) -> some View {
         if state.isCustomizing {
             let selected = state.isSelected(id)
             let hovered = state.hoveredTarget == id

@@ -203,6 +203,8 @@ final class TreeState {
     let queue = InvalidationQueue()
     /// Number of `body` evaluations so far, for checks and measurements.
     var bodyEvaluations = 0
+    /// Type names of evaluated bodies while non-nil (a tracing aid for perf checks).
+    var bodyLog: [String]? = nil
     /// Set when a lazy stack needs another layout pass: its rows' real sizes
     /// replaced estimates, or scrolling brought other rows into view.
     var layoutRequested = false
@@ -352,7 +354,7 @@ final class HostNode<V: View>: PassthroughNode, ViewHost {
     func reevaluate() {
         guard mounted else { return }
         evaluate()
-        invalidateLayoutUpward()
+        invalidateLayoutKeepingSize()
     }
 
     private func evaluate() {
@@ -367,6 +369,7 @@ final class HostNode<V: View>: PassthroughNode, ViewHost {
             storages = linker.storages
         }
         context.tree.bodyEvaluations += 1
+        if context.tree.bodyLog != nil { context.tree.bodyLog!.append(String(describing: type(of: view))) }
         let body = track(generation) { view.body }
         if info.equatable { self.body = body }
         var inner = innerContext

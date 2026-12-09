@@ -78,6 +78,13 @@ public final class ViewTree {
     /// Number of view bodies evaluated since the tree was made.
     public var bodyEvaluations: Int { state.bodyEvaluations }
 
+    /// Set to `[]` to record the type of every view whose body is evaluated (for finding
+    /// what a change re-evaluates); nil records nothing.
+    public var bodyLog: [String]? {
+        get { state.bodyLog }
+        set { state.bodyLog = newValue }
+    }
+
     /// Re-evaluates the views whose state changed and lays the tree out.
     /// Returns true when anything was evaluated.
     @discardableResult

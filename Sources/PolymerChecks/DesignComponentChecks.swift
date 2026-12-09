@@ -250,6 +250,7 @@ final class TableModel {
     var resized: [String: Double] = [:]
     var moved: [(String, Int)] = []
     var menuRan: [Set<Int>] = []
+    var dropped: [Int] = []
     init(count: Int) { self.count = count }
 }
 
@@ -267,7 +268,7 @@ struct TableScreen: View {
         PolymerTable(rowCount: model.count, row: { $0 }, id: { $0 }, columns: columns,
                      selection: Binding(get: { model.selection }, set: { model.selection = $0 }),
                      sort: Binding(get: { model.sort }, set: { model.sort = $0 }),
-                     playingRow: model.playing, striped: true,
+                     playingRow: model.playing, striped: true, dragsRows: true,
                      onActivate: { model.activated.append($0) },
                      onColumnResize: { model.resized[$0] = $1 },
                      onColumnMove: { model.moved.append(($0, $1)) },
@@ -276,6 +277,14 @@ struct TableScreen: View {
                          .divider,
                          .action("Remove", destructive: true) {},
                      ] })
+            .overlay(VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Text("Drop here").padding(4).background(theme.colors.surface)
+                        .dropDestination(for: Int.self) { rows, _ in model.dropped = rows.sorted(); return true }
+                }
+            })
             .font(font)
             .background(theme.colors.background)
     }
@@ -463,6 +472,22 @@ public let designWidgetChecks: [Check] = [
         }
         c.expectEqual(model.moved.first?.0, "Title", "dragging a header reports a move")
         c.expectEqual(model.moved.first?.1, 2, "past the next column's middle")
+
+        // Dragging a selected row carries the selection; an unselected one carries itself.
+        @MainActor func drag(_ text: String) {
+            guard let p = tree.point(ofText: text), let d = tree.point(ofText: "Drop here") else { return }
+            tree.pointerDown(at: p)
+            tree.pointerMoved(to: Point(x: p.x + 10, y: p.y + 10))
+            tree.pointerMoved(to: d)
+            tree.pointerUp(at: d)
+        }
+        tree.scroll(at: Point(x: 300, y: 200), dy: -1e9)
+        model.selection = [2, 3]
+        drag("Track 3")
+        c.expectEqual(model.dropped, [2, 3], "a selected row drags the selection")
+        drag("Track 5")
+        c.expectEqual(model.dropped, [5], "an unselected row drags itself")
+        c.expectEqual(model.selection, [2, 3], "dragging does not change the selection")
     },
 
     Check("design.table.perf") { c in
@@ -479,6 +504,12 @@ public let designWidgetChecks: [Check] = [
         let insideRow = tree.bodyEvaluations - evals
 
         c.expect(insideRow <= 10, "scrolling within a row runs no row bodies, only the table, header and scroll bar (\(insideRow) bodies)")
+        // Past one row: one slot gets a new row, the others only move.
+        evals = tree.bodyEvaluations
+        tree.scroll(at: Point(x: 300, y: 200), dy: 24)
+        _ = tree.render(background: bg)
+        let oneRow = tree.bodyEvaluations - evals
+        c.expect(oneRow <= insideRow + 3, "scrolling one row re-evaluates one row's bodies more than a scroll within a row (\(oneRow) vs \(insideRow))")
         // Across 300 frames of 7pt: bodies per frame bounded by the rows that fit.
         let clock = ContinuousClock()
         evals = tree.bodyEvaluations

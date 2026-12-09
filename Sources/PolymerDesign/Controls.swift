@@ -23,9 +23,11 @@ struct ThemedSurfaceFill: View {
 // MARK: HairlineDivider
 
 /// A crisp 1-physical-pixel (or explicit theme-border) divider using `Theme.colors.hairline`.
-public struct HairlineDivider: View {
+public struct HairlineDivider: View, Equatable {
     public let axis: Axis
     public let color: Color?
+
+    nonisolated public static func == (a: HairlineDivider, b: HairlineDivider) -> Bool { a.axis == b.axis && a.color == b.color }
 
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var displayScale
@@ -396,11 +398,15 @@ public struct PolymerSlider: View {
 // MARK: PolymerScrollBar
 
 /// Theme-styled overlay scroll indicator bar respecting `Theme.scrollIndicators` and `.scrollIndicators(_:)`.
-public struct PolymerScrollBar: View {
+public struct PolymerScrollBar: View, Equatable {
     public let axis: Axis
     public let contentLength: Double
     public let viewportLength: Double
     public let offset: Double
+
+    nonisolated public static func == (a: PolymerScrollBar, b: PolymerScrollBar) -> Bool {
+        a.axis == b.axis && a.contentLength == b.contentLength && a.viewportLength == b.viewportLength && a.offset == b.offset
+    }
 
     @Environment(\.theme) private var theme
     @Environment(\.scrollIndicatorVisibility) private var visibilityOverride

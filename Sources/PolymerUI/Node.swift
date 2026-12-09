@@ -71,6 +71,18 @@ class Node {
         needsPlacement = true
     }
 
+    /// After this node's content changed (its children are already invalidated): when it still
+    /// answers each proposal it was asked before with the same size, it is placed again in its old
+    /// frame and no ancestor is laid out; otherwise this and every ancestor are invalidated.
+    final func invalidateLayoutKeepingSize() {
+        let old = sizeCache
+        let placed = frame
+        invalidateLayout()
+        guard !old.isEmpty, parent != nil else { invalidateLayoutUpward(); return }
+        for (p, s) in old where measure(p) != s { invalidateLayoutUpward(); return }
+        place(placed)
+    }
+
     /// Invalidates this node and every ancestor (their sizes may depend on it).
     final func invalidateLayoutUpward() {
         var n: Node? = self

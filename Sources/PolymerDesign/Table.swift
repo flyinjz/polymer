@@ -1,7 +1,7 @@
 // Table (G1): a virtualised table for very long lists (a 100k-track library).
 // Only the rows that fit are built, in fixed slots that are reused as the
 // table scrolls: a scroll within a row moves pixels only, a scroll past a row
-// re-evaluates the slots whose row changed, never more than fit. The table
+// re-evaluates only the slots that get a new row (one per row scrolled). The table
 // scrolls itself (wheel, keys, scroll bar look), so nothing grows with the
 // row count except the app's own data.
 import PolymerApp
@@ -22,12 +22,17 @@ public struct TableColumn<Row> {
     public var width: Width
     public var alignment: TextAlignment
     public var isSortable: Bool
+    /// Digits all take one width (numbers, times), so columns of them line up.
+    public var monospacedDigits: Bool
+    /// Drawn in the secondary text colour (every column but the main one, usually).
+    public var isSecondary: Bool
     public var value: @MainActor (Row) -> String
 
     public init(_ title: String, id: String? = nil, width: Width = .flexible(min: 60), alignment: TextAlignment = .leading,
-                sortable: Bool = true, value: @escaping @MainActor (Row) -> String) {
+                sortable: Bool = true, monospacedDigits: Bool = false, secondary: Bool = false,
+                value: @escaping @MainActor (Row) -> String) {
         self.id = id ?? title; self.title = title; self.width = width; self.alignment = alignment
-        self.isSortable = sortable; self.value = value
+        self.isSortable = sortable; self.monospacedDigits = monospacedDigits; self.isSecondary = secondary; self.value = value
     }
 }
 
@@ -59,6 +64,9 @@ public func tableColumnWidths<Row>(_ columns: [TableColumn<Row>], totalWidth: Do
 /// A SwiftUI-`Table`-like list of rows by index. Selection holds row ids (they survive re-sorting).
 /// Click selects, ⇧-click extends from the anchor, ⌘-click toggles, double-click (or Return) runs
 /// `onActivate`; arrows (⇧ extends), Page Up/Down, Home/End and ⌘A work while it has focus.
+/// Text that does not fit ends in "…". Header cells are `column-<id>` and rows `row-<index>` in the
+/// element tree. With `dragsRows`, a row drags the selection (or itself) as `[ID]` to any
+/// `.dropDestination(for: ID.self)`.
 public struct PolymerTable<Row, ID: Hashable>: View {
     let rowCount: Int
     let row: @MainActor (Int) -> Row
@@ -68,6 +76,9 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     @Binding var sort: TableSort?
     let playingRow: Int?
     let rowHeight: Double
+    let headerHeight: Double
+    let headerFont: Font?
+    let dragsRows: Bool
     let striped: Bool
     let contentVersion: Int
     let onActivate: (@MainActor (Int) -> Void)?
@@ -88,19 +99,20 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     ///   - menu: right-click menu for the selection (a right-click on an unselected row selects it first).
     public init(rowCount: Int, row: @escaping @MainActor (Int) -> Row, id: @escaping @MainActor (Int) -> ID,
                 columns: [TableColumn<Row>], selection: Binding<Set<ID>>, sort: Binding<TableSort?>,
-                playingRow: Int? = nil, rowHeight: Double = 24, striped: Bool = false, contentVersion: Int = 0,
+                playingRow: Int? = nil, rowHeight: Double = 24, headerHeight: Double? = nil, headerFont: Font? = nil,
+                striped: Bool = false, contentVersion: Int = 0, dragsRows: Bool = false,
                 onActivate: (@MainActor (Int) -> Void)? = nil,
                 onColumnResize: (@MainActor (String, Double) -> Void)? = nil,
                 onColumnMove: (@MainActor (String, Int) -> Void)? = nil,
                 menu: (@MainActor (Set<ID>) -> [MenuEntry])? = nil) {
         self.rowCount = rowCount; self.row = row; self.rowID = id; self.columns = columns
         self._selection = selection; self._sort = sort; self.playingRow = playingRow
-        self.rowHeight = rowHeight; self.striped = striped; self.contentVersion = contentVersion
+        self.rowHeight = rowHeight; self.headerHeight = headerHeight ?? rowHeight; self.headerFont = headerFont
+        self.dragsRows = dragsRows; self.striped = striped; self.contentVersion = contentVersion
         self.onActivate = onActivate; self.onColumnResize = onColumnResize; self.onColumnMove = onColumnMove
         self.menu = menu
     }
 
-    private var headerHeight: Double { rowHeight }
     private var bodyHeight: Double { max(0, viewport.height - headerHeight - 1) }
     /// Slots built: the rows that fit plus one for the partly shown row.
     private var slotCount: Int { min(rowCount, Int((bodyHeight / rowHeight).rounded(.up)) + 1) }
@@ -111,7 +123,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
         let first = Int(offset / rowHeight)
         let frac = offset - Double(first) * rowHeight
         VStack(alignment: .leading, spacing: 0) {
-            header(widths)
+            header(widths).tableFont(headerFont)
             HairlineDivider()
             // The rows sit in an overlay of the space the table was given, so how many are built
             // never changes the table's size.
@@ -119,12 +131,13 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                 .overlay(
                     ZStack(alignment: .topLeading) {
                         Color.clear
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(0..<slotCount) { slot in
-                                slotView(first + slot, widths: widths)
-                            }
+                        // Slot `s` shows the visible row whose index is `s` modulo the slot count, so a
+                        // scroll past a row gives a new row to one slot; the others only move.
+                        ForEach(0..<slotCount) { slot in
+                            let index = first + ((slot - first % slotCount) + slotCount) % slotCount
+                            slotView(index, widths: widths)
+                                .offset(y: Double(index - first) * rowHeight - frac)
                         }
-                        .offset(y: -frac)
                     }
                     .frame(height: bodyHeight, alignment: .topLeading)
                 )
@@ -150,6 +163,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                                 onSort: columns[i].isSortable ? { toggleSort(columns[i].id) } : nil,
                                 onResize: onColumnResize.map { hook in { w in hook(columns[i].id, w) } },
                                 onMove: onColumnMove.map { hook in { dx in hook(columns[i].id, moveTarget(i, dx: dx, widths: widths)) } })
+                    .accessibilityIdentifier("column-" + columns[i].id)
             }
         }
         .frame(height: headerHeight, alignment: .leading)
@@ -183,6 +197,8 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                     if inside { hovered = index } else if hovered == index { hovered = nil }
                 }
                 .onClick { click in clickRow(index, click) }
+                .tableRowDrag(dragsRows ? { selection.contains(id) ? Array(selection) : [id] } : nil)
+                .accessibilityIdentifier("row-\(index)")
                 .tableRowMenu(menu.map { build in
                     { () -> [MenuEntry] in
                         if !selection.contains(id) { selection = [id]; anchor = index; cursor = index }
@@ -299,12 +315,13 @@ private struct TableRowView<Row>: View, Equatable {
     var body: some View {
         let c = theme.colors
         let fill: Color = isSelected ? c.selection : isHovered ? c.hover : isStriped ? c.surface : .clear
-        let text: Color = isSelected ? c.accentText : isPlaying ? c.accent : c.textPrimary
         HStack(spacing: 0) {
             Rectangle().foregroundStyle(isPlaying ? c.accent : .clear).frame(width: 2, height: height)
             ForEach(0..<cells.columns.count) { i in
-                Text(cells.columns[i].value(cells.item))
-                    .foregroundStyle(text)
+                let column = cells.columns[i]
+                let text = Text(column.value(cells.item))
+                (column.monospacedDigits ? text.monospacedDigit() : text)
+                    .foregroundStyle(isSelected ? c.accentText : isPlaying ? c.accent : column.isSecondary ? c.textSecondary : c.textPrimary)
                     .lineLimit(1)
                     .multilineTextAlignment(cells.columns[i].alignment)
                     .padding(horizontal: 6)
@@ -321,7 +338,8 @@ private struct TableRowView<Row>: View, Equatable {
     }
 }
 
-private struct TableHeaderCell: View {
+/// Compared without its hooks: they act on the same table and column whenever the title is the same.
+private struct TableHeaderCell: View, Equatable {
     let title: String
     let width: Double
     let height: Double
@@ -333,6 +351,11 @@ private struct TableHeaderCell: View {
 
     @Environment(\.theme) private var theme
     @State private var startWidth: Double? = nil
+
+    nonisolated static func == (a: TableHeaderCell, b: TableHeaderCell) -> Bool {
+        a.title == b.title && a.width == b.width && a.height == b.height && a.alignment == b.alignment && a.indicator == b.indicator
+            && (a.onSort == nil) == (b.onSort == nil) && (a.onResize == nil) == (b.onResize == nil) && (a.onMove == nil) == (b.onMove == nil)
+    }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -370,5 +393,15 @@ extension View {
     @ViewBuilder
     fileprivate func tableRowMenu(_ entries: (@MainActor () -> [MenuEntry])?) -> some View {
         if let entries { polymerContextMenu(entries) } else { self }
+    }
+
+    @ViewBuilder
+    fileprivate func tableRowDrag<ID>(_ payload: (@MainActor () -> [ID])?) -> some View {
+        if let payload { draggable(payload()) } else { self }
+    }
+
+    @ViewBuilder
+    fileprivate func tableFont(_ font: Font?) -> some View {
+        if let font { self.font(font) } else { self }
     }
 }
