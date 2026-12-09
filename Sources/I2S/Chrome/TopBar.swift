@@ -15,6 +15,7 @@ struct TopBar: View {
             HStack(spacing: 0) {
                 HStack(spacing: 6.5) { square; square; square }.element(.windowControls)
                 Button { sidebarVisible.toggle() } label: { sidebarIcon }.accessibilityIdentifier("sidebar-toggle")
+                    .help(sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
                     .element(.sidebarToggle)
                     .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 0))
                 Spacer()
@@ -56,6 +57,7 @@ struct TopBar: View {
     /// A toolbar icon that has nothing to open yet.
     private func icon(_ glyph: String) -> some View {
         Text(glyph).font(fonts.icon).foregroundStyle(theme.colors.textSecondary).frame(width: 28, height: 28)
+            .help(Glyph.help(glyph))
     }
 
     /// "customize", what the pointer can do, and Done.

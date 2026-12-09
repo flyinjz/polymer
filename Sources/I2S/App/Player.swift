@@ -36,11 +36,28 @@ final class Player {
     @ObservationIgnored private var enginePos = 0
     /// Engine queue length, to know when the next track must be appended.
     @ObservationIgnored private var queued = 0
+    /// The equalizer's nodes, in graph order before the volume: preamp, ten bells, the spectrum tap.
+    @ObservationIgnored let preamp = GainNode(name: "Preamp")
+    @ObservationIgnored let eq = ParametricEQ(bands: EQProfile.graphicFrequencies.map { .peaking(frequency: $0, q: EQProfile.graphicQ, gainDB: 0) },
+                                              sampleRate: Player.sampleRate, channelCount: 2)
+    @ObservationIgnored let tap = SpectrumTap()
 
     init(library: MusicLibrary, outputEnabled: Bool = true) {
         self.library = library
         self.outputEnabled = outputEnabled
         engine = GaplessPlaybackEngine(outputFormat: AudioFormat(sampleRate: Self.sampleRate, channelCount: 2, bitDepth: 64))
+        engine.audioGraph.addNode(preamp)
+        engine.audioGraph.addNode(eq)
+        engine.audioGraph.addNode(tap)
+    }
+
+    /// Sets the equalizer while playing (lock-free; the audio thread takes it at its next block).
+    /// Off: every band and the preamp at 0 dB.
+    func setEqualizer(gains: [Double], preampDB: Double, enabled: Bool) {
+        preamp.gain = enabled ? AudioMath.dbToLinear(preampDB) : 1
+        eq.setBandsLive(EQProfile.graphicFrequencies.indices.map { i in
+            .peaking(frequency: EQProfile.graphicFrequencies[i], q: EQProfile.graphicQ, gainDB: enabled && gains.indices.contains(i) ? gains[i] : 0)
+        })
     }
 
     /// The playing track, with the library's current likes and plays.

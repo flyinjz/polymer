@@ -61,7 +61,7 @@ struct PlayerBar: View {
         HStack(spacing: 0) {
             Text(Glyph.lyrics).frame(width: 30)
             Text(Glyph.queue).frame(width: 30)
-            Text(Glyph.equalizer).frame(width: 30)
+            WindowsButton(font: fonts.icon)
             IconButton(glyph: player.volume > 0 ? Glyph.volume : Glyph.volumeOff, font: fonts.icon) {
                 if player.volume > 0 { unmuted = player.volume; player.setVolume(0) } else { player.setVolume(unmuted) }
             }

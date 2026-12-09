@@ -14,13 +14,17 @@ enum CustomElement: String, CaseIterable, Sendable {
     case windowControls
     // Top bar items (i2s only).
     case sidebarToggle, searchField, toolbarButtons, transportButtons, playerSideButtons, libraryToolbar
+    // Equalizer and Mini Player windows (meimei's eqGraph, eqPanels, eqLabels, miniTitle, miniArtist; the rest i2s only).
+    case eqGraph, eqPanels, eqLabels, eqToolbar, miniTitle, miniArtist, miniTimes, miniCover, miniTransport
 
     enum Kind { case panel, text, controls }
 
     var kind: Kind {
         switch self {
-        case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader: .panel
-        case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar: .controls
+        case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader,
+             .eqGraph, .eqPanels: .panel
+        case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
+             .eqToolbar, .miniCover, .miniTransport: .controls
         default: .text
         }
     }
@@ -60,6 +64,15 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .transportButtons: "transport"
         case .playerSideButtons: "player buttons"
         case .libraryToolbar: "library toolbar"
+        case .eqGraph: "eq graph"
+        case .eqPanels: "eq panels"
+        case .eqLabels: "eq labels"
+        case .eqToolbar: "eq toolbar"
+        case .miniTitle: "mini title"
+        case .miniArtist: "mini artist"
+        case .miniTimes: "mini times"
+        case .miniCover: "mini cover"
+        case .miniTransport: "mini transport"
         }
     }
 

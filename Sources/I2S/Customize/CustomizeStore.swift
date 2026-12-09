@@ -12,7 +12,7 @@
 // Polymer: CustomizeState.setStyles (per key, coalesced) with a check; Application syncs tree.modifierFlags.
 // Not done: tracking and legibility shadow stored but not drawn (no text API yet, G20); gray tone not
 // applied; the table does not narrow its columns; Global lacks icons/buttons/window-button sections;
-// click-row perf 55 -> 179 bodies (debug), position tick unchanged at 2 bodies.
+// click-row perf fixed 2026-12-09 (see PerfSelfTests): select 5 bodies, play 43.
 // Owner, in a real window: brush icon, click / ⇧-click / drag / scroll on parts, arrows, Esc,
 // right-click Hide / Copy Style, inspector sliders, pane edge drag (guides), Spaces Save / Import.
 import Polymer
@@ -96,6 +96,23 @@ final class CustomizeStore {
     func setLayout(_ layout: PaneLayout?, coalesce: String? = nil) {
         engine.setLayout(layout == .standard ? nil : layout, named: "panes", coalesce: coalesce)
         changed()
+    }
+
+    /// The track table's column order and widths, from header drags (part of the layout: undo, workspaces).
+    var tableColumns: TableColumns { _ = engine.revision; return engine.layout(TableColumns.self, named: "table") ?? TableColumns() }
+
+    func setTableColumns(_ columns: TableColumns, coalesce: String? = nil) {
+        engine.setLayout(columns == TableColumns() ? nil : columns, named: "table", coalesce: coalesce)
+        changed()
+    }
+
+    /// "Customize <element>…": the last entry of every right-click menu outside Customize mode.
+    func menuEntry(_ e: CustomElement) -> MenuEntry {
+        .action("Customize \(e.label.capitalizedFirst)…") { [self] in
+            isCustomizing = true
+            engine.select(e.rawValue)
+            tab = .element
+        }
     }
 
     func hide(_ e: CustomElement) {

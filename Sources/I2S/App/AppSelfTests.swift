@@ -10,7 +10,7 @@ enum AppSelfTests {
             AppSelfTest("player", description: "File playback advances, is audible, pauses, seeks at the file's rate and goes gapless to the next track") { player() },
             AppSelfTest("modes", description: "Next, shuffle, repeat and volume on generated files") { modes() },
             AppSelfTest("app-library", description: "Empty library state, Choose Folder, scanned songs in every panel") { library(fonts) },
-            AppSelfTest("app-play", description: "A row click plays the file; plays and last played are counted and saved") { play(fonts) },
+            AppSelfTest("app-play", description: "A row double-click plays the file; plays and last played are counted and saved") { play(fonts) },
             AppSelfTest("app-browse", description: "Filter, header sort, Group, sections, albums and liked songs") { browse(fonts) },
         ]
     }
@@ -143,7 +143,7 @@ enum AppSelfTests {
         var p = MusicSelfTests.Problems()
         let (lib, fs) = generated()
         let (tree, player, browser) = window(lib, fonts)
-        p.expect(tree.click(text: "Charlie"), "the Charlie row cannot be clicked")
+        p.expect(tree.click(text: "Charlie", count: 2), "the Charlie row cannot be clicked")
         p.expect(player.current?.title == "Charlie" && player.queue.map(\.id) == browser.rows.map(\.id), "click played \(player.current?.title ?? "nothing")")
         let peak = run(player, 1)
         p.expect(peak > 0.2, "row click is silent (peak \(peak))")
@@ -153,7 +153,7 @@ enum AppSelfTests {
         player.seek(2.8)
         _ = run(player, 0.5)                                                                   // gapless into Bravo
         p.expect(player.current?.title == "Bravo" && player.current?.plays == 1, "after Charlie: \(player.current?.title ?? "nothing"), \(player.current?.plays ?? -1) plays")
-        tree.click(text: "Delta")
+        tree.click(text: "Delta", count: 2)
         p.expect(player.current?.title == "Delta", "second click played \(player.current?.title ?? "nothing")")
         lib.saveNow()
         let again = MusicLibrary(dataFolder: lib.dataFolder, musicFolder: MusicSelfTests.root, files: fs, watcher: HeadlessFileWatcher())
@@ -169,18 +169,19 @@ enum AppSelfTests {
         var p = MusicSelfTests.Problems()
         let (lib, _) = generated()
         let (tree, player, browser) = window(lib, fonts)
-        p.expect(tree.click(id: "sort-title"), "Title cannot be clicked")
+        p.expect(tree.click(id: "column-title"), "Title cannot be clicked")
         p.expect(browser.rows.map(\.title) == ["alpha", "Bravo", "Charlie", "Delta"], "title sort \(browser.rows.map(\.title))")
-        p.expect(shows(tree, "Title ↑"), "sorted column is not marked")
-        tree.click(id: "sort-title")
+        p.expect(shows(tree, "↑"), "sorted column is not marked")
+        tree.click(id: "column-title")
         p.expect(browser.rows.map(\.title) == ["Delta", "Charlie", "Bravo", "alpha"], "title sort reversed \(browser.rows.map(\.title))")
-        tree.click(id: "sort-title")
+        tree.click(id: "column-title")
         p.expect(browser.sort == nil && browser.rows.map(\.title) == titles, "third click keeps \(String(describing: browser.sort))")
-        tree.click(id: "sort-title")
-        tree.click(text: "Bravo")
+        tree.click(id: "column-title")
+        tree.click(text: "Bravo", count: 2)
+        let playedFrom = player.current?.title ?? "nothing"
         player.next()
-        p.expect(player.current?.title == "Charlie", "next follows the sorted table: \(player.current?.title ?? "nothing")")
-        tree.click(id: "sort-title"); tree.click(id: "sort-title")
+        p.expect(player.current?.title == "Charlie", "next follows the sorted table: \(player.current?.title ?? "nothing") after \(playedFrom), sort \(String(describing: browser.sort)), rows \(browser.rows.map(\.title))")
+        tree.click(id: "column-title"); tree.click(id: "column-title")
         tree.click(id: "filter")
         for k in ["c", "H", "a"] { tree.key(k) }
         p.expect(browser.filter == "cHa", "typed filter \(browser.filter)")

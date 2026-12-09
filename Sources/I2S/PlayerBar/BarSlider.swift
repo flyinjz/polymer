@@ -2,12 +2,15 @@ import Polymer
 
 /// A thin bar with no thumb: the filled part is the value. Press or drag anywhere on it to set
 /// the value; Left and Right step it by a twentieth.
-struct BarSlider: View {
+struct BarSlider: View, Equatable {
     let value: Double
     let range: ClosedRange<Double>
     let width: Double
     let set: @MainActor (Double) -> Void
     @State private var anchor = FrameAnchor()
+
+    /// Compared without `set` (each slider's action is fixed).
+    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width }
 
     private var fraction: Double {
         let span = range.upperBound - range.lowerBound

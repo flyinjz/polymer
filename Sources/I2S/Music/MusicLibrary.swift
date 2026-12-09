@@ -62,11 +62,17 @@ final class MusicLibrary {
     private(set) var artists: [MusicArtist] = []
     private(set) var totalDuration = 0.0
     private(set) var likedCount = 0
+    /// The user's own playlists, in the order made.
+    private(set) var playlists: [MusicPlaylist] = []
     private(set) var isScanning = false
     /// Files looked at so far by the running scan (for "Scanning… N files").
     private(set) var scanned = 0
     /// Changes whenever tracks, likes or plays change (views cache what they derive from the tracks on it).
     private(set) var revision = 0
+    /// Changes when the tracks themselves change (scan, removal), not on likes or plays: what the table shows.
+    private(set) var tracksRevision = 0
+    /// Kept apart from `tracks` so views showing it are not re-evaluated by plays and likes.
+    private(set) var trackCount = 0
     /// What the last scan or watch update did (its `tracks` left empty).
     private(set) var lastScan: MusicScanResult?
     /// Set when library.json could not be read; the file is kept beside it as library.json.broken.
@@ -74,7 +80,6 @@ final class MusicLibrary {
     /// Changes whenever a cover finishes decoding.
     private(set) var coverVersion = 0
 
-    var trackCount: Int { tracks.count }
     /// Audio files under the music folder that Polymer can't play, by kind ("aac", "ogg", ...).
     var skipped: [String: Int] { lastScan?.skipped ?? [:] }
     var libraryFile: String { Path.join(dataFolder, "library.json") }
@@ -93,6 +98,8 @@ final class MusicLibrary {
     @ObservationIgnored private let folderPinned: Bool
     /// The folder the user chose (saved in library.json), nil for the default.
     @ObservationIgnored private var chosenFolder: String?
+    /// Files removed from the library: later scans leave them out (saved in library.json).
+    @ObservationIgnored private var excluded: Set<String> = []
 
     /// `musicFolder` nil: `--music`, else the folder chosen before (read by `load`), else the user's Music folder.
     init(dataFolder: String = MusicLibrary.defaultDataFolder(), musicFolder: String? = nil,
@@ -125,6 +132,8 @@ final class MusicLibrary {
         do {
             let saved = try JSONDecoder().decode(LibraryFile.self, from: try files.read(libraryFile))
             chosenFolder = saved.musicFolder
+            playlists = saved.playlists ?? []
+            excluded = Set(saved.excluded ?? [])
             if !folderPinned, let folder = saved.musicFolder { musicFolder = folder }
             install(MusicLibraryContents.make(saved.tracks))
         } catch {
@@ -227,7 +236,11 @@ final class MusicLibrary {
     }
 
     /// Takes new contents; likes and plays changed on the main actor meanwhile win.
-    private func install(_ c: MusicLibraryContents) {
+    private func install(_ contents: MusicLibraryContents) {
+        var c = contents
+        if !excluded.isEmpty, c.tracks.contains(where: { excluded.contains($0.path) }) {
+            c = MusicLibraryContents.make(c.tracks.filter { !excluded.contains($0.path) })
+        }
         var list = c.tracks
         var liked = 0
         for i in list.indices {
@@ -245,7 +258,9 @@ final class MusicLibrary {
         artists = c.artists
         totalDuration = c.totalDuration
         likedCount = liked
+        if trackCount != list.count { trackCount = list.count }
         revision += 1
+        tracksRevision += 1
     }
 
     struct Plan: Sendable {
@@ -311,16 +326,72 @@ final class MusicLibrary {
         save()
     }
 
+    /// The tracks with these ids: out of the library and its playlists, and left out of later scans.
+    /// The files stay where they are.
+    func remove(_ ids: Set<UUID>) {
+        let gone = tracks.filter { ids.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        excluded.formUnion(gone.map(\.path))
+        for i in playlists.indices { playlists[i].trackIDs.removeAll { ids.contains($0) } }
+        install(MusicLibraryContents.make(tracks))
+        save()
+    }
+
+    // MARK: Playlists
+
+    func playlist(_ id: UUID) -> MusicPlaylist? { playlists.first { $0.id == id } }
+
+    func tracks(inPlaylist id: UUID) -> [MusicTrack] { playlist(id)?.trackIDs.compactMap { track(id: $0) } ?? [] }
+
+    /// A new playlist ("Playlist N" unless named) holding `ids`; returns its id.
+    @discardableResult
+    func newPlaylist(named name: String? = nil, with ids: [UUID] = []) -> UUID {
+        var n = playlists.count + 1
+        while playlists.contains(where: { $0.name == "Playlist \(n)" }) { n += 1 }
+        let p = MusicPlaylist(id: UUID(), name: name ?? "Playlist \(n)", trackIDs: [])
+        playlists.append(p)
+        add(ids, toPlaylist: p.id)
+        return p.id
+    }
+
+    /// Adds the tracks not already in the playlist, in the order given.
+    func add(_ ids: [UUID], toPlaylist id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        var have = Set(playlists[i].trackIDs)
+        for t in ids where index[t] != nil && have.insert(t).inserted { playlists[i].trackIDs.append(t) }
+        revision += 1
+        save()
+    }
+
+    func remove(_ ids: [UUID], fromPlaylist id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        let gone = Set(ids)
+        playlists[i].trackIDs.removeAll { gone.contains($0) }
+        revision += 1
+        save()
+    }
+
+    func deletePlaylist(_ id: UUID) {
+        playlists.removeAll { $0.id == id }
+        revision += 1
+        save()
+    }
+
+    private var file: LibraryFile {
+        LibraryFile(musicFolder: chosenFolder, tracks: tracks, playlists: playlists.isEmpty ? nil : playlists,
+                    excluded: excluded.isEmpty ? nil : excluded.sorted())
+    }
+
     /// Writes library.json off the main actor, after any write still going.
     func save() {
-        let file = LibraryFile(musicFolder: chosenFolder, tracks: tracks), folder = dataFolder, path = libraryFile, files = files, previous = saving
+        let file = file, folder = dataFolder, path = libraryFile, files = files, previous = saving
         saving = Task.detached {
             await previous?.value
             Self.write(file, folder: folder, path: path, files: files)
         }
     }
 
-    func saveNow() { Self.write(LibraryFile(musicFolder: chosenFolder, tracks: tracks), folder: dataFolder, path: libraryFile, files: files) }
+    func saveNow() { Self.write(file, folder: dataFolder, path: libraryFile, files: files) }
 
     nonisolated private static func write(_ file: LibraryFile, folder: String, path: String, files: any FileSystem) {
         guard let bytes = try? JSONEncoder().encode(file) else { return }
@@ -378,6 +449,17 @@ struct LibraryFile: Codable, Sendable {
     /// The music folder the user chose; nil for the default.
     var musicFolder: String?
     var tracks: [MusicTrack]
+    /// Absent in files written before playlists.
+    var playlists: [MusicPlaylist]? = nil
+    /// Paths removed from the library.
+    var excluded: [String]? = nil
+}
+
+/// A playlist the user made: tracks by id, in the user's order.
+struct MusicPlaylist: Codable, Hashable, Sendable, Identifiable {
+    var id: UUID
+    var name: String
+    var trackIDs: [UUID]
 }
 
 /// Tracks in library order with the albums, artists and totals derived from them.

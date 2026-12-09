@@ -13,12 +13,21 @@ struct I2S: PolymerApplication {
     let browser: Browser
     /// Customize styles, tokens, layout and workspaces, saved beside the library (`--data` moves both).
     let customize: CustomizeStore
+    /// Equalizer settings and presets, saved beside the library (`<data>/equalizer.json`).
+    let equalizer: Equalizer
 
     init() {
         library = MusicLibrary()
         customize = CustomizeStore(folder: Self.isHeadless ? nil : library.dataFolder)
         player = Player(library: library, outputEnabled: !Self.isHeadless)
         browser = Browser(library: library)
+        equalizer = Equalizer(player: player, folder: Self.isHeadless ? nil : library.dataFolder)
+    }
+
+    /// Equalizer (the player bar's EQ icon) and Mini Player (its right-click menu).
+    var windows: [Window] {
+        [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize),
+         AppWindows.miniWindow(player, fonts: fonts, customize: customize)]
     }
 
     /// A headless run (render, tree, self-test): no audio device, no folder watch.
@@ -60,6 +69,17 @@ struct I2S: PolymerApplication {
                 window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(tab: tab))
             }
         }
+        screens.register(name: "window:equalizer", description: "Equalizer window, Rock preset, on", defaultSize: EqualizerView.size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            let eq = Equalizer(player: Player.preview(library: library, current: 0, position: 2, playing: false))
+            eq.apply(EQProfile.builtIns[4].id)
+            return WindowRoot(customize: CustomizeStore(), fonts: fonts) { EqualizerView(eq: eq, fonts: fonts) }
+        }
+        screens.register(name: "window:mini", description: "Mini Player, the first of 400 songs playing at 0:02", defaultSize: MiniPlayerView.size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            let player = Player.preview(library: library, current: 0, position: 2, playing: true)
+            return WindowRoot(customize: CustomizeStore(), fonts: fonts) { MiniPlayerView(player: player, fonts: fonts) }
+        }
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }
@@ -73,7 +93,8 @@ struct I2S: PolymerApplication {
             return ok ? [] : ["got \(tracks.count) tracks, first \(String(describing: tracks.first))"]
         },
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
-            Player.perfChecks(fonts: fonts)
-        }] + AppSelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
+            PerfSelfTests.main(fonts: fonts)
+        }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
+            + EqualizerSelfTests.all(fonts: fonts)
     }
 }

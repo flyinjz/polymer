@@ -47,6 +47,7 @@ struct MainWindow: View {
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
             .customizeState(customize.engine)
             .environment(\.customizeStore, customize)
+            .environment(\.appActions, AppActions(player: player, browser: browser))
             if customize.isCustomizing {
                 CustomizeInspector(store: customize, fonts: fonts)
                     .frame(width: 304)

@@ -60,6 +60,8 @@ struct LibraryList: View {
     let browser: Browser
     let type: PanelType
     @Environment(\.theme) private var theme
+    @Environment(\.appActions) private var actions
+    @Environment(\.customizeStore) private var store
 
     var body: some View {
         let library = browser.library
@@ -101,7 +103,31 @@ struct LibraryList: View {
         .frame(height: 27)
         .background(selected ? Color(white: 1, opacity: 0.04) : Color(white: 0, opacity: 0.0001))
         .onTapGesture { browser.section = target }
+        .sectionMenu(target, actions: actions, store: store, element: .sidebarRows)
+        .likeDrop(target == .liked ? browser.library : nil)
         .element(.sidebarRows)
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 1, trailing: 0))
+    }
+}
+
+extension View {
+    /// Open / Play / Shuffle for a browse-list or playlist row, then "Customize …".
+    func sectionMenu(_ section: LibrarySection, actions: AppActions?, store: CustomizeStore?, element: CustomElement) -> some View {
+        polymerContextMenu {
+            (actions?.sectionMenu(section) ?? []) + (store.map { [.divider, $0.menuEntry(element)] } ?? [])
+        }
+    }
+
+    /// Tracks dragged from the table onto Liked Songs are liked.
+    @ViewBuilder
+    func likeDrop(_ library: MusicLibrary?) -> some View {
+        if let library {
+            dropDestination(for: UUID.self) { ids, _ in
+                library.setLiked(Set(ids), true)
+                return !ids.isEmpty
+            }
+        } else {
+            self
+        }
     }
 }

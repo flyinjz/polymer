@@ -6,6 +6,7 @@ enum LibrarySection: Hashable, Sendable {
     case hiRes, addedThisMonth, unplayed
     case album(String)
     case artist(String)
+    case playlist(UUID)
 
     var title: String {
         switch self {
@@ -19,7 +20,7 @@ enum LibrarySection: Hashable, Sendable {
         case .hiRes: "Hi-Res"
         case .addedThisMonth: "Added This Month"
         case .unplayed: "Unplayed"
-        case .album, .artist: ""
+        case .album, .artist, .playlist: ""
         }
     }
 
@@ -58,13 +59,20 @@ final class Browser {
     /// The clicked column, nil for the section's own order.
     private(set) var sort: MusicSort?
     private(set) var ascending = true
+    /// Rows of the same album together, in album order (the table has no group headings yet).
     var grouped = false
+    /// Selected rows of the table, by track id (kept across sorting and filtering).
+    var selection: Set<UUID> = []
 
     @ObservationIgnored private var cacheKey: Key?
+    /// Changes each time `rows` is worked out again (the table redraws its visible rows then).
+    @ObservationIgnored private(set) var rowsVersion = 0
     @ObservationIgnored private var cached: [MusicTrack] = []
+    @ObservationIgnored private var indexKey: Key?
+    @ObservationIgnored private var cachedIndex: [UUID: Int] = [:]
 
     private struct Key: Equatable {
-        let revision: Int, section: LibrarySection, filter: String, sort: MusicSort?, ascending: Bool
+        let revision: Int, section: LibrarySection, filter: String, sort: MusicSort?, ascending: Bool, grouped: Bool
     }
 
     init(library: MusicLibrary) { self.library = library }
@@ -74,12 +82,42 @@ final class Browser {
         if sort != column { sort = column; ascending = true } else if ascending { ascending = false } else { sort = nil; ascending = true }
     }
 
+    /// The header's sort for the table; setting it acts like a click on that column's title.
+    var tableSort: TableSort? {
+        get { sort.map { TableSort(column: $0.rawValue, ascending: ascending) } }
+        set {
+            guard let column = newValue.flatMap({ MusicSort(rawValue: $0.column) }) else { sort = nil; ascending = true; return }
+            sortBy(column)
+        }
+    }
+
+    /// Where the track with `id` is in `rows`, nil when not shown.
+    func row(of id: UUID) -> Int? {
+        let shown = rows
+        if indexKey != cacheKey {
+            cachedIndex = [:]
+            cachedIndex.reserveCapacity(shown.count)
+            for (i, t) in shown.enumerated() { cachedIndex[t.id] = i }
+            indexKey = cacheKey
+        }
+        return cachedIndex[id]
+    }
+
+    /// The selected tracks in table order.
+    var selectedRows: [MusicTrack] { selection.isEmpty ? [] : rows.filter { selection.contains($0.id) } }
+
     /// The songs shown, in table order.
     var rows: [MusicTrack] {
-        let key = Key(revision: library.revision, section: section, filter: filter, sort: sort, ascending: ascending)
+        // Plays and likes change only the sections and the sort that show them; others keep their rows.
+        let live = sort == .plays || {
+            switch section { case .liked, .recentlyPlayed, .mostPlayed, .unplayed, .playlist: true; default: false }
+        }()
+        let key = Key(revision: live ? library.revision : library.tracksRevision, section: section, filter: filter, sort: sort,
+                      ascending: ascending, grouped: grouped)
         if key != cacheKey {
             cached = compute(key)
             cacheKey = key
+            rowsVersion &+= 1
         }
         return cached
     }
@@ -90,6 +128,7 @@ final class Browser {
         var list: [MusicTrack]
         switch key.section {
         case .album(let k): list = library.tracks(inAlbum: k)
+        case .playlist(let id): list = library.tracks(inPlaylist: id)
         case .recentlyAdded: list = Array(MusicSort.added.sorted(library.tracks, ascending: false).prefix(500))
         case .recentlyPlayed:
             list = library.tracks.filter { $0.lastPlayed != nil }
@@ -105,6 +144,16 @@ final class Browser {
             }
         }
         if let sort = key.sort { list = sort.sorted(list, ascending: key.ascending) }
+        if key.grouped {
+            var first: [String: Int] = [:]
+            let group = list.indices.map { i in
+                let k = list[i].albumKey
+                if let f = first[k] { return f }
+                first[k] = i
+                return i
+            }
+            list = list.indices.sorted { i, j in group[i] == group[j] ? i < j : group[i] < group[j] }.map { list[$0] }
+        }
         return list
     }
 

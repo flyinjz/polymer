@@ -88,6 +88,7 @@ struct ElementView<Content: View>: View {
     let content: Content
     @Environment(\.customizeStore) private var store
     @Environment(\.textLook) private var look
+    @Environment(\.appActions) private var actions
 
     var body: some View {
         if let store {
@@ -132,11 +133,8 @@ struct ElementView<Content: View>: View {
 
     private func menu(_ store: CustomizeStore) -> [MenuEntry] {
         guard store.isCustomizing else {
-            return [.action("Customize \(element.label.capitalizedFirst)…") {
-                store.isCustomizing = true
-                store.engine.select(element.rawValue)
-                store.tab = .element
-            }]
+            let own = actions?.entries(for: element) ?? []
+            return own + (own.isEmpty ? [] : [.divider]) + [store.menuEntry(element)]
         }
         let targets = store.engine.isSelected(element.rawValue) ? store.selected : [element]
         return [

@@ -122,7 +122,7 @@ func panelDuration(_ seconds: Int) -> String {
 /// A track's, album's or artist's cover at `size` points: the decoded embedded picture (decoded
 /// once off the main actor at the bucketed size, then cached by the library), the generated
 /// square for fixture keys ("rec:n"), or a plain square until it's ready or when there is none.
-struct CoverView: View {
+struct CoverView: View, Equatable {
     let library: MusicLibrary
     let key: String?
     let size: Double
@@ -131,6 +131,10 @@ struct CoverView: View {
     var pixels: Int? = nil
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var scale
+
+    nonisolated static func == (a: CoverView, b: CoverView) -> Bool {
+        a.library === b.library && a.key == b.key && a.size == b.size && a.pixels == b.pixels
+    }
 
     var body: some View {
         if let key, key.hasPrefix("rec:") {
