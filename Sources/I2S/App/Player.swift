@@ -48,6 +48,8 @@ final class Player {
     @ObservationIgnored let tap = SpectrumTap()
     /// The one reader of `tap`: the equalizer graph and the player bar's spectrum share it.
     @ObservationIgnored lazy var analyzer = SpectrumAnalyzer(tap: tap)
+    /// The equalizer driving `preamp` and `eq`, for the player bar's button (on / preset name).
+    @ObservationIgnored weak var equalizer: Equalizer?
 
     init(library: MusicLibrary, outputEnabled: Bool = true) {
         self.library = library

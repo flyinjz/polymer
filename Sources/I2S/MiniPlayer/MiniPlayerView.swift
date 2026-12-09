@@ -5,7 +5,7 @@
 import Polymer
 
 struct MiniPlayerView: View {
-    static let size = Size(width: 460, height: 88)
+    static let size = Size(width: 480, height: 88)
     let player: Player
     let fonts: UIFonts
     @State private var unmuted = 1.0
@@ -31,18 +31,18 @@ struct MiniPlayerView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(track?.title ?? "Nothing playing").styledFont(Font(fonts.title.face, size: 13)).foregroundStyle(c.textPrimary)
                     .lineLimit(1).element(.miniTitle)
-                Text(track?.displayArtist ?? "i2s").styledFont(Font(fonts.mono.face, size: 11)).foregroundStyle(c.textSecondary)
+                Text(track?.artist ?? "i2s").styledFont(Font(fonts.mono.face, size: 11)).foregroundStyle(c.textSecondary)
                     .lineLimit(1).element(.miniArtist)
                 MiniTimeline(player: player, font: Font(fonts.mono.face, size: 9.5)).element(.miniTimes)
                     .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 2) {
-                HStack(spacing: 0) {
-                    IconButton(glyph: Glyph.previous, font: fonts.iconSmall, width: 26) { player.previous() }.accessibilityIdentifier("mini-previous")
-                    IconButton(glyph: player.isPlaying ? Glyph.pause : Glyph.play, font: Font(fonts.icon.face, size: 22), width: 32,
+                HStack(spacing: 4) {
+                    IconButton(glyph: Glyph.previous, font: fonts.iconSmall, width: 24) { player.previous() }.accessibilityIdentifier("mini-previous")
+                    IconButton(glyph: player.isPlaying ? Glyph.pause : Glyph.play, font: Font(fonts.icon.face, size: 22), width: 30,
                                color: c.textPrimary) { player.toggle() }.accessibilityIdentifier("mini-play")
-                    IconButton(glyph: Glyph.next, font: fonts.iconSmall, width: 26) { player.next() }.accessibilityIdentifier("mini-next")
+                    IconButton(glyph: Glyph.next, font: fonts.iconSmall, width: 24) { player.next() }.accessibilityIdentifier("mini-next")
                 }
                 HStack(spacing: 4) {
                     Button {
@@ -73,18 +73,23 @@ struct MiniPlayerView: View {
     }
 }
 
-/// Elapsed time, the seek bar and the length: the only views a position tick re-evaluates.
+/// Elapsed time, the seek bar and the length: the only views a position tick re-evaluates. A drag
+/// shows the dragged time and seeks on release (meimei `MiniSeekBar`).
 private struct MiniTimeline: View {
     let player: Player
     let font: Font
+    @State private var seeking: Double?
     @Environment(\.theme) private var theme
     @Environment(\.textLook) private var look
 
     var body: some View {
-        let position = player.position, duration = player.duration
+        let position = seeking ?? player.position, duration = player.duration
         HStack(spacing: 6) {
             Text(Format.clock(Int(position))).foregroundStyle(look.color(theme.colors.textPrimary))
-            BarSlider(value: position, range: 0...max(duration, 0.001), width: 110) { player.seek($0) }.accessibilityIdentifier("mini-seek")
+            BarSlider(value: position, range: 0...max(duration, 0.001), width: 110, editing: { seeking = $0 ? player.position : nil }) { v in
+                if seeking != nil { seeking = v } else { player.seek(v) }
+            } commit: { player.seek($0) }
+            .accessibilityIdentifier("mini-seek")
             Text(Format.clock(Int(duration))).foregroundStyle(look.color(theme.colors.textMuted))
         }
         .font(look.font(font))

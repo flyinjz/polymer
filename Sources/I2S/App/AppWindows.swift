@@ -66,18 +66,3 @@ struct WindowSquares: View {
         .help(help)
     }
 }
-
-/// The player bar's EQ icon: opens the Equalizer; its right-click menu also opens the Mini Player.
-struct WindowsButton: View {
-    let font: Font
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        IconButton(glyph: Glyph.equalizer, font: font) { openWindow(id: AppWindows.equalizer) }
-            .accessibilityIdentifier("open-equalizer")
-            .polymerContextMenu {
-                [.action("Equalizer") { openWindow(id: AppWindows.equalizer) },
-                 .action("Mini Player") { openWindow(id: AppWindows.mini) }]
-            }
-    }
-}

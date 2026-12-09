@@ -39,6 +39,7 @@ final class Equalizer {
         self.files = files
         load()
         push(save: false)
+        player.equalizer = self
     }
 
     var profiles: [EQProfile] { EQProfile.builtIns + userProfiles }
@@ -79,6 +80,20 @@ final class Equalizer {
         preamp = Self.clamp(p.preampGain)
         activeProfileID = id
         enabled = true
+        push()
+    }
+
+    /// Every gain negated (meimei "Invert Gains").
+    func invertGains() { setGains(gains.map { -$0 }) }
+
+    /// Every gain times `factor` (meimei "Halve Gains": 0.5).
+    func scaleGains(by factor: Double) { setGains(gains.map { $0 * factor }) }
+
+    private func setGains(_ new: [Double]) {
+        let v = new.map(Self.clamp)
+        guard v != gains else { return }
+        gains = v
+        activeProfileID = nil
         push()
     }
 

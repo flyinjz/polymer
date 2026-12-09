@@ -79,6 +79,7 @@ struct MainWindow: View {
             return .handled
         }
         .theme(theme)
+        .upNextSheet(player: player)
     }
 }
 

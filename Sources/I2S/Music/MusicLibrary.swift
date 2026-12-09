@@ -455,13 +455,6 @@ struct LibraryFile: Codable, Sendable {
     var excluded: [String]? = nil
 }
 
-/// A playlist the user made: tracks by id, in the user's order.
-struct MusicPlaylist: Codable, Hashable, Sendable, Identifiable {
-    var id: UUID
-    var name: String
-    var trackIDs: [UUID]
-}
-
 /// Tracks in library order with the albums, artists and totals derived from them.
 struct MusicLibraryContents: Sendable {
     var tracks: [MusicTrack] = []

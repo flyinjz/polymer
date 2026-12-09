@@ -49,30 +49,44 @@ private struct EqualizerToolbar: View {
         HStack(spacing: 8) {
             ToolButton(title: eq.enabled ? "On" : "Off", on: eq.enabled, font: fonts.mono) { eq.setEnabled(!eq.enabled) }
                 .accessibilityIdentifier("eq-power")
+                .help(eq.enabled ? "Turn the equalizer off" : "Turn the equalizer on")
             PolymerMenu(eq.activeName, width: 220, entries: presetEntries)
                 .accessibilityIdentifier("eq-presets")
+                .help("Presets")
             ToolButton(title: "Save", font: fonts.mono) { eq.saveProfile() }.accessibilityIdentifier("eq-save").help("Save as a preset")
             ToolButton(title: "Reset", font: fonts.mono) { eq.reset() }.accessibilityIdentifier("eq-reset").help("All bands to 0 dB")
             Spacer()
-            Text("[\(eq.gains.filter { $0 != 0 }.count) bands]").styledFont(fonts.mono).foregroundStyle(theme.colors.textMuted).element(.eqLabels)
+            Text("[\(Equalizer.bandCount) bands]").styledFont(fonts.mono).foregroundStyle(theme.colors.textMuted).element(.eqLabels)
             Text("±\(Int(Equalizer.range)) dB").font(fonts.mono).foregroundStyle(theme.colors.textSecondary)
                 .padding(horizontal: 10).frame(height: 26).border(theme.colors.border, width: 1)
             ToolButton(title: "Spectrum", on: eq.showAnalyzer, font: fonts.mono) { eq.setShowAnalyzer(!eq.showAnalyzer) }
                 .accessibilityIdentifier("eq-spectrum")
+                .help("Analyzer")
+            PolymerMenu("…", width: 200, entries: [
+                .header("bands"),
+                .action("Invert Gains") { eq.invertGains() },
+                .action("Halve Gains") { eq.scaleGains(by: 0.5) },
+                .divider,
+                .action("Reset to Flat", destructive: true) { eq.reset() },
+            ])
+            .accessibilityIdentifier("eq-more")
         }
         .padding(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
     }
 
     private var presetEntries: [MenuEntry] {
         let active = eq.activeProfileID
-        var entries: [MenuEntry] = [.header("Built-in")]
+        var entries: [MenuEntry] = [.header("built-in")]
         entries += EQProfile.builtIns.map { p in .action(p.name, checked: p.id == active) { eq.apply(p.id) } }
         if !eq.userProfiles.isEmpty {
-            entries += [.divider, .header("Saved")]
+            entries += [.divider, .header("yours")]
             entries += eq.userProfiles.map { p in .action(p.name, checked: p.id == active) { eq.apply(p.id) } }
             entries += [.submenu("Delete", eq.userProfiles.map { p in .action(p.name) { eq.deleteProfile(p.id) } })]
         }
-        entries += [.divider, .action("Save Current as Preset") { eq.saveProfile() }, .action("Reset to Flat") { eq.reset() }]
+        entries += [.divider, .action("Save as New Preset") { eq.saveProfile() }]
+        if let id = active, let p = eq.userProfiles.first(where: { $0.id == id }) {
+            entries.append(.action("Delete \u{201C}\(p.name)\u{201D}", destructive: true) { eq.deleteProfile(p.id) })
+        }
         return entries
     }
 }

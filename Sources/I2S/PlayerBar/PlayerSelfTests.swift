@@ -135,6 +135,14 @@ enum PlayerSelfTests {
         p.expect(player.current == nil && !player.isPlaying, "next on the last track: \(player.current?.title ?? "none"), playing \(player.isPlaying)")
         player.toggle()
         p.expect(player.current?.title == "Delta" && player.isPlaying, "play after stopping: \(player.current?.title ?? "none")")
+        // The Playback commands and their shortcuts.
+        let commands = CommandRegistry()
+        PlayerCommands.register(in: commands, player: player)
+        p.expect(commands.handleKeyPress(KeyPress("cmd+right")!) && player.current?.title == "alpha", "⌘→ played \(player.current?.title ?? "none")")
+        player.setVolume(0.5)
+        p.expect(commands.handleKeyPress(KeyPress("cmd+down")!) && abs(player.volume - 0.45) < 1e-9, "⌘↓ set the volume to \(player.volume)")
+        p.expect(commands.handleKeyPress(KeyPress("cmd+alt+s")!) && player.shuffle, "⌥⌘S did not shuffle")
+        p.expect(commands.execute(.mediaStop) && player.current == nil, "Stop left \(player.current?.title ?? "none")")
         return p.list
     }
 

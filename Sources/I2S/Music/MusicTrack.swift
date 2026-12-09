@@ -36,6 +36,8 @@ struct MusicTrack: Codable, Hashable, Sendable, Identifiable {
     var liked: Bool
     /// Key of the embedded cover in the artwork store (`MusicLibrary.cover`), nil without one.
     var coverKey: String?
+    /// The composer tag; nil until the tag reader reads it (smart playlist rule "Composer").
+    var composer: String? = nil
 
     /// The name the artist views file this track under.
     var displayArtist: String {

@@ -154,13 +154,32 @@ private struct PlayerSideButtons: View {
             }
             .accessibilityIdentifier("lyrics-toggle")
             UpNextButton(player: player, font: fonts.icon)
-            WindowsButton(font: fonts.icon)
+            EqualizerButton(player: player, font: fonts.icon)
             VolumeControl(player: player, font: fonts.icon)
         }
         .font(fonts.icon)
         .foregroundStyle(theme.colors.textSecondary)
         .element(.playerSideButtons)
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
+    }
+}
+
+/// Opens the Equalizer window (meimei `EqualizerTransportButton`): the accent while the equalizer
+/// is on, its preset in the tooltip; right-click also offers the Mini Player.
+private struct EqualizerButton: View {
+    let player: Player
+    let font: Font
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let eq = player.equalizer, on = eq?.enabled ?? false
+        TransportButton(glyph: Glyph.equalizer, font: font, isActive: on,
+                        help: on ? "Equalizer: \(eq?.activeName ?? "")" : "Equalizer (off)") { openWindow(id: AppWindows.equalizer) }
+            .accessibilityIdentifier("open-equalizer")
+            .polymerContextMenu {
+                [.action("Equalizer") { openWindow(id: AppWindows.equalizer) },
+                 .action("Mini Player") { openWindow(id: AppWindows.mini) }]
+            }
     }
 }
 

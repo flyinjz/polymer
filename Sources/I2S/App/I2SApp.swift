@@ -19,6 +19,8 @@ struct I2S: PolymerApplication {
     let themes: ThemeManager
     /// Preferences (`<data>/settings.json`, meimei's `AppSettingsData`).
     let settings: AppSettings
+    /// Menu commands and their shortcuts (Playback; the media keys).
+    let commands = CommandRegistry()
 
     init() {
         library = MusicLibrary()
@@ -28,6 +30,7 @@ struct I2S: PolymerApplication {
         equalizer = Equalizer(player: player, folder: Self.isHeadless ? nil : library.dataFolder)
         themes = ThemeManager(folder: Self.isHeadless ? nil : library.dataFolder)
         settings = AppSettings(folder: Self.isHeadless ? nil : library.dataFolder)
+        PlayerCommands.register(in: commands, player: player)
         let artwork = library.artwork
         themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? artwork.load(key).flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
     }
