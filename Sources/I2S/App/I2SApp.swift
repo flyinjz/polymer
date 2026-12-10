@@ -132,6 +132,6 @@ struct I2S: PolymerApplication {
             PerfSelfTests.main(fonts: fonts)
         }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
-            + SettingsSelfTests.all(fonts: fonts)
+            + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts)
     }
 }
