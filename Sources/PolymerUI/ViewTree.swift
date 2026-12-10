@@ -592,9 +592,18 @@ public final class ViewTree {
             dismissContextMenu()
             return true
         }
+        // Interceptors around the focused view first, outermost first; then the focused view outward.
+        var interceptors: [KeyPressNode] = []
+        var a = state.focused?.parent
+        while let node = a {
+            if let k = node as? KeyPressNode, k.intercepts { interceptors.append(k) }
+            a = node.parent
+        }
+        for k in interceptors.reversed() where k.handle(press) == .handled { return true }
         var n = state.focused
         while let node = n {
-            if node.handle(press) == .handled { return true }
+            if !((node as? KeyPressNode).map { $0.intercepts && interceptors.contains { $0 === node } } ?? false),
+               node.handle(press) == .handled { return true }
             n = node.parent
         }
         if press.phase == .down, !press.modifiers.isEmpty, let field = root?.first(where: {

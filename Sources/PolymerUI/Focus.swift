@@ -163,6 +163,13 @@ extension View {
                            action: @escaping @MainActor (KeyPress) -> KeyPress.Result) -> some View {
         KeyPressView(content: self, phases: phases, keys: nil, action: action)
     }
+
+    /// Runs `action` for any of `keys` before the focused view inside sees them (a palette's
+    /// ↑↓ and Return over its search field). Without focus inside, it acts as `onKeyPress`.
+    public func interceptKeyPress(keys: Set<KeyEquivalent>, phases: KeyPress.Phases = [.down, .repeat],
+                                  action: @escaping @MainActor (KeyPress) -> KeyPress.Result) -> some View {
+        KeyPressView(content: self, phases: phases, keys: keys, intercepts: true, action: action)
+    }
 }
 
 extension StateStorage {
@@ -222,10 +229,11 @@ struct KeyPressView<Content: View>: View, PrimitiveView {
     let content: Content
     let phases: KeyPress.Phases
     let keys: Set<KeyEquivalent>?
+    var intercepts = false
     let action: @MainActor (KeyPress) -> KeyPress.Result
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? KeyPressNode) ?? KeyPressNode()
-        n.phases = phases; n.keys = keys; n.action = action
+        n.phases = phases; n.keys = keys; n.action = action; n.intercepts = intercepts
         n.setChild(0, content, c)
         return n
     }
@@ -235,6 +243,8 @@ final class KeyPressNode: PassthroughNode {
     var phases: KeyPress.Phases = [.down, .repeat]
     var keys: Set<KeyEquivalent>?
     var action: (@MainActor (KeyPress) -> KeyPress.Result)?
+    /// `interceptKeyPress`: asked before the focused view, from the outermost in.
+    var intercepts = false
     override func handle(_ press: KeyPress) -> KeyPress.Result {
         guard phases.contains(press.phase), keys?.contains(press.key) ?? true, let action else { return .ignored }
         return action(press)

@@ -743,6 +743,16 @@ struct ChangeScreen: View {
         c.expect(tree.elementTree.contains("\"Field name\""), "@FocusState follows focus moved by Tab")
         c.expect(tree.key("down"), "an arrow key reaches the stack's handler")
         c.expectEqual(model.log, ["down"], "keys go from the focused view outward")
+        // interceptKeyPress: asked before a focused text field, which would take ↑ itself.
+        let caught = FocusModel()
+        let field = ViewTree(VStack { TextField("Search", text: .constant("ab")).frame(width: 160).accessibilityIdentifier("f") }
+            .interceptKeyPress(keys: [.upArrow]) { _ in caught.log.append("up"); return .handled }
+            .onKeyPress(keys: [.upArrow]) { _ in caught.log.append("bubbled"); return .handled }
+            .font(Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)))
+        field.proposedSize = ProposedViewSize(Size(width: 200, height: 40))
+        c.expect(field.click(id: "f") && (field.focusedElement ?? "").contains("TextField"), "a click focuses the field: \(field.focusedElement ?? "nothing")")
+        c.expect(field.key("up"), "↑ over a focused text field is handled")
+        c.expectEqual(caught.log, ["up"], "the interceptor ran before the field, once")
         c.expect(!tree.key("x"), "a key nothing handles reports false")
         c.expect(tree.key("shift+tab"), "Shift-Tab moves back")
         c.expect(focused().hasPrefix("Button"), "back on the first button: \(focused())")
