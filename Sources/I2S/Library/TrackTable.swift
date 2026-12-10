@@ -41,7 +41,8 @@ struct TrackTable: View {
         let headings = browser.headingRows
         let layout = store?.tableColumns ?? TableColumns()
         let visible = Set(["title"] + settings.visibleColumns.map(\.rawValue))
-        let columns = Self.columns(layout, visible: visible)
+        let icons = Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: settings.density.rowFontSize)
+        let columns = Self.columns(layout, visible: visible).map { Self.marked($0, icons: icons, hiResBadge: settings.showHiResBadge) }
         let playing = player.current.flatMap { browser.tableRow(of: $0.id) }
         let header = TextLook(style: store?.style(.tableHeaderText) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface)
         let typeColumn = browser.sort.flatMap { s in columns.first { $0.id == s.rawValue } } ?? columns.first { $0.id == "title" }
@@ -52,6 +53,7 @@ struct TrackTable: View {
                      sort: Binding(get: { browser.tableSort }, set: { browser.tableSort = $0 }),
                      playingRow: playing, rowHeight: settings.density.rowHeight, headerHeight: 24,
                      headerFont: header.font(type.mono(10.5), scale: scale), striped: settings.tableAlternatingRows,
+                     columnLines: settings.tableShowGridLines, activatesOnClick: settings.playOnSingleClick,
                      contentVersion: browser.rowsVersion, dragsRows: true,
                      onActivate: { i in if let t = rows[i].track { player.play(t, in: shown) } },
                      onColumnResize: { id, width in
@@ -129,6 +131,23 @@ struct TrackTable: View {
         case "quality":
             return TableColumn("Quality", id: id, width: .fixed(width), monospacedDigits: true, secondary: true, value: text(quality))
         default: return TableColumn("Format", id: id, width: .fixed(width), secondary: true, value: text { $0.format })
+        }
+    }
+
+    /// meimei's cell glyphs: the playing row's speaker in place of its number, and the quality
+    /// badge after the format (hi-res in the accent, other lossless files quieter, at three quarters).
+    static func marked(_ column: TableColumn<LibraryRow>, icons: Font, hiResBadge: Bool) -> TableColumn<LibraryRow> {
+        switch column.id {
+        case "track":
+            return column.marker { _, playing in playing ? TableMarker(Glyph.role("speaker.wave.2.fill"), font: icons, accent: true, replacesValue: true) : nil }
+        case "format" where hiResBadge:
+            let small = Font(icons.face, size: icons.size * 0.75)
+            return column.marker { row, _ in
+                guard let t = row.track, t.isLossless else { return nil }
+                return t.isHiRes ? TableMarker(Glyph.role("badge.hires"), font: small, accent: true, opacity: 0.7)
+                    : TableMarker(Glyph.role("badge.lossless"), font: small, opacity: 0.55)
+            }
+        default: return column
         }
     }
 
