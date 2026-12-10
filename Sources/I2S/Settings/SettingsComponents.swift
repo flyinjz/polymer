@@ -277,6 +277,8 @@ struct SettingsNavRow: View {
                 if let trailingText {
                     Text(trailingText).styledFont(SettingsType.font(9.5))
                         .foregroundStyle(trailingIsOn ? skin.accent : skin.textTertiary)
+                        .lineLimit(1)
+                        .layoutPriority(2)
                 }
             }
             .padding(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
