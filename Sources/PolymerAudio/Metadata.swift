@@ -625,6 +625,8 @@ public enum AudioMetadataParser {
                 if let s = decodeID3TextFrame(frameSliceBytes, range: frameStart..<fEnd), let y = parseYear(s) {
                     meta.year = y
                 }
+            case "TCOM":
+                if let s = decodeID3TextFrame(frameSliceBytes, range: frameStart..<fEnd) { meta.extraTags["COMPOSER"] = s }
             case "TCON":
                 if let s = decodeID3TextFrame(frameSliceBytes, range: frameStart..<fEnd) {
                     meta.genre = normalizeID3Genre(s)
@@ -1052,6 +1054,8 @@ public enum AudioMetadataParser {
                 meta.albumArtist = readText()
             case 0xA9646179: // ©day
                 if let y = parseYear(readText()) { meta.year = y }
+            case 0xA9777274: // ©wrt
+                meta.extraTags["COMPOSER"] = readText()
             case 0xA967656E: // ©gen
                 meta.genre = readText()
             case 0xA9636D74: // ©cmt

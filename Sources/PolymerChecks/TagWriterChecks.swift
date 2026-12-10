@@ -24,6 +24,7 @@ import PolymerAudio
             c.expectEqual(m.discNumber, 2, "\(what) disc")
             c.expectEqual(m.artwork ?? [], newArt, "\(what) artwork replaced")
             c.expectEqual(m.extraTags["LYRICS"], "la la", "\(what) lyrics")
+            c.expectEqual(m.extraTags["COMPOSER"], "Composer", "\(what) composer (TCOM, ©wrt, COMPOSER)")
         }
 
         // FLAC: unknown comments and an APPLICATION-like block kept, audio frames unchanged.
