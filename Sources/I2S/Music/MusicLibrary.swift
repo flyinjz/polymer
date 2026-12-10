@@ -98,7 +98,7 @@ final class MusicLibrary {
     @ObservationIgnored let files: any FileSystem
     @ObservationIgnored private let watcher: any FileWatcher
     @ObservationIgnored private var index: [UUID: Int] = [:]
-    @ObservationIgnored private var watch: ClockTimer?
+    @ObservationIgnored private var watches: [ClockTimer] = []
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var covers: [String: RenderImage] = [:]
@@ -110,6 +110,25 @@ final class MusicLibrary {
     @ObservationIgnored private var chosenFolder: String?
     /// Files removed from the library: later scans leave them out (saved in library.json).
     @ObservationIgnored private var excluded: Set<String> = []
+
+    // Library window (LibraryManager/LibraryFolders.swift sets these before `open`).
+    /// The folders scans walk; nil: the music folder alone.
+    @ObservationIgnored var scanRoots: [String]?
+    /// The folders the watch follows; nil: every scanned one.
+    @ObservationIgnored var watchRoots: [String]?
+    /// Paths a scan passes over (skipped folder names, unticked file types).
+    @ObservationIgnored var skipPath: (@Sendable (String) -> Bool)?
+    /// Full scans keep tracks under a scanned folder whose files are gone, listed in `missingIDs`
+    /// (meimei "Keep and list them"); false drops them.
+    @ObservationIgnored var keepMissing = false
+    /// A file gone from one place and new elsewhere with the same name and size keeps its track (plays, likes).
+    @ObservationIgnored var detectMoves = false
+    /// `open` rescans and watches (the Library window's "Scan when i2s opens", "Watch folders for changes").
+    @ObservationIgnored var scanOnOpen = true
+    @ObservationIgnored var watchOnOpen = true
+    /// Tracks whose files the last scans did not find (only while `keepMissing`).
+    private(set) var missingIDs: Set<UUID> = []
+    var roots: [String] { scanRoots ?? [musicFolder] }
 
     /// `musicFolder` nil: `--music`, else the folder chosen before (read by `load`), else the user's Music folder.
     init(dataFolder: String = MusicLibrary.defaultDataFolder(), musicFolder: String? = nil,
@@ -157,13 +176,22 @@ final class MusicLibrary {
     func rescan() async { await schedule(nil).value }
 
     func startWatching() throws(FileError) {
-        guard watch == nil else { return }
-        watch = try watcher.watch(musicFolder, latency: .seconds(1)) { [weak self] changes in
-            self?.schedule(changes)
+        guard watches.isEmpty else { return }
+        for root in watchRoots ?? roots where scanRoots == nil || files.exists(root) {
+            watches.append(try watcher.watch(root, latency: .seconds(1)) { [weak self] changes in
+                self?.schedule(changes)
+            })
         }
     }
 
-    func stopWatching() { watch?.cancel(); watch = nil }
+    func stopWatching() { for w in watches { w.cancel() }; watches = [] }
+
+    /// Follows changed folders or watch settings: stops, and starts again when `watch` says so.
+    func restartWatching(_ watch: Bool) {
+        let was = !watches.isEmpty
+        stopWatching()
+        if watch, was || opened { try? startWatching() }
+    }
 
     /// Launch, once: the saved library at once, then a rescan and the folder watch in the
     /// background. Headless runs rescan on the spot and do not watch.
@@ -171,10 +199,10 @@ final class MusicLibrary {
         guard !opened else { return }
         opened = true
         load()
-        if headless { rescanNow(); return }
+        if headless { if scanOnOpen { rescanNow() }; return }
         Task { [weak self] in
-            await self?.rescan()
-            try? self?.startWatching()
+            if self?.scanOnOpen == true { await self?.rescan() }
+            if self?.watchOnOpen == true { try? self?.startWatching() }
         }
     }
 
@@ -188,55 +216,61 @@ final class MusicLibrary {
     func chooseMusicFolder(_ folder: String) -> Task<Void, Never> {
         chosenFolder = folder
         musicFolder = folder
-        if watch != nil { stopWatching(); try? startWatching() }
+        if !watches.isEmpty { stopWatching(); try? startWatching() }
         return schedule(nil)
     }
 
     /// `rescan()` done on the calling (main) actor, reading one file at a time.
     func rescanNow() { apply(changes: nil) }
 
+    /// A full scan of `folders` alone (the Library window's per-folder Scan); other tracks stay as they are.
+    func rescan(only folders: [String]) async { await schedule(nil, only: folders).value }
+
     /// Applies watch changes (nil: a full rescan) on the main actor at once.
-    func apply(changes: [FileChange]?) {
-        let plan = Self.plan(changes, folder: musicFolder, files: files)
-        var result = MusicScanner.scan(plan.entries, root: musicFolder, known: Self.byPath(tracks), files: files,
+    func apply(changes: [FileChange]?, only: [String]? = nil) {
+        let keep = keeping(only)
+        let plan = Self.plan(changes, roots: keep.roots, files: files, skip: skipPath)
+        var result = MusicScanner.scan(plan.entries, roots: keep.roots, known: Self.byPath(tracks), files: files,
                                        artwork: artwork, now: Self.now())
-        let merged = Self.merge(tracks, &result, plan)
-        finish(MusicLibraryContents.make(merged), result, full: plan.full)
+        let merged = Self.merge(tracks, &result, plan, keep: keep)
+        finish(MusicLibraryContents.make(merged.tracks), result, full: plan.full, missing: merged.missing)
         saveNow()
     }
 
     @discardableResult
-    private func schedule(_ changes: [FileChange]?) -> Task<Void, Never> {
+    private func schedule(_ changes: [FileChange]?, only: [String]? = nil) -> Task<Void, Never> {
         let previous = work
         let task = Task { [weak self] in
             await previous?.value
-            await self?.update(changes)
+            await self?.update(changes, only: only)
         }
         work = task
         return task
     }
 
-    private func update(_ changes: [FileChange]?) async {
+    private func update(_ changes: [FileChange]?, only: [String]? = nil) async {
         isScanning = true
         scanned = 0
-        let known = tracks, folder = musicFolder, files = files, artwork = artwork, now = Self.now()
+        let known = tracks, keep = keeping(only), skip = skipPath, files = files, artwork = artwork, now = Self.now()
         let progress: @Sendable (Int) -> Void = { n in
             Task { @MainActor [weak self] in if let self, self.isScanning { self.scanned = n } }
         }
-        let (contents, result, full) = await Task.detached {
-            let plan = Self.plan(changes, folder: folder, files: files)
-            var result = await MusicScanner.scanConcurrently(plan.entries, root: folder, known: Self.byPath(known),
+        let (contents, result, full, missing) = await Task.detached {
+            let plan = Self.plan(changes, roots: keep.roots, files: files, skip: skip)
+            var result = await MusicScanner.scanConcurrently(plan.entries, roots: keep.roots, known: Self.byPath(known),
                                                              files: files, artwork: artwork, now: now, progress: progress)
-            let merged = Self.merge(known, &result, plan)
-            return (MusicLibraryContents.make(merged), result, plan.full)
+            let merged = Self.merge(known, &result, plan, keep: keep)
+            return (MusicLibraryContents.make(merged.tracks), result, plan.full, merged.missing)
         }.value
-        finish(contents, result, full: full)
+        finish(contents, result, full: full, missing: missing)
         isScanning = false
         save()
     }
 
-    private func finish(_ contents: MusicLibraryContents, _ result: MusicScanResult, full: Bool) {
+    private func finish(_ contents: MusicLibraryContents, _ result: MusicScanResult, full: Bool, missing: Set<UUID>) {
         install(contents)
+        let live = missing.filter { index[$0] != nil }
+        if live != missingIDs { missingIDs = live }
         var report = result
         report.tracks = []
         lastScan = report
@@ -280,33 +314,87 @@ final class MusicLibrary {
         /// Paths reported removed (files or folders).
         var gone: [String]
         var full: Bool
+        /// Folders of a full scan that are not there (disconnected drives).
+        var offline: [String] = []
+        /// Files passed over by the scan options.
+        var skipped: Set<String> = []
     }
 
-    /// What to read for `changes`: the whole folder for nil or a `.rescan`, else the changed files and folders.
-    nonisolated static func plan(_ changes: [FileChange]?, folder: String, files: any FileSystem) -> Plan {
-        guard let changes, !changes.contains(where: { $0.kind == .rescan }) else {
-            return Plan(entries: (try? files.walk(folder)) ?? [], gone: [], full: true)
+    /// How a scan treats known tracks it did not see (the Library window's options).
+    struct Keep: Sendable {
+        var roots: [String]
+        /// Folders mode: tracks outside the scanned folders, or in offline ones, stay as they are.
+        var outside = false
+        var missing = false
+        var moves = false
+        var wasMissing: Set<UUID> = []
+    }
+
+    private func keeping(_ only: [String]?) -> Keep {
+        Keep(roots: only ?? roots, outside: scanRoots != nil || only != nil, missing: keepMissing, moves: detectMoves, wasMissing: missingIDs)
+    }
+
+    /// What to read for `changes`: every root for nil or a `.rescan`, else the changed files and folders.
+    nonisolated static func plan(_ changes: [FileChange]?, roots: [String], files: any FileSystem,
+                                 skip: (@Sendable (String) -> Bool)? = nil) -> Plan {
+        var plan = Plan(entries: [], gone: [], full: true)
+        if let changes, !changes.contains(where: { $0.kind == .rescan }) {
+            plan.full = false
+            for c in changes {
+                guard c.kind != .removed, let info = try? files.info(c.path) else { plan.gone.append(c.path); continue }
+                if info.isDirectory { plan.entries += (try? files.walk(c.path)) ?? [] } else { plan.entries.append(FileEntry(path: c.path, info: info)) }
+            }
+        } else {
+            for root in roots {
+                if files.exists(root) { plan.entries += (try? files.walk(root)) ?? [] } else { plan.offline.append(root) }
+            }
         }
-        var plan = Plan(entries: [], gone: [], full: false)
-        for c in changes {
-            guard c.kind != .removed, let info = try? files.info(c.path) else { plan.gone.append(c.path); continue }
-            if info.isDirectory { plan.entries += (try? files.walk(c.path)) ?? [] } else { plan.entries.append(FileEntry(path: c.path, info: info)) }
+        if let skip {
+            plan.skipped = Set(plan.entries.lazy.filter { !$0.info.isDirectory && skip($0.path) }.map(\.path))
+            if !plan.skipped.isEmpty { plan.entries.removeAll { plan.skipped.contains($0.path) } }
         }
         return plan
     }
 
-    /// The known tracks with the scanned ones in place of what was looked at, and gone paths dropped.
-    nonisolated static func merge(_ known: [MusicTrack], _ result: inout MusicScanResult, _ plan: Plan) -> [MusicTrack] {
+    /// The known tracks with the scanned ones in place of what was looked at; gone paths dropped, or kept
+    /// and listed missing (`keep.missing`); a gone file found again under its name and size keeps its track.
+    nonisolated static func merge(_ known: [MusicTrack], _ result: inout MusicScanResult, _ plan: Plan,
+                                  keep: Keep? = nil) -> (tracks: [MusicTrack], missing: Set<UUID>) {
         var merged = result.tracks
-        if !plan.full {
-            let looked = Set(plan.entries.map(\.path))
-            for t in known where !looked.contains(t.path) {
-                if plan.gone.contains(where: { t.path == $0 || t.path.hasPrefix($0 + "/") }) { continue }
+        var missing: Set<UUID> = []
+        let looked = Set(plan.entries.map(\.path))
+        func under(_ path: String, _ folders: [String]) -> Bool { folders.contains { path == $0 || path.hasPrefix($0 + "/") } }
+        // New tracks by file name and size, for following moved files.
+        var fresh: [String: Int] = [:]
+        if keep?.moves == true {
+            let knownIDs = Set(known.map(\.id))
+            for (j, t) in merged.enumerated() where !knownIDs.contains(t.id) { fresh[Path.fileName(t.path) + "|\(t.size)"] = j }
+        }
+        for t in known where !looked.contains(t.path) {
+            if plan.full {
+                guard let keep else { continue }
+                if keep.outside, under(t.path, plan.offline) || !under(t.path, keep.roots) {
+                    merged.append(t)
+                    if keep.wasMissing.contains(t.id) { missing.insert(t.id) }
+                    continue
+                }
+            } else if !plan.gone.contains(where: { t.path == $0 || t.path.hasPrefix($0 + "/") }) {
                 merged.append(t)
+                if keep?.wasMissing.contains(t.id) == true { missing.insert(t.id) }
+                continue
             }
+            if plan.skipped.contains(t.path) { continue }
+            if let j = fresh.removeValue(forKey: Path.fileName(t.path) + "|\(t.size)") {
+                merged[j].id = t.id; merged[j].added = t.added; merged[j].plays = t.plays
+                merged[j].lastPlayed = t.lastPlayed; merged[j].liked = t.liked
+                result.added -= 1
+                result.relinked += 1
+                continue
+            }
+            if keep?.missing == true { merged.append(t); missing.insert(t.id) }
         }
         result.removed = known.count + result.added - merged.count
-        return merged
+        return (merged, missing)
     }
 
     nonisolated static func byPath(_ tracks: [MusicTrack]) -> [String: MusicTrack] {
@@ -346,6 +434,57 @@ final class MusicLibrary {
         excluded.formUnion(gone.map(\.path))
         for i in playlists.indices { playlists[i].trackIDs.removeAll { ids.contains($0) } }
         install(MusicLibraryContents.make(tracks))
+        save()
+    }
+
+    // MARK: Library window edits (LibraryManager/)
+
+    /// Puts edited copies of tracks (tags, cover) in place by id; albums and artists follow. Saved.
+    func replaceTracks(_ edited: [MusicTrack]) {
+        guard !edited.isEmpty else { return }
+        var list = tracks
+        for t in edited { if let i = index[t.id] { list[i] = t } }
+        install(MusicLibraryContents.make(list))
+        // install keeps the library's plays and likes; edits (a duplicate taking over) carry their own.
+        for t in edited {
+            guard let i = index[t.id], tracks[i].plays != t.plays || tracks[i].liked != t.liked || tracks[i].lastPlayed != t.lastPlayed else { continue }
+            tracks[i].plays = t.plays; tracks[i].lastPlayed = t.lastPlayed; tracks[i].liked = t.liked
+        }
+        likedCount = tracks.reduce(0) { $0 + ($1.liked ? 1 : 0) }
+        save()
+    }
+
+    /// Points tracks at files found elsewhere (Locate…); they stop being missing.
+    func relink(_ moves: [UUID: String]) {
+        var list = tracks
+        for (id, path) in moves {
+            guard let i = index[id] else { continue }
+            list[i].path = path
+            if let info = try? files.info(path) { list[i].size = info.size; list[i].modified = info.modified }
+        }
+        missingIDs.subtract(moves.keys)
+        install(MusicLibraryContents.make(list))
+        save()
+    }
+
+    /// Takes tracks out of the library and its playlists without excluding their paths from later
+    /// scans (missing files, a removed folder's tracks). The files are never touched.
+    func drop(_ ids: Set<UUID>) {
+        guard tracks.contains(where: { ids.contains($0.id) }) else { return }
+        for i in playlists.indices where !playlists[i].isSmart { playlists[i].trackIDs.removeAll { ids.contains($0) } }
+        missingIDs.subtract(ids)
+        install(MusicLibraryContents.make(tracks.filter { !ids.contains($0.id) }))
+        save()
+    }
+
+    /// Manual playlists follow tracks that took others' place (a duplicate's stale copy → the live one).
+    func swapInPlaylists(_ swap: [UUID: UUID]) {
+        guard !swap.isEmpty else { return }
+        for i in playlists.indices where !playlists[i].isSmart {
+            var seen = Set<UUID>()
+            playlists[i].trackIDs = playlists[i].trackIDs.map { swap[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        }
+        revision += 1
         save()
     }
 

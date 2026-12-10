@@ -9,6 +9,8 @@ struct MusicScanResult: Sendable {
     /// Every playable file under the folder, in walk order.
     var tracks: [MusicTrack] = []
     var added = 0
+    /// Moved files that kept their track (found under the same name and size elsewhere).
+    var relinked = 0
     /// Files whose size or modification time changed, read again.
     var updated = 0
     var removed = 0
@@ -34,14 +36,14 @@ enum MusicScanner {
         return Collation.fold(String(name[name.index(after: dot)...]))
     }
 
-    /// Reads the playable files among `entries` (from a walk of `root`, or the files a
+    /// Reads the playable files among `entries` (from walks of `roots`, or the files a
     /// watch reported). A file whose size and modification time match its entry in `known`
     /// keeps that entry unread; a new file gets a fresh id and `added = now`; a changed one is
     /// read again but keeps its id, plays, likes and added date. `removed` is left to the caller.
     /// Reads one file at a time; `scanConcurrently` reads `readWidth` at a time.
-    static func scan(_ entries: [FileEntry], root: String, known: [String: MusicTrack], files: any FileSystem,
+    static func scan(_ entries: [FileEntry], roots: [String], known: [String: MusicTrack], files: any FileSystem,
                      artwork: ArtworkStore, now: Date) -> MusicScanResult {
-        var job = Job(entries, root: root, known: known)
+        var job = Job(entries, roots: roots, known: known)
         for n in job.toRead.indices {
             let r = job.toRead[n]
             job.finish(n, read(path: r.path, info: r.info, files: files, artwork: artwork), now: now)
@@ -49,9 +51,9 @@ enum MusicScanner {
         return job.result()
     }
 
-    static func scanConcurrently(_ entries: [FileEntry], root: String, known: [String: MusicTrack], files: any FileSystem,
+    static func scanConcurrently(_ entries: [FileEntry], roots: [String], known: [String: MusicTrack], files: any FileSystem,
                                  artwork: ArtworkStore, now: Date, progress: (@Sendable (Int) -> Void)? = nil) async -> MusicScanResult {
-        var job = Job(entries, root: root, known: known)
+        var job = Job(entries, roots: roots, known: known)
         let toRead = job.toRead
         var next = 0, done = 0
         progress?(job.partial.unchanged)
@@ -79,8 +81,9 @@ enum MusicScanner {
         var slots: [MusicTrack?] = []
         var toRead: [(slot: Int, path: String, info: FileInfo, old: MusicTrack?)] = []
 
-        init(_ entries: [FileEntry], root: String, known: [String: MusicTrack]) {
+        init(_ entries: [FileEntry], roots: [String], known: [String: MusicTrack]) {
             for e in entries where !e.info.isDirectory {
+                let root = roots.first { e.path.hasPrefix($0) } ?? ""
                 let relative = e.path.hasPrefix(root) ? e.path.dropFirst(root.count) : Substring(e.path)
                 if relative.contains("/.") { continue }                     // hidden files and folders (._ resource forks too)
                 let ext = fileExtension(e.path)
@@ -160,7 +163,8 @@ enum MusicScanner {
             trackNumber: meta.trackNumber, discNumber: meta.discNumber, year: meta.year, genre: clean(meta.genre),
             duration: duration, format: format, bitDepth: meta.format == .mp3 ? 0 : (meta.bitDepth ?? 16),
             sampleRate: rate, channels: channels, frames: frames, size: info.size, modified: info.modified,
-            added: Date(timeIntervalSinceReferenceDate: 0), plays: 0, lastPlayed: nil, liked: false, coverKey: coverKey))
+            added: Date(timeIntervalSinceReferenceDate: 0), plays: 0, lastPlayed: nil, liked: false, coverKey: coverKey,
+            composer: meta.extraTags["COMPOSER"].map(clean)))
     }
 
     /// MP3 length from the bitrate and the whole file's size when there is no VBR header
