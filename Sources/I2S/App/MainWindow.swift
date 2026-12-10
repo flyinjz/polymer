@@ -32,9 +32,12 @@ struct MainWindow: View {
     var customize = CustomizeStore()
     /// The theme and what the playing cover adds (accent, blurred backdrop); `<data>/theme.json`.
     var themes = ThemeManager()
-    /// Preferences (`<data>/settings.json`): which panes show.
+    /// Preferences (`<data>/settings.json`): which panes and bars show, the player bar's place.
     var settings = AppSettings()
+    /// The command palette (⌘K) and the Settings page; commands reach the windows through it.
+    var ui = AppUI()
     @State private var sidebarVisible = true
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let t = customize.tokens
@@ -42,13 +45,15 @@ struct MainWindow: View {
         let skin = themes.skin(tokens: t)
         let theme = Theme.i2s(skin)
         ZStack(alignment: .topTrailing) {
+            let d = settings.data
             VStack(spacing: t.gap) {
                 TopBar(fonts: fonts, sidebarVisible: $sidebarVisible, customize: customize)
-                PlayerBar(player: player, fonts: fonts)
+                if d.playerBarPosition == .top { PlayerBar(player: player, fonts: fonts) }
                 PaneArea(player: player, browser: browser, fonts: fonts, customize: customize, settings: settings,
                          sidebarVisible: sidebarVisible)
                     .frame(maxHeight: .infinity)
-                StatusBar(browser: browser, fonts: fonts)
+                if d.playerBarPosition == .bottom { PlayerBar(player: player, fonts: fonts) }
+                if d.showStatusBar { StatusBar(browser: browser, fonts: fonts) }
             }
             .padding(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
@@ -56,6 +61,13 @@ struct MainWindow: View {
             .customizeState(customize.engine)
             .environment(\.customizeStore, customize)
             .environment(\.appActions, AppActions(player: player, browser: browser))
+            .environment(\.appSettings, settings)
+            .environment(\.appUI, ui)
+            if ui.paletteOpen {
+                CommandPaletteView(player: player, browser: browser, ui: ui, fonts: fonts) { run($0) }
+                    .environment(\.skin, skin)
+                    .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
+            }
             if customize.isCustomizing {
                 CustomizeInspector(store: customize, fonts: fonts)
                     .frame(width: 304)
@@ -80,6 +92,25 @@ struct MainWindow: View {
         }
         .theme(theme)
         .upNextSheet(player: player)
+        .onChange(of: 0, initial: true) { _, _ in ui.openWindow = openWindow }
+    }
+
+    /// The palette's commands that need the window (meimei `PaletteCommand` in MainWindowView).
+    private func run(_ command: PaletteCommand) {
+        switch command {
+        case .settings: ui.openSettings()
+        case .equalizer: openWindow(id: AppWindows.equalizer)
+        case .miniPlayer: openWindow(id: AppWindows.mini)
+        case .goToCurrent: if let t = player.current { browser.section = .album(t.albumKey); browser.selection = [t.id] }
+        case .newPlaylist: _ = browser.library.newPlaylist(with: Array(browser.selection))
+        case .getInfo, .library:
+            break   // Get Info and the Library window come with wave 6.
+        case .addMusic:
+            let library = browser.library
+            Platform.fileDialogs.openFolder(FileDialogOptions(title: "Choose Music Folder", directory: library.musicFolder)) { path in
+                if let path { library.chooseMusicFolder(path) }
+            }
+        }
     }
 }
 

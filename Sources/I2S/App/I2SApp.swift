@@ -19,8 +19,10 @@ struct I2S: PolymerApplication {
     let themes: ThemeManager
     /// Preferences (`<data>/settings.json`, meimei's `AppSettingsData`).
     let settings: AppSettings
-    /// Menu commands and their shortcuts (Playback; the media keys).
+    /// Menu commands and their shortcuts (Playback; the media keys; ⌘K palette, ⌘, Settings).
     let commands = CommandRegistry()
+    /// The command palette and the Settings page shown.
+    let ui = AppUI()
 
     init() {
         library = MusicLibrary()
@@ -31,14 +33,19 @@ struct I2S: PolymerApplication {
         themes = ThemeManager(folder: Self.isHeadless ? nil : library.dataFolder)
         settings = AppSettings(folder: Self.isHeadless ? nil : library.dataFolder)
         PlayerCommands.register(in: commands, player: player)
+        ui.register(in: commands)
+        IconTheme.shared.apply(settings.data)
+        settings.onChange = { IconTheme.shared.apply($0) }
         let artwork = library.artwork
         themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? artwork.load(key).flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
     }
 
-    /// Equalizer (the player bar's EQ icon) and Mini Player (its right-click menu).
+    /// Equalizer (the player bar's EQ icon), Mini Player (its right-click menu) and Settings (⌘,).
     var windows: [Window] {
         [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize),
-         AppWindows.miniWindow(player, fonts: fonts, customize: customize)]
+         AppWindows.miniWindow(player, fonts: fonts, customize: customize),
+         AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
+                                                  player: player, ui: ui), fonts: fonts)]
     }
 
     /// A headless run (render, tree, self-test): no audio device, no folder watch.
@@ -53,7 +60,7 @@ struct I2S: PolymerApplication {
     /// The live window: the saved library at once, then a rescan and the folder watch.
     func makeBody() -> some View {
         library.open(headless: Self.isHeadless)
-        return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings)
+        return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
     }
 
     /// Fixture screens for headless captures; they never read or write a real folder.
@@ -106,6 +113,7 @@ struct I2S: PolymerApplication {
             return WindowRoot(customize: CustomizeStore(), fonts: fonts) { MiniPlayerView(player: player, fonts: fonts) }
         }
         PlayerScreens.register(in: screens, fonts: fonts)
+        SettingsScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }
@@ -122,5 +130,6 @@ struct I2S: PolymerApplication {
             PerfSelfTests.main(fonts: fonts)
         }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
+            + SettingsSelfTests.all(fonts: fonts)
     }
 }

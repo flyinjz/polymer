@@ -31,13 +31,17 @@ private struct PlayerTransport: View {
     let player: Player
     let fonts: UIFonts
     @Environment(\.theme) private var theme
+    @Environment(\.appSettings) private var settings
 
     var body: some View {
         let shuffle = player.shuffle, repeatMode = player.repeatMode, playing = player.isPlaying
+        let showsShuffleRepeat = settings?.data.showShuffleRepeat ?? true
         HStack(spacing: 0) {
+            if showsShuffleRepeat {
             TransportButton(glyph: Glyph.shuffle, font: fonts.icon, isActive: shuffle,
                             help: shuffle ? "Shuffle: On" : "Shuffle: Off") { player.toggleShuffle() }
                 .accessibilityIdentifier("shuffle")
+            }
             TransportButton(glyph: Glyph.previous, font: fonts.step, width: 32, help: "Previous") { player.previous() }
                 .accessibilityIdentifier("previous")
             TransportButton(glyph: playing ? Glyph.pause : Glyph.play, font: fonts.iconLarge, width: 36,
@@ -45,9 +49,11 @@ private struct PlayerTransport: View {
                 .accessibilityIdentifier("play-pause")
             TransportButton(glyph: Glyph.next, font: fonts.step, width: 31, help: "Next") { player.next() }
                 .accessibilityIdentifier("next")
+            if showsShuffleRepeat {
             TransportButton(glyph: repeatMode == .one ? Glyph.repeatOne : Glyph.repeatAll, font: fonts.iconSmall,
                             isActive: repeatMode != .off, help: Self.repeatHelp(repeatMode)) { player.cycleRepeat() }
                 .accessibilityIdentifier("repeat")
+            }
         }
         .element(.transportButtons)
         .padding(EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 0))
@@ -140,22 +146,32 @@ private struct PlayerSideButtons: View {
     let fonts: UIFonts
     @Environment(\.theme) private var theme
     @Environment(\.customizeStore) private var store
+    @Environment(\.appSettings) private var settings
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let lyricsShown = store.map { !$0.layout.hidden.contains(.lyrics) } ?? false
+        // Settings → Panels → Transport (meimei `PlayerBarView`): which buttons show, the spectrum.
+        let d = settings?.data ?? AppSettingsData()
         HStack(spacing: 0) {
-            if PlayerBarOptions.showSpectrum {
+            if d.showSpectrum {
                 SpectrumView(analyzer: player.analyzer, isPlaying: player.isPlaying)
-                    .frame(width: PlayerBarOptions.spectrumWidth, height: 20)
+                    .frame(width: d.spectrumWidth, height: 20)
                     .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 8))
             }
-            TransportButton(glyph: Glyph.lyrics, font: fonts.icon, isActive: lyricsShown, help: "Lyrics") {
-                store?.togglePane(.lyrics)
+            if d.showLyricsButton {
+                TransportButton(glyph: Glyph.lyrics, font: fonts.icon, isActive: lyricsShown, help: "Lyrics") {
+                    store?.togglePane(.lyrics)
+                }
+                .accessibilityIdentifier("lyrics-toggle")
             }
-            .accessibilityIdentifier("lyrics-toggle")
-            UpNextButton(player: player, font: fonts.icon)
-            EqualizerButton(player: player, font: fonts.icon)
-            VolumeControl(player: player, font: fonts.icon)
+            if d.showQueueButton { UpNextButton(player: player, font: fonts.icon) }
+            if d.showEQToggle { EqualizerButton(player: player, font: fonts.icon) }
+            if d.showMiniPlayerButton {
+                TransportButton(glyph: Glyph.role("pip"), font: fonts.icon, help: "Mini Player") { openWindow(id: AppWindows.mini) }
+                    .accessibilityIdentifier("open-mini")
+            }
+            VolumeControl(player: player, font: fonts.icon, width: d.volumeSliderWidth)
         }
         .font(fonts.icon)
         .foregroundStyle(theme.colors.textSecondary)
@@ -183,17 +199,11 @@ private struct EqualizerButton: View {
     }
 }
 
-/// meimei's player-bar settings at their defaults, until Settings lands.
-enum PlayerBarOptions {
-    static let showSpectrum = false
-    static let spectrumWidth = 90.0
-    static let volumeSliderWidth = 84.0
-}
-
 /// Speaker glyph (click to mute / restore, at least 10 %) and the volume line.
 private struct VolumeControl: View {
     let player: Player
     let font: Font
+    var width = 84.0
     /// The level the speaker restores after muting.
     @State private var unmuted = 0.7
 
@@ -205,7 +215,7 @@ private struct VolumeControl: View {
             }
             .accessibilityIdentifier("mute")
             .padding(EdgeInsets(top: 0, leading: 3.5, bottom: 0, trailing: 0))
-            BarSlider(value: volume, range: 0...1, width: PlayerBarOptions.volumeSliderWidth) { player.setVolume($0) }
+            BarSlider(value: volume, range: 0...1, width: width) { player.setVolume($0) }
                 .accessibilityIdentifier("volume")
         }
     }

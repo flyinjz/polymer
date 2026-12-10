@@ -18,13 +18,15 @@ enum CustomElement: String, CaseIterable, Sendable {
     case eqGraph, eqPanels, eqLabels, eqToolbar, miniTitle, miniArtist, miniTimes, miniCover, miniTransport
     // Player parts (i2s only): the now playing cover, the lyrics badge, the Up Next list.
     case nowPlayingCover, lyricsBadge, upNextList
+    // Overlays and the Settings window (i2s only): the palette box and its rows, the section rail and the page.
+    case commandPalette, paletteRows, settingsNav, settingsPage
 
     enum Kind { case panel, text, controls }
 
     var kind: Kind {
         switch self {
         case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader,
-             .eqGraph, .eqPanels: .panel
+             .eqGraph, .eqPanels, .commandPalette, .settingsNav, .settingsPage: .panel
         case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
              .eqToolbar, .miniCover, .miniTransport, .nowPlayingCover, .upNextList: .controls
         default: .text
@@ -78,6 +80,10 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .nowPlayingCover: "cover"
         case .lyricsBadge: "lyrics badge"
         case .upNextList: "up next"
+        case .commandPalette: "command palette"
+        case .paletteRows: "palette results"
+        case .settingsNav: "settings sections"
+        case .settingsPage: "settings page"
         }
     }
 

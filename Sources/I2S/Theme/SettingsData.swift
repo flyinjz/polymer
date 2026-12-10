@@ -391,6 +391,8 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var lyricsOffset: Double = 0
     /// Empty means "use the Mac account name". Never leaves the machine.
     var localAccountName = ""
+    /// The colour pickers' saved colours, newest first (meimei kept them apart, `savedColors.v1`).
+    var savedColors: [UInt32] = []
 
     init() {}
 }

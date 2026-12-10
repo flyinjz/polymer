@@ -7,8 +7,8 @@ struct TopBar: View {
     let fonts: UIFonts
     @Binding var sidebarVisible: Bool
     let customize: CustomizeStore
-    @State private var query = ""
     @Environment(\.theme) private var theme
+    @Environment(\.appUI) private var ui
 
     var body: some View {
         ZStack {
@@ -20,7 +20,9 @@ struct TopBar: View {
                     .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 0))
                 Spacer()
                 HStack(spacing: 6) {
-                    icon(Glyph.download); icon(Glyph.library)
+                    // meimei: Downloads with Soulseek off opens Settings → Sources, which explains it.
+                    Button { ui?.openSettings(.sources) } label: { icon(Glyph.download) }.accessibilityIdentifier("downloads")
+                    icon(Glyph.library)
                     Button { customize.isCustomizing.toggle() } label: {
                         Text(Glyph.brush).font(fonts.icon)
                             .foregroundStyle(customize.isCustomizing ? theme.colors.accent : theme.colors.textSecondary)
@@ -92,10 +94,13 @@ struct TopBar: View {
         HStack(spacing: 0) {
             Text(Glyph.search).font(fonts.iconSmall).foregroundStyle(theme.colors.textMuted)
                 .frame(width: 20)
-            TextField("Search songs, albums, artists, commands", text: $query)
+            // meimei `TitleStrip.onSearch`: the field opens the command palette.
+            Text("Search songs, albums, artists, commands")
                 .font(fonts.search)
-                .foregroundStyle(theme.colors.textPrimary)
-                .frame(maxWidth: .infinity)
+                .foregroundStyle(theme.colors.textMuted)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
             HStack(spacing: 0) {
                 Text("[").font(fonts.search)
                 Text(Glyph.command).font(fonts.iconSmall)
@@ -107,5 +112,9 @@ struct TopBar: View {
         .frame(width: 380, height: 26)
         .background(theme.colors.surfaceElevated)
         .border(theme.colors.border)
+        .contentShape(Rectangle())
+        .onTapGesture { ui?.paletteOpen = true }
+        .accessibilityIdentifier("search")
+        .help("Command Palette (⌘K)")
     }
 }

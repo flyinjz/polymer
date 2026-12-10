@@ -2,9 +2,8 @@ import Polymer
 
 // Ported from meimei macOS/Views/Chrome/AppDialog.swift: shared chrome for sheets (settings, Get
 // Info, duplicates, playlist editor), one button and field style so prompts don't fall back to
-// stock controls. Sizes and copy as meimei; colours from the theme's skin. Not ported yet:
-// `DialogMenu` (needs the app menu, wave 5) and the sheet window plumbing (`glassSheet`): a
-// dialog here is drawn on the theme's glass at the sheet density.
+// stock controls. Sizes and copy as meimei; colours from the theme's skin. Not ported: the sheet
+// window plumbing (`glassSheet`): a dialog here is drawn on the theme's glass at the sheet density.
 
 struct DialogHeader: View {
     var title: String
@@ -60,6 +59,36 @@ struct DialogTextField: View {
             .frame(height: 28)
             .background(skin.textPrimary.opacity(0.07))
             .border(Color(white: 1, opacity: 0.06), width: 0.5)
+    }
+}
+
+/// A pop-up field for a short list of choices (meimei `DialogMenu`): the choice and a chevron;
+/// clicking opens the app's menu with the choice checked.
+struct DialogMenu<T: Hashable>: View {
+    var options: [T]
+    @Binding var selection: T
+    var label: (T) -> String
+    var id: String = "dialog-menu"
+    @Environment(\.skin) private var skin
+
+    var body: some View {
+        let options = options, current = selection, label = label, binding = $selection
+        HStack(spacing: 6) {
+            Text(label(selection)).styledFont(DialogType.font(11)).foregroundStyle(skin.textPrimary).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(Glyph.role("chevron.up.chevron.down")).font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 8))
+                .foregroundStyle(skin.textTertiary)
+        }
+        .padding(EdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 11))
+        .frame(height: 26)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(skin.textPrimary.opacity(0.07))
+        .contentShape(Rectangle())
+        .popupMenu {
+            PolymerMenuPanel(options.map { o in MenuEntry.action(label(o), checked: o == current) { binding.wrappedValue = o } })
+        }
+        .environment(\.drawsMenuSurface, false)
+        .accessibilityIdentifier(id)
     }
 }
 
