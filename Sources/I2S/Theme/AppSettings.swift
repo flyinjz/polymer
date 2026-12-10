@@ -16,8 +16,12 @@ final class AppSettings {
         didSet {
             guard data != oldValue else { return }
             scheduleSave()
+            onChange?(data)
         }
     }
+
+    /// Runs after every change (the app points it at `IconTheme.apply`).
+    @ObservationIgnored var onChange: (@MainActor (AppSettingsData) -> Void)?
 
     @ObservationIgnored let file: String?
     @ObservationIgnored private let files: any FileSystem

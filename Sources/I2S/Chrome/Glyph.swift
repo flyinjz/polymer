@@ -1,11 +1,32 @@
-/// Nerd Symbols (Material Design) codepoints for the window chrome and the player bar.
+import Polymer
+
+/// Nerd Symbols codepoints for the window chrome and the player bar, through the icon pack
+/// (Settings → Appearance → Icons): each is an icon role of meimei's `IconRoles`. With the
+/// default pack and no override a role keeps the code drawn here since wave 1 (the look the
+/// references were made with); another pack or a per-icon choice replaces it (`IconTheme`).
+@MainActor
 enum Glyph {
-    static let play = "\u{F040A}", pause = "\u{F03E4}", previous = "\u{F048}", next = "\u{F051}"
-    static let shuffle = "\u{F049D}", repeatAll = "\u{F0456}", repeatOne = "\u{F0458}"
-    static let lyrics = "\u{F1022}", queue = "\u{F0279}", equalizer = "\u{F1543}"
-    static let volume = "\u{F057E}", volumeOff = "\u{F0581}"
-    static let search = "\u{F0349}", command = "\u{F0633}"
-    static let download = "\u{F0120}", library = "\u{F0333}", brush = "\u{F00E3}"
+    static var play: String { IconTheme.shared.glyph("play.fill", 0xF040A) }
+    static var pause: String { IconTheme.shared.glyph("pause.fill", 0xF03E4) }
+    static var previous: String { IconTheme.shared.glyph("backward.fill", 0xF048) }
+    static var next: String { IconTheme.shared.glyph("forward.fill", 0xF051) }
+    static var shuffle: String { IconTheme.shared.glyph("shuffle", 0xF049D) }
+    static var repeatAll: String { IconTheme.shared.glyph("repeat", 0xF0456) }
+    static var repeatOne: String { IconTheme.shared.glyph("repeat.1", 0xF0458) }
+    static var lyrics: String { IconTheme.shared.glyph("quote.bubble", 0xF1022) }
+    static var queue: String { IconTheme.shared.glyph("list.bullet", 0xF0279) }
+    static var equalizer: String { IconTheme.shared.glyph("slider.vertical.3", 0xF1543) }
+    static var volume: String { IconTheme.shared.glyph("speaker.wave.3.fill", 0xF057E) }
+    static var volumeOff: String { IconTheme.shared.glyph("speaker.slash.fill", 0xF0581) }
+    static var search: String { IconTheme.shared.glyph("magnifyingglass", 0xF0349) }
+    static var command: String { IconTheme.shared.glyph("command", 0xF0633) }
+    static var download: String { IconTheme.shared.glyph("downloads", 0xF0120) }
+    static var library: String { IconTheme.shared.glyph("music.note.house", 0xF0333) }
+    static var brush: String { IconTheme.shared.glyph("paintbrush.pointed", 0xF00E3) }
+    static var settings: String { IconTheme.shared.glyph("gearshape", 0xF08BB) }
+
+    /// Any icon role (`IconRoles`) as a character in the symbol font.
+    static func role(_ name: String) -> String { IconTheme.shared.glyph(name) }
 
     /// The tooltip of an icon button showing `glyph`.
     static func help(_ glyph: String) -> String {
@@ -24,7 +45,60 @@ enum Glyph {
         case download: "Downloads"
         case library: "Library Manager"
         case brush: "Customize"
+        case settings: "Settings"
         default: ""
         }
     }
+}
+
+/// The icon pack, icon size and per-icon choices in force (meimei `IconTheme`), fed from the
+/// settings (`apply`). Views read glyphs through it, so a change redraws only icon users.
+@MainActor
+@Observable
+final class IconTheme {
+    static let shared = IconTheme()
+
+    private(set) var pack: IconPack = .material
+    private(set) var scale = 1.0
+    private(set) var overrides: [String: UInt32] = [:]
+
+    func apply(_ d: AppSettingsData) {
+        if pack != d.iconPack { pack = d.iconPack }
+        if scale != d.iconScale { scale = d.iconScale }
+        if overrides != d.iconOverrides { overrides = d.iconOverrides }
+    }
+
+    /// meimei: the override, else the pack's code, else Material's.
+    func code(for role: String) -> UInt32? {
+        overrides[role] ?? pack.table[role] ?? IconPackTables.material[role]
+    }
+
+    /// The role's glyph; `stock` is what the default pack draws when unchanged (see `Glyph`).
+    func glyph(_ role: String, _ stock: UInt32? = nil) -> String {
+        (overrides[role] ?? (pack == .material ? stock : nil) ?? code(for: role) ?? 0x25A1).glyphString
+    }
+
+    /// Every icon role, for the icon editor.
+    static var roles: [String] { IconPackTables.material.keys.sorted() }
+}
+
+extension IconPack {
+    /// The pack's codes; roles it lacks fall back to Material (`IconTheme.code`).
+    var table: [String: UInt32] {
+        switch self {
+        case .material: IconPackTables.material
+        case .materialOutline: IconPackTables.materialOutline
+        case .materialFilled: IconPackTables.materialFilled
+        case .materialCircle: IconPackTables.materialCircle
+        case .materialBox: IconPackTables.materialBox
+        case .codicons: IconPackTables.codicons
+        case .fontAwesome: IconPackTables.fontAwesome
+        case .octicons: IconPackTables.octicons
+        }
+    }
+}
+
+extension UInt32 {
+    /// A code point as a one-character string ("□" when it is not one).
+    var glyphString: String { Unicode.Scalar(self).map { String(Character($0)) } ?? "\u{25A1}" }
 }
