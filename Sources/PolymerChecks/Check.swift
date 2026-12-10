@@ -72,13 +72,18 @@ public enum Checks {
 
     /// Runs the checks whose name contains `filter`; returns the number that failed.
     public static func run(filter: String?, root: String, verbose: Bool) -> Int {
+        run(all, filter: filter, root: root, verbose: verbose)
+    }
+
+    /// Runs the checks of an app built on Polymer (same runner, same output).
+    public static func run(_ checks: [Check], filter: String?, root: String, verbose: Bool) -> Int {
         let out = Path.join(root, "out/checks")
         try? Platform.files.createDirectory(out)
         // Checks never show dialogs, menus or notifications, take media keys or keep the Mac awake.
         Platform.installServices(
             fileDialogs: HeadlessFileDialogs(), mediaControls: HeadlessMediaControls(), systemMenu: HeadlessSystemMenu(),
             notifications: HeadlessNotifications(), power: HeadlessPowerAssertion())
-        let selected = all.filter { filter == nil || $0.name.contains(filter!) }
+        let selected = checks.filter { filter == nil || $0.name.contains(filter!) }
         if selected.isEmpty {
             print("No check matches \"\(filter ?? "")\". Run `polymer check --list` to see their names.")
             return 1

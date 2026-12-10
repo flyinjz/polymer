@@ -123,3 +123,7 @@ Owner runs it (agents never open windows or audio): `cd ~/i2s && swift run -c re
 - Never loosen a check or tolerance to pass it, and if a tool is refused by a safety check, stop and report instead of routing around it.
 - Update this file (keep under 150 lines) when you stop: what works, what is next. Move finished notes to `ARCHITECTURE.md`/`DECISIONS.md`.
 - Watch usage: after each package, say how far into the 5-hour budget you are in one line; at ~70% stop starting new work, make the tree build, commit, update this file.
+
+## Apps live outside Polymer
+
+Polymer is only the framework. i2s (Meimei) is built on it from its own repository, `meimei/i2s`, which depends on this one by path. Nothing i2s-specific belongs here. For apps, Polymer exports the `Polymer` umbrella, `PolymerChecks` (with `Checks.run(_:filter:root:verbose:)` for an app's own check list) and the per-OS platform backends as library products.

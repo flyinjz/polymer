@@ -9,6 +9,11 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "Polymer", targets: ["Polymer"]),
+        // For apps built on Polymer: their own headless checks, and the per-OS backends they install at startup.
+        .library(name: "PolymerChecks", targets: ["PolymerChecks"]),
+        .library(name: "PolymerPlatformWindows", targets: ["PolymerPlatformWindows"]),
+        .library(name: "PolymerPlatformMac", targets: ["PolymerPlatformMac"]),
+        .library(name: "PolymerPlatformLinux", targets: ["PolymerPlatformLinux"]),
         .executable(name: "polymer", targets: ["PolymerTools"]),
     ],
     targets: [
