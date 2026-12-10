@@ -100,6 +100,61 @@ struct AppActions: Equatable {
         }
     }
 
+    // MARK: Albums and artists (meimei PageParts menus)
+
+    /// Playing, queueing and saving a set of tracks (an album, an artist).
+    @MainActor private func playbackMenu(_ tracks: [MusicTrack]) -> [MenuEntry] {
+        let player = player, browser = browser, library = library
+        let ids = tracks.map(\.id)
+        let likeAll = tracks.contains { !$0.liked }
+        let manual = library.playlists.filter { !$0.isSmart }
+        var playlists: [MenuEntry] = [.action("New Playlist…") { browser.newPlaylist(with: ids) }]
+        if !manual.isEmpty {
+            playlists += [.divider, .header("playlists")]
+            playlists += manual.map { p in .action(p.name) { library.add(ids, toPlaylist: p.id) } }
+        }
+        return [
+            .action("Play", enabled: !tracks.isEmpty) { if let f = tracks.first { player.play(f, in: tracks) } },
+            .action("Shuffle", enabled: !tracks.isEmpty) {
+                let shuffled = tracks.shuffled()
+                if let f = shuffled.first { player.play(f, in: shuffled) }
+            },
+            .action("Play Next") { player.playNext(tracks) },
+            .action("Add to Queue") { player.addToQueue(tracks) },
+            .divider,
+            .action(likeAll ? "Like All" : "Unlike All") { library.setLiked(Set(ids), likeAll) },
+            .submenu("Add to Playlist", playlists),
+        ]
+    }
+
+    /// An album anywhere on the library pages: its cover, card, row or title. Edit Album Info and
+    /// Find Cover wait for the library manager.
+    @MainActor func albumMenu(_ key: String) -> [MenuEntry] {
+        let browser = browser
+        guard let album = library.albums.first(where: { $0.key == key }) else { return [] }
+        let tracks = library.tracks(inAlbum: key)
+        return [.header(album.title), .header([album.artist, album.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))]
+            + playbackMenu(tracks) + [
+                .divider,
+                .action("Open Album") { browser.open(.album(key)) },
+                .action("Show Artist") { browser.open(.artist(album.artist)) },
+                .divider,
+                .header("metadata"),
+                .action("Edit Album Info…", enabled: false) {},
+                .action("Find Cover…", enabled: false) {},
+                Self.reveal(tracks),
+            ]
+    }
+
+    /// An artist anywhere on the library pages: card, name, ranking.
+    @MainActor func artistMenu(_ name: String) -> [MenuEntry] {
+        let browser = browser
+        let all = library.tracks.filter { $0.displayArtist == name }
+        let albums = Set(all.map(\.albumKey)).count
+        return [.header(name), .header("\(albums) album\(albums == 1 ? "" : "s") · \(all.count) track\(all.count == 1 ? "" : "s")")]
+            + playbackMenu(all) + [.divider, .action("Show Artist") { browser.open(.artist(name)) }]
+    }
+
     /// "Show in Finder" (Explorer, the file manager) for the first track.
     @MainActor static func reveal(_ tracks: [MusicTrack]) -> MenuEntry {
         let title = switch Platform.operatingSystem {

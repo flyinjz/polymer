@@ -143,6 +143,14 @@ enum LibrarySelfTests {
         browser.open(.liked)
         p.expect(!browser.canGoForward && browser.canGoBack, "a new visit clears forward")
 
+        // Album and artist menus on the group lists.
+        browser.open(.albums)
+        let album = library.albums[0]
+        p.expect(tree.rightClick(id: "open-" + album.key) && AppSelfTests.shows(tree, "Open Album") && AppSelfTests.shows(tree, "Like All"),
+                 "an album row's menu")
+        tree.click(text: "Show Artist")
+        p.expect(browser.section == .artist(album.artist) && AppSelfTests.shows(tree, "Artist"), "Show Artist opens the artist")
+
         // Header summary and the empty view.
         browser.open(.all)
         p.expect(AppSelfTests.shows(tree, "\(Format.grouped(library.trackCount)) tracks · \(LibraryRules.longDuration(library.totalDuration))"),

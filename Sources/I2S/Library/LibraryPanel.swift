@@ -267,6 +267,7 @@ private struct EmptyLibrary: View {
 private struct GroupList: View {
     let browser: Browser
     let type: PanelType
+    @Environment(\.appActions) private var actions
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -281,11 +282,13 @@ private struct GroupList: View {
                         row(a.key, a.coverKey, a.title, a.artist + (a.year.map { " · \($0)" } ?? ""), "\(a.trackIDs.count)") {
                             browser.open(.album(a.key))
                         }
+                        .polymerContextMenu { actions?.albumMenu(a.key) ?? [] }
                     } else {
                         let a = artists[i - albums.count]
                         row(a.name, a.coverKey, a.name, "\(a.albumCount) \(a.albumCount == 1 ? "album" : "albums")", "\(a.trackCount)") {
                             browser.open(.artist(a.name))
                         }
+                        .polymerContextMenu { actions?.artistMenu(a.name) ?? [] }
                     }
                 }
             }
