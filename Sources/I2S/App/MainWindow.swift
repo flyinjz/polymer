@@ -102,8 +102,8 @@ struct MainWindow: View {
         case .settings: ui.openSettings()
         case .equalizer: openWindow(id: AppWindows.equalizer)
         case .miniPlayer: openWindow(id: AppWindows.mini)
-        case .goToCurrent: if let t = player.current { browser.section = .album(t.albumKey); browser.selection = [t.id] }
-        case .newPlaylist: _ = browser.library.newPlaylist(with: Array(browser.selection))
+        case .goToCurrent: if let t = player.current { browser.open(.album(t.albumKey)); browser.selection = [t.id] }
+        case .newPlaylist: browser.newPlaylist(with: browser.selectedRows.map(\.id))
         case .getInfo, .library:
             break   // Get Info and the Library window come with wave 6.
         case .addMusic:

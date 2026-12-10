@@ -9,6 +9,7 @@ struct RightPanel: View {
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
     @Environment(\.customizeStore) private var store
+    @Environment(\.appUI) private var ui
 
     var body: some View {
         let type = PanelType(fonts: fonts)
@@ -28,6 +29,12 @@ struct RightPanel: View {
                     .help("Your profile")
                     .accessibilityIdentifier("profile")
                     Text(PanelGlyph.cog).font(type.icon(12)).foregroundStyle(theme.colors.textMuted)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                        .onTapGesture { ui?.openSettings() }
+                        .help("Settings (⌘,)")
+                        .accessibilityIdentifier("rail-settings")
+                        .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: -7))
                 }
                 .padding(EdgeInsets(top: 10, leading: 11.5, bottom: 0, trailing: 17))
                 HStack(spacing: 0) {

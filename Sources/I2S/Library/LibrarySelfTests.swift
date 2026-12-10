@@ -142,6 +142,14 @@ enum LibrarySelfTests {
         p.expect(browser.section == .albums && !browser.canGoForward, "forward to Albums")
         browser.open(.liked)
         p.expect(!browser.canGoForward && browser.canGoBack, "a new visit clears forward")
+        let commands = CommandRegistry()
+        LibraryCommands.register(in: commands, browser: browser)
+        commands.command(for: "library.back")?.perform()
+        p.expect(browser.section == .albums, "⌘[ goes back")
+        p.expect(commands.command(for: "library.forward")?.isEnabled() == true, "⌘] is enabled after going back")
+        commands.command(for: "library.newPlaylist")?.perform()
+        p.expect(browser.sheet != nil, "⌘N opens the New Playlist sheet")
+        browser.sheet = nil
 
         // Album and artist menus on the group lists.
         browser.open(.albums)

@@ -34,6 +34,7 @@ struct I2S: PolymerApplication {
         settings = AppSettings(folder: Self.isHeadless ? nil : library.dataFolder)
         browser.settings = settings
         PlayerCommands.register(in: commands, player: player)
+        LibraryCommands.register(in: commands, browser: browser)
         ui.register(in: commands)
         IconTheme.shared.apply(settings.data)
         settings.onChange = { IconTheme.shared.apply($0) }
