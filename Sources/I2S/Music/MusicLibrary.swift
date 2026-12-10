@@ -60,10 +60,20 @@ final class MusicLibrary {
     private(set) var tracks: [MusicTrack] = []
     private(set) var albums: [MusicAlbum] = []
     private(set) var artists: [MusicArtist] = []
+    /// Genres with how many tracks each, by name (worked out with the tracks, not on likes or plays).
+    private(set) var genres: [GenreNode] = []
     private(set) var totalDuration = 0.0
     private(set) var likedCount = 0
-    /// The user's own playlists, in the order made.
-    private(set) var playlists: [MusicPlaylist] = []
+    /// The playlists, in the order made: manual ones and smart ones (rules evaluated live), the
+    /// starters (Hi-Res, Recently Added, Unplayed) added once to a new library, as meimei did.
+    private(set) var playlists: [MusicPlaylist] = MusicPlaylist.starters() {
+        didSet { playlistsRevision &+= 1 }
+    }
+    /// Changes with any playlist edit (name, rules, contents, order).
+    @ObservationIgnored private(set) var playlistsRevision = 0
+    /// Smart playlist contents by id, kept until the tracks, the listening or the playlist changes.
+    @ObservationIgnored private var smartCache: [UUID: (key: SmartKey, tracks: [MusicTrack])] = [:]
+    private struct SmartKey: Equatable { let tracks: Int, playlists: Int, minute: Int }
     private(set) var isScanning = false
     /// Files looked at so far by the running scan (for "Scanning… N files").
     private(set) var scanned = 0
@@ -132,7 +142,8 @@ final class MusicLibrary {
         do {
             let saved = try JSONDecoder().decode(LibraryFile.self, from: try files.read(libraryFile))
             chosenFolder = saved.musicFolder
-            playlists = saved.playlists ?? []
+            // Files written before the starters keep them added once; after that a deleted one stays gone.
+            playlists = saved.startersAdded == true ? saved.playlists ?? [] : Self.withStarters(saved.playlists ?? [])
             excluded = Set(saved.excluded ?? [])
             if !folderPinned, let folder = saved.musicFolder { musicFolder = folder }
             install(MusicLibraryContents.make(saved.tracks))
@@ -256,6 +267,7 @@ final class MusicLibrary {
         tracks = list
         albums = c.albums
         artists = c.artists
+        genres = c.genres
         totalDuration = c.totalDuration
         likedCount = liked
         if trackCount != list.count { trackCount = list.count }
@@ -341,12 +353,64 @@ final class MusicLibrary {
 
     func playlist(_ id: UUID) -> MusicPlaylist? { playlists.first { $0.id == id } }
 
-    func tracks(inPlaylist id: UUID) -> [MusicTrack] { playlist(id)?.trackIDs.compactMap { track(id: $0) } ?? [] }
+    func tracks(inPlaylist id: UUID) -> [MusicTrack] {
+        guard let p = playlist(id) else { return [] }
+        return p.isSmart ? smartTracks(p) : p.trackIDs.compactMap { track(id: $0) }
+    }
+
+    /// How many tracks a playlist holds (smart: what its rules match now).
+    func count(ofPlaylist id: UUID) -> Int {
+        guard let p = playlist(id) else { return 0 }
+        return p.isSmart ? smartTracks(p).count : p.trackIDs.count
+    }
+
+    /// A smart playlist's matches, worked out again only when the tracks change (or, for one that
+    /// follows likes and plays, the listening), the playlist changes, or a minute passes (day rules).
+    private func smartTracks(_ p: MusicPlaylist) -> [MusicTrack] {
+        let now = Self.now()
+        let key = SmartKey(tracks: p.followsListening ? revision : tracksRevision, playlists: playlistsRevision,
+                           minute: Int(now.timeIntervalSinceReferenceDate / 60))
+        if let hit = smartCache[p.id], hit.key == key { return hit.tracks }
+        let list = p.resolveSmart(from: tracks, now: now)
+        smartCache[p.id] = (key, list)
+        return list
+    }
+
+    /// Adds a smart playlist, or replaces the one with the same id (the rules editor).
+    func saveSmartPlaylist(_ p: MusicPlaylist) {
+        var p = p
+        p.isSmart = true
+        if let i = playlists.firstIndex(where: { $0.id == p.id }) { playlists[i] = p } else { playlists.append(p) }
+        revision += 1
+        save()
+    }
+
+    func renamePlaylist(_ id: UUID, to name: String) {
+        let name = name.trimmingSpaces
+        guard !name.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }), playlists[i].name != name else { return }
+        playlists[i].name = name
+        revision += 1
+        save()
+    }
+
+    /// Moves `ids` (in playlist order) to sit before position `to` of a manual playlist (meimei movePlaylistTracks).
+    func move(_ ids: [UUID], inPlaylist id: UUID, to: Int) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }), !playlists[i].isSmart else { return }
+        let moving = Set(ids)
+        let list = playlists[i].trackIDs
+        let to = min(max(0, to), list.count)
+        let before = list[..<to].filter { !moving.contains($0) }
+        let after = list[to...].filter { !moving.contains($0) }
+        let ordered = list.filter { moving.contains($0) }
+        playlists[i].trackIDs = before + ordered + after
+        revision += 1
+        save()
+    }
 
     /// A new playlist ("Playlist N" unless named) holding `ids`; returns its id.
     @discardableResult
     func newPlaylist(named name: String? = nil, with ids: [UUID] = []) -> UUID {
-        var n = playlists.count + 1
+        var n = playlists.filter { !$0.isSmart }.count + 1
         while playlists.contains(where: { $0.name == "Playlist \(n)" }) { n += 1 }
         let p = MusicPlaylist(id: UUID(), name: name ?? "Playlist \(n)", trackIDs: [])
         playlists.append(p)
@@ -356,7 +420,7 @@ final class MusicLibrary {
 
     /// Adds the tracks not already in the playlist, in the order given.
     func add(_ ids: [UUID], toPlaylist id: UUID) {
-        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = playlists.firstIndex(where: { $0.id == id }), !playlists[i].isSmart else { return }
         var have = Set(playlists[i].trackIDs)
         for t in ids where index[t] != nil && have.insert(t).inserted { playlists[i].trackIDs.append(t) }
         revision += 1
@@ -371,6 +435,23 @@ final class MusicLibrary {
         save()
     }
 
+    /// `saved` with any starter it lacks (by name, among smart playlists) at the end.
+    static func withStarters(_ saved: [MusicPlaylist]) -> [MusicPlaylist] {
+        saved + MusicPlaylist.starters().filter { s in !saved.contains { $0.isSmart && $0.name == s.name } }
+    }
+
+    /// Moves a playlist from `from` to before `to` (the playlists list drag).
+    func movePlaylist(from: Int, to: Int) {
+        guard playlists.indices.contains(from) else { return }
+        var list = playlists
+        let p = list.remove(at: from)
+        list.insert(p, at: min(max(0, to > from ? to - 1 : to), list.count))
+        guard list != playlists else { return }
+        playlists = list
+        revision += 1
+        save()
+    }
+
     func deletePlaylist(_ id: UUID) {
         playlists.removeAll { $0.id == id }
         revision += 1
@@ -379,7 +460,7 @@ final class MusicLibrary {
 
     private var file: LibraryFile {
         LibraryFile(musicFolder: chosenFolder, tracks: tracks, playlists: playlists.isEmpty ? nil : playlists,
-                    excluded: excluded.isEmpty ? nil : excluded.sorted())
+                    excluded: excluded.isEmpty ? nil : excluded.sorted(), startersAdded: true)
     }
 
     /// Writes library.json off the main actor, after any write still going.
@@ -453,6 +534,8 @@ struct LibraryFile: Codable, Sendable {
     var playlists: [MusicPlaylist]? = nil
     /// Paths removed from the library.
     var excluded: [String]? = nil
+    /// The starter smart playlists were added (absent in older files: they are added once).
+    var startersAdded: Bool? = nil
 }
 
 /// Tracks in library order with the albums, artists and totals derived from them.
@@ -460,6 +543,7 @@ struct MusicLibraryContents: Sendable {
     var tracks: [MusicTrack] = []
     var albums: [MusicAlbum] = []
     var artists: [MusicArtist] = []
+    var genres: [GenreNode] = []
     var totalDuration = 0.0
 
     static func make(_ unsorted: [MusicTrack]) -> MusicLibraryContents {
@@ -467,6 +551,7 @@ struct MusicLibraryContents: Sendable {
         c.tracks = unsorted.sorted(by: MusicTrack.libraryOrder)
         var byAlbum: [String: [Int]] = [:], albumOrder: [String] = []
         var byArtist: [String: (names: [String], albums: Set<String>, tracks: Int, cover: String?)] = [:]
+        var genreCounts: [String: Int] = [:]
         for (i, t) in c.tracks.enumerated() {
             let key = t.albumKey
             if byAlbum[key] == nil { albumOrder.append(key) }
@@ -477,7 +562,10 @@ struct MusicLibraryContents: Sendable {
             if a.cover == nil { a.cover = t.coverKey }
             byArtist[artistKey] = a
             c.totalDuration += t.duration
+            genreCounts[t.genre, default: 0] += 1
         }
+        c.genres = genreCounts.map { GenreNode(name: $0.key, count: $0.value) }
+            .sorted { Collation.compare($0.name, $1.name) == .less }
         c.albums = albumOrder.map { key in
             let members = byAlbum[key]!.map { c.tracks[$0] }.sorted(by: MusicTrack.albumOrder)
             return MusicAlbum(key: key, title: mostCommon(members.map(\.displayAlbum)), artist: mostCommon(members.map(\.displayArtist)),

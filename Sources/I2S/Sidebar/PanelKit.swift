@@ -9,6 +9,8 @@ enum PanelGlyph {
     static let clock = "\u{F0150}", history = "\u{F02DA}", trending = "\u{F0535}"
     static let filter = "\u{F0236}", group = "\u{F11D8}", shuffle = "\u{F049F}", play = "\u{F04B}"
     static let speaker = "\u{F0580}", account = "\u{F0B55}", cog = "\u{F08BB}", plus = "\u{F0415}"
+    static let rules = "\u{F062E}", clear = "\u{F0159}", search = "\u{F0349}", playlist = "\u{F0CB8}", genre = "\u{F0273}"
+    static let chevronRight = "\u{F0142}", chevronDown = "\u{F0140}", minusCircle = "\u{F0377}", chooser = "\u{F054F}"
 }
 
 /// Type for the panels: Geist Mono throughout, bold for headings, Geist Bold on covers.

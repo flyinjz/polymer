@@ -2,7 +2,7 @@ import Polymer
 
 /// The app's right-click menus: tracks (the table), the player bar, the browse list and the
 /// playlists. Elements put their own entries above "Customize …" (`ElementView`).
-/// Not yet: Get Info (no sheet yet).
+/// Not yet: Get Info (no sheet yet), Refresh from File (the scanner skips unchanged files).
 struct AppActions: Equatable {
     let player: Player
     let browser: Browser
@@ -16,6 +16,7 @@ struct AppActions: Equatable {
         switch element {
         case .playerBar, .playerTitle, .playerSubtitle, .playerTimes, .transportButtons, .playerSideButtons, .nowPlayingPanel,
              .nowPlayingTitle, .nowPlayingArtist, .nowPlayingDetails, .nowPlayingCover, .lyricsPanel: playerMenu
+        case .libraryTitle, .librarySummary, .libraryToolbar: sectionMenu(browser.section)
         default: []
         }
     }
@@ -37,7 +38,7 @@ struct AppActions: Equatable {
             out += [
                 .divider,
                 .action(t.liked ? "Unlike" : "Like") { library.setLiked([t.id], !t.liked) },
-                .action("Show Album") { browser.section = .album(t.albumKey) },
+                .action("Show Album") { browser.open(.album(t.albumKey)) },
                 Self.reveal([t]),
             ]
         }
@@ -46,7 +47,7 @@ struct AppActions: Equatable {
 
     // MARK: Tracks
 
-    /// The table's menu for the selected tracks (`ids`), in table order.
+    /// The table's menu for the selected tracks (`ids`), in table order (meimei TrackTableView.presentMenu).
     @MainActor func trackMenu(_ ids: Set<UUID>) -> [MenuEntry] {
         let player = player, browser = browser, library = library
         let shown = browser.rows
@@ -54,15 +55,20 @@ struct AppActions: Equatable {
         guard let first = targets.first else { return [] }
         let many = targets.count > 1
         let list = targets.map(\.id)
+        let artists = Set(targets.map(\.artist))
         let likeAll = targets.contains { !(library.track(id: $0.id)?.liked ?? $0.liked) }
-        var playlists: [MenuEntry] = [.action("New Playlist from Selection") { library.newPlaylist(with: list) }]
-        if !library.playlists.isEmpty {
-            playlists.append(.divider)
-            playlists += library.playlists.map { p in .action(p.name) { library.add(list, toPlaylist: p.id) } }
+        let manual = library.playlists.filter { !$0.isSmart }
+        var playlists: [MenuEntry] = [.action("New Playlist from Selection…") { browser.newPlaylist(with: list) }]
+        if !manual.isEmpty {
+            playlists += [.divider, .header("playlists")]
+            playlists += manual.map { p in .action(p.name) { library.add(list, toPlaylist: p.id) } }
         }
-        var out: [MenuEntry] = [
-            .header(many ? "\(targets.count) tracks" : first.title),
-            .action("Play", shortcut: "Return") { player.play(first, in: many ? targets : shown) },
+        let subtitle = many ? (artists.count == 1 ? first.artist : "\(artists.count) artists")
+            : [first.artist, first.album].filter { !$0.isEmpty }.joined(separator: " · ")
+        var out: [MenuEntry] = [.header(many ? "\(targets.count) tracks" : first.title)]
+        if !subtitle.isEmpty { out.append(.header(subtitle)) }
+        out += [
+            .action("Play", shortcut: "Return") { if many { player.play(first, in: targets) } else { player.play(first, in: shown) } },
             .action("Play Next") { player.playNext(targets) },
             .action("Add to Queue") { player.addToQueue(targets) },
             .divider,
@@ -71,19 +77,27 @@ struct AppActions: Equatable {
         ]
         if !many {
             out += [
-                .action("Show Album") { browser.section = .album(first.albumKey) },
+                .action("Show Album") { browser.open(.album(first.albumKey)) },
                 .action("Get Info…", enabled: false) {},
             ]
         }
-        out += [.divider, Self.reveal(targets), .divider]
-        if case .playlist(let id) = browser.section {
+        out += [.divider, .header("file"), Self.reveal(targets), .divider]
+        if let id = browser.manualPlaylist {
             out.append(.action("Remove from Playlist") { library.remove(list, fromPlaylist: id) })
         }
-        out.append(.action(many ? "Remove \(targets.count) Tracks from Library" : "Remove from Library", destructive: true) {
-            library.remove(Set(list))
-            browser.selection.subtract(list)
+        out.append(.action(many ? "Remove \(targets.count) Tracks from Library…" : "Remove from Library…", shortcut: "⌫", destructive: true) {
+            browser.removeFromLibrary(Set(list))
         })
         return out
+    }
+
+    /// Delete / ⌫ in the table: out of the open manual playlist, else out of the library (asks first).
+    @MainActor func deleteTracks(_ ids: Set<UUID>) {
+        if let id = browser.manualPlaylist {
+            library.remove(browser.rows.filter { ids.contains($0.id) }.map(\.id), fromPlaylist: id)
+        } else {
+            browser.removeFromLibrary(ids)
+        }
     }
 
     /// "Show in Finder" (Explorer, the file manager) for the first track.
@@ -108,7 +122,7 @@ struct AppActions: Equatable {
             return b.rows
         }
         var out: [MenuEntry] = [
-            .action("Open") { browser.section = section },
+            .action("Open") { browser.open(section) },
             .action("Play") { let r = rows(); if let f = r.first { player.play(f, in: r) } },
             .action("Shuffle") {
                 let r = rows()
@@ -117,11 +131,12 @@ struct AppActions: Equatable {
                 player.play(pick, in: r)
             },
         ]
-        if case .playlist(let id) = section {
-            out += [.divider, .action("Delete Playlist", destructive: true) {
-                if browser.section == section { browser.section = .all }
-                library.deletePlaylist(id)
-            }]
+        if case .playlist(let id) = section, let p = library.playlist(id) {
+            out += [
+                .action(p.isSmart ? "Edit Rules…" : "Rename…") { browser.editPlaylist(id) },
+                .divider,
+                .action("Delete Playlist…", destructive: true) { browser.sheet = .deletePlaylist(id) },
+            ]
         }
         return out
     }

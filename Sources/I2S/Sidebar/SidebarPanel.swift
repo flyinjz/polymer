@@ -1,6 +1,7 @@
 import Polymer
 
-/// The browse list: the library (All Music, Albums, Artists, Liked Songs) and collections.
+/// The browse list (meimei SidebarView): the library views with counts, the collections, then the
+/// genres with counts, folded away under a chevron unless opened (or one is showing).
 struct LibraryList: View {
     let browser: Browser
     let type: PanelType
@@ -21,6 +22,17 @@ struct LibraryList: View {
                 item(PanelGlyph.clock, .recentlyAdded, nil)
                 item(PanelGlyph.history, .recentlyPlayed, nil)
                 item(PanelGlyph.trending, .mostPlayed, nil)
+                if !library.genres.isEmpty {
+                    genresHeader(type)
+                    if browser.genresExpanded || isGenreSelected {
+                        ForEach(library.genres) { node in
+                            if browser.genresExpanded || browser.section == .genre(node.name) {
+                                item(PanelGlyph.genre, .genre(node.name), node.count, title: node.name.isEmpty ? "No Genre" : node.name)
+                                    .accessibilityIdentifier("genre-" + node.name)
+                            }
+                        }
+                    }
+                }
             }
             .padding(EdgeInsets(top: 9.5, leading: 8, bottom: 8, trailing: 8))
         }
@@ -33,12 +45,33 @@ struct LibraryList: View {
             .padding(EdgeInsets(top: 0, leading: 10, bottom: 1, trailing: 0))
     }
 
-    private func item(_ glyph: String, _ target: LibrarySection, _ count: Int?) -> some View {
+    private var isGenreSelected: Bool {
+        if case .genre = browser.section { return true }
+        return false
+    }
+
+    private func genresHeader(_ type: PanelType) -> some View {
+        let browser = browser
+        return HStack(spacing: 0) {
+            section("genres").frame(maxWidth: .infinity, alignment: .leading)
+            Text(browser.genresExpanded ? PanelGlyph.chevronDown : PanelGlyph.chevronRight).font(type.icon(9))
+                .foregroundStyle(theme.colors.textDisabled)
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+                .onTapGesture { browser.genresExpanded.toggle() }
+                .help(browser.genresExpanded ? "Hide genres" : "Show genres")
+                .accessibilityIdentifier("genres-toggle")
+                .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 6))
+        }
+        .padding(EdgeInsets(top: 10.5, leading: 0, bottom: 0, trailing: 0))
+    }
+
+    private func item(_ glyph: String, _ target: LibrarySection, _ count: Int?, title: String? = nil) -> some View {
         let selected = browser.section == target
         return HStack(spacing: 0) {
             Text(glyph).font(type.icon(12)).foregroundStyle(selected ? theme.colors.accent : theme.colors.textMuted)
                 .frame(width: 22, alignment: .leading).padding(EdgeInsets(top: 0, leading: 1.5, bottom: 0, trailing: -1.5))
-            Text(target.title).styledFont(type.mono(12)).foregroundStyle(selected ? theme.colors.textPrimary : theme.colors.textSecondary)
+            Text(title ?? target.title).styledFont(type.mono(12)).foregroundStyle(selected ? theme.colors.textPrimary : theme.colors.textSecondary)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if let count {
                 Text("\(count)").styledFont(type.mono(10.5)).foregroundStyle(theme.colors.textDisabled)
@@ -47,7 +80,7 @@ struct LibraryList: View {
         .padding(horizontal: 10)
         .frame(height: 27)
         .background(selected ? Color(white: 1, opacity: 0.04) : Color(white: 0, opacity: 0.0001))
-        .onTapGesture { browser.section = target }
+        .onTapGesture { browser.open(target) }
         .sectionMenu(target, actions: actions, store: store, element: .sidebarRows)
         .likeDrop(target == .liked ? browser.library : nil)
         .element(.sidebarRows)

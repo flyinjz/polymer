@@ -175,8 +175,8 @@ enum AppSelfTests {
         tree.click(id: "column-title")
         p.expect(browser.rows.map(\.title) == ["Delta", "Charlie", "Bravo", "alpha"], "title sort reversed \(browser.rows.map(\.title))")
         tree.click(id: "column-title")
-        p.expect(browser.sort == nil && browser.rows.map(\.title) == titles, "third click keeps \(String(describing: browser.sort))")
-        tree.click(id: "column-title")
+        p.expect(browser.sort == .title && browser.ascending && browser.rows.map(\.title) == ["alpha", "Bravo", "Charlie", "Delta"],
+                 "a third click sorts ascending again (meimei): \(String(describing: browser.sort))")
         tree.click(text: "Bravo", count: 2)
         let playedFrom = player.current?.title ?? "nothing"
         player.next()
@@ -190,7 +190,11 @@ enum AppSelfTests {
         p.expect(browser.rows.map(\.title) == ["Charlie"], "accent-folded filter \(browser.rows.map(\.title))")
         browser.filter = ""
         tree.click(text: "Group")
-        p.expect(browser.grouped && shows(tree, "First") && shows(tree, "Second"), "Group shows no album headings")
+        tree.click(text: "Album Artist")
+        p.expect(browser.groupBy == .albumArtist, "the Group menu did not set Album Artist (\(browser.groupBy))")
+        browser.groupBy = .album
+        p.expect(shows(tree, "First") && shows(tree, "Second") && tree.elementTree.contains(" tracks · "), "Group shows no album headings")
+        browser.groupBy = .none
         tree.click(text: "Liked Songs")
         p.expect(browser.section == .liked && browser.rows.isEmpty, "liked songs \(browser.rows.map(\.title))")
         lib.setLiked([lib.tracks[2].id], true)

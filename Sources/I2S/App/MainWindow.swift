@@ -90,6 +90,7 @@ struct MainWindow: View {
             }
             return .handled
         }
+        .librarySheets(browser: browser)
         .theme(theme)
         .upNextSheet(player: player)
         .onChange(of: 0, initial: true) { _, _ in ui.openWindow = openWindow }
@@ -166,7 +167,7 @@ struct PaneArea: View {
         switch p {
         case .nowPlaying: NowPlayingPanel(player: player)
         case .browse: PanelBox(.browsePanel) { LibraryList(browser: browser, type: type) }
-        case .library: LibraryPanel(player: player, browser: browser, fonts: fonts)
+        case .library: LibraryPanel(player: player, browser: browser, fonts: fonts, settings: settings)
         case .lyrics: LyricsPanel(player: player)
         case .playlists: RightPanel(browser: browser, fonts: fonts)
         }

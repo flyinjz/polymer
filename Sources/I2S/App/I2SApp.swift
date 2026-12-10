@@ -32,6 +32,7 @@ struct I2S: PolymerApplication {
         equalizer = Equalizer(player: player, folder: Self.isHeadless ? nil : library.dataFolder)
         themes = ThemeManager(folder: Self.isHeadless ? nil : library.dataFolder)
         settings = AppSettings(folder: Self.isHeadless ? nil : library.dataFolder)
+        browser.settings = settings
         PlayerCommands.register(in: commands, player: player)
         ui.register(in: commands)
         IconTheme.shared.apply(settings.data)
@@ -113,6 +114,7 @@ struct I2S: PolymerApplication {
             return WindowRoot(customize: CustomizeStore(), fonts: fonts) { MiniPlayerView(player: player, fonts: fonts) }
         }
         PlayerScreens.register(in: screens, fonts: fonts)
+        LibraryScreens.register(in: screens, fonts: fonts, size: size)
         SettingsScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
@@ -128,7 +130,7 @@ struct I2S: PolymerApplication {
         },
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             PerfSelfTests.main(fonts: fonts)
-        }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
+        }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts)
     }

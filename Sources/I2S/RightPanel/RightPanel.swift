@@ -23,6 +23,10 @@ struct RightPanel: View {
                             .foregroundStyle(theme.colors.textMuted).lineLimit(1).frame(height: 15, alignment: .leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { browser.open(.profile) }
+                    .help("Your profile")
+                    .accessibilityIdentifier("profile")
                     Text(PanelGlyph.cog).font(type.icon(12)).foregroundStyle(theme.colors.textMuted)
                 }
                 .padding(EdgeInsets(top: 10, leading: 11.5, bottom: 0, trailing: 17))
@@ -31,8 +35,8 @@ struct RightPanel: View {
                         .element(.sectionLabels)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(PanelGlyph.plus).font(type.icon(15)).foregroundStyle(theme.colors.textMuted)
-                        .onTapGesture { library.newPlaylist() }
-                        .help("New Playlist")
+                        .onTapGesture { browser.newPlaylist() }
+                        .help("New Playlist (⌘N)")
                         .accessibilityIdentifier("new-playlist")
                 }
                 .frame(height: 20)
@@ -45,41 +49,42 @@ struct RightPanel: View {
     }
 }
 
-/// The smart playlists, counted from the library (plays change them), then the user's own.
+/// The playlists in their order (meimei CollectionRailView): smart ones counted live from their
+/// rules, manual ones by their tracks; tracks dropped on a manual one are added to it.
 private struct PlaylistRows: View {
     let browser: Browser
     let type: PanelType
     @Environment(\.theme) private var theme
-    @Environment(\.appActions) private var actions
-    @Environment(\.customizeStore) private var store
 
     var body: some View {
-        let library = browser.library, now = MusicLibrary.now()
-        var counts: [LibrarySection: Int] = [:], covers: [LibrarySection: String] = [:]
-        for t in library.tracks {
-            for s in LibrarySection.smart where s.includes(t, now: now) {
-                counts[s, default: 0] += 1
-                if covers[s] == nil, let key = t.coverKey { covers[s] = key }
+        let library = browser.library
+        return VStack(alignment: .leading, spacing: 0) {
+            if library.playlists.isEmpty {
+                Text("No playlists yet").styledFont(type.mono(11)).foregroundStyle(theme.colors.textMuted)
+                    .padding(EdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15))
+            }
+            ForEach(library.playlists) { p in
+                let tracks = library.tracks(inPlaylist: p.id)
+                PlaylistRow(browser: browser, section: .playlist(p.id), title: p.name, isSmart: p.isSmart, count: tracks.count,
+                            cover: tracks.lazy.compactMap(\.coverKey).first, isSelected: browser.section == .playlist(p.id), type: type)
+                    .playlistDrop(p.isSmart ? nil : { ids in library.add(ids, toPlaylist: p.id) })
+                    .accessibilityIdentifier("playlist-" + p.name)
             }
         }
-        return VStack(alignment: .leading, spacing: 0) {
-                    ForEach(LibrarySection.smart, id: \.self) { s in
-                        playlist(s, count: counts[s] ?? 0, cover: covers[s], type)
-                    }
-                    ForEach(library.playlists) { p in
-                        playlist(.playlist(p.id), title: p.name, count: p.trackIDs.count,
-                                 cover: p.trackIDs.lazy.compactMap { library.track(id: $0)?.coverKey }.first, type)
-                            .dropDestination(for: UUID.self) { ids, _ in
-                                library.add(ids, toPlaylist: p.id)
-                                return !ids.isEmpty
-                            }
-                            .accessibilityIdentifier("playlist-" + p.name)
-                    }
-                }
     }
+}
 
-    private func playlist(_ section: LibrarySection, title: String? = nil, count: Int, cover: String?, _ type: PanelType) -> some View {
-        PlaylistRow(browser: browser, section: section, title: title, count: count, cover: cover, isSelected: browser.section == section, type: type)
+extension View {
+    @ViewBuilder
+    fileprivate func playlistDrop(_ add: (@MainActor ([UUID]) -> Void)?) -> some View {
+        if let add {
+            dropDestination(for: UUID.self) { ids, _ in
+                add(ids)
+                return !ids.isEmpty
+            }
+        } else {
+            self
+        }
     }
 }
 
@@ -88,7 +93,8 @@ private struct PlaylistRows: View {
 private struct PlaylistRow: View, Equatable {
     let browser: Browser
     let section: LibrarySection
-    let title: String?
+    let title: String
+    let isSmart: Bool
     let count: Int
     let cover: String?
     let isSelected: Bool
@@ -98,7 +104,7 @@ private struct PlaylistRow: View, Equatable {
     @Environment(\.customizeStore) private var store
 
     nonisolated static func == (a: PlaylistRow, b: PlaylistRow) -> Bool {
-        a.browser === b.browser && a.section == b.section && a.title == b.title && a.count == b.count && a.cover == b.cover
+        a.browser === b.browser && a.section == b.section && a.title == b.title && a.isSmart == b.isSmart && a.count == b.count && a.cover == b.cover
             && a.isSelected == b.isSelected
     }
 
@@ -108,15 +114,15 @@ private struct PlaylistRow: View, Equatable {
                 if let cover {
                     CoverView(library: browser.library, key: cover, size: 31, type: type)
                 } else {
-                    Text(PanelGlyph.cog).font(type.icon(10)).foregroundStyle(theme.colors.textDisabled)
+                    Text(isSmart ? PanelGlyph.cog : PanelGlyph.playlist).font(type.icon(10)).foregroundStyle(theme.colors.textDisabled)
                         .frame(width: 31, height: 31)
                         .background(Color(white: 0, opacity: 0.25))
                         .border(theme.colors.hairline)
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(title ?? section.title).styledFont(type.mono(12)).lineLimit(1).frame(height: 16, alignment: .leading)
-                Text("\(title == nil ? "Smart · " : "")\(count) \(count == 1 ? "song" : "songs")").styledFont(type.mono(10))
+                Text(title).styledFont(type.mono(12)).lineLimit(1).frame(height: 16, alignment: .leading)
+                Text("\(isSmart ? "Smart · " : "")\(count) \(count == 1 ? "song" : "songs")").styledFont(type.mono(10))
                     .foregroundStyle(theme.colors.textMuted).lineLimit(1).frame(height: 15, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,7 +130,7 @@ private struct PlaylistRow: View, Equatable {
         .frame(height: 42)
         .padding(EdgeInsets(top: 0, leading: 12.5, bottom: 0, trailing: 11))
         .background(isSelected ? Color(white: 1, opacity: 0.04) : Color(white: 0, opacity: 0.0001))
-        .onTapGesture { browser.section = section }
+        .onTapGesture { browser.open(section) }
         .sectionMenu(section, actions: actions, store: store, element: .railRows)
     }
 }

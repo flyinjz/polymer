@@ -54,16 +54,25 @@ enum TableSelfTests {
         click(0); click(1, .shift)
         p.expect(tree.rightClick(id: "row-1"), "right-click opens the row menu")
         let reveal = Platform.operatingSystem == .macOS ? "Show in Finder" : Platform.operatingSystem == .windows ? "Show in Explorer" : "Show in Folder"
-        for entry in ["2 tracks", "Play", "Play Next", "Add to Queue", "Like", "Add to Playlist", reveal, "Remove 2 Tracks from Library", "Customize Track list…"] {
+        for entry in ["2 tracks", "Play", "Play Next", "Add to Queue", "Like", "Add to Playlist", reveal, "Remove 2 Tracks from Library…", "Customize Track list…"] {
             p.expect(AppSelfTests.shows(tree, entry), "row menu lacks \(entry)")
         }
         tree.click(text: "Like")
         p.expect(library.track(id: rows[0].id)?.liked == true && library.track(id: rows[1].id)?.liked == true, "Like likes the selection")
         tree.rightClick(id: "row-1")
         if let sub = tree.point(ofText: "Add to Playlist") { tree.pointerMoved(to: sub); tree.update() }
-        tree.click(text: "New Playlist from Selection")
-        p.expect(library.playlists.map(\.trackIDs) == [[rows[0].id, rows[1].id]], "new playlist holds the selection: \(library.playlists.map(\.trackIDs.count))")
-        p.expect(AppSelfTests.shows(tree, "Playlist 1"), "the new playlist is in the right column")
+        tree.click(text: "New Playlist from Selection…")
+        p.expect(AppSelfTests.shows(tree, "New Playlist from Selection") && AppSelfTests.shows(tree, "Starts with 2 tracks."),
+                 "New Playlist from Selection opens the playlist sheet")
+        tree.click(id: "playlist-name")
+        for k in ["M", "i", "x"] { tree.key(k) }
+        tree.click(text: "Create")
+        let manual = library.playlists.filter { !$0.isSmart }
+        p.expect(manual.map(\.trackIDs) == [[rows[0].id, rows[1].id]] && manual.first?.name == "Mix",
+                 "new playlist holds the selection: \(manual.map(\.name)) \(manual.map(\.trackIDs.count))")
+        p.expect(browser.section == .playlist(manual.first?.id ?? UUID()), "Create opens the new playlist")
+        tree.click(text: "All Music")
+        p.expect(AppSelfTests.shows(tree, "Mix"), "the new playlist is in the right column")
 
         // Drag a row onto the playlist, and the selection onto Liked Songs.
         func drag(_ i: Int, to target: Point?) {
@@ -74,13 +83,19 @@ enum TableSelfTests {
             tree.pointerUp(at: target)
             tree.update()
         }
-        drag(9, to: tree.point(ofText: "Playlist 1"))
-        p.expect(library.playlists.first?.trackIDs == [rows[0].id, rows[1].id, rows[9].id], "dropping a row adds it to the playlist")
+        drag(9, to: tree.point(ofText: "Mix"))
+        p.expect(library.playlists.first { !$0.isSmart }?.trackIDs == [rows[0].id, rows[1].id, rows[9].id], "dropping a row adds it to the playlist")
         click(10); click(11, .shift)
         drag(11, to: tree.point(ofText: "Liked Songs"))
         p.expect(library.track(id: rows[10].id)?.liked == true && library.track(id: rows[11].id)?.liked == true, "dropping the selection on Liked Songs likes it")
-        tree.click(text: "Playlist 1")
+        tree.click(text: "Mix")
         p.expect(browser.rows.map(\.id) == [rows[0].id, rows[1].id, rows[9].id], "the playlist opens in the table")
+        // In a manual playlist: drag a row onto another to move it there, Delete removes from the playlist.
+        drag(2, to: tree.point(ofID: "row-0"))
+        p.expect(browser.rows.map(\.id) == [rows[9].id, rows[0].id, rows[1].id], "dragging a row onto the first moves it to the top")
+        click(0)
+        tree.key("delete")
+        p.expect(browser.rows.map(\.id) == [rows[0].id, rows[1].id] && library.trackCount == 72, "Delete takes the track out of the playlist only")
         tree.click(text: "All Music")
 
         // Columns: sort, resize and move are kept in the Customize layout.
@@ -89,7 +104,9 @@ enum TableSelfTests {
         tree.click(id: "column-artist")
         p.expect(browser.sort == .artist && !browser.ascending, "second click reverses")
         tree.click(id: "column-artist")
-        p.expect(browser.sort == nil, "third click returns to the section order")
+        p.expect(browser.sort == .artist && browser.ascending, "a third click sorts ascending again (meimei)")
+        tree.click(text: "Liked Songs"); tree.click(text: "All Music")
+        p.expect(browser.sort == nil, "a new section opens in its own order")
         if let title = tree.point(ofID: "column-title") {
             tree.pointerDown(at: title)
             tree.pointerMoved(to: Point(x: title.x + 60, y: title.y))
@@ -105,7 +122,9 @@ enum TableSelfTests {
         let count = library.trackCount
         click(4)
         tree.rightClick(id: "row-4")
-        tree.click(text: "Remove from Library")
+        tree.click(text: "Remove from Library…")
+        p.expect(AppSelfTests.shows(tree, "Remove this track from the library?"), "Remove from Library asks first")
+        tree.click(text: "Remove")
         p.expect(library.trackCount == count - 1 && browser.selection.isEmpty && !AppSelfTests.shows(tree, rows[4].title),
                  "Remove from Library: \(library.trackCount) tracks")
         return p.list
