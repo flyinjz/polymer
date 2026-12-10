@@ -53,7 +53,7 @@ struct MainWindow: View {
                          sidebarVisible: sidebarVisible)
                     .frame(maxHeight: .infinity)
                 if d.playerBarPosition == .bottom { PlayerBar(player: player, fonts: fonts) }
-                if d.showStatusBar { StatusBar(browser: browser, fonts: fonts) }
+                if d.showStatusBar { StatusBar(browser: browser, fonts: fonts, settings: d) }
             }
             .padding(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))

@@ -1,10 +1,12 @@
 import Polymer
 
-/// The boxed strip at the bottom: track count, total length and how many are shown; while a
-/// scan runs, how many files it has looked at.
+/// The boxed strip at the bottom (meimei StatusBarView): track count, total length, how many are
+/// shown, how many are selected (accent), and while a scan runs a progress line and how many
+/// files it has looked at. Not ported: the stop-after / sleep / EQ chips (no such Player state).
 struct StatusBar: View {
     let browser: Browser
     let fonts: UIFonts
+    var settings = AppSettingsData()
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -13,12 +15,14 @@ struct StatusBar: View {
             HStack(spacing: 12.5) {
                 Text("\(Format.grouped(library.trackCount)) tracks")
                 separator
-                Text(panelDuration(Int(library.totalDuration)))
+                Text(LibraryRules.longDuration(library.totalDuration))
                 separator
                 Text("\(Format.grouped(browser.shownCount)) shown").foregroundStyle(theme.colors.textMuted)
-                if library.isScanning {
+                if settings.statusBarShowSelectionCount { SelectedCount(browser: browser) }
+                if settings.statusBarShowScanProgress, library.isScanning {
                     separator
-                    Text("Scanning… \(Format.grouped(library.scanned)) files").foregroundStyle(theme.colors.textMuted)
+                    ScanLine().frame(width: 80, height: 4)
+                    Text("Scanning… \(Format.grouped(library.scanned)) files").foregroundStyle(theme.colors.accent)
                 }
             }
             .styledFont(fonts.status)
@@ -30,4 +34,33 @@ struct StatusBar: View {
     }
 
     private var separator: some View { theme.colors.separator.frame(width: 1, height: 10) }
+}
+
+/// The scan's progress line: the file count has no known total, so a quarter-width bar in the
+/// accent over the track.
+private struct ScanLine: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            theme.colors.textPrimary.opacity(0.1)
+            theme.colors.accent.frame(width: 20)
+        }
+    }
+}
+
+/// "N selected" while rows are selected: its own view, so a row click re-evaluates only this.
+private struct SelectedCount: View {
+    let browser: Browser
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let n = browser.selection.count
+        HStack(spacing: 12.5) {
+            if n > 0 {
+                theme.colors.separator.frame(width: 1, height: 10)
+                Text("\(Format.grouped(n)) selected").foregroundStyle(theme.colors.accent)
+            }
+        }
+    }
 }
