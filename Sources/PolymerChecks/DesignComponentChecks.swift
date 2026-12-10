@@ -290,6 +290,27 @@ struct TableScreen: View {
     }
 }
 
+/// The table with a group heading every 10 rows (rows 0, 10, 20, ...), type-select and Delete.
+struct GroupedTableScreen: View {
+    let model: TableModel
+    let font: Font
+
+    var body: some View {
+        let columns: [TableColumn<Int>] = [
+            TableColumn("Title", width: .flexible(min: 120)) { $0 % 10 == 0 ? "" : "Track \($0)" },
+        ]
+        PolymerTable(rowCount: model.count, row: { $0 }, id: { $0 }, columns: columns,
+                     selection: Binding(get: { model.selection }, set: { model.selection = $0 }),
+                     sort: Binding(get: { model.sort }, set: { model.sort = $0 }), striped: true,
+                     onActivate: { model.activated.append($0) },
+                     headings: Array(stride(from: 0, to: model.count, by: 10)),
+                     heading: { TableHeading("Group \($0 / 10)", detail: "9 tracks") },
+                     typeSelect: { $0 == 15 ? "Zebra" : "Track \($0)" },
+                     onDelete: { model.menuRan.append($0) })
+            .font(font)
+    }
+}
+
 @MainActor
 @Observable
 final class MenuModel {
@@ -356,9 +377,9 @@ struct SheetScreen: View {
         .frame(width: 560, height: 360, alignment: .topLeading)
         .background(theme.colors.background)
         .polymerSheet(isPresented: Binding(get: { model.presented }, set: { model.presented = $0 }),
-                      title: "New Playlist",
+                      title: "New Playlist", subtitle: "Add tracks by dragging them onto it.", status: "\(model.name.count) letters",
                       buttons: [SheetButton("Cancel", role: .cancel) { model.cancelled += 1 },
-                                SheetButton("Create", role: .primary) { model.created += 1 }]) {
+                                SheetButton("Create", role: .primary, isEnabled: !model.name.isEmpty) { model.created += 1 }]) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Name").foregroundStyle(theme.colors.textSecondary)
                 PolymerTextField("Name", text: Binding(get: { model.name }, set: { model.name = $0 }))
@@ -574,6 +595,41 @@ public let designWidgetChecks: [Check] = [
         c.expectEqual(model.ran.last, "Artist", "the context menu action ran")
     },
 
+    Check("design.table-headings") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let model = TableModel(count: 100_000)
+        let tree = ViewTree(GroupedTableScreen(model: model, font: font).theme(.pgr))
+        tree.proposedSize = ProposedViewSize(Size(width: 400, height: 400))
+        let dump = tree.elementTree
+        c.expect(dump.contains("\"Group 0\"") && dump.contains("\"Group 1\"") && dump.contains("\"Track 1\""), "headings and rows are shown")
+        c.expect(countLines(dump, "TableRowView") + countLines(dump, "TableHeadingView") <= 17, "only what fits is built")
+        tree.click(text: "Group 1")
+        c.expect(model.selection.isEmpty, "a heading is not selectable")
+        tree.click(text: "Track 9")
+        tree.key("down")
+        c.expectEqual(model.selection, [11], "down skips the heading")
+        tree.key("shift+up"); tree.key("shift+up")
+        c.expectEqual(model.selection, [8, 9, 11], "a range leaves headings out")
+        tree.key("cmd+a")
+        c.expect(!model.selection.contains(0) && !model.selection.contains(10) && model.selection.count == 90_000, "⌘A selects rows, not headings")
+        tree.key("delete")
+        c.expectEqual(model.menuRan.last?.count, 90_000, "Delete runs onDelete with the selection")
+        tree.click(text: "Track 1")
+        tree.key("z")
+        c.expectEqual(model.selection, [15], "type-select jumps to the row starting with the letter")
+        tree.click(text: "Track 1")
+        tree.key("t")
+        c.expectEqual(model.selection, [2], "a click starts afresh; a letter finds the next row after the cursor")
+        for k in ["r", "a", "c", "k", "space", "3"] { tree.key(k) }
+        c.expectEqual(model.selection, [3], "typing on narrows to the row with that prefix")
+        tree.key("end")
+        c.expectEqual(model.selection, [99_999], "End selects the last row")
+        let last = tree.elementTree
+        c.expect(last.contains("\"Track 99999\"") && last.contains("\"Group 9999\""), "and scrolls the taller headings into account")
+        let rendered = tree.render(background: Theme.pgr.colors.background)
+        c.expect(rendered.width > 0, "renders")
+    },
+
     Check("design.sheet") { c in
         let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
         let model = SheetModel()
@@ -603,6 +659,13 @@ public let designWidgetChecks: [Check] = [
         c.expectEqual(model.created, 2, "clicking a sheet button runs it")
         c.expect(tree.click(text: "Behind"), "after closing, the view works again")
         c.expectEqual(model.behind, 2, "button ran again")
+        model.name = ""
+        tree.click(text: "Open")
+        c.expect(tree.elementTree.contains("\"Add tracks by dragging them onto it.\"") && tree.elementTree.contains("\"0 letters\""),
+                 "the subtitle and the status line show")
+        tree.click(text: "Create")
+        tree.key("return")
+        c.expect(model.created == 2 && model.presented, "a disabled primary button runs neither on click nor on Return")
     },
 
     Check("design.tooltip") { c in

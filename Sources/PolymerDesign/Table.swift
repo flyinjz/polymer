@@ -6,6 +6,7 @@
 // row count except the app's own data.
 import PolymerApp
 import PolymerBase
+import PolymerPlatform
 import PolymerUI
 
 /// A table column: a title, a width and how to show a row's value as text.
@@ -43,6 +44,13 @@ public struct TableSort: Equatable, Hashable, Sendable {
     public init(column: String, ascending: Bool = true) { self.column = column; self.ascending = ascending }
 }
 
+/// A group heading row: a bold title and a quieter detail ("Album" + "12 tracks · 48:10").
+public struct TableHeading: Equatable, Sendable {
+    public var title: String
+    public var detail: String
+    public init(_ title: String, detail: String = "") { self.title = title; self.detail = detail }
+}
+
 /// Column widths for a total width: fixed ones as given, flexible ones share what is left.
 public func tableColumnWidths<Row>(_ columns: [TableColumn<Row>], totalWidth: Double) -> [Double] {
     var fixed = 0.0, weights = 0.0, mins = 0.0
@@ -67,6 +75,10 @@ public func tableColumnWidths<Row>(_ columns: [TableColumn<Row>], totalWidth: Do
 /// Text that does not fit ends in "…". Header cells are `column-<id>` and rows `row-<index>` in the
 /// element tree. With `dragsRows`, a row drags the selection (or itself) as `[ID]` to any
 /// `.dropDestination(for: ID.self)`.
+/// Group headings: the sorted row indices in `headings` are drawn as `heading(i)` at
+/// `headingHeight`; they are not selectable and stripes restart after each. Typing letters jumps
+/// to the next row whose `typeSelect` text starts with them (folded; 1 s pause starts afresh).
+/// Delete / ⌫ run `onDelete`; rows dropped on a row run `onMoveRows(ids, before: index)`.
 public struct PolymerTable<Row, ID: Hashable>: View {
     let rowCount: Int
     let row: @MainActor (Int) -> Row
@@ -85,12 +97,21 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     let onColumnResize: (@MainActor (String, Double) -> Void)?
     let onColumnMove: (@MainActor (String, Int) -> Void)?
     let menu: (@MainActor (Set<ID>) -> [MenuEntry])?
+    let headings: [Int]
+    let heading: (@MainActor (Int) -> TableHeading)?
+    let headingHeight: Double
+    let headingFont: Font?
+    let typeSelect: (@MainActor (Int) -> String)?
+    let onDelete: (@MainActor (Set<ID>) -> Void)?
+    let onMoveRows: (@MainActor ([ID], Int) -> Void)?
 
     @State private var offset = 0.0
     @State private var viewport = Size.zero
     @State private var anchor: Int? = nil
     @State private var cursor: Int? = nil
     @State private var hovered: Int? = nil
+    @State private var typed = ""
+    @State private var typedAt: Duration = .zero
     @Environment(\.theme) private var theme
 
     /// - Parameters:
@@ -104,24 +125,68 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                 onActivate: (@MainActor (Int) -> Void)? = nil,
                 onColumnResize: (@MainActor (String, Double) -> Void)? = nil,
                 onColumnMove: (@MainActor (String, Int) -> Void)? = nil,
-                menu: (@MainActor (Set<ID>) -> [MenuEntry])? = nil) {
+                menu: (@MainActor (Set<ID>) -> [MenuEntry])? = nil,
+                headings: [Int] = [], headingHeight: Double? = nil, headingFont: Font? = nil, heading: (@MainActor (Int) -> TableHeading)? = nil,
+                typeSelect: (@MainActor (Int) -> String)? = nil,
+                onDelete: (@MainActor (Set<ID>) -> Void)? = nil,
+                onMoveRows: (@MainActor ([ID], Int) -> Void)? = nil) {
         self.rowCount = rowCount; self.row = row; self.rowID = id; self.columns = columns
         self._selection = selection; self._sort = sort; self.playingRow = playingRow
         self.rowHeight = rowHeight; self.headerHeight = headerHeight ?? rowHeight; self.headerFont = headerFont
         self.dragsRows = dragsRows; self.striped = striped; self.contentVersion = contentVersion
         self.onActivate = onActivate; self.onColumnResize = onColumnResize; self.onColumnMove = onColumnMove
         self.menu = menu
+        self.headings = heading == nil ? [] : headings; self.heading = heading
+        self.headingHeight = headingHeight ?? rowHeight + 12; self.headingFont = headingFont
+        self.typeSelect = typeSelect; self.onDelete = onDelete; self.onMoveRows = onMoveRows
     }
 
     private var bodyHeight: Double { max(0, viewport.height - headerHeight - 1) }
     /// Slots built: the rows that fit plus one for the partly shown row.
     private var slotCount: Int { min(rowCount, Int((bodyHeight / rowHeight).rounded(.up)) + 1) }
-    private var maxOffset: Double { max(0, Double(rowCount) * rowHeight - bodyHeight) }
+    private var maxOffset: Double { max(0, top(rowCount) - bodyHeight) }
+
+    // Geometry with headings: row `i` starts at i·rowHeight plus the extra height of the headings above it.
+    private var headingExtra: Double { headingHeight - rowHeight }
+
+    /// How many headings come before row `i` (binary search; headings are sorted).
+    private func headingsBefore(_ i: Int) -> Int {
+        var lo = 0, hi = headings.count
+        while lo < hi { let mid = (lo + hi) / 2; if headings[mid] < i { lo = mid + 1 } else { hi = mid } }
+        return lo
+    }
+
+    private func isHeading(_ i: Int) -> Bool {
+        let k = headingsBefore(i)
+        return k < headings.count && headings[k] == i
+    }
+
+    /// Where row `i` starts in the content.
+    private func top(_ i: Int) -> Double {
+        headings.isEmpty ? Double(i) * rowHeight : Double(i) * rowHeight + Double(headingsBefore(i)) * headingExtra
+    }
+
+    private func height(_ i: Int) -> Double { isHeading(i) ? headingHeight : rowHeight }
+
+    /// The row at content position `y`.
+    private func rowAt(_ y: Double) -> Int {
+        if headings.isEmpty { return Int(y / rowHeight) }
+        var lo = 0, hi = max(0, rowCount - 1)
+        while lo < hi { let mid = (lo + hi + 1) / 2; if top(mid) <= y { lo = mid } else { hi = mid - 1 } }
+        return lo
+    }
+
+    /// Stripes alternate per row and restart after each heading.
+    private func isStriped(_ i: Int) -> Bool {
+        guard striped else { return false }
+        if headings.isEmpty { return i % 2 == 1 }
+        let k = headingsBefore(i)
+        return (k == 0 ? i : i - headings[k - 1] - 1) % 2 == 1
+    }
 
     public var body: some View {
         let widths = tableColumnWidths(columns, totalWidth: viewport.width)
-        let first = Int(offset / rowHeight)
-        let frac = offset - Double(first) * rowHeight
+        let first = rowAt(offset)
         VStack(alignment: .leading, spacing: 0) {
             header(widths).tableFont(headerFont)
             HairlineDivider()
@@ -136,7 +201,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                         ForEach(0..<slotCount) { slot in
                             let index = first + ((slot - first % slotCount) + slotCount) % slotCount
                             slotView(index, widths: widths)
-                                .offset(y: Double(index - first) * rowHeight - frac)
+                                .offset(y: top(index) - offset)
                         }
                     }
                     .frame(height: bodyHeight, alignment: .topLeading)
@@ -186,18 +251,22 @@ public struct PolymerTable<Row, ID: Hashable>: View {
 
     @ViewBuilder
     private func slotView(_ index: Int, widths: [Double]) -> some View {
-        if index < rowCount {
+        if index < rowCount, let heading, isHeading(index) {
+            TableHeadingView(index: index, version: contentVersion, height: headingHeight, heading: heading(index), titleFont: headingFont)
+                .accessibilityIdentifier("row-\(index)")
+        } else if index < rowCount {
             let id = rowID(index)
             let item = row(index)
             TableRowView(index: index, version: contentVersion, widths: widths, height: rowHeight,
                          isSelected: selection.contains(id), isHovered: hovered == index, isPlaying: playingRow == index,
-                         isStriped: striped && index % 2 == 1,
+                         isStriped: isStriped(index),
                          cells: TableCells(columns: columns, item: item))
                 .onHover { inside in
                     if inside { hovered = index } else if hovered == index { hovered = nil }
                 }
                 .onClick { click in clickRow(index, click) }
-                .tableRowDrag(dragsRows ? { selection.contains(id) ? Array(selection) : [id] } : nil)
+                .tableRowDrag(dragsRows ? { selection.contains(id) ? selectedInOrder : [id] } : nil)
+                .tableRowDrop(onMoveRows.map { move in { ids in move(ids, index) } })
                 .accessibilityIdentifier("row-\(index)")
                 .tableRowMenu(menu.map { build in
                     { () -> [MenuEntry] in
@@ -208,15 +277,30 @@ public struct PolymerTable<Row, ID: Hashable>: View {
         }
     }
 
+    /// The selected ids in row order.
+    private var selectedInOrder: [ID] {
+        (0..<rowCount).compactMap { i in
+            guard !isHeading(i) else { return nil }
+            let id = rowID(i)
+            return selection.contains(id) ? id : nil
+        }
+    }
+
+    /// The ids of rows `a...b`, headings left out.
+    private func ids(_ a: Int, _ b: Int) -> Set<ID> {
+        Set((min(a, b)...max(a, b)).filter { !isHeading($0) }.map(rowID))
+    }
+
     private func clickRow(_ index: Int, _ click: PointerClick) {
         let id = rowID(index)
+        typed = ""
         if click.count >= 2 {
             selection = [id]; anchor = index; cursor = index
             onActivate?(index)
             return
         }
         if click.modifiers.contains(.shift), let a = anchor {
-            selection = Set((min(a, index)...max(a, index)).map(rowID))
+            selection = ids(a, index)
         } else if click.modifiers.contains(.command) {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
             anchor = index
@@ -237,9 +321,39 @@ public struct PolymerTable<Row, ID: Hashable>: View {
 
     /// Scrolls just enough to show row `index`.
     private func reveal(_ index: Int) {
-        let top = Double(index) * rowHeight
-        if top < offset { offset = top }
-        else if top + rowHeight > offset + bodyHeight { offset = min(maxOffset, top + rowHeight - bodyHeight) }
+        let y = top(index), h = height(index)
+        if y < offset { offset = y }
+        else if y + h > offset + bodyHeight { offset = min(maxOffset, y + h - bodyHeight) }
+    }
+
+    /// The nearest row at or past `i` in `direction` that is not a heading (else the other way).
+    private func selectable(_ i: Int, _ direction: Int) -> Int? {
+        var j = i
+        while j >= 0, j < rowCount, isHeading(j) { j += direction }
+        if j >= 0, j < rowCount { return j }
+        j = i
+        while j >= 0, j < rowCount, isHeading(j) { j -= direction }
+        return j >= 0 && j < rowCount ? j : nil
+    }
+
+    /// Type-select: the next row (from the cursor, wrapping) whose text starts with what was typed.
+    private func typeSelect(_ characters: String) -> Bool {
+        guard let typeSelect else { return false }
+        let now = Platform.clock.uptime
+        if now - typedAt > .seconds(1) { typed = "" }
+        typedAt = now
+        let fresh = typed.isEmpty
+        typed += Collation.fold(characters)
+        let needle = typed
+        let start = fresh ? (cursor ?? -1) + 1 : max(0, cursor ?? 0)
+        for step in 0..<rowCount {
+            let i = (start + step) % rowCount
+            guard !isHeading(i), Collation.fold(typeSelect(i)).hasPrefix(needle) else { continue }
+            selection = [rowID(i)]; anchor = i; cursor = i
+            reveal(i)
+            return true
+        }
+        return true
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
@@ -258,16 +372,28 @@ public struct PolymerTable<Row, ID: Hashable>: View {
             guard let c = cursor else { return .ignored }
             onActivate?(c)
             return .handled
+        case .delete, .deleteForward:
+            guard let onDelete, !selection.isEmpty else { return .ignored }
+            onDelete(selection)
+            return .handled
         default:
             if press.modifiers.contains(.command), press.characters.lowercased() == "a" {
-                selection = Set((0..<rowCount).map(rowID))
+                selection = rowCount == 0 ? [] : ids(0, rowCount - 1)
+                return .handled
+            }
+            if press.modifiers.isDisjoint(with: [.command, .control, .option]), !press.characters.isEmpty,
+               press.characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F && $0.value < 0xF700 }),
+               typeSelect(press.characters) {
                 return .handled
             }
             return .ignored
         }
+        let direction = target < at ? -1 : 1
         target = min(max(0, target), rowCount - 1)
+        guard let row = selectable(target, direction) else { return .handled }
+        target = row
         if press.modifiers.contains(.shift), let a = anchor {
-            selection = Set((min(a, target)...max(a, target)).map(rowID))
+            selection = ids(a, target)
         } else {
             selection = [rowID(target)]; anchor = target
         }
@@ -280,7 +406,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     private var scrollBar: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
-            PolymerScrollBar(axis: .vertical, contentLength: Double(rowCount) * rowHeight,
+            PolymerScrollBar(axis: .vertical, contentLength: top(rowCount),
                              viewportLength: bodyHeight, offset: offset)
         }
     }
@@ -291,6 +417,31 @@ public struct PolymerTable<Row, ID: Hashable>: View {
 struct TableCells<Row> {
     let columns: [TableColumn<Row>]
     let item: Row
+}
+
+/// A group heading: the title in the primary colour and semibold, the detail after it, quieter.
+private struct TableHeadingView: View, Equatable {
+    let index: Int
+    let version: Int
+    let height: Double
+    let heading: TableHeading
+    let titleFont: Font?
+
+    @Environment(\.theme) private var theme
+
+    nonisolated static func == (a: TableHeadingView, b: TableHeadingView) -> Bool {
+        a.index == b.index && a.version == b.version && a.height == b.height
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(heading.title).foregroundStyle(theme.colors.textPrimary).lineLimit(1).tableFont(titleFont)
+            Text("   " + heading.detail).foregroundStyle(theme.colors.textMuted).lineLimit(1)
+        }
+        .padding(EdgeInsets(top: 0, leading: 8, bottom: 4, trailing: 8))
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .bottomLeading)
+        .contentShape(Rectangle())
+    }
 }
 
 private struct TableRowView<Row>: View, Equatable {
@@ -398,6 +549,11 @@ extension View {
     @ViewBuilder
     fileprivate func tableRowDrag<ID>(_ payload: (@MainActor () -> [ID])?) -> some View {
         if let payload { draggable(payload()) } else { self }
+    }
+
+    @ViewBuilder
+    fileprivate func tableRowDrop<ID>(_ action: (@MainActor ([ID]) -> Void)?) -> some View {
+        if let action { dropDestination(for: ID.self) { ids, _ in action(ids); return !ids.isEmpty } } else { self }
     }
 
     @ViewBuilder

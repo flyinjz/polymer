@@ -11,9 +11,11 @@ public struct SheetButton {
     public var title: String
     public var role: Role
     public var action: @MainActor () -> Void
+    /// A disabled button is drawn dimmed; clicks and Return do nothing.
+    public var isEnabled: Bool
 
-    public init(_ title: String, role: Role = .plain, action: @escaping @MainActor () -> Void = {}) {
-        self.title = title; self.role = role; self.action = action
+    public init(_ title: String, role: Role = .plain, isEnabled: Bool = true, action: @escaping @MainActor () -> Void = {}) {
+        self.title = title; self.role = role; self.action = action; self.isEnabled = isEnabled
     }
 }
 
@@ -24,11 +26,14 @@ extension View {
     public func polymerSheet<SheetContent: View>(
         isPresented: Binding<Bool>,
         title: String,
+        subtitle: String? = nil,
         width: Double = 420,
+        status: String? = nil,
         buttons: [SheetButton] = [],
         @ViewBuilder content: () -> SheetContent
     ) -> some View {
-        SheetHost(base: self, isPresented: isPresented, title: title, width: width, buttons: buttons, sheetContent: content())
+        SheetHost(base: self, isPresented: isPresented, title: title, subtitle: subtitle, width: width, status: status, buttons: buttons,
+                  sheetContent: content())
     }
 }
 
@@ -36,7 +41,9 @@ private struct SheetHost<Base: View, SheetContent: View>: View, HiddenFromElemen
     let base: Base
     @Binding var isPresented: Bool
     let title: String
+    let subtitle: String?
     let width: Double
+    let status: String?
     let buttons: [SheetButton]
     let sheetContent: SheetContent
 
@@ -50,7 +57,7 @@ private struct SheetHost<Base: View, SheetContent: View>: View, HiddenFromElemen
                 theme.colors.background.opacity(0.6)
                     .contentShape(Rectangle())
                     .onTapGesture {}
-                SheetPanel(title: title, width: width, buttons: buttons, close: { isPresented = false }, content: sheetContent)
+                SheetPanel(title: title, subtitle: subtitle, width: width, status: status, buttons: buttons, close: { isPresented = false }, content: sheetContent)
                     .environment(\.dismiss, DismissAction(id: 1) { isPresented = false })
             }
         }
@@ -59,7 +66,9 @@ private struct SheetHost<Base: View, SheetContent: View>: View, HiddenFromElemen
 
 private struct SheetPanel<Content: View>: View {
     let title: String
+    let subtitle: String?
     let width: Double
+    let status: String?
     let buttons: [SheetButton]
     let close: @MainActor () -> Void
     let content: Content
@@ -71,9 +80,12 @@ private struct SheetPanel<Content: View>: View {
     var body: some View {
         let s = theme.spacing
         VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .padding(horizontal: s.md, vertical: s.sm)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let subtitle { Text(subtitle).foregroundStyle(theme.colors.textMuted) }
+            }
+            .padding(horizontal: s.md, vertical: s.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
             HairlineDivider()
             content
                 .padding(s.md)
@@ -81,10 +93,12 @@ private struct SheetPanel<Content: View>: View {
             if !buttons.isEmpty {
                 HairlineDivider()
                 HStack(spacing: s.sm) {
+                    if let status { Text(status).foregroundStyle(theme.colors.textMuted).lineLimit(1) }
                     Spacer(minLength: 0)
                     ForEach(0..<buttons.count) { i in
                         Button(buttons[i].title) { run(buttons[i]) }
                             .buttonStyle(style(buttons[i].role))
+                            .disabled(!buttons[i].isEnabled)
                     }
                 }
                 .padding(horizontal: s.md, vertical: s.sm)
@@ -102,7 +116,7 @@ private struct SheetPanel<Content: View>: View {
         }
         .onKeyPress(.return) {
             guard let primary = buttons.first(where: { $0.role == .primary }) else { return .ignored }
-            run(primary)
+            if primary.isEnabled { run(primary) }
             return .handled
         }
         .accessibilityIdentifier("sheet")
