@@ -28,12 +28,21 @@ public struct TableColumn<Row> {
     /// Drawn in the secondary text colour (every column but the main one, usually).
     public var isSecondary: Bool
     public var value: @MainActor (Row) -> String
+    /// A glyph drawn in the cell (a badge after the text, or in place of it on the playing row).
+    public var marker: (@MainActor (Row, _ isPlaying: Bool) -> TableMarker?)?
 
     public init(_ title: String, id: String? = nil, width: Width = .flexible(min: 60), alignment: TextAlignment = .leading,
                 sortable: Bool = true, monospacedDigits: Bool = false, secondary: Bool = false,
                 value: @escaping @MainActor (Row) -> String) {
         self.id = id ?? title; self.title = title; self.width = width; self.alignment = alignment
         self.isSortable = sortable; self.monospacedDigits = monospacedDigits; self.isSecondary = secondary; self.value = value
+    }
+
+    /// The same column with a marker (see `TableMarker`).
+    public func marker(_ marker: @escaping @MainActor (Row, _ isPlaying: Bool) -> TableMarker?) -> TableColumn {
+        var c = self
+        c.marker = marker
+        return c
     }
 }
 
@@ -42,6 +51,20 @@ public struct TableSort: Equatable, Hashable, Sendable {
     public var column: String
     public var ascending: Bool
     public init(column: String, ascending: Bool = true) { self.column = column; self.ascending = ascending }
+}
+
+/// A glyph in a cell: in its own font (an icon font), the accent or the muted text colour,
+/// at `opacity`; `replacesValue` shows it instead of the text (a now-playing speaker), else it
+/// sits at the cell's trailing edge after the text (a quality badge).
+public struct TableMarker {
+    public var text: String
+    public var font: Font?
+    public var accent: Bool
+    public var opacity: Double
+    public var replacesValue: Bool
+    public init(_ text: String, font: Font? = nil, accent: Bool = false, opacity: Double = 1, replacesValue: Bool = false) {
+        self.text = text; self.font = font; self.accent = accent; self.opacity = opacity; self.replacesValue = replacesValue
+    }
 }
 
 /// A group heading row: a bold title and a quieter detail ("Album" + "12 tracks · 48:10").
@@ -92,6 +115,8 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     let headerFont: Font?
     let dragsRows: Bool
     let striped: Bool
+    let columnLines: Bool
+    let activatesOnClick: Bool
     let contentVersion: Int
     let onActivate: (@MainActor (Int) -> Void)?
     let onColumnResize: (@MainActor (String, Double) -> Void)?
@@ -121,7 +146,8 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     public init(rowCount: Int, row: @escaping @MainActor (Int) -> Row, id: @escaping @MainActor (Int) -> ID,
                 columns: [TableColumn<Row>], selection: Binding<Set<ID>>, sort: Binding<TableSort?>,
                 playingRow: Int? = nil, rowHeight: Double = 24, headerHeight: Double? = nil, headerFont: Font? = nil,
-                striped: Bool = false, contentVersion: Int = 0, dragsRows: Bool = false,
+                striped: Bool = false, columnLines: Bool = false, activatesOnClick: Bool = false,
+                contentVersion: Int = 0, dragsRows: Bool = false,
                 onActivate: (@MainActor (Int) -> Void)? = nil,
                 onColumnResize: (@MainActor (String, Double) -> Void)? = nil,
                 onColumnMove: (@MainActor (String, Int) -> Void)? = nil,
@@ -134,6 +160,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
         self._selection = selection; self._sort = sort; self.playingRow = playingRow
         self.rowHeight = rowHeight; self.headerHeight = headerHeight ?? rowHeight; self.headerFont = headerFont
         self.dragsRows = dragsRows; self.striped = striped; self.contentVersion = contentVersion
+        self.columnLines = columnLines; self.activatesOnClick = activatesOnClick
         self.onActivate = onActivate; self.onColumnResize = onColumnResize; self.onColumnMove = onColumnMove
         self.menu = menu
         self.headings = heading == nil ? [] : headings; self.heading = heading
@@ -259,7 +286,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
             let item = row(index)
             TableRowView(index: index, version: contentVersion, widths: widths, height: rowHeight,
                          isSelected: selection.contains(id), isHovered: hovered == index, isPlaying: playingRow == index,
-                         isStriped: isStriped(index),
+                         isStriped: isStriped(index), columnLines: columnLines,
                          cells: TableCells(columns: columns, item: item))
                 .onHover { inside in
                     if inside { hovered = index } else if hovered == index { hovered = nil }
@@ -306,6 +333,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
             anchor = index
         } else {
             selection = [id]; anchor = index
+            if activatesOnClick { cursor = index; onActivate?(index); return }
         }
         cursor = index
     }
@@ -453,6 +481,7 @@ private struct TableRowView<Row>: View, Equatable {
     let isHovered: Bool
     let isPlaying: Bool
     let isStriped: Bool
+    let columnLines: Bool
     let cells: TableCells<Row>
 
     @Environment(\.theme) private var theme
@@ -460,7 +489,7 @@ private struct TableRowView<Row>: View, Equatable {
     nonisolated static func == (a: TableRowView, b: TableRowView) -> Bool {
         a.index == b.index && a.version == b.version && a.widths == b.widths && a.height == b.height
             && a.isSelected == b.isSelected && a.isHovered == b.isHovered && a.isPlaying == b.isPlaying
-            && a.isStriped == b.isStriped
+            && a.isStriped == b.isStriped && a.columnLines == b.columnLines
     }
 
     var body: some View {
@@ -470,13 +499,28 @@ private struct TableRowView<Row>: View, Equatable {
             Rectangle().foregroundStyle(isPlaying ? c.accent : .clear).frame(width: 2, height: height)
             ForEach(0..<cells.columns.count) { i in
                 let column = cells.columns[i]
-                let text = Text(column.value(cells.item))
-                (column.monospacedDigits ? text.monospacedDigit() : text)
-                    .foregroundStyle(isSelected ? c.accentText : isPlaying ? c.accent : column.isSecondary ? c.textSecondary : c.textPrimary)
-                    .lineLimit(1)
-                    .multilineTextAlignment(cells.columns[i].alignment)
+                let marker = column.marker?(cells.item, isPlaying)
+                let color = isSelected ? c.accentText : isPlaying ? c.accent : column.isSecondary ? c.textSecondary : c.textPrimary
+                let width = max(0, widths[i] - (i == 0 ? 2 : 0))
+                if let marker, marker.replacesValue {
+                    markerText(marker, color: color)
+                        .padding(horizontal: 6)
+                        .frame(width: width, height: height, alignment: frameAlignment(column.alignment))
+                        .overlay(columnLine(i))
+                } else {
+                    let text = Text(column.value(cells.item))
+                    HStack(spacing: 4) {
+                        (column.monospacedDigits ? text.monospacedDigit() : text)
+                            .foregroundStyle(color)
+                            .lineLimit(1)
+                            .multilineTextAlignment(column.alignment)
+                            .frame(maxWidth: .infinity, alignment: frameAlignment(column.alignment))
+                        if let marker { markerText(marker, color: color) }
+                    }
                     .padding(horizontal: 6)
-                    .frame(width: max(0, widths[i] - (i == 0 ? 2 : 0)), height: height, alignment: frameAlignment(cells.columns[i].alignment))
+                    .frame(width: width, height: height, alignment: frameAlignment(column.alignment))
+                    .overlay(columnLine(i))
+                }
             }
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
@@ -486,6 +530,23 @@ private struct TableRowView<Row>: View, Equatable {
 
     private func frameAlignment(_ a: TextAlignment) -> Alignment {
         switch a { case .leading: .leading; case .center: .center; case .trailing: .trailing }
+    }
+
+    @ViewBuilder
+    private func markerText(_ m: TableMarker, color: Color) -> some View {
+        let text = Text(m.text).foregroundStyle(isSelected ? color : m.accent ? theme.colors.accent : theme.colors.textMuted)
+        if let font = m.font { text.font(font).opacity(m.opacity) } else { text.opacity(m.opacity) }
+    }
+
+    /// A 1px line at the cell's right edge when the table draws column lines.
+    @ViewBuilder
+    private func columnLine(_ i: Int) -> some View {
+        if columnLines, i < cells.columns.count - 1 {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Rectangle().foregroundStyle(theme.colors.hairline).frame(width: 1)
+            }
+        }
     }
 }
 

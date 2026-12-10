@@ -311,6 +311,28 @@ struct GroupedTableScreen: View {
     }
 }
 
+/// Markers (a badge on even rows, a speaker replacing the number on the playing row), column
+/// lines and play on a single click.
+struct MarkerTableScreen: View {
+    let model: TableModel
+    let font: Font
+
+    var body: some View {
+        let columns: [TableColumn<Int>] = [
+            TableColumn("#", width: .fixed(50), alignment: .trailing) { "\($0 + 1)" }
+                .marker { _, playing in playing ? TableMarker("♪", accent: true, replacesValue: true) : nil },
+            TableColumn("Title", width: .flexible(min: 120)) { "Track \($0)" }
+                .marker { row, _ in row % 2 == 0 ? TableMarker("HR", accent: true, opacity: 0.7) : nil },
+        ]
+        PolymerTable(rowCount: model.count, row: { $0 }, id: { $0 }, columns: columns,
+                     selection: Binding(get: { model.selection }, set: { model.selection = $0 }),
+                     sort: Binding(get: { model.sort }, set: { model.sort = $0 }),
+                     playingRow: model.playing, columnLines: true, activatesOnClick: true,
+                     onActivate: { model.activated.append($0); model.playing = $0 })
+            .font(font)
+    }
+}
+
 @MainActor
 @Observable
 final class MenuModel {
@@ -628,6 +650,16 @@ public let designWidgetChecks: [Check] = [
         c.expect(last.contains("\"Track 99999\"") && last.contains("\"Group 9999\""), "and scrolls the taller headings into account")
         let rendered = tree.render(background: Theme.pgr.colors.background)
         c.expect(rendered.width > 0, "renders")
+
+        let marked = TableModel(count: 1_000)
+        let mtree = ViewTree(MarkerTableScreen(model: marked, font: font).theme(.pgr))
+        mtree.proposedSize = ProposedViewSize(Size(width: 400, height: 300))
+        c.expect(countLines(mtree.elementTree, "\"HR\"") >= 5 && mtree.elementTree.contains("\"Track 1\""), "badges show after the text on even rows")
+        mtree.click(text: "Track 3")
+        c.expect(marked.activated == [3] && marked.selection == [3], "a single click plays with activatesOnClick")
+        c.expect(mtree.elementTree.contains("\"♪\"") && !mtree.elementTree.contains("\"4\""), "the playing row's speaker replaces its number")
+        mtree.click(text: "Track 5", modifiers: .command)
+        c.expectEqual(marked.activated, [3], "a ⌘-click only selects")
     },
 
     Check("design.sheet") { c in
