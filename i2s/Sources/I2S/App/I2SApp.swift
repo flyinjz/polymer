@@ -25,6 +25,8 @@ struct I2S: PolymerApplication {
     let ui = AppUI()
     /// The listening history (`<data>/History/listens.jsonl`; in memory in headless runs).
     let history = ListenHistory()
+    /// Library folders, metadata saving, duplicates, Get Info (`<data>/library-folders.json`).
+    let manager: LibraryManager
 
     init() {
         library = MusicLibrary()
@@ -38,6 +40,8 @@ struct I2S: PolymerApplication {
         browser.history = history
         player.tracker = ListenTracker(history: history)
         if !Self.isHeadless { history.open(dataFolder: library.dataFolder) }
+        manager = LibraryManager(library: library, dataFolder: Self.isHeadless ? nil : library.dataFolder)
+        LibraryManager.shared = manager
         PlayerCommands.register(in: commands, player: player)
         LibraryCommands.register(in: commands, browser: browser)
         ui.register(in: commands)
@@ -52,7 +56,8 @@ struct I2S: PolymerApplication {
         [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize),
          AppWindows.miniWindow(player, fonts: fonts, customize: customize),
          AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
-                                                  player: player, ui: ui), fonts: fonts)]
+                                                  player: player, ui: ui), fonts: fonts),
+         AppWindows.libraryWindow(manager, settings: settings, themes: themes, fonts: fonts, customize: customize)]
     }
 
     /// A headless run (render, tree, self-test): no audio device, no folder watch.
@@ -122,6 +127,7 @@ struct I2S: PolymerApplication {
         PlayerScreens.register(in: screens, fonts: fonts)
         LibraryScreens.register(in: screens, fonts: fonts, size: size)
         SettingsScreens.register(in: screens, fonts: fonts)
+        LibraryManagerScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }

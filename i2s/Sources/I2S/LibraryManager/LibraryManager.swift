@@ -18,6 +18,8 @@ struct LibraryRequest: Equatable, Sendable {
 @Observable
 final class LibraryManager {
     static let ignoredFile = "duplicates-ignored.json"
+    /// The app's one manager (the live app and screens set it), for menus and the title bar.
+    static var shared: LibraryManager?
 
     let library: MusicLibrary
     let folders: LibraryFolders
@@ -25,8 +27,10 @@ final class LibraryManager {
     /// Groups waiting for review (the duplicates sheet shows while non-empty and `showingDuplicates`).
     private(set) var pendingDuplicates: [DuplicateGroup] = []
     var showingDuplicates = false
-    /// Get Info's track (the sheet shows while set).
-    var getInfoTrack: UUID?
+    /// Get Info's draft (the sheet shows while set).
+    var getInfo: GetInfoDraft?
+    /// The duplicate review's ticked copies (the first of each group to begin with).
+    var duplicateKeep: Set<UUID> = []
     /// Set to open a section of the Library window.
     var request: LibraryRequest?
     /// Write tags into the files (meimei settings.writeTagsToFiles), mirrored from Settings when present.
@@ -53,6 +57,12 @@ final class LibraryManager {
         request = LibraryRequest(section: section, metadataMode: metadataMode, albumKey: albumKey, trackID: trackID)
     }
 
+    /// Get Info for a track (meimei MetadataEditorView).
+    func showInfo(_ id: UUID?) {
+        guard let id, let track = library.track(id: id) else { return }
+        getInfo = GetInfoDraft(track: track, files: library.files)
+    }
+
     // MARK: Duplicates
 
     /// Finds duplicates among tracks whose files exist, off the main actor. A copy whose file is gone,
@@ -67,9 +77,10 @@ final class LibraryManager {
     }
 
     /// `detectDuplicates` on the calling actor (checks).
-    func detectDuplicatesNow() {
+    /// `filesExist`: fixture libraries with no files behind them (screens).
+    func detectDuplicatesNow(filesExist: Bool = false) {
         let files = library.files
-        apply(Self.findDuplicates(library.tracks, ignored: ignored, exists: { files.exists($0) }))
+        apply(Self.findDuplicates(library.tracks, ignored: ignored, exists: { filesExist || files.exists($0) }))
     }
 
     struct Found: Sendable {
@@ -94,6 +105,7 @@ final class LibraryManager {
     private func apply(_ found: Found) {
         replaceStaleCopies(found.replacements)
         pendingDuplicates = found.groups
+        duplicateKeep = Set(found.groups.compactMap { $0.tracks.first?.id })
         showingDuplicates = !found.groups.isEmpty
     }
 

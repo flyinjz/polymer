@@ -78,7 +78,7 @@ struct AppActions: Equatable {
         if !many {
             out += [
                 .action("Show Album") { browser.open(.album(first.albumKey)) },
-                .action("Get Info…", enabled: false) {},
+                .action("Get Info…", enabled: LibraryManager.shared != nil) { LibraryManager.shared?.showInfo(first.id) },
             ]
         }
         out += [.divider, .header("file"), Self.reveal(targets), .divider]

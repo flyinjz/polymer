@@ -93,6 +93,7 @@ struct MainWindow: View {
         .librarySheets(browser: browser)
         .theme(theme)
         .upNextSheet(player: player)
+        .metadataSheets(manager: LibraryManager.shared, settings: settings)
         .onChange(of: 0, initial: true) { _, _ in ui.openWindow = openWindow }
     }
 
@@ -104,8 +105,8 @@ struct MainWindow: View {
         case .miniPlayer: openWindow(id: AppWindows.mini)
         case .goToCurrent: if let t = player.current { browser.open(.album(t.albumKey)); browser.selection = [t.id] }
         case .newPlaylist: browser.newPlaylist(with: browser.selectedRows.map(\.id))
-        case .getInfo, .library:
-            break   // Get Info and the Library window come with wave 6.
+        case .getInfo: LibraryManager.shared?.showInfo(browser.selection.first)
+        case .library: openWindow(id: AppWindows.library)
         case .addMusic:
             let library = browser.library
             Platform.fileDialogs.openFolder(FileDialogOptions(title: "Choose Music Folder", directory: library.musicFolder)) { path in

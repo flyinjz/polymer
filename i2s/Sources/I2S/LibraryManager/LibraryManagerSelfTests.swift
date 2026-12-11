@@ -12,7 +12,7 @@ enum LibraryManagerSelfTests {
             AppSelfTest("library-folders", description: "Add, scan, pause, remove folders; missing files kept, relinked, removed; moves followed; skipped names") { folders() },
             AppSelfTest("duplicates-detect", description: "Duplicate songs found among live files; stale copies replaced; review keeps the ticked copy") { duplicates() },
             AppSelfTest("edit-multiple", description: "An album edited at once: numbering, cleanup and cover saved to the library and every file") { editMultiple() },
-        ]
+        ] + LibraryManagerScreens.selfTests(fonts: fonts)
     }
 
     typealias Problems = MusicSelfTests.Problems

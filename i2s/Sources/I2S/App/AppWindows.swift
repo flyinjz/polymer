@@ -5,7 +5,15 @@ import Polymer
 
 @MainActor
 enum AppWindows {
-    static let equalizer = "equalizer", mini = "mini", settings = "settings"
+    static let equalizer = "equalizer", mini = "mini", settings = "settings", library = "library"
+
+    /// The Library window (title bar's library icon, ⇧⌘L): folders, scanning, missing files, metadata, upkeep.
+    static func libraryWindow(_ manager: LibraryManager, settings: AppSettings, themes: ThemeManager, fonts: UIFonts, customize: CustomizeStore) -> Window {
+        Window("Library", id: library, defaultSize: LibraryManagerView.size, minSize: LibraryManagerView.minSize,
+               titleBarHidden: true, windowButtonsHidden: true) {
+            WindowRoot(customize: customize, fonts: fonts, themes: themes) { LibraryManagerView(manager: manager, settings: settings) }
+        }
+    }
 
     static func equalizerWindow(_ eq: Equalizer, fonts: UIFonts, customize: CustomizeStore) -> Window {
         Window("Equalizer", id: equalizer, defaultSize: EqualizerView.size, minSize: Size(width: 760, height: 520),

@@ -9,6 +9,7 @@ struct TopBar: View {
     let customize: CustomizeStore
     @Environment(\.theme) private var theme
     @Environment(\.appUI) private var ui
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ZStack {
@@ -22,7 +23,9 @@ struct TopBar: View {
                 HStack(spacing: 6) {
                     // meimei: Downloads with Soulseek off opens Settings → Sources, which explains it.
                     Button { ui?.openSettings(.sources) } label: { icon(Glyph.download) }.accessibilityIdentifier("downloads")
-                    icon(Glyph.library)
+                    Button { openWindow(id: AppWindows.library) } label: { icon(Glyph.library) }
+                        .accessibilityIdentifier("library")
+                        .help("Library")
                     Button { customize.isCustomizing.toggle() } label: {
                         Text(Glyph.brush).font(fonts.icon)
                             .foregroundStyle(customize.isCustomizing ? theme.colors.accent : theme.colors.textSecondary)
@@ -56,7 +59,7 @@ struct TopBar: View {
         .frame(width: 28, height: 28)
     }
 
-    /// A toolbar icon that has nothing to open yet.
+    /// A toolbar icon.
     private func icon(_ glyph: String) -> some View {
         Text(glyph).font(fonts.icon).foregroundStyle(theme.colors.textSecondary).frame(width: 28, height: 28)
             .help(Glyph.help(glyph))

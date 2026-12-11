@@ -45,12 +45,12 @@ final class MetadataSaver {
     /// Saves `edited` (only tracks that differ from the library are touched). `cover` replaces the
     /// cover of every edited track; `removeCover` clears it in the library (files keep theirs).
     /// Tag writing runs off the main actor, one file at a time.
-    func save(_ edited: [MusicTrack], cover: [UInt8]? = nil, removeCover: Bool = false, writeFiles: Bool) async {
-        guard let job = begin(edited, cover: cover, removeCover: removeCover, writeFiles: writeFiles) else { return }
+    func save(_ edited: [MusicTrack], cover: [UInt8]? = nil, removeCover: Bool = false, lyrics: String? = nil, writeFiles: Bool) async {
+        guard let job = begin(edited, cover: cover, removeCover: removeCover, writeFiles: writeFiles, force: lyrics != nil) else { return }
         let files = library.files
         for track in job.writable {
             if cancelled { break }
-            let fields = Self.fields(track), path = track.path
+            let fields = Self.fields(track, lyrics: lyrics), path = track.path
             let outcome = await Task.detached(priority: .userInitiated) { () -> Result<FileInfo, any Error> in
                 Result { try Self.write(fields, artwork: cover, to: path, files: files) }
             }.value
@@ -75,14 +75,15 @@ final class MetadataSaver {
         init(changed: Int, writable: [MusicTrack]) { self.changed = changed; self.writable = writable }
     }
 
-    private func begin(_ edited: [MusicTrack], cover: [UInt8]?, removeCover: Bool, writeFiles: Bool) -> Job? {
+    private func begin(_ edited: [MusicTrack], cover: [UInt8]?, removeCover: Bool, writeFiles: Bool, force: Bool = false) -> Job? {
         var updated = edited
         if let cover, let key = library.artwork.store(cover) {
             for i in updated.indices { updated[i].coverKey = key }
         } else if removeCover {
             for i in updated.indices { updated[i].coverKey = nil }
         }
-        let changed = updated.filter { library.track(id: $0.id) != $0 }
+        // New lyrics for the files count as a change even when the library's fields didn't change.
+        let changed = force && writeFiles ? updated : updated.filter { library.track(id: $0.id) != $0 }
         guard !changed.isEmpty else {
             lastMessage = "Nothing to save."
             return nil
