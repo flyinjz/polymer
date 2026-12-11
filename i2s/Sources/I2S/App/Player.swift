@@ -50,6 +50,8 @@ final class Player {
     @ObservationIgnored lazy var analyzer = SpectrumAnalyzer(tap: tap)
     /// The equalizer driving `preamp` and `eq`, for the player bar's button (on / preset name).
     @ObservationIgnored weak var equalizer: Equalizer?
+    /// Times what is heard for the listening history (where a play is counted a listen begins); nil in screens.
+    @ObservationIgnored var tracker: ListenTracker?
 
     init(library: MusicLibrary, outputEnabled: Bool = true) {
         self.library = library
@@ -102,6 +104,7 @@ final class Player {
         engine.play()
         if !isPlaying { isPlaying = true }
         startOutput()
+        noteAudible()
     }
 
     /// Play / pause; with nothing loaded, starts the queue (or the whole library).
@@ -113,6 +116,7 @@ final class Player {
         }
         if isPlaying { engine.pause() } else { engine.play(); startOutput() }
         isPlaying.toggle()
+        noteAudible()
     }
 
     /// The next track in play order; at the end, wraps when repeating, else stops (meimei).
@@ -138,6 +142,7 @@ final class Player {
         currentIndex = nil
         position = 0
         trackChanged()
+        tracker?.begin(nil, audible: false)
     }
 
     // MARK: Up Next
@@ -205,6 +210,7 @@ final class Player {
         orderPos = k
         start()
         if !isPlaying { engine.play(); isPlaying = true; startOutput() }
+        noteAudible()
     }
 
     func seek(_ seconds: Double) {
@@ -234,7 +240,11 @@ final class Player {
     func setVolume(_ v: Double) {
         volume = min(max(v, 0), 1)
         engine.audioGraph.masterGain = volume * volume
+        noteAudible()
     }
+
+    /// Tells the listen tracker whether the track is heard (playing, volume above zero).
+    private func noteAudible() { tracker?.setAudible(isPlaying && volume > 0) }
 
     static func shuffled(_ indices: Range<Int>, first: Int) -> [Int] {
         var rest = indices.filter { $0 != first }
@@ -254,7 +264,10 @@ final class Player {
         enginePos = 0; queued = ahead.count
         currentIndex = i; position = seconds
         trackChanged()
-        if counts { library.recordPlay(queue[i].id) }
+        if counts {
+            library.recordPlay(queue[i].id)
+            tracker?.begin(queue[i], audible: isPlaying && volume > 0)
+        }
     }
 
     /// After a shuffle or repeat change: same track and place, new tracks behind it.
@@ -273,6 +286,7 @@ final class Player {
             enginePos = s.trackIndex
             if currentIndex != order[orderPos] { currentIndex = order[orderPos]; trackChanged() }
             library.recordPlay(queue[order[orderPos]].id)
+            tracker?.begin(queue[order[orderPos]], audible: isPlaying && volume > 0)
         }
         if enginePos == queued - 1, repeatMode != .off {
             engine.enqueue(source(repeatMode == .one ? order[orderPos] : order[(orderPos + 1) % order.count]))
@@ -283,6 +297,7 @@ final class Player {
         let p = currentIndex.map { Double(s.framePosition) / Double(queue[$0].sampleRate) } ?? 0
         if p != position { position = p; lyrics.sync(position: p) }
         if isPlaying && (s.state == .stopped || s.state == .ended) { isPlaying = false }
+        noteAudible()
     }
 
     /// Without a device: pump and render `frames` frames into scratch memory (checks).

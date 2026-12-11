@@ -23,6 +23,8 @@ struct I2S: PolymerApplication {
     let commands = CommandRegistry()
     /// The command palette and the Settings page shown.
     let ui = AppUI()
+    /// The listening history (`<data>/History/listens.jsonl`; in memory in headless runs).
+    let history = ListenHistory()
 
     init() {
         library = MusicLibrary()
@@ -33,6 +35,9 @@ struct I2S: PolymerApplication {
         themes = ThemeManager(folder: Self.isHeadless ? nil : library.dataFolder)
         settings = AppSettings(folder: Self.isHeadless ? nil : library.dataFolder)
         browser.settings = settings
+        browser.history = history
+        player.tracker = ListenTracker(history: history)
+        if !Self.isHeadless { history.open(dataFolder: library.dataFolder) }
         PlayerCommands.register(in: commands, player: player)
         LibraryCommands.register(in: commands, browser: browser)
         ui.register(in: commands)
@@ -133,6 +138,6 @@ struct I2S: PolymerApplication {
             PerfSelfTests.main(fonts: fonts)
         }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
-            + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts)
+            + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
     }
 }
