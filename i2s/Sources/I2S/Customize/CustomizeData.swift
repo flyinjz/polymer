@@ -22,6 +22,14 @@ enum CustomElement: String, CaseIterable, Sendable {
     case commandPalette, paletteRows, settingsNav, settingsPage
     // The Library window and the metadata sheets (i2s only): section rail, page, editor, Get Info, duplicate review.
     case libraryNav, libraryPage, metadataEditor, getInfoSheet, duplicatesSheet
+    // Page text (Albums, Artists, Profile; meimei's).
+    case pageHeadings, pageTitles, pageArtists, pageDetails, pageTracks, pageFigures
+    // Page sections (meimei's): each can be scaled, moved within its page, and hidden.
+    case albumsLatest, albumsRecent, albumsList
+    case artistsCards
+    case profileHeader, profileTotals, profileTimeline
+    case profileTopArtists, profileTopAlbums, profileTopTracks, profileRecent, profileDiscoveries, profileRecords
+    case profileClock, profileWeekdays, profileGenres, profileDecades
 
     enum Kind { case panel, text, controls }
 
@@ -32,7 +40,19 @@ enum CustomElement: String, CaseIterable, Sendable {
              .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet: .panel
         case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
              .eqToolbar, .miniCover, .miniTransport, .nowPlayingCover, .upNextList: .controls
-        default: .text
+        default: page == nil ? .text : .controls
+        }
+    }
+
+    /// The page a section belongs to.
+    var page: PageID? { PageID.allCases.first { $0.sections.contains(self) } }
+
+    /// How a section sits in its page's flow.
+    var span: SectionSpan {
+        switch self {
+        case .profileTopArtists, .profileTopAlbums, .profileTopTracks, .profileRecent, .profileDiscoveries, .profileRecords: .card
+        case .profileClock, .profileWeekdays, .profileGenres, .profileDecades: .smallCard
+        default: .full
         }
     }
 
@@ -92,6 +112,29 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .metadataEditor: "metadata editor"
         case .getInfoSheet: "get info"
         case .duplicatesSheet: "duplicates"
+        case .pageHeadings: "page headings"
+        case .pageTitles: "page titles"
+        case .pageArtists: "page artists"
+        case .pageDetails: "page details"
+        case .pageTracks: "page tracks"
+        case .pageFigures: "page figures"
+        case .albumsLatest: "latest addition"
+        case .albumsRecent: "recently added"
+        case .albumsList: "album list"
+        case .artistsCards: "artist cards"
+        case .profileHeader: "profile header"
+        case .profileTotals: "totals"
+        case .profileTimeline: "listening over time"
+        case .profileTopArtists: "top artists"
+        case .profileTopAlbums: "top albums"
+        case .profileTopTracks: "top tracks"
+        case .profileRecent: "recent listens"
+        case .profileDiscoveries: "new artists"
+        case .profileRecords: "records"
+        case .profileClock: "time of day"
+        case .profileWeekdays: "days of the week"
+        case .profileGenres: "genres"
+        case .profileDecades: "decades"
         }
     }
 
@@ -102,7 +145,7 @@ enum CustomElement: String, CaseIterable, Sendable {
     /// Text elements in the Layers tab's order.
     static let texts: [CustomElement] = [.playerTitle, .playerSubtitle, .playerTimes, .tableHeaderText, .nowPlayingTitle,
         .nowPlayingArtist, .nowPlayingDetails, .libraryTitle, .librarySummary, .sectionLabels, .sidebarRows, .railRows,
-        .tableText, .statusText, .lyricsText]
+        .tableText, .statusText, .lyricsText, .pageHeadings, .pageTitles, .pageArtists, .pageDetails, .pageTracks, .pageFigures]
 }
 
 enum TextWeight: String, Codable, CaseIterable, Sendable { case light, regular, bold }
@@ -356,3 +399,35 @@ struct PaneLayout: Codable, Equatable, Sendable {
         }
     }
 }
+
+// MARK: - Pages
+
+/// The library pages whose sections the user can scale, move and hide (meimei PageID). Their
+/// order and visibility live in Polymer's `CustomizeState` (`sectionOrder` / `visibleSections`).
+enum PageID: String, CaseIterable, Sendable {
+    case albums, artists, profile
+
+    var title: String {
+        switch self {
+        case .albums: "Albums"
+        case .artists: "Artists"
+        case .profile: "Profile"
+        }
+    }
+
+    /// The sections, in the design's order.
+    var sections: [CustomElement] {
+        switch self {
+        case .albums: [.albumsLatest, .albumsRecent, .albumsList]
+        case .artists: [.artistsCards]
+        case .profile: [.profileHeader, .profileTotals, .profileTimeline,
+                        .profileTopArtists, .profileTopAlbums, .profileTopTracks,
+                        .profileRecent, .profileDiscoveries, .profileRecords,
+                        .profileClock, .profileWeekdays, .profileGenres, .profileDecades]
+        }
+    }
+}
+
+/// How a section takes the page's width: the whole row, or a card in a grid. Neighbouring
+/// cards of the same span share rows (`card`: up to three across, `smallCard`: up to four).
+enum SectionSpan: Equatable, Sendable { case full, card, smallCard }

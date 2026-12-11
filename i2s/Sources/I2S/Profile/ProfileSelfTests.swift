@@ -8,7 +8,7 @@ enum ProfileSelfTests {
             AppSelfTest("history", description: "Listens are checked by ListenRules when written and read back; bad lines are left out") { history() },
             AppSelfTest("listen-tracker", description: "Only audible time counts; half the track or four minutes makes a listen") { tracker() },
             AppSelfTest("profile", description: "Profile stats from a seeded history: every range adds up and reads back the same") { profile() },
-        ]
+        ] + PagesSelfTests.all(fonts: fonts)
     }
 
     static let day = 86_400.0

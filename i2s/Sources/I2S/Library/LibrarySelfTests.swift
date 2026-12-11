@@ -151,9 +151,10 @@ enum LibrarySelfTests {
         p.expect(browser.sheet != nil, "⌘N opens the New Playlist sheet")
         browser.sheet = nil
 
-        // Album and artist menus on the group lists.
+        // Album and artist menus on the Albums page (the latest addition is always in view).
         browser.open(.albums)
-        let album = library.albums[0]
+        PagesSelfTests.settle(tree)                 // the back / forward slides above end first
+        let album = LibraryPagesModel.of(library).sorted(.added)[0].group
         p.expect(tree.rightClick(id: "open-" + album.key) && AppSelfTests.shows(tree, "Open Album") && AppSelfTests.shows(tree, "Like All"),
                  "an album row's menu")
         tree.click(text: "Show Artist")

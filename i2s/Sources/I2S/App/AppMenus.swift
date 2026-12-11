@@ -48,9 +48,10 @@ struct AppActions: Equatable {
     // MARK: Tracks
 
     /// The table's menu for the selected tracks (`ids`), in table order (meimei TrackTableView.presentMenu).
-    @MainActor func trackMenu(_ ids: Set<UUID>) -> [MenuEntry] {
+    /// `within`: the list they are shown in when not the table (a page's tracklist), what Play plays on.
+    @MainActor func trackMenu(_ ids: Set<UUID>, within: [MusicTrack]? = nil) -> [MenuEntry] {
         let player = player, browser = browser, library = library
-        let shown = browser.rows
+        let shown = within ?? browser.rows
         let targets = shown.filter { ids.contains($0.id) }
         guard let first = targets.first else { return [] }
         let many = targets.count > 1

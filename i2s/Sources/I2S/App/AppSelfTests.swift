@@ -200,7 +200,7 @@ enum AppSelfTests {
         lib.setLiked([lib.tracks[2].id], true)
         p.expect(browser.rows.map(\.title) == ["Charlie"] && shows(tree, "Liked Songs"), "liked after a like: \(browser.rows.map(\.title))")
         tree.click(text: "Albums")
-        p.expect(browser.section == .albums && shows(tree, "2 albums"), "albums list")
+        p.expect(browser.section == .albums && shows(tree, "2 albums · 0 min"), "albums page")
         p.expect(tree.click(id: "open-band::second"), "the Second album cannot be clicked")
         p.expect(browser.section == .album(lib.albums[1].key) && browser.rows.map(\.title) == ["Charlie", "Bravo"], "album opens \(browser.rows.map(\.title))")
         tree.click(text: "Artists")

@@ -39,7 +39,7 @@ final class Browser {
     var genresExpanded = false
     private(set) var canGoBack = false
     private(set) var canGoForward = false
-    /// The last move: back (-1), or forward or a new visit (1), for the pane's slide.
+    /// The last back (-1) or forward (1) move, for the pane's slide; 0 after a new visit (no slide).
     private(set) var navigationMove = 0
     /// The listening history the profile shows (set by the app and the screens).
     @ObservationIgnored var history: ListenHistory?
@@ -86,7 +86,7 @@ final class Browser {
         backPlaces.append(old)
         if backPlaces.count > Self.historyLimit { backPlaces.removeFirst() }
         forwardPlaces.removeAll()
-        if navigationMove != 1 { navigationMove = 1 }
+        if navigationMove != 0 { navigationMove = 0 }
         updateHistoryFlags()
     }
 

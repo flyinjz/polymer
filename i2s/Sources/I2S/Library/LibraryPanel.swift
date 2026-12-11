@@ -13,35 +13,96 @@ struct LibraryPanel: View {
 
     var body: some View {
         let type = PanelType(fonts: fonts)
-        let library = browser.library
         let data = settings?.data ?? AppSettingsData()
+        let forward = browser.navigationMove >= 0
         PanelBox(.libraryPanel) {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let eyebrow {
-                        Text(eyebrow).styledFont(type.mono(11)).foregroundStyle(theme.colors.accent).frame(height: 15, alignment: .leading)
-                            .element(.librarySummary)
-                    }
-                    Text(browser.title).styledFont(type.bold(22)).lineLimit(1).frame(height: 28, alignment: .leading).element(.libraryTitle)
-                    Text(summary).styledFont(type.mono(11)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
-                        .frame(height: 17, alignment: .leading).element(.librarySummary)
-                    toolbar(type, data).element(.libraryToolbar).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
-                }
-                .padding(EdgeInsets(top: 16.5, leading: 18.5, bottom: 16, trailing: 17))
-                if library.trackCount == 0 {
-                    EmptyLibrary(library: library, type: type)
-                } else if browser.section.isGrid {
-                    HairlineDivider()
-                    GroupList(browser: browser, type: type)
-                } else if browser.rows.isEmpty {
-                    EmptySection(browser: browser, type: type)
-                } else {
-                    TrackTable(player: player, browser: browser, type: type, settings: data).element(.tableText)
+            // Back and forward slide the pages the way they went; a new visit shows at once.
+            ZStack(alignment: .topLeading) {
+                // One page per place: a new place inserts its page and removes the last one.
+                ForEach([browser.section.key], id: \.self) { _ in
+                    page(type, data)
+                        .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading),
+                                                removal: .move(edge: forward ? .leading : .trailing)))
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+            .animation(browser.navigationMove != 0 ? .easeOut(duration: 0.22) : nil, value: browser.section.key)
         }
         .foregroundStyle(theme.colors.textPrimary)
     }
+
+    /// The section's page: the profile, the Albums page, an open album, or the header over the
+    /// table, the artist cards or what an empty view says.
+    @ViewBuilder
+    private func page(_ type: PanelType, _ data: AppSettingsData) -> some View {
+        let library = browser.library
+        switch browser.section {
+        case .profile:
+            ProfilePage(browser: browser, history: browser.history ?? Self.noHistory, player: player, settings: settings, type: type)
+        case .albums where library.trackCount > 0:
+            // The latest addition heads this page in place of the usual header.
+            AlbumsPage(player: player, browser: browser, type: type, striped: data.tableAlternatingRows)
+        case .album(let key):
+            if let album = library.albums.first(where: { $0.key == key }) {
+                VStack(alignment: .leading, spacing: 0) {
+                    AlbumDetailHeader(album: album, tracks: library.tracks(inAlbum: key), browser: browser, player: player, type: type)
+                    content(type, data)
+                }
+            } else {
+                standard(type, data)
+            }
+        default:
+            standard(type, data)
+        }
+    }
+
+    /// The section's header (avatar on an artist's page), then what it shows.
+    private func standard(_ type: PanelType, _ data: AppSettingsData) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    if case .artist(let name) = browser.section {
+                        ArtistAvatar(library: browser.library, name: name, key: browser.library.artists.first { $0.name == name }?.coverKey, size: 46, type: type)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let eyebrow {
+                            Text(eyebrow).styledFont(type.mono(11)).foregroundStyle(theme.colors.accent).frame(height: 15, alignment: .leading)
+                                .element(.librarySummary)
+                        }
+                        Text(browser.title).styledFont(type.bold(22)).lineLimit(1).frame(height: 28, alignment: .leading).element(.libraryTitle)
+                        Text(summary).styledFont(type.mono(11)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
+                            .frame(height: 17, alignment: .leading).element(.librarySummary)
+                    }
+                }
+                toolbar(type, data).element(.libraryToolbar).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
+            }
+            .padding(EdgeInsets(top: 16.5, leading: 18.5, bottom: 16, trailing: 17))
+            if case .artist = browser.section, browser.library.trackCount > 0 {
+                let keys = Set(browser.rows.map(\.albumKey))
+                ArtistAlbumsStrip(albums: browser.library.albums.filter { keys.contains($0.key) }.sorted { ($0.year ?? 0) > ($1.year ?? 0) },
+                                  browser: browser, player: player, type: type)
+            }
+            content(type, data)
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ type: PanelType, _ data: AppSettingsData) -> some View {
+        if browser.library.trackCount == 0 {
+            EmptyLibrary(library: browser.library, type: type)
+        } else if browser.section == .artists {
+            HairlineDivider()
+            ArtistsPage(player: player, browser: browser, type: type)
+        } else if browser.rows.isEmpty {
+            EmptySection(browser: browser, type: type)
+        } else {
+            TrackTable(player: player, browser: browser, type: type, settings: data).element(.tableText)
+        }
+    }
+
+    /// The profile's history when the app gave none (screens without one).
+    private static let noHistory = ListenHistory(preview: [], device: UUID())
 
     private var eyebrow: String? {
         switch browser.section {
@@ -260,55 +321,5 @@ private struct EmptyLibrary: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// Albums or Artists: one row each (cover, name, what is in it); a click opens it.
-private struct GroupList: View {
-    let browser: Browser
-    let type: PanelType
-    @Environment(\.appActions) private var actions
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let albums = browser.section == .albums ? browser.albums : []
-        let artists = browser.section == .artists ? browser.artists : []
-        let count = albums.count + artists.count
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(0..<count) { i in
-                    if i < albums.count {
-                        let a = albums[i]
-                        row(a.key, a.coverKey, a.title, a.artist + (a.year.map { " · \($0)" } ?? ""), "\(a.trackIDs.count)") {
-                            browser.open(.album(a.key))
-                        }
-                        .polymerContextMenu { actions?.albumMenu(a.key) ?? [] }
-                    } else {
-                        let a = artists[i - albums.count]
-                        row(a.name, a.coverKey, a.name, "\(a.albumCount) \(a.albumCount == 1 ? "album" : "albums")", "\(a.trackCount)") {
-                            browser.open(.artist(a.name))
-                        }
-                        .polymerContextMenu { actions?.artistMenu(a.name) ?? [] }
-                    }
-                }
-            }
-            .padding(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 17))
-        }
-    }
-
-    private func row(_ id: String, _ cover: String?, _ title: String, _ detail: String, _ count: String, open: @escaping @MainActor () -> Void) -> some View {
-        HStack(spacing: 10) {
-            CoverView(library: browser.library, key: cover, size: 31, type: type)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(type.mono(12)).lineLimit(1).frame(height: 16, alignment: .leading)
-                Text(detail).font(type.mono(10)).foregroundStyle(theme.colors.textMuted).lineLimit(1).frame(height: 15, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(count).font(type.mono(10.5)).foregroundStyle(theme.colors.textDisabled)
-        }
-        .frame(height: 40)
-        .background(Color(white: 0, opacity: 0.0001))
-        .onTapGesture(perform: open)
-        .accessibilityIdentifier("open-" + id)
     }
 }

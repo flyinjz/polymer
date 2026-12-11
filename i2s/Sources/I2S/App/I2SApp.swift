@@ -126,6 +126,7 @@ struct I2S: PolymerApplication {
         }
         PlayerScreens.register(in: screens, fonts: fonts)
         LibraryScreens.register(in: screens, fonts: fonts, size: size)
+        PageScreens.register(in: screens, fonts: fonts, size: size)
         SettingsScreens.register(in: screens, fonts: fonts)
         LibraryManagerScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
