@@ -8,8 +8,8 @@
 // STATUS (wave 7a, 2026-12-11):
 // Done: logic + fake network + store (self-tests downloads-syntax, downloads-store); window (⇧⌘D, title bar,
 //   palette; off → Settings → Sources), setup, search (key, assist, correction), transfers, browse, sharing,
-//   network, log, legal window.
-// Next: MessagesPage port (stub now), DownloadsScreens (reference names downloads-*), setup self-test, 20k scroll perf test.
+//   network, messages, log, legal window.
+// Next: DownloadsScreens (reference names downloads-*), setup self-test, 20k scroll perf test.
 // Gaps: no strikethrough text (line overlay), no caret position (completion at end), password in memory only.
 import Polymer
 
@@ -108,6 +108,7 @@ struct DownloadsView: View {
             toggleLog()
             return .handled
         }
+        .onChange(of: section, initial: true) { _, s in store.messagesVisible = s == .messages }
         .environment(\.appSettings, settings)
     }
 
