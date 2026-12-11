@@ -1,0 +1,138 @@
+//   swift run I2S                                                         opens the window
+//   swift run I2S --screen main-empty --data /tmp/x --size 1240x780 --scale 2 --headless-render out.png
+//   swift run I2S --list-screens
+//   swift run I2S --self-test fixtures
+import Polymer
+
+@main
+struct I2S: PolymerApplication {
+    let fonts = UIFonts()
+    /// The user's music (`--music` / `--data` point it at scratch folders).
+    let library: MusicLibrary
+    let player: Player
+    let browser: Browser
+    /// Customize styles, tokens, layout and workspaces, saved beside the library (`--data` moves both).
+    let customize: CustomizeStore
+    /// Equalizer settings and presets, saved beside the library (`<data>/equalizer.json`).
+    let equalizer: Equalizer
+    /// The theme (`<data>/theme.json`) and the playing cover's accent and backdrop.
+    let themes: ThemeManager
+    /// Preferences (`<data>/settings.json`, meimei's `AppSettingsData`).
+    let settings: AppSettings
+    /// Menu commands and their shortcuts (Playback; the media keys; ⌘K palette, ⌘, Settings).
+    let commands = CommandRegistry()
+    /// The command palette and the Settings page shown.
+    let ui = AppUI()
+
+    init() {
+        library = MusicLibrary()
+        customize = CustomizeStore(folder: Self.isHeadless ? nil : library.dataFolder)
+        player = Player(library: library, outputEnabled: !Self.isHeadless)
+        browser = Browser(library: library)
+        equalizer = Equalizer(player: player, folder: Self.isHeadless ? nil : library.dataFolder)
+        themes = ThemeManager(folder: Self.isHeadless ? nil : library.dataFolder)
+        settings = AppSettings(folder: Self.isHeadless ? nil : library.dataFolder)
+        browser.settings = settings
+        PlayerCommands.register(in: commands, player: player)
+        LibraryCommands.register(in: commands, browser: browser)
+        ui.register(in: commands)
+        IconTheme.shared.apply(settings.data)
+        settings.onChange = { IconTheme.shared.apply($0) }
+        let artwork = library.artwork
+        themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? artwork.load(key).flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
+    }
+
+    /// Equalizer (the player bar's EQ icon), Mini Player (its right-click menu) and Settings (⌘,).
+    var windows: [Window] {
+        [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize),
+         AppWindows.miniWindow(player, fonts: fonts, customize: customize),
+         AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
+                                                  player: player, ui: ui), fonts: fonts)]
+    }
+
+    /// A headless run (render, tree, self-test): no audio device, no folder watch.
+    static var isHeadless: Bool {
+        (try? AppCommandLine.parse(Array(Platform.process.arguments.dropFirst())))?.isHeadless ?? false
+    }
+
+    var windowConfig: WindowConfig {
+        WindowConfig(id: "main", title: "i2s", initialSize: Size(width: 1240, height: 780))
+    }
+
+    /// The live window: the saved library at once, then a rescan and the folder watch.
+    func makeBody() -> some View {
+        library.open(headless: Self.isHeadless)
+        return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
+    }
+
+    /// Fixture screens for headless captures; they never read or write a real folder.
+    func registerScreens(in screens: ScreenRegistry) {
+        let fonts = fonts
+        let size = windowConfig.initialSize
+        func window(_ library: MusicLibrary, _ player: Player? = nil, customize: CustomizeStore = CustomizeStore(),
+                    theme: AppTheme = AppTheme()) -> MainWindow {
+            let player = player ?? Player(library: library, outputEnabled: false)
+            // A screen is one frame: the cover's accent and backdrop are derived at once.
+            let themes = ThemeManager(theme: theme)
+            themes.ingestNow(key: player.current?.coverKey)
+            return MainWindow(player: player, browser: Browser(library: library), fonts: fonts, customize: customize, themes: themes)
+        }
+        screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
+            window(ScratchLibrary.musicLibrary([]))
+        }
+        screens.register(name: "main-default", description: "Library of 72 songs, nothing playing", defaultSize: size) {
+            window(ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6)))
+        }
+        screens.register(name: "main-playing", description: "Library of 400 songs, the first playing at 0:02", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
+        }
+        screens.register(name: "main-artbackdrop", description: "As main-playing: the art backdrop, cover accent", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
+        }
+        screens.register(name: "main-solid", description: "As main-playing with the solid backdrop", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            var theme = AppTheme()
+            theme.backdrop = .solid
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: theme)
+        }
+        for (name, tab) in [("main-customize", InspectorTab.element), ("main-customize-element", .element), ("main-customize-layers", .layers),
+                            ("main-customize-global", .global), ("main-customize-spaces", .spaces)] {
+            screens.register(name: name, description: "Customize with the track title selected, inspector on \(tab.rawValue)", defaultSize: size) {
+                window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(tab: tab))
+            }
+        }
+        screens.register(name: "window:equalizer", description: "Equalizer window, Rock preset, on", defaultSize: EqualizerView.size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            let eq = Equalizer(player: Player.preview(library: library, current: 0, position: 2, playing: false))
+            eq.apply(EQProfile.builtIns[4].id)
+            return WindowRoot(customize: CustomizeStore(), fonts: fonts) { EqualizerView(eq: eq, fonts: fonts) }
+        }
+        screens.register(name: "window:mini", description: "Mini Player, the first of 400 songs playing at 0:02", defaultSize: MiniPlayerView.size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            let player = Player.preview(library: library, current: 0, position: 2, playing: true)
+            return WindowRoot(customize: CustomizeStore(), fonts: fonts) { MiniPlayerView(player: player, fonts: fonts) }
+        }
+        PlayerScreens.register(in: screens, fonts: fonts)
+        LibraryScreens.register(in: screens, fonts: fonts, size: size)
+        SettingsScreens.register(in: screens, fonts: fonts)
+        screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
+            window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
+        }
+    }
+
+    var selfTests: [AppSelfTest] {
+        MusicSelfTests.all + [AppSelfTest("fixtures", description: "Scratch library names are deterministic") {
+            let tracks = ScratchLibrary.tracks(artists: 2, albumsPerArtist: 2, tracksPerAlbum: 3)
+            let ok = tracks.count == 12 && tracks.first == FixtureTrack(artist: "Artist 1", album: "Record 1-1", title: "Echo 1 1 1", number: 1)
+                && tracks.last?.title == "Echo 2 2 3"
+            return ok ? [] : ["got \(tracks.count) tracks, first \(String(describing: tracks.first))"]
+        },
+        AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
+            PerfSelfTests.main(fonts: fonts)
+        }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
+            + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
+            + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts)
+    }
+}

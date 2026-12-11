@@ -1,0 +1,311 @@
+// Settings, command palette and icon self-tests (`I2S --self-test settings-*`, `palette-*`,
+// `icons-*`) and the screens `settings-<page>-1`, `palette-overlay`, `icons-icons`. All in memory:
+// no real folder is read or written, no window opens.
+import Polymer
+
+enum SettingsScreens {
+    @MainActor static func register(in screens: ScreenRegistry, fonts: UIFonts) {
+        for section in SettingsSection.allCases {
+            screens.register(name: "settings-\(section.rawValue)-1", description: "Settings window on \(section.label)",
+                             defaultSize: SettingsView.size) {
+                let m = models()
+                m.ui.settingsSection = section
+                m.ui.soulseekPrompted = section == .sources
+                return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
+            }
+        }
+        screens.register(name: "palette-overlay", description: "Library of 72 songs, the command palette open (13 commands)",
+                         defaultSize: Size(width: 930, height: 585)) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
+            let ui = AppUI()
+            ui.palette.synchronous = true
+            ui.paletteOpen = true
+            return MainWindow(player: Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts, ui: ui)
+        }
+        screens.register(name: "icons-icons", description: "Icon packs, icon size, individual icons; three badge glyphs",
+                         defaultSize: Size(width: 600, height: 452)) {
+            let settings = AppSettings()
+            return WindowRoot(customize: CustomizeStore(), fonts: fonts) {
+                VStack(alignment: .leading, spacing: 20) {
+                    IconSettingsEditor(settings: settings).frame(width: 560)
+                    HStack(spacing: 14) {
+                        ForEach(["badge.lossless", "badge.hires", "music.note"], id: \.self) { role in
+                            VStack {
+                                Text(Glyph.role(role)).font(SettingsType.icon(22))
+                                Text(IconRoles.name(role)).styledFont(SettingsType.font(10))
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(white: 0))
+                .environment(\.appSettings, settings)
+            }
+        }
+    }
+
+    /// In-memory models with the default settings and theme, a 72-song library.
+    @MainActor static func models(settings: AppSettings = AppSettings(), customize: CustomizeStore = CustomizeStore()) -> SettingsModels {
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
+        let player = Player(library: library, outputEnabled: false)
+        let themes = ThemeManager(theme: AppTheme())
+        themes.ingestNow(key: nil)
+        return SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: Equalizer(player: player),
+                              player: player, ui: AppUI())
+    }
+}
+
+enum SettingsSelfTests {
+    @MainActor static func all(fonts: UIFonts) -> [AppSelfTest] {
+        [
+            AppSelfTest("settings-pages", description: "Every Settings page draws with ids; the rail switches pages; Reset to Defaults") { pages(fonts) },
+            AppSelfTest("settings-live", description: "Settings controls change the open main window at once and round-trip through settings.json") { live(fonts) },
+            AppSelfTest("icons-packs", description: "Icon roles and packs (meimei core checks); the pack and overrides reach the glyph lookup") { icons() },
+            AppSelfTest("palette-search", description: "Palette scores, grouping, limits and commands as meimei; built off the main actor") { search() },
+            AppSelfTest("palette-keys", description: "⌘K opens the palette; typing, ↑↓, ↩ and esc; typing never re-evaluates the main window") { keys(fonts) },
+            AppSelfTest("color-picker", description: "HSB round trip, hex parsing, saved colours cap at 32") { colors() },
+        ]
+    }
+
+    @MainActor static func tree<V: View>(_ view: V, _ size: Size) -> ViewTree {
+        var env = EnvironmentValues()
+        env.displayScale = 2
+        let tree = ViewTree(view, environment: env)
+        tree.proposedSize = ProposedViewSize(size)
+        tree.update()
+        return tree
+    }
+
+    @MainActor static func pages(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let m = SettingsScreens.models()
+        let tree = tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, SettingsView.size)
+        // Each page: a known row is on screen after clicking its rail row.
+        let marks: [(SettingsSection, String)] = [(.layout, "settings-cover-size"), (.panels, "settings-panel-diagram"),
+            (.table, "settings-column-artist"), (.equalizer, "settings-signal-path"), (.appearance, "settings-accent-mode"),
+            (.behavior, "settings-crossfade"), (.sources, "settings-soulseek-notice")]
+        for (section, id) in marks {
+            p.expect(tree.click(id: "settings-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")
+            tree.update()
+            p.expect(m.ui.settingsSection == section, "\(section.rawValue): page did not switch")
+            p.expect(tree.point(ofID: id) != nil, "\(section.rawValue): \(id) not drawn")
+        }
+        p.expect(tree.point(ofID: "settings-close") != nil, "no close square")
+        // Reset to Defaults puts back a changed value.
+        m.settings.data.density = .spacious
+        p.expect(tree.click(id: "settings-reset-all"), "Reset to Defaults cannot be clicked")
+        p.expect(m.settings.data == AppSettingsData(), "Reset to Defaults left \(m.settings.data.density)")
+        // A row's right-click menu resets just that setting.
+        m.ui.settingsSection = .behavior
+        m.settings.data.crossfadeSeconds = 3
+        tree.update()
+        if let at = tree.point(ofID: "settings-crossfade") {
+            _ = tree.rightClick(at: at)
+            tree.update()
+            p.expect(tree.click(text: "Reset to Default"), "row menu has no Reset to Default")
+            p.expect(m.settings.data.crossfadeSeconds == 0, "row reset left crossfade at \(m.settings.data.crossfadeSeconds)")
+        } else {
+            p.expect(false, "crossfade row not drawn")
+        }
+        return p.list
+    }
+
+    @MainActor static func live(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let fs = InMemoryFileSystem()
+        let settings = AppSettings(folder: "/d", files: fs)
+        let customize = CustomizeStore()
+        let m = SettingsScreens.models(settings: settings, customize: customize)
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
+        let main = tree(MainWindow(player: Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts,
+                                   customize: customize, settings: settings, ui: m.ui), Size(width: 1240, height: 780))
+        // Tall, so every row of the longest page (Appearance) is on screen.
+        let window = tree(WindowRoot(customize: customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, Size(width: 900, height: 3600))
+
+        // Panels → Status bar: the switch hides the main window's status bar.
+        let status = main.point(ofText: "72 tracks")
+        p.expect(status != nil, "main window shows no status bar to start with")
+        m.ui.settingsSection = .panels
+        m.ui.settingsPanel = .statusBar
+        window.update()
+        p.expect(window.click(id: "settings-show-this-panel"), "Show this panel (status bar) cannot be clicked")
+        p.expect(!settings.data.showStatusBar, "status bar switch did not change the setting")
+        main.update()
+        p.expect(main.point(ofText: "72 tracks") == nil, "status bar still drawn after switching it off")
+        // Transport: shuffle and repeat leave the player bar.
+        m.ui.settingsPanel = .transportButtons
+        window.update()
+        p.expect(main.point(ofID: "shuffle") != nil, "no shuffle button to start with")
+        p.expect(window.click(id: "settings-shuffle-and-repeat"), "Shuffle and repeat cannot be clicked")
+        main.update()
+        p.expect(main.point(ofID: "shuffle") == nil && main.point(ofID: "repeat") == nil, "shuffle / repeat still in the player bar")
+        // Player bar to the bottom: it moves below the panes.
+        let top = main.point(ofID: "play-pause")?.y ?? 0
+        settings.data.playerBarPosition = .bottom
+        main.update()
+        p.expect((main.point(ofID: "play-pause")?.y ?? 0) > top + 300, "player bar did not move to the bottom")
+        // Lyrics: the panel switch is the Customize lyrics pane.
+        m.ui.settingsPanel = .lyrics
+        window.update()
+        let lyricsBefore = customize.layout.hidden.contains(.lyrics)
+        p.expect(window.click(id: "settings-show-lyrics-panel"), "Show lyrics panel cannot be clicked")
+        p.expect(customize.layout.hidden.contains(.lyrics) != lyricsBefore, "lyrics switch did not toggle the pane")
+        // Table: the last optional column cannot be turned off (meimei `toggleColumn`).
+        m.ui.settingsSection = .table
+        window.update()
+        p.expect(window.click(id: "settings-column-genre"), "Genre column switch cannot be clicked")
+        p.expect(!settings.data.visibleColumns.contains(.genre), "Genre column still visible")
+        // Appearance: the accent mode and the backdrop edit the theme the main window draws.
+        m.ui.settingsSection = .appearance
+        window.update()
+        p.expect(window.click(id: "settings-backdrop-1"), "Solid backdrop cannot be clicked")
+        p.expect(m.themes.theme.backdrop == .solid, "backdrop is \(m.themes.theme.backdrop)")
+        p.expect(window.click(id: "settings-icon-pack-codicons"), "Codicons tile cannot be clicked")
+        p.expect(settings.data.iconPack == .codicons, "icon pack is \(settings.data.iconPack)")
+        // Round trip: settings.json holds every change.
+        settings.saveNow()
+        let back = AppSettings(folder: "/d", files: fs).data
+        p.expect(back == settings.data, "settings.json does not read back the changes")
+        p.expect(!back.showStatusBar && !back.showShuffleRepeat && back.playerBarPosition == .bottom && back.iconPack == .codicons,
+                 "settings.json lost a change")
+        return p.list
+    }
+
+    @MainActor static func icons() -> [String] {
+        var p = MusicSelfTests.Problems()
+        // meimei CoreChecks "interface: icon roles and packs".
+        p.expect(IconPack.allCases.count == 8 && IconTheme.roles.count > 50, "\(IconPack.allCases.count) packs, \(IconTheme.roles.count) roles")
+        let missing = IconRoles.info.keys.filter { IconPackTables.material[$0] == nil }
+        p.expect(missing.isEmpty, "roles without a Material code: \(missing.sorted())")
+        for pack in IconPack.allCases where pack.table.isEmpty { p.expect(false, "\(pack.label) has no codes") }
+        p.expect(IconRoles.name("play.fill") == "Play" && IconRoles.usedFor("gearshape") == "Playlists rail, palette" && IconRoles.name("x") == "x",
+                 "role names")
+        // The lookup: default pack keeps the stock glyphs; another pack and an override replace them.
+        let theme = IconTheme.shared, saved = (theme.pack, theme.scale, theme.overrides)
+        defer {
+            var d = AppSettingsData()
+            d.iconPack = saved.0; d.iconScale = saved.1; d.iconOverrides = saved.2
+            theme.apply(d)
+        }
+        var d = AppSettingsData()
+        theme.apply(d)
+        p.expect(Glyph.play == "\u{F040A}" && Glyph.previous == "\u{F048}", "default pack changed the stock glyphs")
+        d.iconPack = .codicons
+        theme.apply(d)
+        p.expect(Glyph.play == IconPackTables.codicons["play.fill"]!.glyphString, "Codicons did not reach Glyph.play")
+        p.expect(theme.code(for: "badge.hires") == IconPackTables.codicons["badge.hires"] ?? IconPackTables.material["badge.hires"],
+                 "a role a pack lacks falls back to Material")
+        d.iconOverrides = ["play.fill": 0xF0F1B]
+        theme.apply(d)
+        p.expect(Glyph.play == UInt32(0xF0F1B).glyphString, "override did not reach Glyph.play")
+        // Settings → IconTheme: the app wires `onChange`.
+        let s = AppSettings()
+        s.onChange = { theme.apply($0) }
+        s.data.iconPack = .octicons
+        p.expect(theme.pack == .octicons, "settings change did not reach the icon theme")
+        return p.list
+    }
+
+    @MainActor static func search() -> [String] {
+        var p = MusicSelfTests.Problems()
+        p.expect(PaletteIndex.score("radiohead", "radiohead") == 100 && PaletteIndex.score("radiohead", "radio") == 88
+                 && PaletteIndex.score("the radio dept", "radio") == 74 && PaletteIndex.score("stereolab", "reo") == 48
+                 && PaletteIndex.score("abc", "x") == 0 && PaletteIndex.score("", "a") == 0, "scores")
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+        let index = PaletteIndex(tracks: library.tracks, albums: library.albums)
+        // "artist 1": artists lead (exact match beats the song and album prefixes), then the rest.
+        let hits = index.search(PaletteIndex.normalize("Artist 1"))
+        p.expect(hits.first.map { if case .artist(let n, _, _, _) = $0 { n == "Artist 1" } else { false } } ?? false, "artist does not lead: \(hits.prefix(2))")
+        let artists = hits.filter { if case .artist = $0 { true } else { false } }.count
+        let albums = hits.filter { if case .album = $0 { true } else { false } }.count
+        let songs = hits.filter { if case .song = $0 { true } else { false } }.count
+        p.expect(artists <= 5 && albums <= 8 && songs <= 12, "limits: \(artists) artists, \(albums) albums, \(songs) songs")
+        // Accents and case fold.
+        p.expect(!index.search(PaletteIndex.normalize("ÉCHO")).isEmpty, "folded search found nothing")
+        // Rows: the empty query lists the 13 commands; a query adds the matching ones after the hits.
+        let model = PaletteModel()
+        model.synchronous = true
+        model.prepare(library)
+        let player = Player(library: library, outputEnabled: false), browser = Browser(library: library)
+        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 13, "empty query rows")
+        model.query = "equal"
+        let rows = CommandPaletteView.items(model, player: player, browser: browser) { _ in }
+        p.expect(rows.map(\.title) == ["Equalizer"], "\"equal\" rows: \(rows.map(\.title))")
+        model.query = "echo 1 1"
+        let songRows = CommandPaletteView.items(model, player: player, browser: browser) { _ in }
+        p.expect(songRows.first?.section == .songs && songRows.first?.subtitle?.hasSuffix("· 3:07") == true,
+                 "song row: \(songRows.first.map { "\($0.title) \($0.subtitle ?? "")" } ?? "none")")
+        songRows.first?.run()
+        p.expect(player.current?.title == songRows.first?.title, "running a song row did not play it")
+        // 20 000 songs: index and search times (printed; built off the main actor in the app).
+        let big = ScratchLibrary.musicLibrary(ScratchLibrary.library(songs: 20_000))
+        let t0 = Platform.clock.uptime
+        let bigIndex = PaletteIndex(tracks: big.tracks, albums: big.albums)
+        let t1 = Platform.clock.uptime
+        _ = bigIndex.search("echo 4")
+        let t2 = Platform.clock.uptime
+        func ms(_ d: Duration) -> String { Format.decimal(Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15, places: 1) }
+        Platform.process.writeStandardError("palette 20k songs: index \(ms(t1 - t0)) ms, search \(ms(t2 - t1)) ms (both off the main actor)\n")
+        return p.list
+    }
+
+    @MainActor static func keys(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+        let player = Player(library: library, outputEnabled: false), browser = Browser(library: library)
+        let ui = AppUI()
+        ui.palette.synchronous = true
+        let registry = CommandRegistry()
+        ui.register(in: registry)
+        p.expect(KeyPress("cmd+k").flatMap(registry.command(matching:))?.id == AppUI.paletteCommand, "⌘K is not the palette")
+        p.expect(KeyPress("cmd+,").flatMap(registry.command(matching:))?.id == AppUI.settingsCommand, "⌘, is not Settings")
+        let tree = tree(MainWindow(player: player, browser: browser, fonts: fonts, ui: ui), Size(width: 1240, height: 780))
+        _ = registry.execute(AppUI.paletteCommand)
+        tree.update()
+        p.expect(ui.paletteOpen && tree.point(ofID: "palette-field") != nil, "⌘K did not open the palette")
+        p.expect(tree.point(ofText: "13 results") != nil, "footer does not say 13 results")
+        // Typing: only the palette re-evaluates.
+        tree.bodyLog = []
+        for c in "echo 2" { _ = tree.key(c == " " ? "space" : String(c)) }
+        tree.update()
+        let names = tree.bodyLog ?? []
+        tree.bodyLog = nil
+        let mainParts = ["MainWindow", "PaneArea", "PlayerBar", "PlayerTransport", "PlayerSide", "TopBar", "StatusBar", "LibraryPanel",
+                         "TrackTable", "PolymerTable", "NowPlaying", "RightPanel", "Sidebar", "LibraryList", "LyricsPanel", "WindowBackdrop"]
+        let outside = names.filter { n in mainParts.contains { n.hasPrefix($0) } }
+        p.expect(ui.palette.query == "echo 2", "typed query is \"\(ui.palette.query)\"")
+        p.expect(outside.isEmpty, "typing re-evaluated views outside the palette: \(Array(Set(outside)).sorted().prefix(6))")
+        // ↓ ↓ ↩ runs the third row; esc closes.
+        let rows = CommandPaletteView.items(ui.palette, player: player, browser: browser) { _ in }
+        p.expect(rows.count > 3, "\(rows.count) rows for \"echo 2\"")
+        _ = tree.key("down"); _ = tree.key("down")
+        tree.update()
+        p.expect(ui.palette.highlight == 2, "highlight \(ui.palette.highlight) after ↓↓")
+        _ = tree.key("return")
+        tree.update()
+        p.expect(!ui.paletteOpen, "↩ did not close the palette")
+        if rows.count > 2, rows[2].section == .songs { p.expect(player.current?.title == rows[2].title, "↩ did not play the third row") }
+        _ = registry.execute(AppUI.paletteCommand)
+        tree.update()
+        p.expect(ui.palette.query.isEmpty, "the palette did not open empty")
+        _ = tree.key("escape")
+        tree.update()
+        p.expect(!ui.paletteOpen, "esc did not close the palette")
+        return p.list
+    }
+
+    @MainActor static func colors() -> [String] {
+        var p = MusicSelfTests.Problems()
+        for hex: UInt32 in [0x7961DE, 0xFF0000, 0x00FF00, 0x0000FF, 0x123456, 0xFFFFFF, 0x000000, 0x808080] {
+            let c = HSB.hsb(hex)
+            p.expect(HSB.rgb(c.h, c.s, c.b) == hex, "HSB round trip of \(ColorField.hexString(hex))")
+        }
+        p.expect(ColorField.parse("#7961de") == 0x7961DE && ColorField.parse("76D") == 0x7766DD && ColorField.parse("xyz") == nil, "hex parsing")
+        var saved: [UInt32] = []
+        for i in 0..<40 { SavedColors.save(UInt32(i), in: &saved) }
+        p.expect(saved.count == 32 && saved.first == 31, "saved colours: \(saved.count), first \(saved.first ?? 0)")
+        p.expect(SavedColors.save(5, in: &saved) && saved.first == 5 && saved.count == 32, "saving a kept colour moves it to the front")
+        return p.list
+    }
+}

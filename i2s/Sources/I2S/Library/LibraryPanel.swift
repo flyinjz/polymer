@@ -1,0 +1,314 @@
+import Polymer
+
+/// Centre column (meimei LibraryHeaderView + the table): the section's eyebrow, heading and
+/// summary, Filter, Rules (smart playlists), Group, Shuffle and Play, then the track table
+/// (`TrackTable`), the album / artist list, or what an empty view says. An empty library shows
+/// its folder and Choose Folder.
+struct LibraryPanel: View {
+    let player: Player
+    let browser: Browser
+    let fonts: UIFonts
+    var settings: AppSettings? = nil
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let type = PanelType(fonts: fonts)
+        let library = browser.library
+        let data = settings?.data ?? AppSettingsData()
+        PanelBox(.libraryPanel) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let eyebrow {
+                        Text(eyebrow).styledFont(type.mono(11)).foregroundStyle(theme.colors.accent).frame(height: 15, alignment: .leading)
+                            .element(.librarySummary)
+                    }
+                    Text(browser.title).styledFont(type.bold(22)).lineLimit(1).frame(height: 28, alignment: .leading).element(.libraryTitle)
+                    Text(summary).styledFont(type.mono(11)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
+                        .frame(height: 17, alignment: .leading).element(.librarySummary)
+                    toolbar(type, data).element(.libraryToolbar).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
+                }
+                .padding(EdgeInsets(top: 16.5, leading: 18.5, bottom: 16, trailing: 17))
+                if library.trackCount == 0 {
+                    EmptyLibrary(library: library, type: type)
+                } else if browser.section.isGrid {
+                    HairlineDivider()
+                    GroupList(browser: browser, type: type)
+                } else if browser.rows.isEmpty {
+                    EmptySection(browser: browser, type: type)
+                } else {
+                    TrackTable(player: player, browser: browser, type: type, settings: data).element(.tableText)
+                }
+            }
+        }
+        .foregroundStyle(theme.colors.textPrimary)
+    }
+
+    private var eyebrow: String? {
+        switch browser.section {
+        case .artist: "Artist"
+        case .genre: "Genre"
+        case .playlist(let id): browser.library.playlist(id)?.isSmart == true ? "Smart Playlist" : "Playlist"
+        case .recentlyAdded, .recentlyPlayed, .mostPlayed: "Collection"
+        default: nil
+        }
+    }
+
+    /// "N tracks · H hr M min" (artists lead with their albums; "filtered" while filtering).
+    private var summary: String {
+        switch browser.section {
+        case .albums:
+            let n = browser.albums.count
+            return n == 1 ? "1 album" : "\(Format.grouped(n)) albums"
+        case .artists:
+            let n = browser.artists.count
+            return n == 1 ? "1 artist" : "\(Format.grouped(n)) artists"
+        default:
+            let rows = browser.rows
+            if rows.isEmpty { return browser.filter.isEmpty ? "No tracks" : "No matches" }
+            var parts = [rows.count == 1 ? "1 track" : "\(Format.grouped(rows.count)) tracks", LibraryRules.longDuration(browser.shownDuration)]
+            if case .artist = browser.section {
+                let albums = Set(rows.map(\.albumKey)).count
+                parts.insert(albums == 1 ? "1 album" : "\(albums) albums", at: 0)
+            }
+            if !browser.filter.isEmpty { parts.append("filtered") }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    private func toolbar(_ type: PanelType, _ data: AppSettingsData) -> some View {
+        let browser = browser, player = player
+        let empty = browser.section.isGrid ? browser.library.trackCount == 0 : browser.rows.isEmpty
+        return HStack(spacing: 10) {
+            if data.showSearchField, !browser.section.isGrid {
+                FilterField(browser: browser, type: type).frame(width: max(90, data.searchFieldWidth))
+            }
+            if case .playlist(let id) = browser.section, browser.library.playlist(id)?.isSmart == true {
+                toolButton(PanelGlyph.rules, "Rules", type) { browser.editPlaylist(id) }
+            }
+            if !browser.section.isGrid {
+                toolLabel(PanelGlyph.group, browser.groupBy == .none ? "Group" : browser.groupBy.label, type, filled: browser.groupBy != .none)
+                    .contentShape(Rectangle())
+                    .popupMenu {
+                        PolymerMenuPanel(TableGroupMode.allCases.map { mode in
+                            MenuEntry.action(mode.label, checked: browser.groupBy == mode) { browser.groupBy = mode }
+                        }, width: 180)
+                    }
+                    .environment(\.drawsMenuSurface, false)
+                    .help("Group the table")
+            }
+            toolButton(PanelGlyph.shuffle, "Shuffle", type, enabled: !empty) {
+                let rows = Self.playable(browser)
+                guard let pick = rows.randomElement() else { return }
+                if !player.shuffle { player.toggleShuffle() }
+                player.play(pick, in: rows)
+            }
+            .help("Shuffle")
+            toolButton(PanelGlyph.play, "Play", type, accent: true, padding: 12, enabled: !empty) {
+                let rows = Self.playable(browser)
+                if let first = rows.first { player.play(first, in: rows) }
+            }
+            .help("Play")
+        }
+    }
+
+    /// What Play and Shuffle play: the shown songs, or the whole library on the grids.
+    private static func playable(_ browser: Browser) -> [MusicTrack] {
+        browser.section.isGrid ? browser.library.tracks : browser.rows
+    }
+
+    private func toolButton(_ glyph: String, _ title: String, _ type: PanelType, filled: Bool = false, accent: Bool = false, padding: Double = 11,
+                            enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View {
+        Button(action: action) {
+            toolLabel(glyph, title, type, filled: filled, accent: accent, padding: padding).opacity(enabled ? 1 : 0.4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    private func toolLabel(_ glyph: String, _ title: String, _ type: PanelType, filled: Bool = false, accent: Bool = false,
+                           padding: Double = 11) -> some View {
+        HStack(spacing: 6) {
+            Text(glyph).font(type.icon(12))
+            Text(title).font(type.mono(12))
+        }
+        .foregroundStyle(accent ? theme.colors.accentText : theme.colors.textSecondary)
+        .padding(horizontal: padding)
+        .frame(height: 25)
+        .background(accent ? theme.colors.accent : filled ? theme.colors.hover : Color(white: 0, opacity: 0))
+        .border(accent ? theme.colors.accent : theme.colors.border)
+    }
+}
+
+/// The library's live filter (meimei FilterField): every word must match; a clear button while
+/// it holds text; Escape clears it.
+private struct FilterField: View {
+    let browser: Browser
+    let type: PanelType
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let browser = browser
+        HStack(spacing: 6) {
+            Text(PanelGlyph.filter).font(type.icon(12))
+                .foregroundStyle(browser.filter.isEmpty ? theme.colors.textMuted : theme.colors.accent)
+            ZStack(alignment: .leading) {
+                if browser.filter.isEmpty { Text("Filter").font(type.mono(12)).foregroundStyle(theme.colors.textSecondary) }
+                TextField("", text: Binding(get: { browser.filter }, set: { browser.filter = $0 }))
+                    .font(type.mono(12)).foregroundStyle(theme.colors.textPrimary)
+                    .accessibilityIdentifier("filter")
+                    .onKeyPress(.escape) {
+                        guard !browser.filter.isEmpty else { return .ignored }
+                        browser.filter = ""
+                        return .handled
+                    }
+            }
+            if !browser.filter.isEmpty {
+                Text(PanelGlyph.clear).font(type.icon(11)).foregroundStyle(theme.colors.textMuted)
+                    .contentShape(Rectangle())
+                    .onTapGesture { browser.filter = "" }
+                    .help("Clear")
+                    .accessibilityIdentifier("filter-clear")
+            }
+        }
+        .padding(horizontal: 10)
+        .frame(height: 25)
+        .background(Color(white: 1, opacity: 0.035))
+    }
+}
+
+/// Shown instead of an empty table (meimei EmptyLibraryView, for a library that has songs).
+private struct EmptySection: View {
+    let browser: Browser
+    let type: PanelType
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(icon).font(type.icon(30)).foregroundStyle(theme.colors.accent.opacity(0.8))
+            Text(title).styledFont(type.bold(13)).foregroundStyle(theme.colors.textPrimary)
+            if !message.isEmpty {
+                Text(message).styledFont(type.mono(11.5)).foregroundStyle(theme.colors.textMuted)
+                    .multilineTextAlignment(.center).frame(maxWidth: 300)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("empty-section")
+    }
+
+    private var playlistIsSmart: Bool {
+        if case .playlist(let id) = browser.section { return browser.library.playlist(id)?.isSmart == true }
+        return false
+    }
+
+    private var icon: String {
+        if !browser.filter.isEmpty { return PanelGlyph.search }
+        switch browser.section {
+        case .liked: return PanelGlyph.heart
+        case .playlist: return PanelGlyph.playlist
+        default: return PanelGlyph.note
+        }
+    }
+
+    private var title: String {
+        if !browser.filter.isEmpty { return "No results for \u{201C}\(browser.filter)\u{201D}" }
+        switch browser.section {
+        case .liked: return "No liked songs yet"
+        case .recentlyPlayed, .mostPlayed: return "Nothing played yet"
+        case .playlist: return playlistIsSmart ? "Nothing matches these rules" : "This playlist is empty"
+        default: return "Nothing here"
+        }
+    }
+
+    private var message: String {
+        if !browser.filter.isEmpty { return "Try fewer words, or clear the filter (Esc)." }
+        switch browser.section {
+        case .liked: return "Right-click a track and choose Like."
+        case .recentlyPlayed, .mostPlayed: return "Songs you listen to will collect here."
+        case .playlist:
+            return playlistIsSmart ? "Edit the rules to widen what this playlist matches."
+                : "Drag tracks onto the playlist in the sidebar, or right-click \u{2192} Add to Playlist."
+        default: return ""
+        }
+    }
+}
+
+/// No songs yet: the folder being read and Choose Folder…, or how far the first scan has got.
+private struct EmptyLibrary: View {
+    let library: MusicLibrary
+    let type: PanelType
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(library.isScanning ? "Scanning… \(Format.grouped(library.scanned)) files" : "Your library is empty")
+                .font(type.mono(14))
+            Text(library.musicFolder).font(type.mono(11)).foregroundStyle(theme.colors.textMuted).lineLimit(1).padding(horizontal: 18)
+            if !library.isScanning {
+                Button {
+                    let library = library
+                    Platform.fileDialogs.openFolder(FileDialogOptions(title: "Choose Music Folder", directory: library.musicFolder)) { path in
+                        if let path { library.chooseMusicFolder(path) }
+                    }
+                } label: {
+                    Text("Choose Folder…").font(type.mono(12)).foregroundStyle(theme.colors.accentText)
+                        .padding(horizontal: 12).frame(height: 25)
+                        .background(theme.colors.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("choose-folder")
+                .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Albums or Artists: one row each (cover, name, what is in it); a click opens it.
+private struct GroupList: View {
+    let browser: Browser
+    let type: PanelType
+    @Environment(\.appActions) private var actions
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let albums = browser.section == .albums ? browser.albums : []
+        let artists = browser.section == .artists ? browser.artists : []
+        let count = albums.count + artists.count
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(0..<count) { i in
+                    if i < albums.count {
+                        let a = albums[i]
+                        row(a.key, a.coverKey, a.title, a.artist + (a.year.map { " · \($0)" } ?? ""), "\(a.trackIDs.count)") {
+                            browser.open(.album(a.key))
+                        }
+                        .polymerContextMenu { actions?.albumMenu(a.key) ?? [] }
+                    } else {
+                        let a = artists[i - albums.count]
+                        row(a.name, a.coverKey, a.name, "\(a.albumCount) \(a.albumCount == 1 ? "album" : "albums")", "\(a.trackCount)") {
+                            browser.open(.artist(a.name))
+                        }
+                        .polymerContextMenu { actions?.artistMenu(a.name) ?? [] }
+                    }
+                }
+            }
+            .padding(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 17))
+        }
+    }
+
+    private func row(_ id: String, _ cover: String?, _ title: String, _ detail: String, _ count: String, open: @escaping @MainActor () -> Void) -> some View {
+        HStack(spacing: 10) {
+            CoverView(library: browser.library, key: cover, size: 31, type: type)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(type.mono(12)).lineLimit(1).frame(height: 16, alignment: .leading)
+                Text(detail).font(type.mono(10)).foregroundStyle(theme.colors.textMuted).lineLimit(1).frame(height: 15, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(count).font(type.mono(10.5)).foregroundStyle(theme.colors.textDisabled)
+        }
+        .frame(height: 40)
+        .background(Color(white: 0, opacity: 0.0001))
+        .onTapGesture(perform: open)
+        .accessibilityIdentifier("open-" + id)
+    }
+}

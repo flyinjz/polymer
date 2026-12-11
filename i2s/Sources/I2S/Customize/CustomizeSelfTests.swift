@@ -1,0 +1,248 @@
+// Customize self-tests (`I2S --self-test customize-*`) and the stores behind the `main-customize*`
+// and `main-layout` screens. All in memory: no real folder is read or written, no window opens.
+import Polymer
+
+enum CustomizeScreens {
+    /// Customizing, the track title (now playing card) selected, the inspector on `tab`.
+    @MainActor static func store(tab: InspectorTab) -> CustomizeStore {
+        let s = CustomizeStore()
+        s.isCustomizing = true
+        s.engine.select(CustomElement.nowPlayingTitle.rawValue)
+        s.tab = tab
+        return s
+    }
+
+    /// Four columns as in Tests/Reference/main-layout.png.
+    @MainActor static func layoutStore() -> CustomizeStore {
+        let s = CustomizeStore()
+        s.setLayout(layoutFour)
+        return s
+    }
+
+    static let layoutFour = PaneLayout(columns: [
+        PaneColumn(panes: [.nowPlaying], width: 288),
+        PaneColumn(panes: [.browse], width: 288),
+        PaneColumn(panes: [.library]),
+        PaneColumn(panes: [.lyrics, .playlists], width: 272),
+    ])
+}
+
+enum CustomizeSelfTests {
+    @MainActor static func all(fonts: UIFonts) -> [AppSelfTest] {
+        [
+            AppSelfTest("customize-style", description: "A text and a panel style reach the screen; tokens change the gap") { style(fonts) },
+            AppSelfTest("customize-undo", description: "Edits undo and redo; a slider drag is one step") { undo() },
+            AppSelfTest("customize-workspace", description: "Workspaces save and apply; exporting, importing and the file round trip") { workspace() },
+            AppSelfTest("customize-import", description: "meimei's customize.v2 imports leniently; unknown entries are skipped") { importing() },
+            AppSelfTest("customize-hidden", description: "A hidden element is not drawn; a hidden pane leaves the layout") { hidden(fonts) },
+            AppSelfTest("customize-panes", description: "Pane frames, resize snapping and limits, dropping a pane in a new column") { panes() },
+            AppSelfTest("customize-mode", description: "The brush toggles Customize; click, ⇧-click, right-click menu, Done") { mode(fonts) },
+        ]
+    }
+
+    @MainActor static func window(_ fonts: UIFonts, _ store: CustomizeStore) -> ViewTree {
+        let lib = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 2, albumsPerArtist: 2, tracksPerAlbum: 3))
+        let tree = ViewTree(MainWindow(player: Player(library: lib, outputEnabled: false), browser: Browser(library: lib), fonts: fonts,
+                                       customize: store), environment: EnvironmentValues())
+        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
+        _ = tree.render(background: Theme.i2s.colors.background)
+        return tree
+    }
+
+    @MainActor static func render(_ tree: ViewTree) -> Bitmap {
+        tree.update()
+        return tree.render(background: Theme.i2s.colors.background)
+    }
+
+    // MARK: Tests
+
+    @MainActor static func style(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let store = CustomizeStore()
+        let tree = window(fonts, store)
+        let before = render(tree)
+        store.edit([.nowPlayingTitle]) { $0.sizeScale = 1.5; $0.weight = .bold; $0.color = 0xE0475B }
+        let look = TextLook(style: store.style(.nowPlayingTitle))
+        let f = StyledText<EmptyView>.font(Font(Fonts.face("GeistMono-Regular.otf"), size: 13), look)
+        p.expect(f.size == 19.5 && f.face === Fonts.face(.geistMono, .bold), "text style gives \(f.size) pt, bold \(f.face === Fonts.face(.geistMono, .bold))")
+        let styled = render(tree)
+        p.expect(styled != before, "a text style changes nothing on screen")
+        store.edit([.statusBar]) { $0.fill = 0x7961DE; $0.fillOpacity = 1; $0.border = 0xFFFFFF; $0.borderSides = [.top] }
+        p.expect(render(tree) != styled, "a panel fill and border change nothing on screen")
+        let gapBefore = tree.point(ofID: "playerTitle")
+        store.setTokens { $0.gap = 14 }
+        tree.update()
+        p.expect(tree.point(ofID: "playerTitle") != gapBefore, "the grid gap token does not move the panels")
+        store.setTokens { $0.typeface = .inter }
+        let t = StyledText<EmptyView>.font(Font(Fonts.face("GeistMono-Regular.otf"), size: 13), TextLook(typeface: store.tokens.typeface))
+        p.expect(t.face === Fonts.face(.inter, .regular), "the typeface token does not pick Inter")
+        return p.list
+    }
+
+    @MainActor static func undo() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let store = CustomizeStore()
+        store.engine.select(CustomElement.playerTitle.rawValue)
+        store.edit { $0.weight = .light }
+        for v in [1.1, 1.2, 1.3] { store.edit(coalesce: "size") { $0.sizeScale = v } }
+        store.engine.endGesture()
+        p.expect(store.style(.playerTitle).sizeScale == 1.3, "slider value \(String(describing: store.style(.playerTitle).sizeScale))")
+        store.undo()
+        p.expect(store.style(.playerTitle).sizeScale == nil && store.style(.playerTitle).weight == .light,
+                 "one undo after a drag gives \(store.style(.playerTitle))")
+        store.undo()
+        p.expect(store.style(.playerTitle).isEmpty && !store.engine.canUndo, "second undo leaves \(store.style(.playerTitle))")
+        store.redo(); store.redo()
+        p.expect(store.style(.playerTitle).sizeScale == 1.3, "redo gives \(store.style(.playerTitle))")
+        store.engine.select(CustomElement.statusText.rawValue, modifiers: .shift)
+        store.edit { $0.lines = 2 }
+        p.expect(store.style(.playerTitle).sizeScale == 1.3 && store.style(.playerTitle).lines == 2 && store.style(.statusText).lines == 2,
+                 "a multi-selection edit keeps each element's own fields")
+        store.undo()
+        p.expect(store.style(.playerTitle).lines == nil && store.style(.statusText).lines == nil, "a multi-selection edit is one undo step")
+        return p.list
+    }
+
+    @MainActor static func workspace() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let fs = InMemoryFileSystem()
+        let store = CustomizeStore(folder: "/data", files: fs)
+        store.edit([.libraryTitle]) { $0.font = .spaceGrotesk }
+        store.setTokens { $0.gap = 10 }
+        store.setLayout(CustomizeScreens.layoutFour)
+        store.saveWorkspace("Wide")
+        store.resetAll()
+        p.expect(store.style(.libraryTitle).isEmpty && store.layout == .standard, "reset everything left \(store.style(.libraryTitle))")
+        store.applyWorkspace("Wide")
+        p.expect(store.style(.libraryTitle).font == .spaceGrotesk && store.tokens.gap == 10 && store.layout == CustomizeScreens.layoutFour,
+                 "applying the workspace gives \(store.style(.libraryTitle)), gap \(store.tokens.gap)")
+        let copy = CustomizeStore()
+        copy.importJSON(store.exportJSON())
+        p.expect(copy.engine.document == store.engine.document && copy.engine.workspaceNames == ["Wide"]
+                 && copy.engine.activeWorkspace == "Wide", "exporting then importing differs")
+        store.saveNow()
+        let file = Path.join("/data", CustomizeStore.fileName)
+        p.expect(fs.exists(file), "nothing written to \(file)")
+        let reopened = CustomizeStore(folder: "/data", files: fs)
+        p.expect(reopened.engine.document == store.engine.document && reopened.engine.workspaceNames == ["Wide"], "the saved file reads back different")
+        p.expect(!reopened.engine.canUndo, "loading the file is an undo step")
+        return p.list
+    }
+
+    /// A file as meimei writes it, with an unknown element, a bad field and an unknown pane.
+    static let meimeiFile = """
+    {
+      "activeWorkspaceID" : "6F0B1E2A-1111-4222-8333-944455556666",
+      "layout" : { "columns" : [ { "id" : "6F0B1E2A-1111-4222-8333-944455556601", "panes" : [ "library", "visualizer" ], "weights" : {} } ],
+                   "hidden" : [ "lyrics" ], "pages" : { "order" : {}, "hidden" : [] } },
+      "styles" : {
+        "nowPlayingTitle" : { "sizeScale" : 1.25, "weight" : 5, "tracking" : 0.5 },
+        "bogusThing" : { "sizeScale" : 2 },
+        "statusBar" : { "fill" : 1193046, "borderSides" : 3, "ticks" : false }
+      },
+      "tokens" : { "gap" : 8, "tone" : "purple", "cornerTicks" : false, "tickLength" : 7, "textScale" : 1.1, "panelOpacity" : 0.46, "borderWidth" : 1 },
+      "workspaces" : [ { "id" : "6F0B1E2A-1111-4222-8333-944455556666", "name" : "Night", "layout" : { "columns" : [] },
+                         "tokens" : { "gap" : 2 }, "styles" : { "libraryTitle" : { "lines" : 2 } } } ]
+    }
+    """
+
+    @MainActor static func importing() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let store = CustomizeStore()
+        guard let json = try? JSON.parse(meimeiFile) else { return ["fixture is not JSON"] }
+        let skipped = store.importJSON(json)
+        p.expect(skipped.contains("#bogusThing"), "unknown element not reported: \(skipped)")
+        let s = store.style(.nowPlayingTitle)
+        p.expect(s.sizeScale == 1.25 && s.tracking == 0.5 && s.weight == nil, "bad field not dropped alone: \(s)")
+        let bar = store.style(.statusBar)
+        p.expect(bar.fill == 0x123456 && bar.borderSides == [.top, .bottom] && bar.ticks == false, "panel style \(bar)")
+        let t = store.tokens
+        p.expect(t.gap == 8 && t.tone == .neutral && !t.cornerTicks && t.textScale == 1.1, "tokens \(t)")
+        let l = store.layout
+        p.expect(l.columns.first?.panes == [.library] && Set(l.columns.flatMap(\.panes)) == Set(PaneID.allCases) && l.hidden == [.lyrics],
+                 "layout not normalised: \(l)")
+        p.expect(store.engine.workspaceNames == ["Night"] && store.engine.activeWorkspace == "Night", "workspaces \(store.engine.workspaceNames)")
+        store.applyWorkspace("Night")
+        p.expect(store.style(.libraryTitle).lines == 2 && store.tokens.gap == 2, "workspace contents \(store.style(.libraryTitle))")
+        p.expect(store.importJSON(.string("nonsense")).count == 1 && store.engine.document.isEmpty, "a non-object file is not skipped whole")
+        return p.list
+    }
+
+    @MainActor static func hidden(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let store = CustomizeStore()
+        let tree = window(fonts, store)
+        p.expect(tree.point(ofID: "statusText") != nil, "status text not found")
+        let shown = render(tree)
+        store.hide(.statusText)
+        tree.update()
+        p.expect(tree.point(ofID: "statusText") == nil, "hidden status text is still in the tree")
+        p.expect(render(tree) != shown, "hidden status text is still drawn")
+        store.reset(.statusText)
+        tree.update()
+        p.expect(tree.point(ofID: "statusText") != nil, "reset does not show it again")
+        store.hide(.collectionRail)
+        tree.update()
+        p.expect(store.layout.hidden.contains(.playlists) && tree.point(ofID: "railRows") == nil, "hiding the playlists pane leaves it")
+        return p.list
+    }
+
+    @MainActor static func panes() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let layout = PaneLayout.standard, size = Size(width: 1228, height: 620)
+        let f = PaneGeometry.frames(layout, size: size, gap: 6)
+        p.expect(f[.nowPlaying] == Rect(x: 0, y: 0, width: 307, height: 375) && f[.browse]?.minY == 382 && f[.browse]?.maxY == 620,
+                 "column 1 frames \(String(describing: f[.nowPlaying])) \(String(describing: f[.browse]))")
+        p.expect(f[.library] == Rect(x: 313, y: 0, width: 659, height: 620) && f[.playlists]?.minX == 978 && f[.lyrics] == nil,
+                 "library \(String(describing: f[.library])), playlists \(String(describing: f[.playlists]))")
+        // Narrow column 1 to within 8 pt of the playlists' 250: it snaps to 250, with a guide there.
+        let narrow = PaneResize(pane: .browse, horizontal: .trailing, frames: f, layout: layout, gap: 6).apply(dx: -52, dy: 0)
+        p.expect(narrow.layout.columns[0].width == 250 && narrow.guides == [PaneGuide(axis: .x, position: 250)],
+                 "snap gave width \(String(describing: narrow.layout.columns[0].width)), guides \(narrow.guides)")
+        let free = PaneResize(pane: .browse, horizontal: .trailing, frames: f, layout: layout, gap: 6).apply(dx: -52, dy: 0, snapping: false)
+        p.expect(free.layout.columns[0].width == 255 && free.guides.isEmpty, "without snapping: \(String(describing: free.layout.columns[0].width))")
+        let tiny = PaneResize(pane: .browse, horizontal: .trailing, frames: f, layout: layout, gap: 6).apply(dx: -400, dy: 0)
+        p.expect(tiny.layout.columns[0].width == PaneResize.minWidth, "minimum width: \(String(describing: tiny.layout.columns[0].width))")
+        let wide = PaneResize(pane: .library, horizontal: .trailing, frames: f, layout: layout, gap: 6).apply(dx: -500, dy: 0)
+        p.expect(wide.layout.columns[3].width == 250 + 659 - PaneResize.libraryMinWidth, "the library keeps its room: \(String(describing: wide.layout.columns[3].width))")
+        let taller = PaneResize(pane: .nowPlaying, vertical: .bottom, frames: f, layout: layout, gap: 6).apply(dx: 0, dy: 40)
+        let g = PaneGeometry.frames(taller.layout, size: size, gap: 6)
+        p.expect(g[.nowPlaying]?.height == 415 && g[.browse]?.minY == 422, "vertical resize gave \(String(describing: g[.nowPlaying]))")
+        // Drop browse on the library's left quarter: a column of its own before it.
+        let drop = PaneArea.dropTarget(Point(x: 330, y: 300), frames: f, layout: layout, moving: .browse)
+        var moved = layout
+        if let drop { moved.move(.browse, to: drop) }
+        p.expect(moved.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists]], "drop gave \(moved.columns.map(\.panes))")
+        guard let json = try? JSONEncoder().encodeJSON(moved), let back = try? JSONDecoder().decode(PaneLayout.self, from: json) else {
+            return p.list + ["layout does not encode"]
+        }
+        p.expect(back == moved, "layout JSON round trip differs")
+        return p.list
+    }
+
+    @MainActor static func mode(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let store = CustomizeStore()
+        let tree = window(fonts, store)
+        p.expect(tree.click(id: "customize") && store.isCustomizing, "the brush does not start Customize")
+        tree.update()
+        p.expect(tree.point(ofID: "inspector") != nil, "no inspector while customizing")
+        p.expect(tree.click(id: "nowPlayingTitle") && store.primary == .nowPlayingTitle, "click selected \(String(describing: store.primary))")
+        p.expect(tree.click(id: "statusText", modifiers: .shift) && store.selected == [.nowPlayingTitle, .statusText],
+                 "⇧-click gave \(store.selected)")
+        tree.update()
+        p.expect(tree.click(id: "seg-bold"), "no weight control in the Element tab")
+        p.expect(store.style(.nowPlayingTitle).weight == .bold && store.style(.statusText).weight == .bold, "the inspector edit missed the selection")
+        p.expect(tree.click(id: "customize-undo") && store.style(.statusText).weight == nil, "undo button")
+        p.expect(tree.rightClick(id: "playerTitle") && tree.elementTree.contains("Copy Style") && tree.elementTree.contains("Hide"),
+                 "right-click menu lacks Hide / Copy Style")
+        tree.dismissContextMenu()
+        p.expect(tree.click(id: "seg-Layers") && store.tab == .layers, "Layers tab")
+        tree.update()
+        p.expect(tree.click(id: "layer-libraryTitle") && store.primary == .libraryTitle, "a Layers row does not select")
+        p.expect(tree.click(id: "customize-done") && !store.isCustomizing, "Done does not end Customize")
+        tree.update()
+        p.expect(tree.point(ofID: "inspector") == nil, "inspector left open")
+        return p.list
+    }
+}

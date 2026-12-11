@@ -1,0 +1,159 @@
+// Ported from meimei Core/LibraryRules.swift: what the library shows (`LibrarySection`, meimei's
+// `LibrarySource` plus `.album`, which meimei kept beside the source as `albumKey`), its stable
+// keys, the base list of each section and the filter. Text folds with `Collation.fold` (case,
+// accents and width ignored, as meimei's [.caseInsensitive, .diacriticInsensitive]).
+// Column sorts are `MusicSort` (Music/MusicTrack.swift), the port of meimei's `TrackSort`.
+import Polymer
+
+/// What the centre column shows. The pages wave adds the album and profile pages on `.album` and
+/// `.profile`; `Browser.open(_:)` / `goBack()` / `goForward()` are the navigation hooks.
+enum LibrarySection: Hashable, Sendable {
+    case all
+    /// The cover grid; plays like `.all`.
+    case albums
+    /// The artist grid; plays like `.all`.
+    case artists
+    case artist(String)
+    case genre(String)
+    case liked
+    case recentlyAdded
+    case recentlyPlayed
+    case mostPlayed
+    case playlist(UUID)
+    /// The listener's profile: stats from the listening history.
+    case profile
+    /// One album (`MusicTrack.albumKey`) open over the page.
+    case album(String)
+
+    /// A stable string for per-view state such as the table's scroll.
+    var key: String {
+        switch self {
+        case .all: "all"
+        case .albums: "albums"
+        case .artists: "artists"
+        case .artist(let a): "artist:" + a
+        case .genre(let g): "genre:" + g
+        case .liked: "liked"
+        case .recentlyAdded: "recentlyAdded"
+        case .recentlyPlayed: "recentlyPlayed"
+        case .mostPlayed: "mostPlayed"
+        case .playlist(let id): "playlist:" + id.uuidString
+        case .profile: "profile"
+        case .album(let k): "album:" + k
+        }
+    }
+
+    /// The section a `key` names ("all", "artist:Name", "playlist:UUID", ...), or nil.
+    init?(key: String) {
+        func rest(_ prefix: String) -> String? { key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil }
+        switch key {
+        case "all": self = .all
+        case "albums": self = .albums
+        case "artists": self = .artists
+        case "liked": self = .liked
+        case "recentlyAdded": self = .recentlyAdded
+        case "recentlyPlayed": self = .recentlyPlayed
+        case "mostPlayed": self = .mostPlayed
+        case "profile": self = .profile
+        default:
+            if let a = rest("artist:") { self = .artist(a) }
+            else if let g = rest("genre:") { self = .genre(g) }
+            else if let k = rest("album:") { self = .album(k) }
+            else if let p = rest("playlist:"), let id = UUID(uuidString: p) { self = .playlist(id) }
+            else { return nil }
+        }
+    }
+
+    /// Views whose content is a grid rather than a track list.
+    var isGrid: Bool { self == .albums || self == .artists }
+
+    /// The fixed titles (meimei `LibraryStore.sourceTitle`); artist and genre are their names.
+    /// Album and playlist titles come from the library (`Browser.title`).
+    var title: String {
+        switch self {
+        case .all: "All Music"
+        case .albums: "Albums"
+        case .artists: "Artists"
+        case .artist(let a): a
+        case .genre(let g): g
+        case .liked: "Liked Songs"
+        case .recentlyAdded: "Recently Added"
+        case .recentlyPlayed: "Recently Played"
+        case .mostPlayed: "Most Played"
+        case .playlist: "Playlist"
+        case .profile: "Profile"
+        case .album: "Album"
+        }
+    }
+
+    /// Whether plays or likes can change what this section lists.
+    var followsListening: Bool {
+        switch self {
+        case .liked, .recentlyPlayed, .mostPlayed, .playlist: true
+        default: false
+        }
+    }
+}
+
+/// What the library shows and how it is filtered: one set of rules for every platform.
+enum LibraryRules {
+    /// The tracks a section shows before the filter, in the section's order.
+    static func base(for section: LibrarySection, tracks: [MusicTrack], now: Date,
+                     playlist: (UUID) -> MusicPlaylist?, contents: (MusicPlaylist) -> [MusicTrack],
+                     album: (String) -> [MusicTrack]) -> [MusicTrack] {
+        switch section {
+        case .all, .albums, .artists, .profile:
+            return tracks
+        case .album(let k):
+            return album(k)
+        case .artist(let a):
+            return tracks.filter { $0.displayArtist == a || $0.artist == a }
+        case .genre(let g):
+            return tracks.filter { $0.genre == g }
+        case .liked:
+            return tracks.filter(\.liked)
+        case .recentlyAdded:
+            let cutoff = now.timeIntervalSinceReferenceDate - 60 * 86_400
+            let newest = { (list: [MusicTrack]) in MusicSort.added.sorted(list, ascending: false) }
+            let list = newest(tracks.filter { $0.added.timeIntervalSinceReferenceDate > cutoff })
+            return list.count < 25 ? Array(newest(tracks).prefix(100)) : list
+        case .recentlyPlayed:
+            let played = tracks.filter { $0.lastPlayed != nil }
+            let keys = played.map { $0.lastPlayed!.timeIntervalSinceReferenceDate }
+            let order = keys.indices.sorted { keys[$0] == keys[$1] ? $0 < $1 : keys[$0] > keys[$1] }
+            return Array(order.prefix(200).map { played[$0] })
+        case .mostPlayed:
+            return Array(MusicSort.plays.sorted(tracks.filter { $0.plays > 0 }, ascending: false).prefix(100))
+        case .playlist(let id):
+            return playlist(id).map(contents) ?? []
+        }
+    }
+
+    /// The filter's words, folded (case and accents ignored).
+    static func searchWords(_ text: String) -> [String] {
+        text.split(separator: " ").map { Collation.fold(String($0)) }
+    }
+
+    /// What a filter searches in a track, folded the same way.
+    static func searchHaystack(_ t: MusicTrack) -> String {
+        Collation.fold([t.title, t.artist, t.album, t.albumArtist, t.genre, t.composer ?? ""].joined(separator: " "))
+    }
+
+    /// Tracks whose text holds every word.
+    static func filter(_ list: [MusicTrack], by text: String) -> [MusicTrack] {
+        let words = searchWords(text)
+        guard !words.isEmpty else { return list }
+        return list.filter { t in
+            let hay = searchHaystack(t)
+            return words.allSatisfy { hay.contains($0) }
+        }
+    }
+
+    /// "3 hr 5 min", "42 min" (meimei `LibraryHeaderView.longDuration`).
+    static func longDuration(_ seconds: Double) -> String {
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes) min" }
+        let h = minutes / 60, m = minutes % 60
+        return m == 0 ? "\(h) hr" : "\(h) hr \(m) min"
+    }
+}

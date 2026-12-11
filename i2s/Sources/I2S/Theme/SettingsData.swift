@@ -1,0 +1,586 @@
+import Polymer
+
+// Ported 1:1 from meimei Core/SettingsData.swift, with the option types it stores (meimei
+// Core/Options.swift, LibraryRow.swift, MetadataTools.swift) and `LenientDecodable`
+// (Core/Persistence.swift) on Polymer's JSON. `Double` is `Double`.
+
+// MARK: - Enumerated customization options
+
+/// Row height, bar heights, and type size app-wide.
+enum LayoutDensity: String, CaseIterable, Codable, Identifiable, Sendable {
+    case compact, comfortable, spacious
+    var id: String { rawValue }
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    var rowHeight: Double {
+        switch self {
+        case .compact: return 18
+        case .comfortable: return 21
+        case .spacious: return 26
+        }
+    }
+    var statusBarHeight: Double {
+        switch self {
+        case .compact: return 18
+        case .comfortable: return 20
+        case .spacious: return 25
+        }
+    }
+    var rowFontSize: Double {
+        switch self {
+        case .compact: return 10.5
+        case .comfortable: return 11.5
+        case .spacious: return 13
+        }
+    }
+}
+
+enum SidebarWidthMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case proportional, fixed
+    var id: String { rawValue }
+    var label: String { self == .proportional ? "Proportional (scales with window)" : "Fixed width" }
+}
+
+/// Optional library table columns. Title is always shown.
+enum TrackColumnKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case track, artist, album, year, time, genre, plays, format, quality
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .track: return "Track #"
+        case .artist: return "Artist"
+        case .album: return "Album"
+        case .year: return "Year"
+        case .time: return "Time"
+        case .genre: return "Genre"
+        case .plays: return "Plays"
+        case .format: return "Format"
+        case .quality: return "Quality"
+        }
+    }
+
+    static let defaults: [TrackColumnKind] = [.track, .artist, .album, .time, .genre, .format]
+}
+
+enum SliderStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
+    case line, knob
+    var id: String { rawValue }
+
+    /// Styles from older builds (e.g. "diamond") read as `.line`.
+    init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .line
+    }
+    var label: String {
+        switch self {
+        case .line: return "Line (knob on hover)"
+        case .knob: return "Line with knob"
+        }
+    }
+}
+
+/// How buttons are drawn, app-wide.
+/// The close / minimize / full-screen buttons in i2s's own window frame.
+enum WindowControlStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case outline, filled, bare
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .outline: return "Outline"
+        case .filled: return "Filled"
+        case .bare: return "Icon only"
+        }
+    }
+}
+
+enum WindowControlShape: String, Codable, CaseIterable, Identifiable, Sendable {
+    case square, rounded, circle
+    var id: String { rawValue }
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+/// What color the window buttons are at rest.
+enum WindowControlColoring: String, Codable, CaseIterable, Identifiable, Sendable {
+    case theme, accent, custom
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .theme: return "Theme"
+        case .accent: return "Accent"
+        case .custom: return "Per button"
+        }
+    }
+}
+
+/// What a window button turns under the pointer.
+enum WindowControlHover: String, Codable, CaseIterable, Identifiable, Sendable {
+    case accent, own, brighten
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .accent: return "Accent"
+        case .own: return "Its color"
+        case .brighten: return "Brighten"
+        }
+    }
+}
+
+enum WindowControlGlyphs: String, Codable, CaseIterable, Identifiable, Sendable {
+    case hover, always, never
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .hover: return "On hover"
+        case .always: return "Always"
+        case .never: return "Never"
+        }
+    }
+}
+
+enum WindowControlSize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case small, regular, large
+    var id: String { rawValue }
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var side: Double {
+        switch self {
+        case .small: return 11
+        case .regular: return 13
+        case .large: return 16
+        }
+    }
+}
+
+enum ButtonFill: String, Codable, CaseIterable, Identifiable, Sendable {
+    case solid, outline, text
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .solid: return "Solid"
+        case .outline: return "Outline"
+        case .text: return "Text only"
+        }
+    }
+}
+
+/// What a labeled button shows.
+enum ButtonContent: String, Codable, CaseIterable, Identifiable, Sendable {
+    case iconAndText, text, icon
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .iconAndText: return "Icon + text"
+        case .text: return "Text"
+        case .icon: return "Icon"
+        }
+    }
+}
+
+enum ButtonSize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case compact, regular, large
+    var id: String { rawValue }
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    /// Added to the base height; the font steps with it.
+    var delta: Double {
+        switch self {
+        case .compact: return -3
+        case .regular: return 0
+        case .large: return 5
+        }
+    }
+}
+
+/// Where the player bar sits.
+enum PlayerBarPosition: String, Codable, CaseIterable, Identifiable, Sendable {
+    case top, bottom
+    var id: String { rawValue }
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+/// How much room the player bar takes (after Cider's player types).
+enum PlayerBarStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case comfy, compact
+    var id: String { rawValue }
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    var height: Double { self == .comfy ? 58 : 42 }
+}
+
+enum SpectrumStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
+    case gradient, solid, segmented, mirrored
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .gradient: return "Gradient"
+        case .solid: return "Solid"
+        case .segmented: return "LED"
+        case .mirrored: return "Mirrored"
+        }
+    }
+}
+
+/// The configurable pieces of window chrome listed under Settings → Panels.
+enum PanelKind: String, CaseIterable, Identifiable, Sendable {
+    case nowPlayingRail, albumGrid, lyrics, statusBar, spectrum, transportButtons, eqToggle
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .nowPlayingRail: return "Now Playing Rail"
+        case .albumGrid: return "Collection Rail"
+        case .lyrics: return "Lyrics"
+        case .statusBar: return "Status Bar"
+        case .spectrum: return "Spectrum Analyzer"
+        case .transportButtons: return "Player Bar"
+        case .eqToggle: return "Equalizer"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .nowPlayingRail: return "rectangle.leftthird.inset.filled"
+        case .albumGrid: return "music.note.list"
+        case .lyrics: return "text.alignleft"
+        case .statusBar: return "rectangle.bottomthird.inset.filled"
+        case .spectrum: return "waveform"
+        case .transportButtons: return "playpause.fill"
+        case .eqToggle: return "slider.horizontal.3"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .nowPlayingRail: return "Artwork, title, and format info"
+        case .albumGrid: return "Playlists and liked songs on the right"
+        case .lyrics: return "Synced .lrc words beside the table"
+        case .statusBar: return "Bottom info strip"
+        case .spectrum: return "Live audio-reactive bars"
+        case .transportButtons: return "Position, size, and which controls appear"
+        case .eqToggle: return "Opens the EQ rack from the transport bar"
+        }
+    }
+}
+
+// MARK: - Persisted settings
+
+/// Every user preference, stored as one blob. Defaults reproduce the stock
+/// look; keys missing from an older payload fall back to them.
+struct AppSettingsData: LenientDecodable, Equatable, Sendable {
+    // Panels
+    var showSidebar = true
+    var showAlbumGrid = true
+    var showStatusBar = true
+    /// The platform's own window frame (macOS: traffic lights, rounded
+    /// corners) instead of Meimei's square one.
+    var systemWindowFrame = false
+
+    // Metadata
+    /// Online lookups (covers, album details) on request; off hides them.
+    var onlineLookups = true
+    /// Sources to ask, in order.
+    var metadataSources: [OnlineSource] = OnlineSource.allCases
+    /// Edits go into the audio files' tags, not just the library.
+    var writeTagsToFiles = true
+    var cleanupRules = CleanupRules()
+    // Lyrics
+    var lyricsSaveMode: LyricsSaveMode = .lrcFile
+    /// Lyrics sources to ask, in order.
+    var lyricsSources: [LyricsSource] = LyricsSource.allCases
+    /// Take only timed lyrics; plain text counts as not found.
+    var lyricsSyncedOnly = false
+    var lyricsReplaceExisting = false
+
+    // Icons
+    var iconPack: IconPack = .material
+    /// Drawn size within each icon's box (0.8…1.25).
+    var iconScale: Double = 1
+    /// Icon role → a glyph chosen by hand.
+    var iconOverrides: [String: UInt32] = [:]
+
+    // Buttons
+    var buttonFill: ButtonFill = .solid
+    var buttonContent: ButtonContent = .iconAndText
+    var buttonSize: ButtonSize = .regular
+    /// Primary actions (Play, Save) in the accent; otherwise like the rest.
+    var buttonAccentPrimary = true
+
+    // Window controls (own frame only)
+    var windowControlStyle: WindowControlStyle = .outline
+    var windowControlGlyphs: WindowControlGlyphs = .hover
+    var windowControlSize: WindowControlSize = .regular
+    /// Tint the controls with the accent at rest, not only on hover.
+    var windowControlAccent = false
+    var windowControlShape: WindowControlShape = .square
+    /// Box size, in points (`windowControlSize` is the older preset).
+    var windowControlSide: Double = 13
+    var windowControlSpacing: Double = 6
+    /// The icon's size within its box.
+    var windowControlIconScale: Double = 0.62
+    var windowControlBorder: Double = 1
+    var windowControlColoring: WindowControlColoring = .theme
+    /// Per button ("close", "minimize", "zoom") when coloring is Custom.
+    var windowControlColors: [String: UInt32] = [:]
+    var windowControlHover: WindowControlHover = .accent
+    /// How strong the icons are before you point at them.
+    var windowControlRestOpacity: Double = 0.6
+    /// Close at the far end instead of first.
+    var windowControlCloseLast = false
+    var showSpectrum = false
+    var showLyrics = false
+
+    // Layout
+    var density: LayoutDensity = .comfortable
+    var sidebarWidthMode: SidebarWidthMode = .proportional
+    var sidebarProportionalPercent: Double = 0.25
+    var sidebarFixedWidth: Double = 280
+    var lyricsPanelWidth: Double = 290
+    var collectionRailWidth: Double = 250
+
+    // Library table
+    var groupBy: TableGroupMode = .none
+    var visibleColumns: [TrackColumnKind] = TrackColumnKind.defaults
+    var tableShowGridLines = false
+    var tableAlternatingRows = true
+    var showHiResBadge = true
+
+    // Album grid
+    var albumGridTileSize: Double = 150
+
+    // Library header
+    var showSearchField = true
+    var searchFieldWidth: Double = 200
+
+    // Now playing rail
+    var showFormatStrip = true
+    var showNowPlayingSubtitle = true
+
+    // Status bar
+    var statusBarShowSelectionCount = true
+    var statusBarShowScanProgress = true
+
+    // Spectrum analyzer
+    var spectrumStyle: SpectrumStyleOption = .gradient
+    var spectrumBarSpacing: Double = 2
+    var spectrumWidth: Double = 90
+    var spectrumBandCount: Int = 24
+    var spectrumShowPeaks = true
+
+    // Player bar
+    var playerBarPosition: PlayerBarPosition = .top
+    var playerBarStyle: PlayerBarStyle = .comfy
+    var transportButtonScale: Double = 1.0
+    var volumeSliderWidth: Double = 84
+    var showShuffleRepeat = true
+    var showEQToggle = true
+    var showLyricsButton = true
+    var showQueueButton = true
+    var showMiniPlayerButton = false
+    var accentProgress = false
+
+    // Appearance (the look itself is the theme: Theme/Theme.swift)
+    var sliderStyle: SliderStyleOption = .line
+    var useMonospacedNumbers = true
+    var fontFamily: AppFontFamily = .geistMono
+
+    // Behavior
+    var playOnSingleClick = false
+    var confirmBeforeRemovingFromLibrary = true
+    var rememberLastView = false
+    var resumeLastSession = true
+    var crossfadeSeconds: Double = 0
+    var lyricsOffset: Double = 0
+    /// Empty means "use the Mac account name". Never leaves the machine.
+    var localAccountName = ""
+    /// The colour pickers' saved colours, newest first (meimei kept them apart, `savedColors.v1`).
+    var savedColors: [UInt32] = []
+
+    init() {}
+}
+
+// MARK: - Stored option types (meimei Core/Options.swift, LibraryRow.swift, MetadataTools.swift)
+
+enum IconPack: String, Codable, CaseIterable, Identifiable, Sendable {
+    case material, materialOutline, materialFilled, materialCircle, materialBox, codicons, fontAwesome, octicons
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .material: return "Material"
+        case .materialOutline: return "Material Outline"
+        case .materialFilled: return "Material Filled"
+        case .materialCircle: return "Material Circle"
+        case .materialBox: return "Material Box"
+        case .codicons: return "Codicons"
+        case .fontAwesome: return "Font Awesome"
+        case .octicons: return "Octicons"
+        }
+    }
+}
+
+/// Where found lyrics are kept.
+enum LyricsSaveMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case lrcFile, embedded, both
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .lrcFile: return ".lrc file"
+        case .embedded: return "In the file's tags"
+        case .both: return "Both"
+        }
+    }
+}
+
+/// Where lyrics come from (Phase 2: no networking yet; stored so meimei settings round-trip).
+enum LyricsSource: String, Codable, CaseIterable, Identifiable, Sendable {
+    case lrclib, lyricsOvh
+    var id: String { rawValue }
+    var label: String { self == .lrclib ? "lrclib.net" : "lyrics.ovh" }
+}
+
+/// Where online covers and album details come from (Phase 2; stored only).
+enum OnlineSource: String, Codable, CaseIterable, Identifiable, Sendable {
+    case appleMusic, musicBrainz, deezer
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .appleMusic: return "Apple Music"
+        case .musicBrainz: return "MusicBrainz"
+        case .deezer: return "Deezer"
+        }
+    }
+}
+
+enum TableGroupMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none, album, albumArtist, genre, year
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "No grouping"
+        case .album: return "Album"
+        case .albumArtist: return "Album Artist"
+        case .genre: return "Genre"
+        case .year: return "Year"
+        }
+    }
+}
+
+enum CaseStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case title, sentence
+    var id: String { rawValue }
+    var label: String { self == .title ? "Title Case" : "Sentence case" }
+}
+
+enum FeatStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case parentheses, inline, asIs
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .parentheses: return "(feat. X)"
+        case .inline: return "feat. X"
+        case .asIs: return "As written"
+        }
+    }
+}
+
+/// How titles and names get tidied. Each rule is optional.
+struct CleanupRules: Codable, Equatable, Sendable {
+    var caseStyle: CaseStyle? = .title
+    var feat: FeatStyle = .parentheses
+    var tidySpaces = true
+    var straightQuotes = false
+    var removeEditionTags = false
+
+    private enum CodingKeys: String, CodingKey { case caseStyle, feat, tidySpaces, straightQuotes, removeEditionTags }
+
+    init() {}
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = CleanupRules()
+        // Present and null is "no case style" (meimei read it as the default, so None never stuck).
+        caseStyle = c.contains(.caseStyle) ? try c.decode(CaseStyle?.self, forKey: .caseStyle) : d.caseStyle
+        feat = try c.decodeIfPresent(FeatStyle.self, forKey: .feat) ?? d.feat
+        tidySpaces = try c.decodeIfPresent(Bool.self, forKey: .tidySpaces) ?? d.tidySpaces
+        straightQuotes = try c.decodeIfPresent(Bool.self, forKey: .straightQuotes) ?? d.straightQuotes
+        removeEditionTags = try c.decodeIfPresent(Bool.self, forKey: .removeEditionTags) ?? d.removeEditionTags
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(caseStyle, forKey: .caseStyle)
+        try c.encode(feat, forKey: .feat)
+        try c.encode(tidySpaces, forKey: .tidySpaces)
+        try c.encode(straightQuotes, forKey: .straightQuotes)
+        try c.encode(removeEditionTags, forKey: .removeEditionTags)
+    }
+}
+
+// MARK: - Lenient decoding (meimei Core/Persistence.swift)
+
+/// Settings-style payloads that decode leniently: any key missing from the
+/// stored JSON (an older build) or holding a value this build can't read
+/// (a removed enum case) falls back to the type's default, so a stale
+/// preference can never wipe out the rest of the user's customization.
+protocol LenientDecodable: Codable {
+    init()
+}
+
+extension LenientDecodable {
+    static func decodeLeniently(from bytes: [UInt8]) -> Self {
+        guard let json = try? JSON.parse(bytes) else { return Self() }
+        return decodeLeniently(from: json)
+    }
+
+    static func decodeLeniently(from json: JSON) -> Self {
+        guard let stored = json.object,
+              let defaults = try? JSONEncoder().encodeJSON(Self()),
+              var merged = defaults.object else {
+            return Self()
+        }
+        let template = merged
+        for (key, value) in stored where template[key] != nil {
+            merged[key] = deepMerged(template[key]!, value)
+        }
+        if let decoded = decode(merged) { return decoded }
+
+        // Something in the stored payload is unreadable; keep every value
+        // that survives on its own (inside nested objects too) and drop the rest.
+        var salvaged = JSON.object(template)
+        for (path, value) in leaves(.object(stored), under: .object(template)) {
+            let candidate = salvaged.setting(path, value)
+            if let o = candidate.object, decode(o) != nil { salvaged = candidate }
+        }
+        return salvaged.object.flatMap(decode) ?? Self()
+    }
+
+    /// The stored values by key path, descending into objects the defaults also hold as objects;
+    /// keys the defaults lack are left out.
+    private static func leaves(_ stored: JSON, under template: JSON, path: [String] = []) -> [([String], JSON)] {
+        guard let s = stored.object, let t = template.object else { return [(path, stored)] }
+        return s.keys.sorted().flatMap { k -> [([String], JSON)] in
+            guard let tv = t[k] else { return [] }
+            return leaves(s[k]!, under: tv, path: path + [k])
+        }
+    }
+
+    /// Nested objects keep the defaults' keys the stored one lacks.
+    private static func deepMerged(_ template: JSON, _ stored: JSON) -> JSON {
+        guard var t = template.object, let s = stored.object else { return stored }
+        for (k, v) in s { t[k] = t[k].map { deepMerged($0, v) } ?? v }
+        return .object(t)
+    }
+
+    fileprivate static func decode(_ object: [String: JSON]) -> Self? {
+        try? JSONDecoder().decode(Self.self, from: JSON.object(object))
+    }
+}
+
+private extension JSON {
+    /// This object with the value at `path` replaced.
+    func setting(_ path: [String], _ value: JSON) -> JSON {
+        guard let key = path.first else { return value }
+        var o = object ?? [:]
+        o[key] = (o[key] ?? .object([:])).setting(Array(path.dropFirst()), value)
+        return .object(o)
+    }
+}
