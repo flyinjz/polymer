@@ -20,13 +20,16 @@ enum CustomElement: String, CaseIterable, Sendable {
     case nowPlayingCover, lyricsBadge, upNextList
     // Overlays and the Settings window (i2s only): the palette box and its rows, the section rail and the page.
     case commandPalette, paletteRows, settingsNav, settingsPage
+    // The Library window and the metadata sheets (i2s only): section rail, page, editor, Get Info, duplicate review.
+    case libraryNav, libraryPage, metadataEditor, getInfoSheet, duplicatesSheet
 
     enum Kind { case panel, text, controls }
 
     var kind: Kind {
         switch self {
         case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader,
-             .eqGraph, .eqPanels, .commandPalette, .settingsNav, .settingsPage: .panel
+             .eqGraph, .eqPanels, .commandPalette, .settingsNav, .settingsPage,
+             .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet: .panel
         case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
              .eqToolbar, .miniCover, .miniTransport, .nowPlayingCover, .upNextList: .controls
         default: .text
@@ -84,6 +87,11 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .paletteRows: "palette results"
         case .settingsNav: "settings sections"
         case .settingsPage: "settings page"
+        case .libraryNav: "library sections"
+        case .libraryPage: "library page"
+        case .metadataEditor: "metadata editor"
+        case .getInfoSheet: "get info"
+        case .duplicatesSheet: "duplicates"
         }
     }
 
