@@ -198,7 +198,9 @@ struct ProfilePage: View {
                         ForEach(ProfileRange.allCases, id: \.self) { r in
                             Text(r.title).font(type.mono(12))
                                 .foregroundStyle(range == r ? skin.textOnAccent : skin.textTertiary)
-                                .padding(horizontal: 7).frame(height: 22)
+                                .lineLimit(1)
+                                // Mono type: its own width, so the row never squeezes a chip.
+                                .frame(width: Double(r.title.count) * 7.3 + 14, height: 22)
                                 .background(range == r ? skin.textPrimary.opacity(0.9) : Color(white: 0, opacity: 0))
                                 .contentShape(Rectangle())
                                 .onTapGesture { range = r }
