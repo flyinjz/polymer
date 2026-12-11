@@ -1,3 +1,5 @@
 .build/
 *.png.tmp
 .build-*/
+.DS_Store
+out/
