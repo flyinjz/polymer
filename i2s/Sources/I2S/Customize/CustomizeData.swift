@@ -22,6 +22,8 @@ enum CustomElement: String, CaseIterable, Sendable {
     case commandPalette, paletteRows, settingsNav, settingsPage
     // The Library window and the metadata sheets (i2s only): section rail, page, editor, Get Info, duplicate review.
     case libraryNav, libraryPage, metadataEditor, getInfoSheet, duplicatesSheet
+    // The Downloads window (i2s only): section rail, page, log panel.
+    case downloadsNav, downloadsPage, downloadsLog
     // Page text (Albums, Artists, Profile; meimei's).
     case pageHeadings, pageTitles, pageArtists, pageDetails, pageTracks, pageFigures
     // Page sections (meimei's): each can be scaled, moved within its page, and hidden.
@@ -37,7 +39,8 @@ enum CustomElement: String, CaseIterable, Sendable {
         switch self {
         case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader,
              .eqGraph, .eqPanels, .commandPalette, .settingsNav, .settingsPage,
-             .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet: .panel
+             .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet,
+             .downloadsNav, .downloadsPage, .downloadsLog: .panel
         case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
              .eqToolbar, .miniCover, .miniTransport, .nowPlayingCover, .upNextList: .controls
         default: page == nil ? .text : .controls
@@ -112,6 +115,9 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .metadataEditor: "metadata editor"
         case .getInfoSheet: "get info"
         case .duplicatesSheet: "duplicates"
+        case .downloadsNav: "downloads sections"
+        case .downloadsPage: "downloads page"
+        case .downloadsLog: "downloads log"
         case .pageHeadings: "page headings"
         case .pageTitles: "page titles"
         case .pageArtists: "page artists"

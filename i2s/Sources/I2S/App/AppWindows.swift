@@ -5,13 +5,34 @@ import Polymer
 
 @MainActor
 enum AppWindows {
-    static let equalizer = "equalizer", mini = "mini", settings = "settings", library = "library"
+    static let equalizer = "equalizer", mini = "mini", settings = "settings", library = "library", downloads = "downloads", legal = "soulseek-legal"
 
     /// The Library window (title bar's library icon, ⇧⌘L): folders, scanning, missing files, metadata, upkeep.
     static func libraryWindow(_ manager: LibraryManager, settings: AppSettings, themes: ThemeManager, fonts: UIFonts, customize: CustomizeStore) -> Window {
         Window("Library", id: library, defaultSize: LibraryManagerView.size, minSize: LibraryManagerView.minSize,
                titleBarHidden: true, windowButtonsHidden: true) {
             WindowRoot(customize: customize, fonts: fonts, themes: themes) { LibraryManagerView(manager: manager, settings: settings) }
+        }
+    }
+
+    /// The Downloads window (title bar's download icon, the palette, ⇧⌘D): while Soulseek is off,
+    /// Settings → Sources instead, which explains it (meimei MainWindowView `.downloads`). Reads the
+    /// store only when asked, so the main window never follows it.
+    static func openDownloads(ui: AppUI?, openWindow: OpenWindowAction) {
+        if SoulseekStore.shared?.settings.enabled == true { openWindow(id: downloads) } else { ui?.openSettings(.sources) }
+    }
+
+    static func downloadsWindow(_ store: SoulseekStore, settings: AppSettings, themes: ThemeManager, fonts: UIFonts, customize: CustomizeStore) -> Window {
+        Window("Downloads", id: downloads, defaultSize: DownloadsView.size, minSize: DownloadsView.size,
+               titleBarHidden: true, windowButtonsHidden: true) {
+            WindowRoot(customize: customize, fonts: fonts, themes: themes) { DownloadsView(store: store, settings: settings) }
+        }
+    }
+
+    static func legalWindow(settings: AppSettings, themes: ThemeManager, fonts: UIFonts, customize: CustomizeStore) -> Window {
+        Window("Legal and Compliance", id: legal, defaultSize: SoulseekLegalView.size, minSize: Size(width: 620, height: 520),
+               titleBarHidden: true, windowButtonsHidden: true) {
+            WindowRoot(customize: customize, fonts: fonts, themes: themes) { SoulseekLegalView(settings: settings) }
         }
     }
 

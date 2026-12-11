@@ -489,18 +489,36 @@ private struct BehaviorPage: View {
 
 struct SourcesSettingsPage: View {
     let ui: AppUI
+    /// The Soulseek store (the app's; screens pass their own).
+    var store: SoulseekStore? = SoulseekStore.shared
     @State private var devFirstRun = false
     @Environment(\.skin) private var skin
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            offNotice
+        let enabled = store?.settings.enabled == true
+        return VStack(alignment: .leading, spacing: 16) {
+            if !enabled { offNotice }
             SettingsCard(title: "Soulseek") {
                 SettingsToggleRow(title: "Soulseek", subtitle: "Search and download from the Soulseek peer-to-peer network.",
-                                  isOn: Binding(get: { false }, set: { _ in ui.soulseekNotice = true }))
-                if ui.soulseekNotice {
-                    SettingsNote(text: "Not in this version: Soulseek arrives with networking.", top: 4)
-                        .accessibilityIdentifier("settings-soulseek-unavailable")
+                                  isOn: Binding(get: { enabled }, set: { on in
+                                      if on { enable() } else { store?.turnOff() }
+                                  }))
+                if enabled, let store {
+                    SettingsRowDivider()
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(store.settings.setupComplete ? store.settings.username : "Setup incomplete")
+                                .styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
+                            Text(store.settings.setupComplete ? "Status: \(store.status.label)" : "Complete setup in the Downloads window.")
+                                .styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
+                        }
+                        Spacer()
+                        PillButton(title: "Open Downloads", compact: true, id: "open-downloads") { openWindow(id: AppWindows.downloads) }
+                    }
+                    .accessibilityIdentifier("settings-soulseek-account")
+                    .polymerContextMenu { [.action("Open Downloads") { openWindow(id: AppWindows.downloads) },
+                                           .action("Disable Soulseek", destructive: true) { store.turnOff() }] }
                 }
             }
             SettingsCard(title: "Developer") {
@@ -509,6 +527,11 @@ struct SourcesSettingsPage: View {
                                   isOn: $devFirstRun)
             }
         }
+    }
+
+    private func enable() {
+        store?.settings.enabled = true
+        openWindow(id: AppWindows.downloads)
     }
 
     /// Shown while Soulseek is off; in the accent when the Downloads button sent the user here.
@@ -521,7 +544,7 @@ struct SourcesSettingsPage: View {
                 Text("Enable Soulseek to search and download from the network.").styledFont(SettingsType.font(11)).foregroundStyle(skin.textSecondary)
             }
             Spacer(minLength: 12)
-            PillButton(title: "Enable Soulseek", prominent: true) { ui.soulseekNotice = true }
+            PillButton(title: "Enable Soulseek", prominent: true) { enable() }
         }
         .padding(14)
         .background(prompted ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.03))

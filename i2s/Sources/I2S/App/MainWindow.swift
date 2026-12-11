@@ -107,6 +107,7 @@ struct MainWindow: View {
         case .newPlaylist: browser.newPlaylist(with: browser.selectedRows.map(\.id))
         case .getInfo: LibraryManager.shared?.showInfo(browser.selection.first)
         case .library: openWindow(id: AppWindows.library)
+        case .downloads: AppWindows.openDownloads(ui: ui, openWindow: openWindow)
         case .addMusic:
             let library = browser.library
             Platform.fileDialogs.openFolder(FileDialogOptions(title: "Choose Music Folder", directory: library.musicFolder)) { path in

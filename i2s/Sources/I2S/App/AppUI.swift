@@ -20,6 +20,7 @@ final class AppUI {
 
     static let paletteCommand: CommandID = "app.commandPalette"
     static let settingsCommand: CommandID = "app.settings"
+    static let downloadsCommand: CommandID = "app.downloads"
 
     /// Opens Settings, at `section` when given (meimei `SettingsNavigator.target`).
     func openSettings(_ section: SettingsSection? = nil) {
@@ -37,8 +38,12 @@ final class AppUI {
             Command(id: Self.settingsCommand, title: "Settings…", category: "App", shortcut: KeyShortcut(",", modifiers: .command)) {
                 self.openSettings()
             },
+            Command(id: Self.downloadsCommand, title: "Downloads…", category: "App", shortcut: KeyShortcut("d", modifiers: [.command, .shift])) {
+                if let open = self.openWindow { AppWindows.openDownloads(ui: self, openWindow: open) }
+            },
         ])
-        registry.registerGroup(CommandGroup(id: "view", title: "View", items: [.command(Self.paletteCommand), .command(Self.settingsCommand)]))
+        registry.registerGroup(CommandGroup(id: "view", title: "View", items: [.command(Self.paletteCommand), .command(Self.settingsCommand),
+                                                                              .command(Self.downloadsCommand)]))
     }
 }
 

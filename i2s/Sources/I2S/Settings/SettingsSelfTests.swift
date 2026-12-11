@@ -228,7 +228,7 @@ enum SettingsSelfTests {
         model.synchronous = true
         model.prepare(library)
         let player = Player(library: library, outputEnabled: false), browser = Browser(library: library)
-        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 13, "empty query rows")
+        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 14, "empty query rows (with Downloads)")
         model.query = "equal"
         let rows = CommandPaletteView.items(model, player: player, browser: browser) { _ in }
         p.expect(rows.map(\.title) == ["Equalizer"], "\"equal\" rows: \(rows.map(\.title))")

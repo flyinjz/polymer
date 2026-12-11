@@ -66,8 +66,11 @@ struct SoulseekSettings: LenientDecodable, Equatable, Sendable {
 @Observable
 final class TransferBox: Identifiable {
     let id: UUID
+    /// Who and what never change: reading them doesn't follow the transfer's progress.
+    let user: String
+    let path: String
     var value: SoulseekStore.Transfer
-    init(_ t: SoulseekStore.Transfer) { id = t.id; value = t }
+    init(_ t: SoulseekStore.Transfer) { id = t.id; user = t.user; path = t.path; value = t }
 }
 
 @MainActor
@@ -241,6 +244,8 @@ final class SoulseekStore {
     }
 
     static let fileName = "soulseek.json"
+    /// The app's one store (the live app sets it), for the title bar and the palette.
+    static var shared: SoulseekStore?
     static let logLimit = 2000
 
     /// The wall clock (screens and checks fix it).
@@ -896,7 +901,7 @@ final class SoulseekStore {
     // MARK: Transfers
 
     func download(_ files: [SlskFile], from user: String) {
-        for file in files where !downloads.contains(where: { $0.value.user == user && $0.value.path == file.path && !$0.value.state.isFinished }) {
+        for file in files where !downloads.contains(where: { $0.user == user && $0.path == file.path && !$0.value.state.isFinished }) {
             var t = Transfer(id: UUID(), user: user, path: file.path, size: file.size, added: clock())
             t.record("added", "from \(user)  \(Format.bytes(file.size))", at: clock())
             downloads.insert(TransferBox(t), at: 0)

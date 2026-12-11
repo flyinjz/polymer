@@ -22,7 +22,8 @@ struct TopBar: View {
                 Spacer()
                 HStack(spacing: 6) {
                     // meimei: Downloads with Soulseek off opens Settings → Sources, which explains it.
-                    Button { ui?.openSettings(.sources) } label: { icon(Glyph.download) }.accessibilityIdentifier("downloads")
+                    Button { AppWindows.openDownloads(ui: ui, openWindow: openWindow) } label: { icon(Glyph.download) }.accessibilityIdentifier("downloads")
+                        .help("Downloads (⇧⌘D)")
                     Button { openWindow(id: AppWindows.library) } label: { icon(Glyph.library) }
                         .accessibilityIdentifier("library")
                         .help("Library")
