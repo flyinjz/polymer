@@ -1,0 +1,9 @@
+.build/
+.build-*/
+.swiftpm/
+DerivedData/
+out/
+.DS_Store
+*.png.tmp
+# Legacy SwiftUI app: its own encrypted repo (github.com/flyinjz/meimei), cloned here for reference only. Never commit it here: its source is encrypted with git-crypt and would be pushed in plaintext.
+/meimei/
