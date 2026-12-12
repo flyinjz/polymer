@@ -396,6 +396,27 @@ final class AnimModel {
     var tag = 0
 }
 
+@Observable
+final class TintModel {
+    var lit = false
+}
+
+/// A fill, a border and a text whose colours follow `lit` under `.animation(_:value:)`.
+struct TintScreen: View {
+    let model: TintModel
+    let font: Font
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color(white: model.lit ? 1 : 0).frame(width: 20, height: 20)
+            Text("I").foregroundStyle(model.lit ? Color(red: 1, green: 0, blue: 0) : Color(red: 0, green: 0, blue: 1))
+            Color.clear.frame(width: 20, height: 20).border(model.lit ? Color(red: 0, green: 1, blue: 0) : .clear)
+        }
+        .animation(.linear(duration: 0.2), value: model.lit)
+        .font(font)
+        .frame(width: 40, height: 80, alignment: .topLeading)
+    }
+}
+
 struct AnimScreen: View {
     let model: AnimModel
     let font: Font
@@ -1091,6 +1112,28 @@ struct ChangeScreen: View {
         let endImg = tree.render(background: .black)
         c.expectEqual(endImg[5, 5].r, 255, "opacity settled at 1")
         c.expectEqual(endImg[45, 25].r, 255, "red box settled at x=40")
+
+        // Colours glide too: a fill, text and a border changed under an animation, with no body
+        // evaluations while ticking.
+        let tint = TintModel()
+        let tintTree = ViewTree(TintScreen(model: tint, font: font))
+        _ = tintTree.render(background: .black)
+        tint.lit = true
+        tintTree.update()
+        let tintEvals = tintTree.bodyEvaluations
+        c.expect(tintTree.tick(0.1), "colour animation runs")
+        c.expectEqual(tintTree.bodyEvaluations, tintEvals, "colour ticks evaluate no bodies")
+        let half = tintTree.render(background: .black)
+        c.expect(half[5, 5].r >= 126 && half[5, 5].r <= 129, "fill halfway to white, got \(half[5, 5].r)")
+        c.expect(half[0, 45].g >= 120 && half[0, 45].g <= 135, "border halfway in (green \(half[0, 45].g))")
+        _ = tintTree.tick(0.15)
+        let done = tintTree.render(background: .black)
+        c.expectEqual(done[5, 5].r, 255, "fill settles on white")
+        c.expectEqual(done[0, 45].g, 255, "border settles on green")
+        c.expect(!tintTree.hasActiveAnimations, "colour animation goes idle")
+        var reds = 0
+        for y in 20..<40 { for x in 0..<20 where done[x, y].r > 128 && done[x, y].b < 64 { reds += 1 } }
+        c.expect(reds > 0, "text settles on red")
 
         // Inertial scroll fling via ScrollPhysics.
         let list = ViewTree(try sampleList(root: c.root))

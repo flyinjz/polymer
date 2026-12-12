@@ -234,6 +234,52 @@ struct AnimatedPoint {
     }
 }
 
+/// A colour being interpolated over time (each sRGB component and the opacity), as SwiftUI
+/// animates a fill or text colour changed inside `withAnimation` or under `.animation(_:value:)`.
+struct AnimatedColor {
+    var from: Color
+    var target: Color
+    var current: Color
+    var animation: Animation?
+    var elapsed: Double = 0
+    /// False until the first `set`: a view that just appeared starts at its colour.
+    private var placed = false
+
+    init(_ value: Color) { from = value; target = value; current = value }
+
+    var isActive: Bool { animation != nil }
+
+    /// Returns true when an animation started (the node must be registered to tick).
+    mutating func set(_ newTarget: Color, animation anim: Animation?) -> Bool {
+        defer { placed = true }
+        if newTarget == target { return false }
+        if let anim, placed {
+            from = current; target = newTarget; animation = anim; elapsed = 0
+            return true
+        }
+        from = newTarget; target = newTarget; current = newTarget; animation = nil; elapsed = 0
+        return false
+    }
+
+    mutating func step(_ dt: Double) -> Bool {
+        guard let anim = animation else { return false }
+        elapsed += max(0, dt)
+        let (p, done) = anim.evaluate(at: elapsed)
+        if done {
+            current = target
+            animation = nil
+            return false
+        }
+        func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * p }
+        // A fade from or to clear keeps the visible colour and fades only its opacity.
+        let f = from.opacity > 0 ? from : Color(red: target.red, green: target.green, blue: target.blue, opacity: 0)
+        let t = target.opacity > 0 ? target : Color(red: f.red, green: f.green, blue: f.blue, opacity: 0)
+        current = Color(red: mix(f.red, t.red), green: mix(f.green, t.green), blue: mix(f.blue, t.blue),
+                        opacity: min(max(mix(f.opacity, t.opacity), 0), 1))
+        return true
+    }
+}
+
 /// Implemented by nodes whose properties animate across `ViewTree.tick(_:)`.
 @MainActor
 protocol AnimatableTicking: AnyObject {

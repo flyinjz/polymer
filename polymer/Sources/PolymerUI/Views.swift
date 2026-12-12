@@ -21,6 +21,7 @@ public struct Text: View, PrimitiveView {
         let first = resolved(string, attributes, e)
         let others = rest.isEmpty ? [] : rest.map { resolved($0.string, $0.attributes, e) }
         n.update(first, others, lineLimit: e.lineLimit, truncation: e.textAttributes.truncationMode)
+        if n.colorAnimation.set(first.color, animation: c.animation) { c.tree.registerAnimatable(n) }
         n.options = e.textRendering
         n.alignment = e.multilineTextAlignment
         n.shadow = e.textAttributes.shadow
@@ -28,7 +29,11 @@ public struct Text: View, PrimitiveView {
     }
 }
 
-final class TextNode: Node {
+final class TextNode: Node, AnimatableTicking {
+    /// The first run's colour as drawn: it glides to a new colour set under an animation.
+    var colorAnimation = AnimatedColor(.white)
+    var isAnimating: Bool { colorAnimation.isActive }
+    func tick(_ dt: Double) -> Bool { colorAnimation.step(dt) }
     private(set) var first = ResolvedTextRun(string: "", font: nil, color: .white, style: .plain)
     /// Runs after the first (`Text + Text`); empty for plain text.
     private(set) var others: [ResolvedTextRun] = []
@@ -139,7 +144,7 @@ final class TextNode: Node {
             let x = ((frame.minX + dx) * scale).rounded() / scale
             if others.isEmpty {
                 list.drawText(line.glyphs, font: font.face, size: font.size, at: Point(x: x, y: baseline),
-                              color: first.color, options: options, shadow: shadow)
+                              color: colorAnimation.current, options: options, shadow: shadow)
                 continue
             }
             // One draw per stretch of glyphs from the same run (split once, when laid out).
@@ -147,7 +152,7 @@ final class TextNode: Node {
                 let run = part.run == 0 ? first : others[part.run - 1]
                 let f = run.font ?? font
                 list.drawText(part.glyphs, font: f.face, size: f.size, at: Point(x: x, y: baseline),
-                              color: run.color, options: options, shadow: shadow)
+                              color: part.run == 0 ? colorAnimation.current : run.color, options: options, shadow: shadow)
             }
         }
     }
@@ -158,7 +163,7 @@ extension Color: View, PrimitiveView {
     public var body: Never { fatalError("Color is a built-in view") }
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? FillNode) ?? FillNode()
-        n.color = self; n.name = "Color"
+        n.setColor(self, c); n.name = "Color"
         return n
     }
 }
@@ -168,17 +173,24 @@ public struct Rectangle: View, PrimitiveView {
     public init() {}
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? FillNode) ?? FillNode()
-        n.color = c.environment.foregroundColor; n.name = "Rectangle"
+        n.setColor(c.environment.foregroundColor, c); n.name = "Rectangle"
         return n
     }
 }
 
-final class FillNode: Node {
-    var color: Color = .clear
+final class FillNode: Node, AnimatableTicking {
+    private var animated = AnimatedColor(.clear)
+    /// The colour drawn now (mid-animation, between the old and the new one).
+    var color: Color { animated.current }
     var name = "Color"
+    func setColor(_ color: Color, _ c: ResolveContext) {
+        if animated.set(color, animation: c.animation) { c.tree.registerAnimatable(self) }
+    }
+    var isAnimating: Bool { animated.isActive }
+    func tick(_ dt: Double) -> Bool { animated.step(dt) }
     override var role: String { name }
-    override var detail: String { color.description }
-    override var isHitTarget: Bool { color.opacity > 0 }
+    override var detail: String { animated.target.description }
+    override var isHitTarget: Bool { animated.target.opacity > 0 }
     override func sizeThatFits(_ p: ProposedViewSize) -> Size {
         // SwiftUI shapes take 10 points when given no size.
         p.replacingUnspecified(Size(width: 10, height: 10))
@@ -294,7 +306,7 @@ public struct RoundedRectangle: View, PrimitiveView {
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
         n.kind = .roundedRect(cornerRadius)
-        n.color = c.environment.foregroundColor
+        n.setColor(c.environment.foregroundColor, c)
         return n
     }
 }
@@ -305,7 +317,7 @@ public struct Circle: View, PrimitiveView {
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
         n.kind = .circle
-        n.color = c.environment.foregroundColor
+        n.setColor(c.environment.foregroundColor, c)
         return n
     }
 }
@@ -316,7 +328,7 @@ public struct Capsule: View, PrimitiveView {
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
         n.kind = .capsule
-        n.color = c.environment.foregroundColor
+        n.setColor(c.environment.foregroundColor, c)
         return n
     }
 }
@@ -326,15 +338,21 @@ extension Path: View, PrimitiveView {
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
         n.kind = .path(self)
-        n.color = c.environment.foregroundColor
+        n.setColor(c.environment.foregroundColor, c)
         return n
     }
 }
 
-final class ShapeNode: Node {
+final class ShapeNode: Node, AnimatableTicking {
     enum Kind { case roundedRect(Double), circle, capsule, path(Path) }
     var kind: Kind = .circle
-    var color: Color = .clear
+    private var animated = AnimatedColor(.clear)
+    var color: Color { animated.current }
+    func setColor(_ color: Color, _ c: ResolveContext) {
+        if animated.set(color, animation: c.animation) { c.tree.registerAnimatable(self) }
+    }
+    var isAnimating: Bool { animated.isActive }
+    func tick(_ dt: Double) -> Bool { animated.step(dt) }
 
     override var role: String {
         switch kind {
@@ -344,8 +362,8 @@ final class ShapeNode: Node {
         case .path: "Path"
         }
     }
-    override var detail: String { color.description }
-    override var isHitTarget: Bool { color.opacity > 0 }
+    override var detail: String { animated.target.description }
+    override var isHitTarget: Bool { animated.target.opacity > 0 }
 
     override func sizeThatFits(_ p: ProposedViewSize) -> Size {
         switch kind {

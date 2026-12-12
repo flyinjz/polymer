@@ -198,13 +198,18 @@ struct BorderShape: View, PrimitiveView {
     let color: Color, width: Double
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? BorderNode) ?? BorderNode()
-        n.color = color; n.width = width
+        if n.animated.set(color, animation: c.animation) { c.tree.registerAnimatable(n) }
+        n.width = width
         return n
     }
 }
 
-final class BorderNode: Node {
-    var color: Color = .clear, width = 1.0
+final class BorderNode: Node, AnimatableTicking {
+    var animated = AnimatedColor(.clear)
+    var color: Color { animated.current }
+    var width = 1.0
+    var isAnimating: Bool { animated.isActive }
+    func tick(_ dt: Double) -> Bool { animated.step(dt) }
     override var role: String { "Border" }
     override var detail: String { color.description }
     override func sizeThatFits(_ p: ProposedViewSize) -> Size { p.replacingUnspecified(.zero) }
