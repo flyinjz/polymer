@@ -131,7 +131,11 @@ private struct PanelSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ui.section("fill", id: "fill", reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } })
-            ui.row("colour") { ColorField(ui: ui, id: "fill", value: s.fill, none: "glass") { c in store.edit { $0.fill = c } } }
+            if s.gradient == nil {
+                ui.row("colour") { ColorField(ui: ui, id: "fill", value: s.fill, none: "glass") { c in store.edit { $0.fill = c } } }
+            } else {
+                ui.row("from") { ColorField(ui: ui, id: "gradient-from", value: s.gradientFrom, none: "black") { c in store.edit { $0.gradientFrom = c } } }
+            }
             if s.fill != nil || s.gradient != nil {
                 ui.row("fill opacity") {
                     ui.slider(s.fillOpacity ?? 0.5, 0...1, text: ui.percent(s.fillOpacity ?? 0.5), id: "fill-opacity",
@@ -139,8 +143,9 @@ private struct PanelSections: View {
                               ended: { store.engine.endGesture() })
                 }
             }
-            ui.row("gradient to") { ColorField(ui: ui, id: "gradient", value: s.gradient, none: "none") { c in store.edit { $0.gradient = c } } }
+            ui.row(s.gradient == nil ? "fade to" : "to") { ColorField(ui: ui, id: "gradient", value: s.gradient, none: "none") { c in store.edit { $0.setGradient(c) } } }
             if s.gradient != nil {
+                ui.note("A gradient lies under the panel's glass: lower the glass on the Theme tab to show it stronger.")
                 ui.row("direction") {
                     ui.segments(GradientAxis.allCases.map { ($0, $0 == .vertical ? "top to bottom" : "left to right") },
                                 selected: s.gradientAxis ?? .vertical) { a in store.edit { $0.gradientAxis = a == .vertical ? nil : a } }

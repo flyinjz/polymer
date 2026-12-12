@@ -93,7 +93,9 @@ enum StudioSelfTests {
 
         // Section reset clears only its section.
         store.reveal(.statusBar)
-        store.edit { $0.fill = 0x2FB5A8; $0.gradient = 0xE0475B; $0.radius = 8; $0.border = 0xFFFFFF; $0.depth = 2 }
+        store.edit { $0.fill = 0x2FB5A8; $0.radius = 8; $0.border = 0xFFFFFF; $0.depth = 2 }
+        store.edit { $0.setGradient(0xE0475B) }
+        p.expect(store.style(.statusBar).fill == nil && store.style(.statusBar).gradientFrom == 0x2FB5A8, "a gradient does not take over the fill")
         let styled = CustomizeSelfTests.render(tree)
         p.expect(styled != plain, "fill, gradient, radius, border and depth change nothing on screen")
         p.expect(tree.click(id: "reset-fill"), "no Reset on the fill section")
@@ -103,9 +105,10 @@ enum StudioSelfTests {
         p.expect(store.style(.statusBar).gradient == 0xE0475B, "a section reset is not one undo step")
 
         // Gradient and radius each reach the screen.
-        store.edit { $0.gradient = nil }
+        store.edit { $0.setGradient(nil) }
+        p.expect(store.style(.statusBar).fill == 0x2FB5A8 && store.style(.statusBar).gradientFrom == nil, "removing the gradient loses the fill")
         let noGradient = CustomizeSelfTests.render(tree)
-        store.edit { $0.gradient = 0xE0475B }
+        store.edit { $0.setGradient(0xE0475B) }
         p.expect(CustomizeSelfTests.render(tree) != noGradient, "the gradient changes nothing on screen")
         store.edit { $0.radius = nil }
         let square = CustomizeSelfTests.render(tree)
@@ -263,7 +266,7 @@ extension CustomizeScreens {
             window(store(.style, [.nowPlayingTitle]) { $0.edit { s in s.font = .inter; s.weight = .bold; s.tracking = 1.5; s.shadow = true; s.sizeScale = 1.3 } })
         }
         screens.register(name: "studio-style-panel", description: "Studio, Style tab: the status bar with a gradient, radius and a top border", defaultSize: size) {
-            window(store(.style, [.statusBar]) { $0.edit { s in s.fill = 0x2C1737; s.gradient = 0x7961DE; s.gradientAxis = .horizontal; s.fillOpacity = 0.8; s.radius = 6; s.border = 0x7961DE; s.borderSides = [.top] } })
+            window(store(.style, [.statusBar]) { $0.edit { s in s.gradientFrom = 0x2C1737; s.gradient = 0x7961DE; s.gradientAxis = .horizontal; s.fillOpacity = 0.8; s.radius = 6; s.border = 0x7961DE; s.borderSides = [.top] } })
         }
         screens.register(name: "studio-multi", description: "Studio: three parts selected, one edit reaching all", defaultSize: size) {
             window(store(.style, [.playerTitle, .libraryTitle, .statusText]) { $0.edit { s in s.color = 0xE3B341 } })

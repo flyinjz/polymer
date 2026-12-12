@@ -223,6 +223,8 @@ struct ElementStyle: Codable, Equatable, Sendable {
     /// Studio additions (i2s only): a second fill colour the fill fades into, its direction,
     /// and the corner radius of the element.
     var gradient: UInt32?
+    /// Where the gradient starts (a gradient replaces the flat `fill`, which the panel draws over it).
+    var gradientFrom: UInt32?
     var gradientAxis: GradientAxis?
     var radius: Double?
 
@@ -250,12 +252,23 @@ struct ElementStyle: Codable, Equatable, Sendable {
         depth = try? c.decodeIfPresent(Int.self, forKey: .depth)
         height = try? c.decodeIfPresent(Double.self, forKey: .height)
         gradient = try? c.decodeIfPresent(UInt32.self, forKey: .gradient)
+        gradientFrom = try? c.decodeIfPresent(UInt32.self, forKey: .gradientFrom)
         gradientAxis = try? c.decodeIfPresent(GradientAxis.self, forKey: .gradientAxis)
         radius = try? c.decodeIfPresent(Double.self, forKey: .radius)
     }
 
     /// The fields of a studio section, for its reset.
-    enum Section: CaseIterable, Sendable { case type, fill, border, depth }
+    enum Section: CaseIterable, Sendable {
+        case type, fill, border, depth
+        var title: String {
+            switch self {
+            case .type: "Type"
+            case .fill: "Fill"
+            case .border: "Border"
+            case .depth: "Depth and Spacing"
+            }
+        }
+    }
 
     func has(_ section: Section) -> Bool {
         var cleared = self
@@ -263,10 +276,21 @@ struct ElementStyle: Codable, Equatable, Sendable {
         return cleared != self
     }
 
+    /// Fades the fill into `to` (nil: back to a flat fill of the start colour).
+    mutating func setGradient(_ to: UInt32?) {
+        if let to {
+            if gradient == nil { gradientFrom = fill ?? 0x000000; fill = nil }
+            gradient = to
+        } else {
+            fill = fill ?? gradientFrom
+            gradient = nil; gradientFrom = nil; gradientAxis = nil
+        }
+    }
+
     mutating func clear(_ section: Section) {
         switch section {
         case .type: font = nil; sizeScale = nil; weight = nil; color = nil; opacity = nil; tracking = nil; align = nil; lines = nil; shadow = nil
-        case .fill: fill = nil; fillOpacity = nil; gradient = nil; gradientAxis = nil; radius = nil
+        case .fill: fill = nil; fillOpacity = nil; gradient = nil; gradientFrom = nil; gradientAxis = nil; radius = nil
         case .border: border = nil; borderWidth = nil; borderSides = nil; ticks = nil
         case .depth: depth = nil; padding = nil; height = nil
         }

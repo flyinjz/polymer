@@ -236,6 +236,7 @@ enum CustomizeSelfTests {
         p.expect(tree.click(id: "customize-undo") && store.style(.statusText).weight == nil, "undo button")
         p.expect(tree.rightClick(id: "playerTitle") && tree.elementTree.contains("Copy Style") && tree.elementTree.contains("Hide"),
                  "right-click menu lacks Hide / Copy Style")
+        p.expect(tree.elementTree.contains("Select All Text") && tree.elementTree.contains("Edit Style"), "right-click menu lacks Select All Text / Edit Style")
         tree.dismissContextMenu()
         p.expect(tree.click(id: "seg-Elements") && store.tab == .elements, "Elements tab")
         tree.update()

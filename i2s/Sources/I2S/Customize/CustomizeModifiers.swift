@@ -133,7 +133,7 @@ struct ElementView<Content: View>: View {
     /// Panels and controls: the gradient behind, the corner radius, the opacity.
     private func shaped(_ s: ElementStyle) -> some View {
         content
-            .background(GradientFill(from: s.fill ?? 0x000000, to: s.gradient, axis: s.gradientAxis ?? .vertical,
+            .background(GradientFill(from: s.gradientFrom ?? s.fill ?? 0x000000, to: s.gradient, axis: s.gradientAxis ?? .vertical,
                                      opacity: s.fillOpacity ?? 0.5))
             .clipShape(RoundedRectangle(cornerRadius: s.radius ?? 0))
             .opacity(s.opacity ?? 1)
@@ -164,10 +164,23 @@ struct ElementView<Content: View>: View {
             return own + (own.isEmpty ? [] : [.divider]) + [store.menuEntry(element)]
         }
         let targets = store.engine.isSelected(element.rawValue) ? store.selected : [element]
+        let style = store.style(element)
+        let sections = ElementStyle.Section.allCases.filter(style.has)
         return [
             .header(element.label),
+            .action("Edit Style") { [element] in
+                if !store.engine.isSelected(element.rawValue) { store.engine.select(element.rawValue) }
+                store.tab = .style
+            },
+            .action("Select All \(element.group.capitalizedFirst)") { [element] in
+                let same = CustomElement.allCases.filter { $0.group == element.group && !CustomElement.panes.contains($0) }
+                for (i, e) in same.enumerated() { store.engine.select(e.rawValue, modifiers: i == 0 ? [] : .shift) }
+                store.tab = .style
+            },
+            .divider,
             .action("Hide") { targets.forEach(store.hide) },
-            .action("Reset") { targets.forEach(store.reset) },
+            .submenu("Reset", [.action("Everything") { targets.forEach(store.reset) }]
+                + sections.map { s in .action(s.title) { store.edit(targets) { $0.clear(s) } } }),
             .divider,
             .action("Copy Style") { store.copyStyle(element) },
             .action("Paste Style", enabled: store.clipboard != nil) { store.pasteStyle(to: targets) },
