@@ -265,7 +265,7 @@ enum SettingsSelfTests {
         _ = registry.execute(AppUI.paletteCommand)
         tree.update()
         p.expect(ui.paletteOpen && tree.point(ofID: "palette-field") != nil, "⌘K did not open the palette")
-        p.expect(tree.point(ofText: "13 results") != nil, "footer does not say 13 results")
+        p.expect(tree.point(ofText: "14 results") != nil, "footer does not say 14 results (13 plus the Downloads command)")
         // Typing: only the palette re-evaluates.
         tree.bodyLog = []
         for c in "echo 2" { _ = tree.key(c == " " ? "space" : String(c)) }
