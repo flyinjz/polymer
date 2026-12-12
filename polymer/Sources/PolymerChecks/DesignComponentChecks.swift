@@ -581,6 +581,9 @@ public let designWidgetChecks: [Check] = [
         c.expect(tree.hasOpenContextMenu, "menu open")
         let dump = tree.elementTree
         c.expect(dump.contains("\"Title\"") && dump.contains("\"Cmd+1\""), "rows show titles and the shortcuts column")
+        c.expect(tree.hasActiveAnimations, "the menu fades in")
+        _ = tree.tick(0.2)
+        c.expect(!tree.hasActiveAnimations, "and settles within 0.13 s")
         c.expect(tree.render(background: Theme.pgr.colors.background) != closed, "the open menu draws")
         c.expect(!tree.click(text: "Locked"), "a disabled row takes no click")
         c.expectEqual(model.ran, [], "and runs nothing")

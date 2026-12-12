@@ -94,6 +94,7 @@ public struct PolymerMenuPanel: View {
     public let width: Double
 
     @State private var path: [Int] = []
+    @State private var shown = false
 
     public init(_ entries: [MenuEntry], width: Double = 220) {
         self.entries = entries
@@ -102,6 +103,12 @@ public struct PolymerMenuPanel: View {
 
     public var body: some View {
         MenuLevel(entries: entries, level: 0, width: width, path: $path)
+            // Comes in over 0.13 s: fades in while dropping the last 3 points into place.
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : -3)
+            .onChange(of: true, initial: true) { _, _ in
+                withAnimation(.easeOut(duration: 0.13)) { shown = true }
+            }
             .onKeyPress(phases: [.down, .repeat]) { press in handleKey(press) }
             .polymerCustomizable("polymer.menu")
     }
@@ -291,6 +298,7 @@ private struct MenuRow: View {
         .background(ThemedSurfaceFill(color: highlighted && item.isEnabled ? c.hover : .clear, cornerRadius: 0))
         .contentShape(Rectangle())
         .opacity(item.isEnabled ? 1 : 0.35)
+        .animation(.easeOut(duration: 0.08), value: highlighted)
     }
 }
 
