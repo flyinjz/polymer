@@ -17,7 +17,7 @@ enum FeelSelfTests {
     @MainActor static func main(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
         let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
-        let (tree, _, _, _) = TableSelfTests.window(library, fonts)
+        let (tree, _, browser, _) = TableSelfTests.window(library, fonts)
         /// `seconds` of motion; a control with a tooltip also fades that in after `Tooltip.delay`.
         func settles(_ what: String, within seconds: Double, tooltip: Bool = false) {
             tree.update()
@@ -54,6 +54,34 @@ enum FeelSelfTests {
         } else {
             p.expect(false, "no seek bar")
         }
+        // Back slides the last page in from the left with a spring while it fades in; a new
+        // visit shows at once.
+        tree.pointerMoved(to: Point(x: 620, y: 400))
+        _ = tree.tick(1)
+        browser.open(.albums)
+        tree.update()
+        p.expect(!tree.hasActiveAnimations, "a new visit animated")
+        browser.goBack()
+        settles("going back", within: 1.2)
+        p.expect(browser.section == .all, "back did not return to the songs")
+        // The command palette fades in and out (0.15 s).
+        let ui = AppUI()
+        ui.palette.synchronous = true
+        var env = EnvironmentValues()
+        env.displayScale = 2
+        let palette = ViewTree(MainWindow(player: Player(library: library, outputEnabled: false), browser: Browser(library: library),
+                                          fonts: fonts, ui: ui), environment: env)
+        palette.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
+        _ = palette.render(background: Theme.i2s.colors.background)
+        ui.paletteOpen = true
+        palette.update()
+        p.expect(palette.hasActiveAnimations && palette.point(ofID: "palette-field") != nil, "the palette does not fade in")
+        _ = palette.tick(0.2)
+        ui.paletteOpen = false
+        palette.update()
+        p.expect(palette.hasActiveAnimations, "the palette does not fade out")
+        _ = palette.tick(0.2)
+        p.expect(!palette.hasActiveAnimations, "the palette's fade does not end")
         return p.list
     }
 }

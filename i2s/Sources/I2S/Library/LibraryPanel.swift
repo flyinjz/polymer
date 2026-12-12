@@ -14,20 +14,23 @@ struct LibraryPanel: View {
     var body: some View {
         let type = PanelType(fonts: fonts)
         let data = settings?.data ?? AppSettingsData()
-        let forward = browser.navigationMove >= 0
         PanelBox(.libraryPanel) {
-            // Back and forward slide the pages the way they went; a new visit shows at once.
+            // Back and forward (meimei `NavigationSlide`): the new page comes in 44 pt from the side
+            // it comes from, settling with a spring while it fades in; the last page goes at once.
+            // A new visit shows at once.
+            let move = Double(browser.navigationMove)
+            let slide: AnyTransition = move == 0 ? .identity : .asymmetric(
+                insertion: AnyTransition.offset(x: move * 44).animation(.spring(response: 0.42, dampingFraction: 0.84))
+                    .combined(with: AnyTransition.opacity.animation(.easeOut(duration: 0.24))),
+                removal: .identity)
             ZStack(alignment: .topLeading) {
                 // One page per place: a new place inserts its page and removes the last one.
                 ForEach([browser.section.key], id: \.self) { _ in
-                    page(type, data)
-                        .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading),
-                                                removal: .move(edge: forward ? .leading : .trailing)))
+                    page(type, data).transition(slide)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
-            .animation(browser.navigationMove != 0 ? .easeOut(duration: 0.22) : nil, value: browser.section.key)
         }
         .foregroundStyle(theme.colors.textPrimary)
     }

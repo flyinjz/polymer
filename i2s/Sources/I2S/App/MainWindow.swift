@@ -67,6 +67,8 @@ struct MainWindow: View {
                 CommandPaletteView(player: player, browser: browser, ui: ui, fonts: fonts) { run($0) }
                     .environment(\.skin, skin)
                     .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
+                    // meimei: the palette fades in and out over 0.15 s.
+                    .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15)))
             }
             if customize.isCustomizing {
                 CustomizeInspector(store: customize, fonts: fonts)
