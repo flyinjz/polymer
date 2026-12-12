@@ -30,10 +30,15 @@ public struct Canvas {
         self.width = width; self.height = height; self.scale = scale
         clip = PixelRect(x: 0, y: 0, width: width, height: height)
         let a = Float(background.opacity)
-        let px: [Float] = [Float(background.red) * a, Float(background.green) * a, Float(background.blue) * a, a]
-        var p = [Float](repeating: 0, count: width * height * 4)
-        if a > 0 { for i in stride(from: 0, to: p.count, by: 4) { p[i] = px[0]; p[i + 1] = px[1]; p[i + 2] = px[2]; p[i + 3] = px[3] } }
-        pixels = p
+        let px = SIMD4<Float>(Float(background.red) * a, Float(background.green) * a, Float(background.blue) * a, a)
+        let count = width * height
+        // Written once, four lanes per pixel (a window-sized canvas is made on every resize).
+        pixels = [Float](unsafeUninitializedCapacity: count * 4) { buf, initialized in
+            let raw = UnsafeMutableRawPointer(buf.baseAddress!)
+            var i = 0
+            while i < count { raw.storeBytes(of: px, toByteOffset: i &* 16, as: SIMD4<Float>.self); i &+= 1 }
+            initialized = count * 4
+        }
     }
 
     /// Runs `body` with drawing limited to `rect` (points, rounded outward to

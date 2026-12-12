@@ -54,7 +54,9 @@ enum PerfSelfTests {
         _ = time("second tick", 20) { i in p.seek(5 + Double(i + 1)) }
         let mid = Point(x: 700, y: 500)
         if let n = Platform.process.environment("I2S_PERF_LOOP"), let k = Int(n) {
-            if Platform.process.environment("I2S_PERF_HOVER") != nil {
+            if Platform.process.environment("I2S_PERF_RESIZE") != nil {
+                _ = time("loop resize", k) { i in tree.proposedSize = ProposedViewSize(Size(width: 1240 - Double(i % 2), height: 780)) }
+            } else if Platform.process.environment("I2S_PERF_HOVER") != nil {
                 _ = time("loop hover", k) { i in tree.pointerMoved(to: Point(x: 700, y: 400 + Double(i % 2) * 21)) }
             } else {
                 _ = time("loop scroll", k) { i in _ = tree.scroll(at: mid, dy: i % 40 < 20 ? 21 : -21) }
