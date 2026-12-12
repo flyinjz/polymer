@@ -27,6 +27,41 @@ import PolymerRender
         for v in tri.pixels.enumerated() where v.offset % 4 == 0 { total += Double(v.element) }
         c.expectClose(total, 4, tolerance: 1e-4, "triangle area 4 exactly")
     },
+    Check("render.fill-runs") { c in
+        // Rect fills take a four-lane path for whole pixels; every pixel must equal the
+        // one-pixel source-over (`blend`) at its own coverage, on a non-uniform backdrop.
+        let rects: [(Rect, Color)] = [
+            (Rect(x: 0.3, y: 0.6, width: 20.2, height: 5.7), Color(red: 0.2, green: 0.5, blue: 0.9, opacity: 0.37)),
+            (Rect(x: 3, y: 2, width: 9, height: 4), Color(red: 0.9, green: 0.1, blue: 0.3)),
+            (Rect(x: 1.75, y: 0, width: 0.5, height: 8), Color(red: 1, green: 1, blue: 1, opacity: 0.8)),
+            (Rect(x: -2.5, y: 3.25, width: 40, height: 1.5), Color(red: 0, green: 0.7, blue: 0.2, opacity: 0.6)),
+        ]
+        for scale in [1.0, 2.0] {
+            let w = Int(24 * scale), h = Int(9 * scale)
+            var canvas = Canvas(width: w, height: h, scale: scale, background: Color(red: 0.1, green: 0.1, blue: 0.1))
+            var ref = [Float](repeating: 0, count: w * h * 4)
+            for y in 0..<h { for x in 0..<w {
+                let v = Float((x * 7 + y * 13) % 17) / 17
+                canvas.fill(Rect(x: Double(x) / scale, y: Double(y) / scale, width: 1 / scale, height: 1 / scale), Color(red: Double(v), green: 0.3, blue: Double(1 - v), opacity: 0.5))
+            } }
+            ref = canvas.pixels
+            for (r, col) in rects {
+                canvas.fill(r, col)
+                let x0 = r.minX * scale, y0 = r.minY * scale, x1 = r.maxX * scale, y1 = r.maxY * scale
+                for y in 0..<h { for x in 0..<w {
+                    let cy = min(y1, Double(y + 1)) - max(y0, Double(y)), cx = min(x1, Double(x + 1)) - max(x0, Double(x))
+                    guard cx > 0, cy > 0 else { continue }
+                    let a = Float(col.opacity) * Float(cx * cy), k = 1 - a, i = (y * w + x) * 4
+                    guard a > 0 else { continue }
+                    ref[i] = Float(col.red) * a + ref[i] * k
+                    ref[i + 1] = Float(col.green) * a + ref[i + 1] * k
+                    ref[i + 2] = Float(col.blue) * a + ref[i + 2] * k
+                    ref[i + 3] = a + ref[i + 3] * k
+                } }
+            }
+            c.expect(canvas.pixels == ref, "rect fills equal per-pixel blending at scale \(scale)")
+        }
+    },
     Check("render.transparent") { c in
         // On a clear canvas, partly covered pixels keep the drawn colour and carry coverage in alpha only.
         let face = try TextReference.font(root: c.root, "Inter-Regular.otf")

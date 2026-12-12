@@ -95,6 +95,32 @@ public struct Canvas {
                 var x = ix0, i = (y * w + ix0) * 4
                 while x < ix1 {
                     let left = Double(x), right = Double(x + 1)
+                    if left >= x0, right <= x1 {
+                        // Whole pixels across: cx is exactly 1, so every pixel of the run
+                        // gets the row's coverage; the same arithmetic, four lanes at a time.
+                        var run = x + 1
+                        while run < ix1, Double(run + 1) <= x1 { run += 1 }
+                        let a = op * Float(1 * cy)
+                        if a > 0 {
+                            let raw = UnsafeMutableRawPointer(p + i)
+                            let end = (run - x) * 16
+                            let c = SIMD4<Float>(cr, cg, cb, 1) * a
+                            if a == 1 {
+                                var b = 0
+                                while b < end { raw.storeBytes(of: c, toByteOffset: b, as: SIMD4<Float>.self); b += 16 }
+                            } else {
+                                let k = SIMD4<Float>(repeating: 1 - a)
+                                var b = 0
+                                while b < end {
+                                    let d = raw.loadUnaligned(fromByteOffset: b, as: SIMD4<Float>.self)
+                                    raw.storeBytes(of: c + d * k, toByteOffset: b, as: SIMD4<Float>.self)
+                                    b += 16
+                                }
+                            }
+                        }
+                        i += (run - x) * 4; x = run
+                        continue
+                    }
                     let cx = (x1 < right ? x1 : right) - (left < x0 ? x0 : left)
                     let a = op * Float(cx * cy)
                     if a > 0 {
@@ -1019,23 +1045,29 @@ public struct Canvas {
                     while i < end {
                         let a = p[i + 3]
                         if a == 1 {   // opaque, the usual case: no division (x * 1 is exact, so the same bytes)
-                            o[i] = UInt8(min(max(p[i] * 255 + 0.5, 0), 255))
-                            o[i + 1] = UInt8(min(max(p[i + 1] * 255 + 0.5, 0), 255))
-                            o[i + 2] = UInt8(min(max(p[i + 2] * 255 + 0.5, 0), 255))
+                            o[i] = byte(p[i] * 255 + 0.5)
+                            o[i + 1] = byte(p[i + 1] * 255 + 0.5)
+                            o[i + 2] = byte(p[i + 2] * 255 + 0.5)
                             o[i + 3] = 255
                             i += 4
                             continue
                         }
                         let inv: Float = a > 0 ? 1 / a : 0
-                        o[i] = UInt8(min(max(p[i] * inv * 255 + 0.5, 0), 255))
-                        o[i + 1] = UInt8(min(max(p[i + 1] * inv * 255 + 0.5, 0), 255))
-                        o[i + 2] = UInt8(min(max(p[i + 2] * inv * 255 + 0.5, 0), 255))
-                        o[i + 3] = UInt8(min(max(a * 255 + 0.5, 0), 255))
+                        o[i] = byte(p[i] * inv * 255 + 0.5)
+                        o[i + 1] = byte(p[i + 1] * inv * 255 + 0.5)
+                        o[i + 2] = byte(p[i + 2] * inv * 255 + 0.5)
+                        o[i + 3] = byte(a * 255 + 0.5)
                         i += 4
                     }
                 }
             }
         }
+    }
+
+    /// `UInt8(min(max(v, 0), 255))` without the conversion's range check: a whole number
+    /// below 2^23 plus 2^23 keeps it in the low mantissa bits (same bytes, and it vectorises).
+    @inline(__always) private func byte(_ v: Float) -> UInt8 {
+        UInt8(truncatingIfNeeded: (min(max(v, 0), 255).rounded(.towardZero) + 8_388_608).bitPattern)
     }
 }
 
