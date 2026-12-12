@@ -154,6 +154,24 @@ import PolymerRender
         full.draw(d)
         c.expect(canvas.bitmap == full.bitmap, "partial redraw equals a full draw")
     },
+    Check("render.image-upscale") { c in
+        // A small image over many pixels takes a four-lane path; drawn row by row (few pixels
+        // per draw) it takes the per-channel one. Both must give the same pixels.
+        var bmp = Bitmap(width: 6, height: 4)   // 96 texel lanes: more than a row of either canvas
+        for i in 0..<bmp.pixels.count { bmp.pixels[i] = UInt8(truncatingIfNeeded: i &* 53 &+ 17) }
+        let image = RenderImage(bmp)
+        let rect = Rect(x: 1.3, y: -0.6, width: 37.4, height: 21.9)
+        for (scale, opacity) in [(1.0, 1.0), (2.0, 0.6)] {
+            let w = Int(40 * scale), h = Int(22 * scale)
+            var whole = Canvas(width: w, height: h, scale: scale, background: Color(red: 0.2, green: 0.1, blue: 0.3))
+            var rows = whole
+            whole.drawImage(image, in: rect, opacity: opacity)
+            for y in 0..<h {
+                rows.clipped(to: Rect(x: 0, y: Double(y) / scale, width: 40, height: 1 / scale)) { $0.drawImage(image, in: rect, opacity: opacity) }
+            }
+            c.expect(whole.pixels == rows.pixels, "upscaled image equals the per-channel path at scale \(scale)")
+        }
+    },
     Check("render.image") { c in
         // 2x2 image: red, green / blue, translucent white.
         var bmp = Bitmap(width: 2, height: 2)

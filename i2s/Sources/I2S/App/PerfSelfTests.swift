@@ -11,7 +11,11 @@ enum PerfSelfTests {
         let browser = Browser(library: library)
         var env = EnvironmentValues()
         env.displayScale = 2
-        let tree = ViewTree(MainWindow(player: p, browser: browser, fonts: fonts), environment: env)
+        // The default look: the playing cover's blurred backdrop under the glass panes.
+        let themes = ThemeManager()
+        themes.coverSource = { BackdropArtwork.fixtureCover($0) }
+        themes.ingestNow(key: "rec:0")
+        let tree = ViewTree(MainWindow(player: p, browser: browser, fonts: fonts, themes: themes), environment: env)
         tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
         func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
         var top = ""
@@ -40,6 +44,12 @@ enum PerfSelfTests {
             return bodies
         }
         _ = time("first frame", 1) { _ in }
+        if Platform.process.environment("I2S_PERF_ITEMS") != nil, let list = tree.displayList {
+            let at = PixelRect(x: 1400, y: 1000, width: 1, height: 1)
+            for (k, item) in list.items.enumerated() where item.bounds.x <= at.x && item.bounds.y <= at.y && item.bounds.x + item.bounds.width > at.x && item.bounds.y + item.bounds.height > at.y {
+                Platform.process.writeStandardError("item \(k) \(item.bounds) clips \(item.clipPaths.count) \(String(describing: item.operation).prefix(160))\n")
+            }
+        }
         let tick = time("position tick", 20) { i in p.seek(2 + Double(i + 1) * 0.1) }
         _ = time("second tick", 20) { i in p.seek(5 + Double(i + 1)) }
         let mid = Point(x: 700, y: 500)

@@ -20,6 +20,7 @@ public struct Canvas {
     public var keepsBlurs = false
     private var keptBlurs: [DisplayItem: [Float]] = [:]
     private var blurScratch = BlurScratch()
+    private var imageColumns = ImageColumns()
     /// Drawing is limited to this pixel rectangle.
     public private(set) var clip: PixelRect
     /// Added to every position drawn, in points (a scroll view moves its content this way).
@@ -228,48 +229,129 @@ public struct Canvas {
         let ix0 = max(clip.x, Int(x0.rounded(.down))), iy0 = max(clip.y, Int(y0.rounded(.down)))
         let ix1 = min(clip.x + clip.width, Int(x1.rounded(.up))), iy1 = min(clip.y + clip.height, Int(y1.rounded(.up)))
         guard ix0 < ix1, iy0 < iy1 else { return }
-        let src = image.bitmap.pixels
-        let inv255: Float = 1 / 255
         let op = Float(min(max(opacity, 0), 1))
-
-        @inline(__always) func premulSample(_ sx: Int, _ sy: Int) -> (Float, Float, Float, Float) {
-            let o = (sy * sw + sx) * 4
-            let a = Float(src[o + 3]) * inv255
-            return (Float(src[o]) * inv255 * a, Float(src[o + 1]) * inv255 * a, Float(src[o + 2]) * inv255 * a, a)
-        }
-
-        for y in iy0..<iy1 {
-            let cy = min(Double(y + 1), y1) - max(Double(y), y0)
-            let v = (Double(y) + 0.5 - y0) / dh * Double(sh)
-            for x in ix0..<ix1 {
-                let cx = min(Double(x + 1), x1) - max(Double(x), x0)
-                let cov = Float(cx * cy) * op
-                guard cov > 0 else { continue }
-                let u = (Double(x) + 0.5 - x0) / dw * Double(sw)
-                let r, g, b, a: Float
-                switch filter {
-                case .nearest:
-                    let sx = min(max(Int(u.rounded(.down)), 0), sw - 1)
-                    let sy = min(max(Int(v.rounded(.down)), 0), sh - 1)
-                    (r, g, b, a) = premulSample(sx, sy)
-                case .bilinear:
-                    let fx = u - 0.5, fy = v - 0.5
-                    let xA = Int(fx.rounded(.down)), yA = Int(fy.rounded(.down))
-                    let tx = Float(fx - Double(xA)), ty = Float(fy - Double(yA))
-                    let sx0 = min(max(xA, 0), sw - 1), sx1 = min(max(xA + 1, 0), sw - 1)
-                    let sy0 = min(max(yA, 0), sh - 1), sy1 = min(max(yA + 1, 0), sh - 1)
-                    let p00 = premulSample(sx0, sy0), p10 = premulSample(sx1, sy0)
-                    let p01 = premulSample(sx0, sy1), p11 = premulSample(sx1, sy1)
-                    let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
-                    r = p00.0 * w00 + p10.0 * w10 + p01.0 * w01 + p11.0 * w11
-                    g = p00.1 * w00 + p10.1 * w10 + p01.1 * w01 + p11.1 * w11
-                    b = p00.2 * w00 + p10.2 * w10 + p01.2 * w01 + p11.2 * w11
-                    a = p00.3 * w00 + p10.3 * w10 + p01.3 * w01 + p11.3 * w11
-                }
-                blendPremultiplied((y * width + x) * 4, r * cov, g * cov, b * cov, a * cov)
+        let bilinear = filter == .bilinear
+        // What depends only on the column (coverage, source columns, weight) is worked out
+        // once per draw instead of once per pixel; the arithmetic per pixel is unchanged.
+        var cols = ImageColumns()
+        swap(&cols, &imageColumns)
+        cols.cx.removeAll(keepingCapacity: true); cols.tx.removeAll(keepingCapacity: true)
+        cols.sx0.removeAll(keepingCapacity: true); cols.sx1.removeAll(keepingCapacity: true)
+        for x in ix0..<ix1 {
+            cols.cx.append(min(Double(x + 1), x1) - max(Double(x), x0))
+            let u = (Double(x) + 0.5 - x0) / dw * Double(sw)
+            if bilinear {
+                let fx = u - 0.5
+                let xA = Int(fx.rounded(.down))
+                cols.tx.append(Float(fx - Double(xA)))
+                cols.sx0.append(min(max(xA, 0), sw - 1)); cols.sx1.append(min(max(xA + 1, 0), sw - 1))
+            } else {
+                cols.tx.append(0)
+                let sx = min(max(Int(u.rounded(.down)), 0), sw - 1)
+                cols.sx0.append(sx); cols.sx1.append(sx)
             }
         }
+        let w = width
+        // A small image drawn over many pixels (a blurred backdrop scaled to the window):
+        // convert its texels to premultiplied floats once and work on four lanes at a time.
+        if bilinear, sw * sh * 4 <= (ix1 - ix0) * (iy1 - iy0) {
+            let lut = Self.unitBytes
+            cols.texels.removeAll(keepingCapacity: true)
+            let px = image.bitmap.pixels
+            for o in stride(from: 0, to: sw * sh * 4, by: 4) {
+                cols.texels.append(SIMD4(lut[Int(px[o])], lut[Int(px[o + 1])], lut[Int(px[o + 2])], 1) * lut[Int(px[o + 3])])
+            }
+            pixels.withUnsafeMutableBytes { dstBuf in
+            cols.texels.withUnsafeBufferPointer { texBuf in
+            cols.cx.withUnsafeBufferPointer { cxs in
+            cols.tx.withUnsafeBufferPointer { txs in
+            cols.sx0.withUnsafeBufferPointer { sx0s in
+            cols.sx1.withUnsafeBufferPointer { sx1s in
+                let dst = dstBuf.baseAddress!, tex = texBuf.baseAddress!
+                for y in iy0..<iy1 {
+                    let cy = min(Double(y + 1), y1) - max(Double(y), y0)
+                    let v = (Double(y) + 0.5 - y0) / dh * Double(sh)
+                    let fy = v - 0.5
+                    let yA = Int(fy.rounded(.down))
+                    let ty = Float(fy - Double(yA))
+                    let row0 = tex + min(max(yA, 0), sh - 1) * sw, row1 = tex + min(max(yA + 1, 0), sh - 1) * sw
+                    var i = (y * w + ix0) * 16
+                    for c in 0..<(ix1 - ix0) {
+                        defer { i &+= 16 }
+                        let cov = Float(cxs[c] * cy) * op
+                        guard cov > 0 else { continue }
+                        let tx = txs[c], sx0 = sx0s[c], sx1 = sx1s[c]
+                        let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
+                        let s = row0[sx0] * w00 + row0[sx1] * w10 + row1[sx0] * w01 + row1[sx1] * w11
+                        let pa = s[3] * cov
+                        guard pa > 0 else { continue }
+                        let d = dst.loadUnaligned(fromByteOffset: i, as: SIMD4<Float>.self)
+                        dst.storeBytes(of: s * cov + d * (1 - pa), toByteOffset: i, as: SIMD4<Float>.self)
+                    }
+                }
+            } } } } } }
+            swap(&cols, &imageColumns)
+            return
+        }
+        image.bitmap.pixels.withUnsafeBufferPointer { srcBuf in
+        pixels.withUnsafeMutableBufferPointer { dstBuf in
+        cols.cx.withUnsafeBufferPointer { cxs in
+        cols.tx.withUnsafeBufferPointer { txs in
+        cols.sx0.withUnsafeBufferPointer { sx0s in
+        cols.sx1.withUnsafeBufferPointer { sx1s in
+            let src = srcBuf.baseAddress!, dst = dstBuf.baseAddress!
+            let lut = Self.unitBytes
+            @inline(__always) func premulSample(_ o: Int) -> (Float, Float, Float, Float) {
+                let a = lut[Int(src[o + 3])]
+                return (lut[Int(src[o])] * a, lut[Int(src[o + 1])] * a, lut[Int(src[o + 2])] * a, a)
+            }
+            for y in iy0..<iy1 {
+                let cy = min(Double(y + 1), y1) - max(Double(y), y0)
+                let v = (Double(y) + 0.5 - y0) / dh * Double(sh)
+                let ty: Float, row0: Int, row1: Int
+                if bilinear {
+                    let fy = v - 0.5
+                    let yA = Int(fy.rounded(.down))
+                    ty = Float(fy - Double(yA))
+                    row0 = min(max(yA, 0), sh - 1) * sw; row1 = min(max(yA + 1, 0), sh - 1) * sw
+                } else {
+                    ty = 0
+                    row0 = min(max(Int(v.rounded(.down)), 0), sh - 1) * sw; row1 = row0
+                }
+                var i = (y * w + ix0) * 4
+                for c in 0..<(ix1 - ix0) {
+                    defer { i &+= 4 }
+                    let cov = Float(cxs[c] * cy) * op
+                    guard cov > 0 else { continue }
+                    let r, g, b, a: Float
+                    if bilinear {
+                        let tx = txs[c], sx0 = sx0s[c], sx1 = sx1s[c]
+                        let p00 = premulSample((row0 + sx0) * 4), p10 = premulSample((row0 + sx1) * 4)
+                        let p01 = premulSample((row1 + sx0) * 4), p11 = premulSample((row1 + sx1) * 4)
+                        let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
+                        r = p00.0 * w00 + p10.0 * w10 + p01.0 * w01 + p11.0 * w11
+                        g = p00.1 * w00 + p10.1 * w10 + p01.1 * w01 + p11.1 * w11
+                        b = p00.2 * w00 + p10.2 * w10 + p01.2 * w01 + p11.2 * w11
+                        a = p00.3 * w00 + p10.3 * w10 + p01.3 * w01 + p11.3 * w11
+                    } else {
+                        (r, g, b, a) = premulSample((row0 + sx0s[c]) * 4)
+                    }
+                    // `blendPremultiplied`, over the pointer.
+                    let pa = a * cov
+                    guard pa > 0 else { continue }
+                    let k = 1 - pa
+                    dst[i] = r * cov + dst[i] * k
+                    dst[i + 1] = g * cov + dst[i + 1] * k
+                    dst[i + 2] = b * cov + dst[i + 2] * k
+                    dst[i + 3] = pa + dst[i + 3] * k
+                }
+            }
+        } } } } } }
+        swap(&cols, &imageColumns)
     }
+
+    /// `Float(v) * (1 / 255)` for every byte: the same values the image paths compute.
+    static let unitBytes: [Float] = { let inv255: Float = 1 / 255; return (0..<256).map { Float($0) * inv255 } }()
 
     /// Blurs the canvas pixels already drawn inside `rect` (points, clamped to
     /// the current clip) using a 3-pass separable box approximation to a
@@ -1040,24 +1122,24 @@ public struct Canvas {
             out.pixels.withUnsafeMutableBufferPointer { dst in
                 guard let p = src.baseAddress, let o = dst.baseAddress else { return }
                 for y in r.y..<(r.y + r.height) {
-                    var i = (y * w + r.x) * 4
-                    let end = i + r.width * 4
-                    while i < end {
-                        let a = p[i + 3]
-                        if a == 1 {   // opaque, the usual case: no division (x * 1 is exact, so the same bytes)
-                            o[i] = byte(p[i] * 255 + 0.5)
-                            o[i + 1] = byte(p[i + 1] * 255 + 0.5)
-                            o[i + 2] = byte(p[i + 2] * 255 + 0.5)
-                            o[i + 3] = 255
-                            i += 4
-                            continue
+                    let row = (y * w + r.x) * 4, n = r.width * 4
+                    let src = p + row, dst = o + row
+                    // Opaque pixels (alpha exactly 1) need no division, and their alpha lane gives
+                    // 1 * 255 + 0.5 -> 255: one flat loop over every value converts them (and vectorises).
+                    var j = 0
+                    while j < n { dst[j] = byte(src[j] * 255 + 0.5); j &+= 1 }
+                    // Then the few pixels that are not opaque, with straight alpha.
+                    var k = 3
+                    while k < n {
+                        let a = src[k]
+                        if a != 1 {
+                            let inv: Float = a > 0 ? 1 / a : 0
+                            dst[k - 3] = byte(src[k - 3] * inv * 255 + 0.5)
+                            dst[k - 2] = byte(src[k - 2] * inv * 255 + 0.5)
+                            dst[k - 1] = byte(src[k - 1] * inv * 255 + 0.5)
+                            dst[k] = byte(a * 255 + 0.5)
                         }
-                        let inv: Float = a > 0 ? 1 / a : 0
-                        o[i] = byte(p[i] * inv * 255 + 0.5)
-                        o[i + 1] = byte(p[i + 1] * inv * 255 + 0.5)
-                        o[i + 2] = byte(p[i + 2] * inv * 255 + 0.5)
-                        o[i + 3] = byte(a * 255 + 0.5)
-                        i += 4
+                        k &+= 4
                     }
                 }
             }
@@ -1069,6 +1151,12 @@ public struct Canvas {
     @inline(__always) private func byte(_ v: Float) -> UInt8 {
         UInt8(truncatingIfNeeded: (min(max(v, 0), 255).rounded(.towardZero) + 8_388_608).bitPattern)
     }
+}
+
+/// Per-column values an image draw reuses between calls (no allocation once sized).
+struct ImageColumns {
+    var cx: [Double] = [], tx: [Float] = [], sx0: [Int] = [], sx1: [Int] = []
+    var texels: [SIMD4<Float>] = []
 }
 
 /// Buffers a blur reuses between calls, so blurring allocates only when a size changes.
