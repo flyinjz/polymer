@@ -83,7 +83,9 @@ private struct PlayerNowPlaying: View {
                 if let track {
                     CoverView(library: player.library, key: track.coverKey, size: 44, type: PanelType(fonts: fonts))
                 } else {
-                    theme.colors.surfaceElevated.frame(width: 44, height: 44).opacity(0.5)
+                    theme.colors.surfaceElevated.frame(width: 44, height: 44)
+                        .overlay(Text(Glyph.role("music.note")).font(PanelType(fonts: fonts).icon(11.5)).foregroundStyle(theme.colors.textMuted))
+                        .opacity(0.5)
                 }
             }
             .onTapGesture { if let track { actions?.browser.section = .album(track.albumKey) } }

@@ -15,7 +15,12 @@ final class Player {
     /// The list playback started from (the table as shown when a row was clicked).
     private(set) var queue: [MusicTrack] = []
     /// Where the playing track is in `queue`.
-    private(set) var currentIndex: Int?
+    private(set) var currentIndex: Int? {
+        didSet { if (currentIndex != nil) != hasTrack { hasTrack = currentIndex != nil } }
+    }
+    /// Whether a track is loaded; changes only between idle and loaded, so views that only size
+    /// themselves by it (the now-playing card) are not re-evaluated on every track change.
+    private(set) var hasTrack = false
     private(set) var isPlaying = false
     private(set) var position = 0.0
     private(set) var shuffle = false

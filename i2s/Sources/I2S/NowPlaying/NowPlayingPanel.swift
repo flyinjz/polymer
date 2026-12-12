@@ -8,23 +8,25 @@ struct NowPlayingPanel: View {
     let player: Player
     @MainActor private static let fonts = UIFonts()
     /// Past this the cover only gets blurrier and pushes everything else away.
-    static let maxArtwork = 520.0
-    /// Details under the cover: 9 + 19 + 17 + 16 + 6 above the format line, 16 + 10 for it.
-    static let infoHeight = 93.0
+    nonisolated static let maxArtwork = 520.0
+    /// Details under the cover, as meimei lays them out (measured against the references):
+    /// playing, 8 + 19 + 17 + 16 + 6 above the format line, 16 + 7 for it; idle, 8 + 19 + 17 + 4.
+    nonisolated static func infoHeight(playing: Bool) -> Double { playing ? 89 : 48 }
 
     var body: some View {
+        let playing = player.hasTrack
         PanelBox(.nowPlayingPanel) {
             GeometryReader { proxy in
                 NowPlayingContent(player: player, type: PanelType(fonts: Self.fonts),
-                                  side: Self.side(width: proxy.size.width, height: proxy.size.height))
+                                  side: Self.side(width: proxy.size.width, height: proxy.size.height, playing: playing))
             }
         }
     }
 
     /// meimei's `ArtworkFitLayout`: width less 12 pt each side, capped, leaving the details room.
-    static func side(width: Double, height: Double) -> Double {
+    static func side(width: Double, height: Double, playing: Bool) -> Double {
         var side = min(width - 24, maxArtwork)
-        if height.isFinite, height > 0 { side = min(side, height - 12 - infoHeight) }
+        if height.isFinite, height > 0 { side = min(side, height - 12 - infoHeight(playing: playing)) }
         return max(48, side.rounded(.down))
     }
 }
@@ -46,7 +48,9 @@ private struct NowPlayingContent: View, Equatable {
                 if let track {
                     CoverView(library: player.library, key: track.coverKey, size: side, type: type)
                 } else {
+                    // meimei `ArtworkView` placeholder: the waveform glyph at a quarter of the side.
                     theme.colors.surface.frame(width: side, height: side)
+                        .overlay(Text(Glyph.role("waveform")).font(type.icon(max(9, side * 0.26))).foregroundStyle(theme.colors.textMuted))
                 }
             }
             .onTapGesture { if let track { actions?.browser.section = .album(track.albumKey) } }
@@ -76,10 +80,10 @@ private struct NowPlayingContent: View, Equatable {
                     .accessibilityIdentifier("like")
                 }
             }
-            .padding(EdgeInsets(top: 9, leading: 0, bottom: 6, trailing: 0))
+            .padding(EdgeInsets(top: 8, leading: 0, bottom: track == nil ? 4 : 6, trailing: 0))
             if let track {
                 FormatStrip.line(track, type: type, theme: theme).element(.nowPlayingDetails)
-                    .padding(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
+                    .padding(EdgeInsets(top: 0, leading: 0, bottom: 7, trailing: 0))
             }
         }
         .padding(horizontal: 12)

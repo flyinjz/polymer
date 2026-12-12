@@ -139,8 +139,9 @@ struct PaneArea: View {
         if !sidebarVisible || !settings.data.showSidebar { layout.hidden.formUnion([.nowPlaying, .browse]) }
         if !settings.data.showAlbumGrid { layout.hidden.insert(.playlists) }
         let gap = customize.tokens.gap, editing = customize.isCustomizing
+        let info = NowPlayingPanel.infoHeight(playing: player.hasTrack)
         return GeometryReader { proxy in
-            let frames = PaneGeometry.frames(layout, size: proxy.size, gap: gap)
+            let frames = PaneGeometry.frames(layout, size: proxy.size, gap: gap, info: info)
             ZStack(alignment: .topLeading) {
                 ForEach(PaneID.allCases.filter { frames[$0] != nil }, id: \.self) { p in
                     let f = frames[p]!

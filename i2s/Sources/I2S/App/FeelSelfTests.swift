@@ -11,7 +11,25 @@ enum FeelSelfTests {
     @MainActor static func all(fonts: UIFonts) -> [AppSelfTest] {
         [AppSelfTest("feel", description: "Hover fades, press dips and the slider knob animate as in meimei, ticking without view bodies") {
             main(fonts)
+        },
+        AppSelfTest("parity-now-playing", description: "The now-playing card sizes as meimei's: natural height idle, 60% of the column playing") {
+            nowPlaying(fonts)
         }]
+    }
+
+    /// At 1240x780 (main-default and main-playing): idle, a 283 pt cover and a 343 pt card; playing,
+    /// the card capped at 375 pt and the cover 274 pt; a placeholder glyph on the empty cover.
+    @MainActor static func nowPlaying(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+        let (tree, player, _, _) = TableSelfTests.window(library, fonts)
+        func line(_ id: String) -> String { tree.elementTree.split(separator: "\n").first { $0.contains(id) }.map(String.init) ?? "" }
+        p.expect(line("#nowPlayingCover").contains("(18, 128, 283x283)"), "idle cover: \(line("#nowPlayingCover"))")
+        p.expect(AppSelfTests.shows(tree, Glyph.role("waveform")), "the empty cover has no waveform glyph")
+        player.play(library.tracks[0], in: library.tracks)
+        tree.update()
+        p.expect(line("#nowPlayingCover").contains(", 128, 274x274)"), "playing cover: \(line("#nowPlayingCover"))")
+        return p.list
     }
 
     @MainActor static func main(_ fonts: UIFonts) -> [String] {

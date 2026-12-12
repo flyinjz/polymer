@@ -5,14 +5,21 @@
 import Polymer
 
 enum PaneGeometry {
-    /// Height of the now-playing card (cover plus three lines), the one pane with its own height.
-    static let intrinsicHeight = 375.0
+    /// Height of the now-playing card, the one pane with its own height (meimei `WeightedStack`):
+    /// its natural height (cover as wide as the pane allows, then the details) up to 60% of the
+    /// column. meimei's column is 1 pt shorter than this area (measured: a 375 pt card in a 780 pt window).
+    static func intrinsicHeight(width: Double, columnHeight: Double, info: Double) -> Double {
+        let natural = 12 + min(width - 24, NowPlayingPanel.maxArtwork).rounded(.down) + info
+        return min(natural, (0.6 * (columnHeight - 1)).rounded(.down))
+    }
 
     /// Space between panes stacked in a column: one point more than the gap, as measured.
     static func stackSpacing(_ gap: Double) -> Double { gap + 1 }
 
     /// The frame of every visible pane inside an area of `size`.
-    static func frames(_ layout: PaneLayout, size: Size, gap: Double) -> [PaneID: Rect] {
+    /// `info`: the height of the details under the now-playing cover (`NowPlayingPanel.infoHeight`; 89 playing).
+    static func frames(_ layout: PaneLayout, size: Size, gap: Double,
+                       info: Double = 89) -> [PaneID: Rect] {
         let columns = layout.visibleColumns
         guard !columns.isEmpty else { return [:] }
         var flexible = columns.firstIndex { layout.isFlexible($0.index) } ?? columns.count - 1
@@ -28,11 +35,12 @@ enum PaneGeometry {
             // A resized column has weights for every pane: then the card takes its share too.
             let intrinsic = c.weights.isEmpty ? panes.filter(\.isIntrinsic) : []
             let flex = panes.filter { !intrinsic.contains($0) }
-            let free = max(0, size.height - spacing * Double(panes.count - 1) - Double(intrinsic.count) * intrinsicHeight)
+            let card = intrinsicHeight(width: widths[k], columnHeight: size.height, info: info)
+            let free = max(0, size.height - spacing * Double(panes.count - 1) - Double(intrinsic.count) * card)
             let total = flex.reduce(0) { $0 + c.weight($1) }
             var y = 0.0
             for p in panes {
-                let h = intrinsic.contains(p) ? intrinsicHeight : (total > 0 ? free * c.weight(p) / total : 0)
+                let h = intrinsic.contains(p) ? card : (total > 0 ? free * c.weight(p) / total : 0)
                 out[p] = Rect(x: x, y: y, width: widths[k], height: h.rounded())
                 y += h.rounded() + spacing
             }

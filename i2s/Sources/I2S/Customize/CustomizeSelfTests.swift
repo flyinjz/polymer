@@ -191,7 +191,8 @@ enum CustomizeSelfTests {
         var p = MusicSelfTests.Problems()
         let layout = PaneLayout.standard, size = Size(width: 1228, height: 620)
         let f = PaneGeometry.frames(layout, size: size, gap: 6)
-        p.expect(f[.nowPlaying] == Rect(x: 0, y: 0, width: 307, height: 375) && f[.browse]?.minY == 382 && f[.browse]?.maxY == 620,
+        // The card: cover and details up to 60% of a column 1 pt shorter than this one (meimei).
+        p.expect(f[.nowPlaying] == Rect(x: 0, y: 0, width: 307, height: 371) && f[.browse]?.minY == 378 && f[.browse]?.maxY == 620,
                  "column 1 frames \(String(describing: f[.nowPlaying])) \(String(describing: f[.browse]))")
         p.expect(f[.library] == Rect(x: 313, y: 0, width: 659, height: 620) && f[.playlists]?.minX == 978 && f[.lyrics] == nil,
                  "library \(String(describing: f[.library])), playlists \(String(describing: f[.playlists]))")
@@ -207,7 +208,7 @@ enum CustomizeSelfTests {
         p.expect(wide.layout.columns[3].width == 250 + 659 - PaneResize.libraryMinWidth, "the library keeps its room: \(String(describing: wide.layout.columns[3].width))")
         let taller = PaneResize(pane: .nowPlaying, vertical: .bottom, frames: f, layout: layout, gap: 6).apply(dx: 0, dy: 40)
         let g = PaneGeometry.frames(taller.layout, size: size, gap: 6)
-        p.expect(g[.nowPlaying]?.height == 415 && g[.browse]?.minY == 422, "vertical resize gave \(String(describing: g[.nowPlaying]))")
+        p.expect(g[.nowPlaying]?.height == 411 && g[.browse]?.minY == 418, "vertical resize gave \(String(describing: g[.nowPlaying]))")
         // Drop browse on the library's left quarter: a column of its own before it.
         let drop = PaneArea.dropTarget(Point(x: 330, y: 300), frames: f, layout: layout, moving: .browse)
         var moved = layout
