@@ -16,20 +16,22 @@ extension View {
     /// A panel of the control layer (sidebar, rails, bars): dark frosted glass
     /// of our own making — a translucent fill over the blurred backdrop, a
     /// 1px border, a faint top highlight — drawn the same on every platform.
-    func glassSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil) -> some View {
-        surface(skin, opacity: skin.panelOpacity, highlight: true, fill: extra, ticks: ticks)
+    func glassSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil, gradient: GradientFill? = nil) -> some View {
+        surface(skin, opacity: skin.panelOpacity, highlight: true, fill: extra, ticks: ticks, gradient: gradient)
     }
 
     /// The content layer (the library, the EQ graph): denser and darker
     /// than the control panels, so the panels read as a separate layer.
-    func contentSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil) -> some View {
-        surface(skin, opacity: min(0.95, skin.contentOpacity), highlight: false, fill: extra, ticks: ticks)
+    func contentSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil, gradient: GradientFill? = nil) -> some View {
+        surface(skin, opacity: min(0.95, skin.contentOpacity), highlight: false, fill: extra, ticks: ticks, gradient: gradient)
     }
 
-    private func surface(_ skin: Skin, opacity: Double, highlight: Bool, fill extra: Color?, ticks: Bool?) -> some View {
+    /// A Customize fill or gradient lies over the glass tint, so it shows at its own strength.
+    private func surface(_ skin: Skin, opacity: Double, highlight: Bool, fill extra: Color?, ticks: Bool?, gradient: GradientFill?) -> some View {
         background(ZStack {
             skin.glassTint.opacity(opacity)
             if let extra { extra }
+            if let gradient { gradient }
         })
         .overlay(ZStack(alignment: .top) {
             if highlight, skin.topHighlight > 0 {

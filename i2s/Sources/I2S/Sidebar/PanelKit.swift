@@ -45,7 +45,11 @@ struct PanelBox<Content: View>: View {
     var body: some View {
         let s = element.flatMap { store?.style($0) } ?? ElementStyle()
         let depth = Double(s.depth ?? 0)
-        let fill = s.fill.map { Color(hex: $0, opacity: s.fillOpacity ?? 0.5) }
+        // A gradient is drawn over the glass (not behind it, where the glass dimmed it); it starts
+        // from the fill, so the plain fill is left out under it.
+        let gradient = s.gradient.map { GradientFill(from: s.gradientFrom ?? s.fill ?? 0x000000, to: $0, axis: s.gradientAxis ?? .vertical,
+                                                     opacity: s.fillOpacity ?? 0.5) }
+        let fill = gradient != nil ? nil : s.fill.map { Color(hex: $0, opacity: s.fillOpacity ?? 0.5) }
         let inner = content
             .padding(s.padding ?? 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -53,9 +57,9 @@ struct PanelBox<Content: View>: View {
         // The library and the EQ graph are the content layer (meimei `contentSurface`); the rest glass.
         let box = Group {
             if element == .libraryPanel || element == .eqGraph {
-                inner.contentSurface(skin, fill: fill, ticks: s.ticks)
+                inner.contentSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient)
             } else {
-                inner.glassSurface(skin, fill: fill, ticks: s.ticks)
+                inner.glassSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient)
             }
         }
         .overlay(ZStack {

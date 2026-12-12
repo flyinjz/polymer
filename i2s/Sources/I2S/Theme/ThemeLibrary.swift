@@ -92,6 +92,7 @@ extension ThemeManager {
         if coalesce == nil || coalesce != lastCoalesce {
             undoStack.append(theme)
             if undoStack.count > 200 { undoStack.removeFirst() }
+            onUndoStep?()
         }
         lastCoalesce = coalesce
         redoStack.removeAll()

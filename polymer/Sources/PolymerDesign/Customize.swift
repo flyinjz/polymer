@@ -212,6 +212,9 @@ public final class CustomizeState: Equatable {
     @ObservationIgnored private var cells: [String: CustomizeKeyCell] = [:]
     /// How many undo steps are kept.
     public static let undoLimit = 200
+    /// Called each time a change becomes a new undo step (not for the later parts of a coalesced
+    /// change), so an app can order this history with its own (one undo across both).
+    @ObservationIgnored public var onUndoStep: (@MainActor () -> Void)?
 
     public init() {}
 
@@ -506,6 +509,7 @@ public final class CustomizeState: Equatable {
         if coalesce == nil || coalesce != lastCoalesce {
             undoStack.append(document)
             if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
+            onUndoStep?()
         }
         lastCoalesce = coalesce
         redoStack.removeAll()

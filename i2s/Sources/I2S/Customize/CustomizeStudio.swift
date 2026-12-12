@@ -20,9 +20,9 @@ typealias CustomizeInspector = CustomizeStudio
 struct CustomizeStudio: View {
     let store: CustomizeStore
     let fonts: UIFonts
-    /// The window's theme and settings (`current`: the newest, the ones the window draws with).
-    var themes: ThemeManager = ThemeManager.current ?? ThemeManager()
-    var settings: AppSettings = AppSettings.current ?? AppSettings()
+    /// The window's theme and settings, passed in by the window that draws with them.
+    let themes: ThemeManager
+    let settings: AppSettings
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -51,15 +51,13 @@ private struct StudioHeader: View {
         let n = store.engine.selection.count
         let onTheme = store.tab == .theme
         let title = onTheme ? "theme · \(themes.theme.name)" : n > 1 ? "\(n) selected" : store.primary?.label ?? "nothing selected"
-        let canUndo = onTheme ? themes.canUndo : store.engine.canUndo
-        let canRedo = onTheme ? themes.canRedo : store.engine.canRedo
         return HStack(spacing: 6) {
             Text(title).font(ui.bold).foregroundStyle(n == 0 && !onTheme ? ui.theme.colors.textMuted : ui.theme.colors.textPrimary).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ui.square("\u{F054C}", enabled: canUndo) { onTheme ? themes.undo() : store.undo() }
-                .help(onTheme ? "Undo the last theme edit" : "Undo").accessibilityIdentifier("customize-undo")
-            ui.square("\u{F044E}", enabled: canRedo) { onTheme ? themes.redo() : store.redo() }
-                .help(onTheme ? "Redo the theme edit" : "Redo").accessibilityIdentifier("customize-redo")
+            ui.square("\u{F054C}", enabled: store.canUndoAll) { store.undoAll() }
+                .help("Undo (⌘Z): the last style or theme edit").accessibilityIdentifier("customize-undo")
+            ui.square("\u{F044E}", enabled: store.canRedoAll) { store.redoAll() }
+                .help("Redo (⇧⌘Z)").accessibilityIdentifier("customize-redo")
         }
         .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
         .frame(height: 37)

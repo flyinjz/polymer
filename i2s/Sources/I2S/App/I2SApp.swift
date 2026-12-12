@@ -52,6 +52,8 @@ struct I2S: PolymerApplication {
         PlayerCommands.register(in: commands, player: player)
         LibraryCommands.register(in: commands, browser: browser)
         ui.register(in: commands)
+        customize.register(in: commands)
+        customize.link(themes: themes)
         IconTheme.shared.apply(settings.data)
         settings.onChange = { IconTheme.shared.apply($0) }
         let artwork = library.artwork

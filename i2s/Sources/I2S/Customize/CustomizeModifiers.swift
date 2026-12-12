@@ -7,6 +7,7 @@ import Polymer
 
 private enum CustomizeStoreKey: EnvironmentKey { static var defaultValue: CustomizeStore? { nil } }
 private enum TextLookKey: EnvironmentKey { static let defaultValue = TextLook() }
+private enum ControlTintKey: EnvironmentKey { static var defaultValue: Color? { nil } }
 
 /// The text style in force: the enclosing text element's style and the window's tokens.
 struct TextLook: Equatable {
@@ -21,6 +22,12 @@ struct TextLook: Equatable {
 }
 
 extension EnvironmentValues {
+    /// A controls element's tint (its style colour): the resting colour of its icons and buttons.
+    var controlTint: Color? {
+        get { self[ControlTintKey.self] }
+        set { self[ControlTintKey.self] = newValue }
+    }
+
     var customizeStore: CustomizeStore? {
         get { self[CustomizeStoreKey.self] }
         set { self[CustomizeStoreKey.self] = newValue }
@@ -122,19 +129,21 @@ struct ElementView<Content: View>: View {
             content.environment(\.textLook, TextLook(style: store.style(element), textScale: look.textScale, typeface: look.typeface))
         } else {
             let s = store.style(element)
+            let tint = element.kind == .controls ? s.color.map { Color(hex: $0) } : nil
             if s.gradient == nil && s.radius == nil && s.opacity == nil {
-                content
+                if let tint { content.environment(\.controlTint, tint) } else { content }
             } else {
-                shaped(s)
+                shaped(s).environment(\.controlTint, tint)
             }
         }
     }
 
-    /// Panels and controls: the gradient behind, the corner radius, the opacity.
+    /// Panels and controls: the gradient behind (glass panels draw theirs over the glass, in
+    /// `PanelBox`), the corner radius, the opacity.
     private func shaped(_ s: ElementStyle) -> some View {
         content
-            .background(GradientFill(from: s.gradientFrom ?? s.fill ?? 0x000000, to: s.gradient, axis: s.gradientAxis ?? .vertical,
-                                     opacity: s.fillOpacity ?? 0.5))
+            .background(GradientFill(from: s.gradientFrom ?? s.fill ?? 0x000000, to: element.isGlassBox ? nil : s.gradient,
+                                     axis: s.gradientAxis ?? .vertical, opacity: s.fillOpacity ?? 0.5))
             .clipShape(RoundedRectangle(cornerRadius: s.radius ?? 0))
             .opacity(s.opacity ?? 1)
     }

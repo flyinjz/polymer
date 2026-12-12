@@ -8,7 +8,9 @@
 // Done: studio (CustomizeStudio.swift: Style/Elements/Theme/Window/Files, search, per-section reset),
 // per-element observation (StyleCell here, per-key cells in Polymer's CustomizeState), theme creator +
 // named themes + presets (Theme/ThemeLibrary.swift, theme.json v2 migrates), gradient/radius/tracking/shadow drawn.
-// Left: wire studio screens' App registration, gradient under PanelBox glass (Sidebar/ is not ours), icon tint.
+// 2026-12-12 gaps pass: themes/settings passed in, one ⌘Z/⇧⌘Z across style and theme edits (commands,
+// work unfocused), panel gradients over the glass, controls tint, the table no longer re-evaluates per style edit.
+// Left: wire studio screens' App registration.
 import Polymer
 
 enum InspectorTab: String, CaseIterable, Sendable {
@@ -105,7 +107,8 @@ final class CustomizeStore {
     }
 
     /// The track table's column order and widths, from header drags (part of the layout: undo, workspaces).
-    var tableColumns: TableColumns { _ = engine.revision; return engine.layout(TableColumns.self, named: "table") ?? TableColumns() }
+    /// Set only when they change, so a style edit does not re-evaluate the table.
+    private(set) var tableColumns = TableColumns()
 
     func setTableColumns(_ columns: TableColumns, coalesce: String? = nil) {
         engine.setLayout(columns == TableColumns() ? nil : columns, named: "table", coalesce: coalesce)
@@ -168,6 +171,58 @@ final class CustomizeStore {
 
     func undo() { engine.undo(); changed() }
     func redo() { engine.redo(); changed() }
+
+    // MARK: One undo for the studio (styles and the theme, in the order they were edited)
+
+    enum UndoKind { case style, theme }
+    @ObservationIgnored private var undoOrder: [UndoKind] = []
+    @ObservationIgnored private var redoOrder: [UndoKind] = []
+    @ObservationIgnored private weak var themes: ThemeManager?
+
+    /// Orders the theme's undo steps with the styles' (the window's theme; called by the studio).
+    func link(themes: ThemeManager) {
+        guard self.themes !== themes else { return }
+        self.themes = themes
+        themes.onUndoStep = { [weak self] in self?.recordStep(.theme) }
+        engine.onUndoStep = { [weak self] in self?.recordStep(.style) }
+    }
+
+    private func recordStep(_ kind: UndoKind) {
+        undoOrder.append(kind)
+        if undoOrder.count > 400 { undoOrder.removeFirst() }
+        redoOrder.removeAll()
+    }
+
+    private func can(_ kind: UndoKind, redo: Bool) -> Bool {
+        switch kind {
+        case .style: redo ? engine.canRedo : engine.canUndo
+        case .theme: redo ? themes?.canRedo ?? false : themes?.canUndo ?? false
+        }
+    }
+
+    var canUndoAll: Bool { engine.canUndo || themes?.canUndo ?? false }
+    var canRedoAll: Bool { engine.canRedo || themes?.canRedo ?? false }
+
+    /// Undoes the newest edit, style or theme (⌘Z while customizing).
+    func undoAll() { step(redo: false) }
+    /// Redoes the newest undone edit (⇧⌘Z).
+    func redoAll() { step(redo: true) }
+
+    private func step(redo: Bool) {
+        var kind: UndoKind?
+        while let k = redo ? redoOrder.popLast() : undoOrder.popLast() {
+            if can(k, redo: redo) { kind = k; break }
+        }
+        // Steps from before the link (or past its log) fall back to whichever side has one.
+        guard let k = kind ?? ([UndoKind.style, .theme].first { can($0, redo: redo) }) else { return }
+        if redo { undoOrder.append(k) } else { redoOrder.append(k) }
+        switch (k, redo) {
+        case (.style, false): self.undo()
+        case (.style, true): self.redo()
+        case (.theme, false): themes?.undo()
+        case (.theme, true): themes?.redo()
+        }
+    }
 
     func copyStyle(_ e: CustomElement) { clipboard = style(e) }
 
@@ -274,6 +329,8 @@ final class CustomizeStore {
             if t != tokens { tokens = t }
             let l = engine.layout(PaneLayout.self, named: "panes") ?? .standard
             if l != layout { layout = l }
+            let c = engine.layout(TableColumns.self, named: "table") ?? TableColumns()
+            if c != tableColumns { tableColumns = c }
         }
     }
 
@@ -295,6 +352,34 @@ final class CustomizeStore {
         try? files.createDirectory(Path.parent(file))
         try? files.writeAtomically(Array(engine.exportJSON().pretty.utf8), to: file)
         savedRevision = engine.revision
+    }
+}
+
+extension CustomizeStore {
+    /// Customize mode's keys, live only while customizing: ⌘Z / ⇧⌘Z undo and redo style and theme
+    /// edits in the order they were made, Escape leaves, the arrows nudge the selection (⇧: 10 pt).
+    /// Commands rather than a key handler on the window, so they work with nothing focused.
+    func register(in registry: CommandRegistry) {
+        let on: @MainActor @Sendable () -> Bool = { [weak self] in self?.isCustomizing ?? false }
+        var list = [
+            Command(id: "customize.undo", title: "Undo Customize Edit", category: "Customize", shortcut: KeyShortcut("z", modifiers: .command),
+                    isEnabled: on) { [weak self] in self?.undoAll() },
+            Command(id: "customize.redo", title: "Redo Customize Edit", category: "Customize", shortcut: KeyShortcut("z", modifiers: [.command, .shift]),
+                    isEnabled: on) { [weak self] in self?.redoAll() },
+            Command(id: "customize.done", title: "Done Customizing", category: "Customize", shortcut: KeyShortcut(.escape),
+                    isEnabled: on) { [weak self] in self?.isCustomizing = false },
+        ]
+        let arrows: [(KeyEquivalent, String, Double, Double)] = [(.leftArrow, "Left", -1, 0), (.rightArrow, "Right", 1, 0), (.upArrow, "Up", 0, -1), (.downArrow, "Down", 0, 1)]
+        for (key, name, dx, dy) in arrows {
+            for big in [false, true] {
+                let step = big ? 10.0 : 1.0
+                list.append(Command(id: CommandID("customize.nudge\(name)\(big ? "10" : "")"), title: "Nudge \(name)\(big ? " 10 pt" : "")", category: "Customize",
+                                    shortcut: KeyShortcut(key, modifiers: big ? .shift : []), isEnabled: on) { [weak self] in
+                    self?.nudge(dx: dx * step, dy: dy * step)
+                })
+            }
+        }
+        registry.register(list)
     }
 }
 

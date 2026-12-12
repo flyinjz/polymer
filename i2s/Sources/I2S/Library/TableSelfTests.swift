@@ -115,7 +115,7 @@ enum TableSelfTests {
             tree.update()
         }
         p.expect(TrackTable.order(store.tableColumns).firstIndex(of: "title") ?? 0 > 1, "dragging Title moves it: \(store.tableColumns.order)")
-        store.engine.undo()
+        store.undo()
         p.expect(store.tableColumns == TableColumns(), "the move is one undo step")
 
         // Remove from library leaves the table and the next scan.

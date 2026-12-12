@@ -71,7 +71,7 @@ struct MainWindow: View {
                     .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15)))
             }
             if customize.isCustomizing {
-                CustomizeInspector(store: customize, fonts: fonts)
+                CustomizeInspector(store: customize, fonts: fonts, themes: themes, settings: settings)
                     .frame(width: 304)
                     .padding(EdgeInsets(top: 47, leading: 0, bottom: 14, trailing: 14))
             }
@@ -80,23 +80,14 @@ struct MainWindow: View {
         .foregroundStyle(theme.colors.textPrimary)
         .background(WindowBackdrop(skin: skin, themes: themes, player: player))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onKeyPress(keys: [.escape, .upArrow, .downArrow, .leftArrow, .rightArrow]) { press in
-            guard customize.isCustomizing else { return .ignored }
-            let step = press.modifiers.contains(.shift) ? 10.0 : 1.0
-            switch press.key {
-            case .escape: customize.isCustomizing = false
-            case .upArrow: customize.nudge(dx: 0, dy: -step)
-            case .downArrow: customize.nudge(dx: 0, dy: step)
-            case .leftArrow: customize.nudge(dx: -step, dy: 0)
-            default: customize.nudge(dx: step, dy: 0)
-            }
-            return .handled
-        }
         .librarySheets(browser: browser)
         .theme(theme)
         .upNextSheet(player: player)
         .metadataSheets(manager: LibraryManager.shared, settings: settings)
-        .onChange(of: 0, initial: true) { _, _ in ui.openWindow = openWindow }
+        .onChange(of: 0, initial: true) { _, _ in
+            ui.openWindow = openWindow
+            customize.link(themes: themes)
+        }
     }
 
     /// The palette's commands that need the window (meimei `PaletteCommand` in MainWindowView).

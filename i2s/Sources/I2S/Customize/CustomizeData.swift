@@ -47,6 +47,14 @@ enum CustomElement: String, CaseIterable, Sendable {
         }
     }
 
+    /// Panels drawn by `PanelBox`, which lays their fill and gradient over the glass.
+    var isGlassBox: Bool {
+        switch self {
+        case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .eqGraph, .eqPanels: true
+        default: false
+        }
+    }
+
     /// The page a section belongs to.
     var page: PageID? { PageID.allCases.first { $0.sections.contains(self) } }
 

@@ -221,7 +221,10 @@ private struct ControlSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ui.section("look", id: "look", reset: ui.when(s.opacity != nil || s.radius != nil) { store.edit { $0.opacity = nil; $0.radius = nil } })
+            ui.section("look", id: "look", reset: ui.when(s.opacity != nil || s.radius != nil || s.color != nil) {
+                store.edit { $0.opacity = nil; $0.radius = nil; $0.color = nil }
+            })
+            ui.row("tint") { ColorField(ui: ui, id: "control-tint", value: s.color, none: "theme") { c in store.edit { $0.color = c } } }
             ui.row("opacity") {
                 ui.slider(s.opacity ?? 1, 0.1...1, text: ui.percent(s.opacity ?? 1), id: "control-opacity",
                           { v in store.edit(coalesce: "opacity") { $0.opacity = v > 0.995 ? nil : (v * 100).rounded() / 100 } },

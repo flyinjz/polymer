@@ -10,6 +10,7 @@ struct IconButton: View, Equatable {
     var color: Color? = nil
     let action: @MainActor () -> Void
     @Environment(\.theme) private var theme
+    @Environment(\.controlTint) private var tint
 
     nonisolated static func == (a: IconButton, b: IconButton) -> Bool {
         a.glyph == b.glyph && a.font == b.font && a.width == b.width && a.color == b.color
@@ -17,7 +18,7 @@ struct IconButton: View, Equatable {
 
     var body: some View {
         Button(action: action) {
-            Text(glyph).font(font).foregroundStyle(color ?? theme.colors.textSecondary)
+            Text(glyph).font(font).foregroundStyle(color ?? tint ?? theme.colors.textSecondary)
                 .frame(width: width, height: 28)
         }
         .help(Glyph.help(glyph))

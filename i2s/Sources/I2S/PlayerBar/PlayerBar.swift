@@ -246,13 +246,14 @@ struct TransportButton: View, Equatable {
     let action: @MainActor () -> Void
     @State private var hovering = false
     @Environment(\.theme) private var theme
+    @Environment(\.controlTint) private var tint
 
     nonisolated static func == (a: TransportButton, b: TransportButton) -> Bool {
         a.glyph == b.glyph && a.font == b.font && a.width == b.width && a.isActive == b.isActive && a.rest == b.rest && a.help == b.help
     }
 
     var body: some View {
-        let color = isActive ? theme.colors.accent : hovering ? theme.colors.textPrimary : rest ?? theme.colors.textSecondary
+        let color = isActive ? theme.colors.accent : hovering ? theme.colors.textPrimary : tint ?? rest ?? theme.colors.textSecondary
         Button(action: action) {
             Text(glyph).font(font).foregroundStyle(color).frame(width: width, height: 28)
         }

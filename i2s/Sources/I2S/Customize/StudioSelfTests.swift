@@ -9,6 +9,7 @@ enum StudioSelfTests {
             AppSelfTest("customize-perf", description: "A style edit, a hover, a selection and a scale re-evaluate only the views that show them") { perf(fonts) },
             AppSelfTest("customize-studio", description: "Studio: section reset, eye, search, gradient, radius, letter spacing and shadow on screen") { studio(fonts) },
             AppSelfTest("customize-theme", description: "Theme creator: presets, edits with undo, save, duplicate, rename, delete, tint, the Theme tab") { themeCreator(fonts) },
+            AppSelfTest("customize-undo-studio", description: "⌘Z and ⇧⌘Z while customizing undo and redo style and theme edits in the order they were made") { undo(fonts) },
             AppSelfTest("customize-theme-file", description: "theme.json keeps the saved themes; an older bare theme.json migrates; theme JSON import") { themeFile() },
         ]
     }
@@ -39,6 +40,41 @@ enum StudioSelfTests {
         return tree
     }
 
+    // MARK: Undo
+
+    @MainActor static func undo(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let store = CustomizeStore()
+        let themes = ThemeManager(theme: AppTheme())
+        let tree = window(fonts, store, themes: themes)
+        let commands = CommandRegistry()
+        store.register(in: commands)
+        @discardableResult func key(_ k: String) -> Bool { commands.handleKeyPress(KeyPress(k)!) }
+        store.isCustomizing = true
+        tree.update()
+        store.edit([.playerTitle]) { $0.sizeScale = 1.2 }
+        themes.edit { $0.radius = 7 }
+        store.edit([.statusBar]) { $0.fillOpacity = 0.5 }
+        func state() -> String { "title \(store.style(.playerTitle).sizeScale ?? 1), radius \(themes.theme.radius), status \(store.style(.statusBar).fillOpacity ?? 0)" }
+        key("cmd+z")
+        p.expect(store.style(.statusBar).isEmpty && themes.theme.radius == 7, "first ⌘Z: \(state())")
+        key("cmd+z")
+        p.expect(themes.theme.radius == AppTheme().radius && store.style(.playerTitle).sizeScale == 1.2, "second ⌘Z undoes the theme: \(state())")
+        key("cmd+shift+z")
+        p.expect(themes.theme.radius == 7 && store.style(.statusBar).isEmpty, "⇧⌘Z redoes the theme: \(state())")
+        key("cmd+z"); key("cmd+z")
+        p.expect(store.style(.playerTitle).isEmpty && !store.canUndoAll, "everything undone: \(state())")
+        // Not customizing, ⌘Z is left alone.
+        store.edit([.playerTitle]) { $0.sizeScale = 1.1 }
+        store.isCustomizing = true
+        store.engine.select(CustomElement.playerTitle.rawValue)
+        p.expect(key("down") && key("shift+right") && store.customization(.playerTitle).offset == Point(x: 10, y: 1),
+                 "the arrows did not nudge the selection: \(store.customization(.playerTitle).offset)")
+        p.expect(key("escape") && !store.isCustomizing, "Escape did not leave customize mode")
+        p.expect(!key("cmd+z") && store.style(.playerTitle).sizeScale == 1.1, "⌘Z outside customize changed styles")
+        return p.list
+    }
+
     // MARK: Perf
 
     @MainActor static func perf(_ fonts: UIFonts) -> [String] {
@@ -55,6 +91,13 @@ enum StudioSelfTests {
         let panel = bodies(tree, 10, top: &top) { i in store.edit([.statusBar], coalesce: "fill") { $0.fill = 0x7961DE; $0.fillOpacity = 0.2 + Double(i) * 0.05 } }
         log("panel edit", panel)
         p.expect(panel <= 12, "a panel style edit re-evaluated \(panel) view bodies (limit 12): \(top)")
+        // The track table reads only its columns: a style edit elsewhere leaves it alone.
+        tree.bodyLog = []
+        store.edit([.statusBar]) { $0.fillOpacity = 0.9 }
+        tree.update()
+        let table = (tree.bodyLog ?? []).filter { $0.hasPrefix("TrackTable") || $0.hasPrefix("PolymerTable") }
+        tree.bodyLog = nil
+        p.expect(table.isEmpty, "a style edit re-evaluated the track table: \(table)")
         // Customizing: hover outlines and the studio's tab follow only what changed.
         store.isCustomizing = true
         tree.update()
@@ -110,6 +153,31 @@ enum StudioSelfTests {
         let noGradient = CustomizeSelfTests.render(tree)
         store.edit { $0.setGradient(0xE0475B) }
         p.expect(CustomizeSelfTests.render(tree) != noGradient, "the gradient changes nothing on screen")
+        // A glass panel's gradient lies over the glass at its own strength (it was dimmed under it).
+        store.edit { $0.setGradient(nil); $0.fill = 0xFF2020; $0.fillOpacity = 1; $0.setGradient(0xFF2020) }
+        if let c = tree.point(ofID: "statusBar") {
+            let image = CustomizeSelfTests.render(tree), k = Double(image.width) / 1240
+            let px = image[Int(c.x * k) - 300, Int(c.y * k)]
+            p.expect(px.r > 240 && px.g < 50, "the status bar's opaque red gradient shows as \(px.r),\(px.g),\(px.b) (dimmed by the glass)")
+        } else {
+            p.expect(false, "no status bar")
+        }
+        // A controls element's tint colours its icons at rest.
+        func reddest(_ id: String) -> Int {
+            guard let c = tree.point(ofID: id) else { return -1 }
+            let image = CustomizeSelfTests.render(tree), k = Double(image.width) / 1240
+            var best = 0
+            for y in Int((c.y - 10) * k)...Int((c.y + 10) * k) { for x in Int((c.x - 10) * k)...Int((c.x + 10) * k) {
+                let px = image[x, y]; best = max(best, Int(px.r) - Int(px.g))
+            } }
+            return best
+        }
+        let untinted = reddest("next")
+        store.edit([.transportButtons]) { $0.color = 0xFF2020 }
+        let tinted = reddest("next")
+        p.expect(untinted < 30 && tinted > 150, "the transport tint does not reach the Next icon (\(untinted) -> \(tinted))")
+        store.edit([.transportButtons]) { $0.color = nil }
+        store.reveal(.statusBar)
         store.edit { $0.radius = nil }
         let square = CustomizeSelfTests.render(tree)
         store.edit { $0.radius = 12 }

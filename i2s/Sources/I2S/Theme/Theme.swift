@@ -252,6 +252,8 @@ final class ThemeManager {
     @ObservationIgnored var undoStack: [AppTheme] = []
     @ObservationIgnored var redoStack: [AppTheme] = []
     @ObservationIgnored var lastCoalesce: String?
+    /// Called each time an edit becomes a new undo step (the studio orders theme and style undo).
+    @ObservationIgnored var onUndoStep: (@MainActor () -> Void)?
     /// Bumped on every undoable change, so undo buttons refresh.
     var historyRevision = 0
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -269,12 +271,7 @@ final class ThemeManager {
     @ObservationIgnored var coverSource: @Sendable (String) -> Bitmap? = { BackdropArtwork.fixtureCover($0) }
 
     /// `folder` nil: nothing is read or written (screens and tests).
-    /// The newest manager: the one the app (or a screen) draws with. The Customize studio's theme
-    /// creator edits it, since the studio is built without a reference to it.
-    static weak var current: ThemeManager?
-
     init(folder: String? = nil, files: any FileSystem = Platform.files, theme: AppTheme? = nil) {
-        defer { Self.current = self }
         file = folder.map { Path.join($0, Self.fileName) }
         self.files = files
         if let theme {
