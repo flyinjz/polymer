@@ -260,9 +260,10 @@ struct TransportButton: View, Equatable {
     }
 }
 
-/// Dims the label while it is pressed.
+/// Dims the label while it is pressed, easing over 0.1 s (meimei `GlyphButtonStyle`).
 struct PressDip: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }

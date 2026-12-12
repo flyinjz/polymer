@@ -156,6 +156,6 @@ struct I2S: PolymerApplication {
         }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
-            + DownloadsSelfTests.all(fonts: fonts)
+            + DownloadsSelfTests.all(fonts: fonts) + FeelSelfTests.all(fonts: fonts)
     }
 }

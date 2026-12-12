@@ -1,0 +1,59 @@
+// Feel pass (perf, motion, parity against meimei). Status:
+// done: rect/image/byte paths of Canvas 2-3x faster, table hover per row, colours animate (Polymer);
+//       sidebar hover fade, press dip, slider knob fade, genres slide (i2s).
+// next: palette and menu appear fades, cover backdrop crossfade, pill/icon button hover fades,
+//       layout parity walk against meimei (Tests/Reference/main-default.png).
+import Polymer
+
+/// The motion meimei gives its controls (hover fades, press dips, the slider knob), checked
+/// headlessly: each starts an animation, ticks without evaluating view bodies and settles.
+enum FeelSelfTests {
+    @MainActor static func all(fonts: UIFonts) -> [AppSelfTest] {
+        [AppSelfTest("feel", description: "Hover fades, press dips and the slider knob animate as in meimei, ticking without view bodies") {
+            main(fonts)
+        }]
+    }
+
+    @MainActor static func main(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+        let (tree, _, _, _) = TableSelfTests.window(library, fonts)
+        /// `seconds` of motion; a control with a tooltip also fades that in after `Tooltip.delay`.
+        func settles(_ what: String, within seconds: Double, tooltip: Bool = false) {
+            tree.update()
+            p.expect(tree.hasActiveAnimations, "\(what) does not animate")
+            let evals = tree.bodyEvaluations
+            _ = tree.tick(seconds / 2)
+            p.expect(tree.bodyEvaluations == evals, "\(what) evaluated view bodies while animating")
+            _ = tree.tick(seconds / 2 + 0.01 + (tooltip ? Tooltip.delay + 0.08 : 0))
+            p.expect(!tree.hasActiveAnimations, "\(what) does not settle within \(seconds) s")
+            _ = tree.render(background: Theme.i2s.colors.background)
+        }
+        // A browse row's hover fill fades in and out (0.12 s).
+        if let row = tree.point(ofText: "Recently Added") {
+            tree.pointerMoved(to: row)
+            settles("a browse row's hover fill", within: 0.12)
+            tree.pointerMoved(to: Point(x: 620, y: 400))
+            settles("a browse row's hover fill leaving", within: 0.12)
+        } else {
+            p.expect(false, "no Recently Added row")
+        }
+        // The transport dips while pressed (0.1 s).
+        if let play = tree.point(ofID: "play-pause") {
+            tree.pointerDown(at: play)
+            settles("the play button's press dip", within: 0.1, tooltip: true)
+            _ = tree.pointerUp(at: Point(x: play.x + 300, y: play.y))
+            settles("the play button's release", within: 0.1)
+        } else {
+            p.expect(false, "no play button")
+        }
+        // The seek bar's knob fades in under the pointer (0.12 s).
+        if let seek = tree.point(ofID: "seek") {
+            tree.pointerMoved(to: seek)
+            settles("the seek bar's knob", within: 0.12)
+        } else {
+            p.expect(false, "no seek bar")
+        }
+        return p.list
+    }
+}

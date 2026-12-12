@@ -34,8 +34,10 @@ struct BarSlider: View, Equatable {
                 Color(white: 1).frame(width: 11, height: 11)
                     .shadow(color: Color(white: 0, opacity: 0.3), radius: 1.5, x: 0, y: 0.5)
                     .offset(x: x - 5.5)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.12), value: active)
         .frame(width: width, height: 14, alignment: .leading)
         .background(Color(white: 0, opacity: 0.0001))
         .frameAnchor(anchor)

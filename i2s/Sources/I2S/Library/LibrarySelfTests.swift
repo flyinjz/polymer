@@ -112,11 +112,13 @@ enum LibrarySelfTests {
         p.expect(!genres.isEmpty && genres.reduce(0) { $0 + $1.count } == library.trackCount, "genre counts cover the library")
         p.expect(AppSelfTests.shows(tree, "genres") && !listed(genres[0].name), "genres start folded")
         p.expect(tree.click(id: "genres-toggle"), "the genres chevron cannot be clicked")
+        _ = tree.tick(0.5)   // the rows slide in over 0.2 s
         p.expect(browser.genresExpanded && genres.allSatisfy { listed($0.name) }, "the chevron opens the genres")
         tree.click(id: "genre-" + genres[0].name)
         p.expect(browser.section == .genre(genres[0].name) && browser.rows.count == genres[0].count && AppSelfTests.shows(tree, "Genre"),
                  "a genre row shows its songs under a Genre eyebrow (\(browser.rows.count))")
         tree.click(id: "genres-toggle")
+        _ = tree.tick(0.5)   // the folded rows slide out over 0.2 s
         p.expect(listed(genres[0].name) && (genres.count < 2 || !listed(genres[1].name)),
                  "folded, the showing genre stays listed")
 

@@ -29,6 +29,7 @@ struct LibraryList: View {
                             if browser.genresExpanded || browser.section == .genre(node.name) {
                                 item(PanelGlyph.genre, .genre(node.name), node.count, title: node.name.isEmpty ? "No Genre" : node.name)
                                     .accessibilityIdentifier("genre-" + node.name)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
                             }
                         }
                     }
@@ -58,7 +59,7 @@ struct LibraryList: View {
                 .foregroundStyle(theme.colors.textDisabled)
                 .frame(width: 18, height: 18)
                 .contentShape(Rectangle())
-                .onTapGesture { browser.genresExpanded.toggle() }
+                .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { browser.genresExpanded.toggle() } }
                 .help(browser.genresExpanded ? "Hide genres" : "Show genres")
                 .accessibilityIdentifier("genres-toggle")
                 .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 6))
@@ -67,7 +68,26 @@ struct LibraryList: View {
     }
 
     private func item(_ glyph: String, _ target: LibrarySection, _ count: Int?, title: String? = nil) -> some View {
+        LibraryListRow(browser: browser, type: type, glyph: glyph, target: target, count: count, title: title)
+    }
+}
+
+/// One browse row (meimei `SidebarRow`): the hover fill fades in and out over 0.12 s.
+private struct LibraryListRow: View {
+    let browser: Browser
+    let type: PanelType
+    let glyph: String
+    let target: LibrarySection
+    let count: Int?
+    let title: String?
+    @State private var hovering = false
+    @Environment(\.theme) private var theme
+    @Environment(\.appActions) private var actions
+    @Environment(\.customizeStore) private var store
+
+    var body: some View {
         let selected = browser.section == target
+        let browser = browser, target = target
         return HStack(spacing: 0) {
             Text(glyph).font(type.icon(12)).foregroundStyle(selected ? theme.colors.accent : theme.colors.textMuted)
                 .frame(width: 22, alignment: .leading).padding(EdgeInsets(top: 0, leading: 1.5, bottom: 0, trailing: -1.5))
@@ -79,7 +99,9 @@ struct LibraryList: View {
         }
         .padding(horizontal: 10)
         .frame(height: 27)
-        .background(selected ? Color(white: 1, opacity: 0.04) : Color(white: 0, opacity: 0.0001))
+        .background(selected ? Color(white: 1, opacity: 0.04) : hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .onHover { hovering = $0 }
         .onTapGesture { browser.open(target) }
         .sectionMenu(target, actions: actions, store: store, element: .sidebarRows)
         .likeDrop(target == .liked ? browser.library : nil)
