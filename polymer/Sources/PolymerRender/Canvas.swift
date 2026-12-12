@@ -19,6 +19,18 @@ public struct Canvas {
     /// instead of blurring again (`DisplayList.damage(since:)` says when that holds).
     public var keepsBlurs = false
     private var keptBlurs: [DisplayItem: [Float]] = [:]
+    /// Keep the composite of a list's leading whole-canvas items (a window's backdrop: the
+    /// background, a cover image, a dim) and copy it into damaged regions instead of drawing
+    /// those items again, while they stay the same (a scroll over the cover redraws only what
+    /// is on it). Every region must be cleared to this colour before `draw(_:in:)`, as
+    /// `ViewTree` does; nil (the default) keeps nothing.
+    public var backdropBackground: Color? {
+        didSet { if backdropBackground != oldValue { backdropItems = []; backdropPixels = [] } }
+    }
+    private var backdropItems: [DisplayItem] = []
+    private var backdropPixels: [Float] = []
+    /// The leading whole-canvas items of the last frame, kept once a second frame has the same.
+    private var backdropSeen: [DisplayItem] = []
     private var blurScratch = BlurScratch()
     private var imageColumns = ImageColumns()
     /// Drawing is limited to this pixel rectangle.
@@ -831,8 +843,6 @@ public struct Canvas {
         let region = (region ?? canvasRect).clamped(to: canvasRect)
         guard !region.isEmpty else { return }
         let savedClip = clip, savedOrigin = origin
-        var cachedClipPaths: [Path] = []
-        var cachedClipMask = CoverageMask.empty
         // A kept blur covering the whole region overwrites everything drawn before it: start there.
         var first = 0
         if keepsBlurs, !keptBlurs.isEmpty {
@@ -843,7 +853,19 @@ public struct Canvas {
                 if box.contains(region), !region.contains(box), keptBlurs[item] != nil { first = k; break }
             }
         }
-        for item in list.items[first...] where item.bounds.intersects(region) {
+        let kept = keptBackdropCount(list)
+        if kept > 0 {
+            copyBackdrop(into: region)
+            first = max(first, kept)
+        }
+        drawItems(list.items[first...], region: region, canvasRect: canvasRect)
+        clip = savedClip; origin = savedOrigin
+    }
+
+    private mutating func drawItems(_ items: ArraySlice<DisplayItem>, region: PixelRect, canvasRect: PixelRect) {
+        var cachedClipPaths: [Path] = []
+        var cachedClipMask = CoverageMask.empty
+        for item in items where item.bounds.intersects(region) {
             clip = item.clip.clamped(to: region)
             origin = item.origin
             if item.clipPaths.isEmpty {
@@ -869,7 +891,66 @@ public struct Canvas {
                 drawClipped(item, activeClip: clip, clipMask: cachedClipMask, region: region)
             }
         }
+    }
+
+    /// How many leading items of `list` cover the whole canvas plainly (no clip path, no blur).
+    private func backdropPrefix(_ list: DisplayList) -> Int {
+        let canvasRect = PixelRect(x: 0, y: 0, width: width, height: height)
+        var n = 0
+        for item in list.items {
+            guard item.clipPaths.isEmpty, item.bounds.contains(canvasRect), item.clip.contains(canvasRect) else { break }
+            if case .backdropBlur = item.operation { break }
+            n += 1
+        }
+        return n
+    }
+
+    /// The number of leading items of `list` the kept backdrop stands for (0: none kept for it).
+    public func keptBackdropCount(_ list: DisplayList) -> Int {
+        guard backdropBackground != nil, !backdropItems.isEmpty, backdropPixels.count == pixels.count,
+              list.items.count >= backdropItems.count,
+              list.items[0..<backdropItems.count].elementsEqual(backdropItems),
+              backdropPrefix(list) == backdropItems.count else { return 0 }
+        return backdropItems.count
+    }
+
+    private mutating func copyBackdrop(into region: PixelRect) {
+        let w = width
+        backdropPixels.withUnsafeBufferPointer { src in
+            pixels.withUnsafeMutableBufferPointer { dst in
+                for y in region.y..<(region.y + region.height) {
+                    let o = (y * w + region.x) * 4
+                    (dst.baseAddress! + o).update(from: src.baseAddress! + o, count: region.width * 4)
+                }
+            }
+        }
+    }
+
+    /// Call once per frame after drawing `list`: keeps its backdrop (see `backdropBackground`)
+    /// when the frame before had the same one, so a backdrop that changes every frame
+    /// (a resize, a crossfade) never pays for keeping it.
+    public mutating func keepBackdrop(of list: DisplayList) {
+        guard let background = backdropBackground else { return }
+        let n = backdropPrefix(list)
+        let prefix = list.items[0..<n]
+        guard n > 0, prefix.elementsEqual(backdropSeen) else {
+            if !prefix.elementsEqual(backdropSeen) { backdropSeen = Array(prefix) }
+            return
+        }
+        guard keptBackdropCount(list) != n else { return }
+        // Draw the backdrop alone over the whole canvas, into its own buffer.
+        let canvasRect = PixelRect(x: 0, y: 0, width: width, height: height)
+        let savedClip = clip, savedOrigin = origin
+        var frame: [Float] = []
+        swap(&frame, &pixels)
+        if backdropPixels.count != frame.count { backdropPixels = [Float](repeating: 0, count: frame.count) }
+        swap(&pixels, &backdropPixels)
+        clear(canvasRect, to: background)
+        drawItems(prefix, region: canvasRect, canvasRect: canvasRect)
+        swap(&pixels, &backdropPixels)
+        swap(&frame, &pixels)
         clip = savedClip; origin = savedOrigin
+        backdropItems = Array(prefix)
     }
 
     private func clipCoverageMask(for clipPaths: [Path]) -> CoverageMask {

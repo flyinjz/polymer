@@ -49,6 +49,12 @@ public final class ViewTree {
     public private(set) var scrollBlits: [ScrollBlit] = []
     /// What the last `render()` drew, in drawing order.
     public var displayList: DisplayList? { lastList }
+    /// Leading items of the last frame drawn from the canvas's kept backdrop
+    /// (`Canvas.backdropBackground`): 0 while the backdrop is drawn afresh.
+    public var keptBackdropItemCount: Int {
+        guard let canvas = frameCanvas, let list = lastList else { return 0 }
+        return canvas.keptBackdropCount(list)
+    }
 
     /// Environment of the root view. `displayScale` is the pixels per point images are drawn at.
     public var environment: EnvironmentValues { didSet { needsResolve = true } }
@@ -205,11 +211,14 @@ public final class ViewTree {
             scrollBlits = plan.blits
             damage = plan.damage
             for b in plan.blits { canvas.scroll(b.rect, dx: b.dx, dy: b.dy) }
+            // A kept backdrop is copied over each region, so clearing it first would be wasted.
+            let clears = canvas.keptBackdropCount(list) == 0
             for r in plan.damage {
-                canvas.clear(r, to: background)
+                if clears { canvas.clear(r, to: background) }
                 canvas.draw(list, in: r)
             }
             canvas.keepBlurs(of: list)
+            canvas.keepBackdrop(of: list)
             if var bitmap = frameBitmap {
                 frameBitmap = nil   // unique again once the caller let go of the last frame
                 for b in plan.blits { bitmap.scroll(b.rect, dx: b.dx, dy: b.dy) }
@@ -223,7 +232,9 @@ public final class ViewTree {
             var canvas = PolymerRender.Canvas(width: w, height: h, scale: scale, background: background)
             canvas.glyphCache = glyphCache
             canvas.keepsBlurs = true
+            canvas.backdropBackground = background
             canvas.draw(list)
+            canvas.keepBackdrop(of: list)
             scrollBlits = []
             damage = w > 0 && h > 0 ? [list.fullRect] : []
             frameCanvas = canvas
