@@ -22,18 +22,19 @@ struct TopBar: View {
                 Spacer()
                 HStack(spacing: 6) {
                     // meimei: Downloads with Soulseek off opens Settings → Sources, which explains it.
-                    Button { AppWindows.openDownloads(ui: ui, openWindow: openWindow) } label: { icon(Glyph.download) }.accessibilityIdentifier("downloads")
-                        .help("Downloads (⇧⌘D)")
-                    Button { openWindow(id: AppWindows.library) } label: { icon(Glyph.library) }
-                        .accessibilityIdentifier("library")
-                        .help("Library")
-                    Button { customize.isCustomizing.toggle() } label: {
-                        Text(Glyph.brush).font(fonts.icon)
-                            .foregroundStyle(customize.isCustomizing ? theme.colors.accent : theme.colors.textSecondary)
-                            .frame(width: 28, height: 28)
+                    // meimei `TitleStrip`: bare glyph buttons (`TransportButton`) that brighten under
+                    // the pointer and dip while pressed.
+                    TransportButton(glyph: Glyph.download, font: fonts.icon, width: 28, help: "Downloads (⇧⌘D)") {
+                        AppWindows.openDownloads(ui: ui, openWindow: openWindow)
                     }
+                    .accessibilityIdentifier("downloads")
+                    TransportButton(glyph: Glyph.library, font: fonts.icon, width: 28, help: "Library") {
+                        openWindow(id: AppWindows.library)
+                    }
+                    .accessibilityIdentifier("library")
+                    TransportButton(glyph: Glyph.brush, font: fonts.icon, width: 28, isActive: customize.isCustomizing,
+                                    help: "Customize") { customize.isCustomizing.toggle() }
                     .accessibilityIdentifier("customize")
-                    .help("Customize")
                 }
                 .element(.toolbarButtons)
             }
@@ -58,12 +59,6 @@ struct TopBar: View {
         .frame(width: 11, height: 9)
         .border(c, width: 1)
         .frame(width: 28, height: 28)
-    }
-
-    /// A toolbar icon.
-    private func icon(_ glyph: String) -> some View {
-        Text(glyph).font(fonts.icon).foregroundStyle(theme.colors.textSecondary).frame(width: 28, height: 28)
-            .help(Glyph.help(glyph))
     }
 
     /// "customize", what the pointer can do, and Done.
