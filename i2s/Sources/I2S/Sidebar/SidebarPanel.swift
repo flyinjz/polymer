@@ -99,7 +99,7 @@ private struct LibraryListRow: View {
         }
         .padding(horizontal: 10)
         .frame(height: 27)
-        .background(selected ? Color(white: 1, opacity: 0.04) : hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
+        .background(selected ? theme.colors.selection : hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
         .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }
         .onTapGesture { browser.open(target) }

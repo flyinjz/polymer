@@ -136,7 +136,7 @@ private struct PlaylistRow: View, Equatable {
         }
         .frame(height: 42)
         .padding(EdgeInsets(top: 0, leading: 12.5, bottom: 0, trailing: 11))
-        .background(isSelected ? Color(white: 1, opacity: 0.04) : Color(white: 0, opacity: 0.0001))
+        .background(isSelected ? theme.colors.selection : Color(white: 0, opacity: 0.0001))
         .onTapGesture { browser.open(section) }
         .sectionMenu(section, actions: actions, store: store, element: .railRows)
     }
