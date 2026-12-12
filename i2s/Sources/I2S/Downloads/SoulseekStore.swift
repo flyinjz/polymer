@@ -270,26 +270,26 @@ final class SoulseekStore {
     /// Raven Tunnel: nil while stopped, else its loopback SOCKS5 port.
     private(set) var tunnelPort: UInt16?
     private(set) var tunnelError: String?
-    private(set) var searches: [Search] = []
+    var searches: [Search] = []
     var selectedSearch: UUID?
     /// Newest first. The arrays change only when transfers come and go; each box changes on its own.
-    private(set) var downloads: [TransferBox] = []
+    var downloads: [TransferBox] = []
     private(set) var uploads: [TransferBox] = []
-    private(set) var sharedFolders = 0
-    private(set) var sharedFiles = 0
+    var sharedFolders = 0
+    var sharedFiles = 0
     private(set) var indexingShares = false
-    private(set) var browsing: [String: BrowseState] = [:]
+    var browsing: [String: BrowseState] = [:]
     /// When each open file-list request was sent, and how much of the list has arrived.
-    private(set) var browseStarted: [String: Date] = [:]
-    private(set) var browseProgress: [String: ListProgress] = [:]
+    var browseStarted: [String: Date] = [:]
+    var browseProgress: [String: ListProgress] = [:]
     /// What the connection did, newest last: shown in setup and on the account page.
-    private(set) var sessionLog: [LogLine] = []
+    var sessionLog: [LogLine] = []
     /// What other users and transfers did, newest first: the title bar shows the latest.
     private(set) var activity: [Activity] = []
     /// Open peer connections, as the engine last reported.
-    private(set) var connections = 0
+    var connections = 0
     /// Newest activity first. Kept in memory only: gone when i2s quits.
-    private(set) var conversations: [Conversation] = []
+    var conversations: [Conversation] = []
     var openConversation: String?
     /// The Messages page is on screen: messages to the open conversation arrive read.
     @ObservationIgnored var messagesVisible = false

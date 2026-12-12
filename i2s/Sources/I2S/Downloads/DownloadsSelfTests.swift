@@ -8,6 +8,7 @@ enum DownloadsSelfTests {
     @MainActor static func all(fonts: UIFonts) -> [AppSelfTest] {
         [AppSelfTest("downloads-syntax", description: "Search syntax, filters, assist and the results cache (meimei's checks, 20k folders)") { syntax() },
          AppSelfTest("downloads-store", description: "The store on the fake network: sign in, search, download, progress, retry, cancel, browse, messages") { store() }]
+            + DownloadsScreens.selfTests(fonts: fonts)
     }
 
     static func fl(_ p: String, _ ext: String, br: Int? = nil, bd: Int? = nil, sr: Int? = nil) -> SlskFile {

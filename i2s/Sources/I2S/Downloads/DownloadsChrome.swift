@@ -16,7 +16,7 @@ enum TypeScale {
 }
 
 /// An icon from the app's icon set (meimei `Glyph(name, size:)`).
-struct DLGlyph: View {
+struct DLGlyph: View, Equatable {
     var name: String
     var size: Double
     init(_ name: String, size: Double) { self.name = name; self.size = size }
@@ -138,13 +138,16 @@ struct ChoiceChips: View {
 }
 
 /// A bare glyph button for a row: dim at rest, bright under the pointer.
-struct RowAction: View {
+struct RowAction: View, Equatable {
     var glyph: String
     var help: String
     var id: String
     var action: @MainActor () -> Void
     @State private var hovering = false
     @Environment(\.skin) private var skin
+
+    /// The action is the same for the same row; a redraw of the row's parent leaves it alone.
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.glyph == b.glyph && a.help == b.help && a.id == b.id }
 
     var body: some View {
         Button(action: action) {

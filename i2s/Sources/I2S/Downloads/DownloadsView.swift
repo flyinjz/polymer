@@ -6,10 +6,10 @@
 // the Transfers count in the rail and the title bar's speeds read it.
 //
 // STATUS (wave 7a, 2026-12-11):
-// Done: logic + fake network + store (self-tests downloads-syntax, downloads-store); window (⇧⌘D, title bar,
-//   palette; off → Settings → Sources), setup, search (key, assist, correction), transfers, browse, sharing,
-//   network, messages, log, legal window.
-// Next: DownloadsScreens (reference names downloads-*), setup self-test, 20k scroll perf test.
+// Done: logic + fake network + store; window (⇧⌘D, title bar, palette; off → Settings → Sources), setup, search,
+//   transfers, browse, sharing, network, messages, log, legal; screens downloads-* / window-downloads-1;
+//   self-tests downloads-syntax/-store/-setup/-pages/-perf (20k results, progress damage).
+// Next: compare screens with Tests/Reference (search tabs sit too low: the horizontal ScrollView takes height).
 // Gaps: no strikethrough text (line overlay), no caret position (completion at end), password in memory only.
 import Polymer
 

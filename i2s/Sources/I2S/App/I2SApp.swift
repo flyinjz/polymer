@@ -138,6 +138,7 @@ struct I2S: PolymerApplication {
         PageScreens.register(in: screens, fonts: fonts, size: size)
         SettingsScreens.register(in: screens, fonts: fonts)
         LibraryManagerScreens.register(in: screens, fonts: fonts)
+        DownloadsScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }

@@ -285,11 +285,11 @@ struct SearchPage: View {
                     .lineLimit(1)
                 }
                 TextField("Search Soulseek", text: $query, onSubmit: run)
+                    .accessibilityIdentifier("dl-search-field")
                     .styledFont(Self.fieldFont)
                     .foregroundStyle(skin.textPrimary)
                     .focused($focused)
                     .interceptKeyPress(keys: [.tab, .upArrow, .downArrow, .rightArrow, .escape, .return]) { key($0) }
-                    .accessibilityIdentifier("dl-search-field")
                 if let ghost, focused || showsAssist {
                     HStack(spacing: 0) {
                         Text(query).opacity(0)
