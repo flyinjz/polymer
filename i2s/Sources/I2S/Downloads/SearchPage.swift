@@ -416,6 +416,7 @@ struct SearchPage: View {
                 }
             }
         }
+        .frame(height: 24)
     }
 
     private func close(_ id: UUID) {

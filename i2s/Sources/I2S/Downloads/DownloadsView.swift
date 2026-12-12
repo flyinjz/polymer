@@ -9,7 +9,7 @@
 // Done: logic + fake network + store; window (⇧⌘D, title bar, palette; off → Settings → Sources), setup, search,
 //   transfers, browse, sharing, network, messages, log, legal; screens downloads-* / window-downloads-1;
 //   self-tests downloads-syntax/-store/-setup/-pages/-perf (20k results, progress damage).
-// Next: compare screens with Tests/Reference (search tabs sit too low: the horizontal ScrollView takes height).
+// Next: compare every screen with Tests/Reference and fix spacing; settings-sources screen inside the Settings window.
 // Gaps: no strikethrough text (line overlay), no caret position (completion at end), password in memory only.
 import Polymer
 
