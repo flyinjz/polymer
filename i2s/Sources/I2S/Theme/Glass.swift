@@ -28,7 +28,7 @@ extension View {
 
     private func surface(_ skin: Skin, opacity: Double, highlight: Bool, fill extra: Color?, ticks: Bool?) -> some View {
         background(ZStack {
-            Color(white: 0, opacity: opacity)
+            skin.glassTint.opacity(opacity)
             if let extra { extra }
         })
         .overlay(ZStack(alignment: .top) {

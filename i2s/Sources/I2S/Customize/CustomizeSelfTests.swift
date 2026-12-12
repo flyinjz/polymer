@@ -37,7 +37,7 @@ enum CustomizeSelfTests {
             AppSelfTest("customize-hidden", description: "A hidden element is not drawn; a hidden pane leaves the layout") { hidden(fonts) },
             AppSelfTest("customize-panes", description: "Pane frames, resize snapping and limits, dropping a pane in a new column") { panes() },
             AppSelfTest("customize-mode", description: "The brush toggles Customize; click, ⇧-click, right-click menu, Done") { mode(fonts) },
-        ]
+        ] + StudioSelfTests.all(fonts: fonts)
     }
 
     @MainActor static func window(_ fonts: UIFonts, _ store: CustomizeStore) -> ViewTree {
@@ -237,9 +237,13 @@ enum CustomizeSelfTests {
         p.expect(tree.rightClick(id: "playerTitle") && tree.elementTree.contains("Copy Style") && tree.elementTree.contains("Hide"),
                  "right-click menu lacks Hide / Copy Style")
         tree.dismissContextMenu()
-        p.expect(tree.click(id: "seg-Layers") && store.tab == .layers, "Layers tab")
+        p.expect(tree.click(id: "seg-Elements") && store.tab == .elements, "Elements tab")
         tree.update()
-        p.expect(tree.click(id: "layer-libraryTitle") && store.primary == .libraryTitle, "a Layers row does not select")
+        p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "an Elements row does not select")
+        store.search = "library ti"
+        tree.update()
+        p.expect(tree.click(id: "result-libraryTitle") && store.primary == .libraryTitle && store.tab == .style && store.search.isEmpty,
+                 "a search result does not select and show the style (\(String(describing: store.primary)), \(store.tab))")
         p.expect(tree.click(id: "customize-done") && !store.isCustomizing, "Done does not end Customize")
         tree.update()
         p.expect(tree.point(ofID: "inspector") == nil, "inspector left open")

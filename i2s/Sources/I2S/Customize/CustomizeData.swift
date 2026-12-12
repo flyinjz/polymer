@@ -144,6 +144,39 @@ enum CustomElement: String, CaseIterable, Sendable {
         }
     }
 
+    /// Where the element lives, for the studio's element list.
+    var group: String {
+        if page != nil { return "page sections" }
+        switch self {
+        case .eqGraph, .eqPanels, .eqLabels, .eqToolbar: return "equalizer"
+        case .miniTitle, .miniArtist, .miniTimes, .miniCover, .miniTransport: return "mini player"
+        case .commandPalette, .paletteRows: return "command palette"
+        case .settingsNav, .settingsPage: return "settings"
+        case .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet: return "library window"
+        case .downloadsNav, .downloadsPage, .downloadsLog: return "downloads"
+        default: break
+        }
+        switch kind {
+        case .panel: return "panels"
+        case .text: return "text"
+        case .controls: return "controls"
+        }
+    }
+
+    /// The panes' elements (the Elements tab lists them under their columns).
+    static let panes = Set(PaneID.allCases.map(\.element))
+
+    static let groups = ["panels", "text", "controls", "page sections", "equalizer", "mini player", "command palette",
+                         "settings", "library window", "downloads"]
+
+    /// Elements whose label or name contains `query` (case-insensitive), in the list's order.
+    static func search(_ query: String) -> [CustomElement] {
+        let q = query.trimmingSpaces.lowercased()
+        guard !q.isEmpty else { return [] }
+        return groups.flatMap { g in allCases.filter { $0.group == g } }
+            .filter { $0.label.lowercased().contains(q) || $0.rawValue.lowercased().contains(q) || $0.group.contains(q) }
+    }
+
     static func from(key: String) -> CustomElement? {
         CustomElement(rawValue: key.hasPrefix("#") ? String(key.dropFirst()) : key)
     }
@@ -153,6 +186,8 @@ enum CustomElement: String, CaseIterable, Sendable {
         .nowPlayingArtist, .nowPlayingDetails, .libraryTitle, .librarySummary, .sectionLabels, .sidebarRows, .railRows,
         .tableText, .statusText, .lyricsText, .pageHeadings, .pageTitles, .pageArtists, .pageDetails, .pageTracks, .pageFigures]
 }
+
+enum GradientAxis: String, Codable, CaseIterable, Sendable { case vertical, horizontal }
 
 enum TextWeight: String, Codable, CaseIterable, Sendable { case light, regular, bold }
 enum TextAlign: String, Codable, CaseIterable, Sendable { case leading, center, trailing }
@@ -185,6 +220,11 @@ struct ElementStyle: Codable, Equatable, Sendable {
     var padding: Double?
     var depth: Int?
     var height: Double?
+    /// Studio additions (i2s only): a second fill colour the fill fades into, its direction,
+    /// and the corner radius of the element.
+    var gradient: UInt32?
+    var gradientAxis: GradientAxis?
+    var radius: Double?
 
     var isEmpty: Bool { self == ElementStyle() }
 
@@ -209,6 +249,27 @@ struct ElementStyle: Codable, Equatable, Sendable {
         padding = try? c.decodeIfPresent(Double.self, forKey: .padding)
         depth = try? c.decodeIfPresent(Int.self, forKey: .depth)
         height = try? c.decodeIfPresent(Double.self, forKey: .height)
+        gradient = try? c.decodeIfPresent(UInt32.self, forKey: .gradient)
+        gradientAxis = try? c.decodeIfPresent(GradientAxis.self, forKey: .gradientAxis)
+        radius = try? c.decodeIfPresent(Double.self, forKey: .radius)
+    }
+
+    /// The fields of a studio section, for its reset.
+    enum Section: CaseIterable, Sendable { case type, fill, border, depth }
+
+    func has(_ section: Section) -> Bool {
+        var cleared = self
+        cleared.clear(section)
+        return cleared != self
+    }
+
+    mutating func clear(_ section: Section) {
+        switch section {
+        case .type: font = nil; sizeScale = nil; weight = nil; color = nil; opacity = nil; tracking = nil; align = nil; lines = nil; shadow = nil
+        case .fill: fill = nil; fillOpacity = nil; gradient = nil; gradientAxis = nil; radius = nil
+        case .border: border = nil; borderWidth = nil; borderSides = nil; ticks = nil
+        case .depth: depth = nil; padding = nil; height = nil
+        }
     }
 
     init() {}

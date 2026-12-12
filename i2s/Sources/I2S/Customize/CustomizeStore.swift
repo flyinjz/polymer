@@ -4,20 +4,19 @@
 // memory). Import is lenient and reads both Polymer's document and meimei's `customize.v2`
 // shape (`styles` / `tokens` / `layout` / `workspaces`); unknown elements are skipped.
 //
-// HANDOFF (Customize, packages F plumbing + O; 2026-12-08, uncommitted):
-// Done: every main-window part is `.element(#id)` (CustomElement, meimei's ids); ElementStyle,
-// DesignTokens, PaneLayout in meimei's JSON shape; inspector (Element, Layers, Global, Spaces);
-// pane resize with snapping, grips to move panes; customize.v2.json beside library.json; lenient
-// import of Polymer and meimei files; screens main-customize*, main-layout; self-tests customize-*.
-// Polymer: CustomizeState.setStyles (per key, coalesced) with a check; Application syncs tree.modifierFlags.
-// Not done: tracking and legibility shadow stored but not drawn (no text API yet, G20); gray tone not
-// applied; the table does not narrow its columns; Global lacks icons/buttons/window-button sections;
-// click-row perf fixed 2026-12-09 (see PerfSelfTests): select 5 bodies, play 43.
-// Owner, in a real window: brush icon, click / ⇧-click / drag / scroll on parts, arrows, Esc,
-// right-click Hide / Copy Style, inspector sliders, pane edge drag (guides), Spaces Save / Import.
+// STATUS (studio redesign, 2026-12-12):
+// Done: studio (CustomizeStudio.swift: Style/Elements/Theme/Window/Files, search, per-section reset),
+// per-element observation (StyleCell here, per-key cells in Polymer's CustomizeState), theme creator +
+// named themes + presets (Theme/ThemeLibrary.swift, theme.json v2 migrates), gradient/radius/tracking/shadow drawn.
+// Left: wire studio screens' App registration, gradient under PanelBox glass (Sidebar/ is not ours), icon tint.
 import Polymer
 
-enum InspectorTab: String, CaseIterable, Sendable { case element, layers, global, spaces }
+enum InspectorTab: String, CaseIterable, Sendable {
+    case style, elements, theme, window, files
+    // The inspector's older tab names (screens and tests use them).
+    static let element = InspectorTab.style, layers = InspectorTab.elements
+    static let global = InspectorTab.window, spaces = InspectorTab.files
+}
 
 @MainActor
 @Observable
@@ -26,7 +25,9 @@ final class CustomizeStore {
     static let knownIDs = Set(CustomElement.allCases.map(\.rawValue))
 
     let engine = CustomizeState()
-    var tab: InspectorTab = .element
+    var tab: InspectorTab = .style
+    /// The studio's element search.
+    var search = ""
     /// "Copy style" keeps it here for "Paste".
     var clipboard: ElementStyle?
     /// Keys the last import skipped.
@@ -38,6 +39,8 @@ final class CustomizeStore {
     @ObservationIgnored private let files: any FileSystem
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var savedRevision = -1
+    @ObservationIgnored private var cells: [CustomElement: StyleCell] = [:]
+    @ObservationIgnored private var syncedDocument = CustomizeDocument()
 
     /// `folder` nil: nothing is read or written.
     init(folder: String? = nil, files: any FileSystem = Platform.files) {
@@ -56,16 +59,19 @@ final class CustomizeStore {
         }
     }
 
+    /// Reads only `e`'s cell: an edit re-evaluates only the views of the elements it changed.
     func style(_ e: CustomElement) -> ElementStyle {
-        _ = engine.revision
-        return engine.style(ElementStyle.self, for: e.key) ?? ElementStyle()
+        if let c = cells[e] { return c.style }
+        let c = StyleCell(engine.style(ElementStyle.self, for: e.key) ?? ElementStyle())
+        cells[e] = c
+        return c.style
     }
 
     func customization(_ e: CustomElement) -> ElementCustomization { engine.customization(for: e.key) }
 
-    var tokens: DesignTokens { _ = engine.revision; return engine.layout(DesignTokens.self, named: "tokens") ?? DesignTokens() }
-
-    var layout: PaneLayout { _ = engine.revision; return engine.layout(PaneLayout.self, named: "panes") ?? .standard }
+    /// The window's tokens and pane layout, set only when they change (views reading them stay put otherwise).
+    private(set) var tokens = DesignTokens()
+    private(set) var layout = PaneLayout.standard
 
     var selected: [CustomElement] { engine.selection.compactMap(CustomElement.from(key:)) }
 
@@ -113,6 +119,29 @@ final class CustomizeStore {
             engine.select(e.rawValue)
             tab = .element
         }
+    }
+
+    /// Selects `e` and shows its style (a search result, a list row).
+    func reveal(_ e: CustomElement) {
+        isCustomizing = true
+        engine.select(e.rawValue)
+        search = ""
+        tab = .style
+    }
+
+    /// Changes the scale, move or visibility of the selection (or `elements`): one undo step.
+    func place(_ elements: [CustomElement]? = nil, coalesce: String? = nil, _ change: (inout ElementCustomization) -> Void) {
+        engine.update((elements ?? selected).map(\.key), coalesce: coalesce, change)
+        changed()
+    }
+
+    func unhide(_ e: CustomElement) {
+        if let pane = PaneID.allCases.first(where: { $0.element == e }), layout.hidden.contains(pane) {
+            var l = layout
+            l.hidden.remove(pane)
+            setLayout(l)
+        }
+        if customization(e).isHidden { engine.unhide(e.key); changed() }
     }
 
     func hide(_ e: CustomElement) {
@@ -225,10 +254,32 @@ final class CustomizeStore {
         settings.set(known.exportJSON(), forKey: "customize")
         engine.load(from: settings, key: "customize")
         savedRevision = engine.revision
+        sync()
     }
 
-    /// Writes 0.4 s after the last change (as meimei's coalescing writer).
-    private func changed(force: Bool = false) {
+    /// Copies what the last change touched into the cells and the token, layout and column values.
+    private func sync() {
+        let doc = engine.document
+        guard doc != syncedDocument else { return }
+        let old = syncedDocument
+        syncedDocument = doc
+        if old.styles != doc.styles {
+            for (e, c) in cells where old.styles[e.key] != doc.styles[e.key] || old.styles[e.rawValue] != doc.styles[e.rawValue] {
+                let s = engine.style(ElementStyle.self, for: e.key) ?? ElementStyle()
+                if c.style != s { c.style = s }
+            }
+        }
+        if old.layouts != doc.layouts {
+            let t = engine.layout(DesignTokens.self, named: "tokens") ?? DesignTokens()
+            if t != tokens { tokens = t }
+            let l = engine.layout(PaneLayout.self, named: "panes") ?? .standard
+            if l != layout { layout = l }
+        }
+    }
+
+    /// Syncs, then writes 0.4 s after the last change (as meimei's coalescing writer).
+    func changed(force: Bool = false) {
+        sync()
         guard file != nil, force || engine.revision != savedRevision else { return }
         saving?.cancel()
         saving = Task { @MainActor [weak self] in
@@ -245,6 +296,14 @@ final class CustomizeStore {
         try? files.writeAtomically(Array(engine.exportJSON().pretty.utf8), to: file)
         savedRevision = engine.revision
     }
+}
+
+/// One element's style, observed on its own.
+@MainActor
+@Observable
+final class StyleCell {
+    var style: ElementStyle
+    init(_ style: ElementStyle) { self.style = style }
 }
 
 /// A line a resized pane's edge snapped to.

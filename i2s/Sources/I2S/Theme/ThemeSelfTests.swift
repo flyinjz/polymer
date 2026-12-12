@@ -97,6 +97,7 @@ enum ThemeSelfTests {
         if AppSettings(folder: "/d", files: fs).data != changed { p.append("settings.json does not read back") }
         let m = ThemeManager(folder: "/d", files: fs)
         m.theme.backdrop = .solid
+        m.saveNow()
         if ThemeManager(folder: "/d", files: fs).theme.backdrop != .solid { p.append("theme.json does not read back") }
         // meimei sharedData: Customize payloads round-trip.
         var style = ElementStyle(); style.sizeScale = 1.2; style.borderSides = [.top, .leading]

@@ -28,7 +28,11 @@ final class AppSettings {
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     /// `folder` nil: nothing is read or written (screens and tests).
+    /// The newest settings: the ones the open window draws with (the Customize studio edits them).
+    static weak var current: AppSettings?
+
     init(folder: String? = nil, files: any FileSystem = Platform.files, data: AppSettingsData? = nil) {
+        defer { Self.current = self }
         file = folder.map { Path.join($0, Self.fileName) }
         self.files = files
         if let data {

@@ -5,6 +5,7 @@ import Polymer
 
 enum SettingsScreens {
     @MainActor static func register(in screens: ScreenRegistry, fonts: UIFonts) {
+        CustomizeScreens.registerStudio(in: screens, fonts: fonts)
         for section in SettingsSection.allCases {
             screens.register(name: "settings-\(section.rawValue)-1", description: "Settings window on \(section.label)",
                              defaultSize: SettingsView.size) {

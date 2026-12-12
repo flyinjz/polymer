@@ -71,11 +71,24 @@ struct StyledText<Content: View>: View {
     @ViewBuilder
     private func lined<V: View>(_ v: V, _ s: ElementStyle) -> some View {
         switch (s.align, s.lines) {
-        case (nil, nil): v
-        case (nil, let n?): v.lineLimit(n)
-        case (let a?, let n): v.lineLimit(n ?? 1).multilineTextAlignment(a.text).frame(maxWidth: .infinity, alignment: a.alignment)
+        case (nil, nil): spaced(v, s)
+        case (nil, let n?): spaced(v.lineLimit(n), s)
+        case (let a?, let n): spaced(v.lineLimit(n ?? 1).multilineTextAlignment(a.text).frame(maxWidth: .infinity, alignment: a.alignment), s)
         }
     }
+
+    /// Letter spacing and the legibility shadow (a soft dark shadow for busy backdrops).
+    @ViewBuilder
+    private func spaced<V: View>(_ v: V, _ s: ElementStyle) -> some View {
+        switch (s.tracking, s.shadow == true) {
+        case (nil, false): v
+        case (let t?, false): v.tracking(t)
+        case (nil, true): v.shadow(color: Self.legibility, radius: 2, y: 1)
+        case (let t?, true): v.tracking(t).shadow(color: Self.legibility, radius: 2, y: 1)
+        }
+    }
+
+    static var legibility: Color { Color(white: 0, opacity: 0.75) }
 }
 
 extension TextAlign {
@@ -108,8 +121,22 @@ struct ElementView<Content: View>: View {
         if element.kind == .text {
             content.environment(\.textLook, TextLook(style: store.style(element), textScale: look.textScale, typeface: look.typeface))
         } else {
-            content
+            let s = store.style(element)
+            if s.gradient == nil && s.radius == nil && s.opacity == nil {
+                content
+            } else {
+                shaped(s)
+            }
         }
+    }
+
+    /// Panels and controls: the gradient behind, the corner radius, the opacity.
+    private func shaped(_ s: ElementStyle) -> some View {
+        content
+            .background(GradientFill(from: s.fill ?? 0x000000, to: s.gradient, axis: s.gradientAxis ?? .vertical,
+                                     opacity: s.fillOpacity ?? 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: s.radius ?? 0))
+            .opacity(s.opacity ?? 1)
     }
 
     /// The selected element's name and size, above its top-left corner.
@@ -147,6 +174,33 @@ struct ElementView<Content: View>: View {
             .divider,
             .action("Done") { store.isCustomizing = false },
         ]
+    }
+}
+
+/// A two-colour fade in bands (Polymer's Canvas fills flat colours; 48 bands read as smooth).
+struct GradientFill: View, Equatable {
+    let from: UInt32
+    let to: UInt32?
+    let axis: GradientAxis
+    let opacity: Double
+
+    var body: some View {
+        if let to {
+            Canvas { ctx, size in
+                let n = 48
+                let a = Color(hex: from), b = Color(hex: to)
+                for i in 0..<n {
+                    let t = Double(i) / Double(n - 1)
+                    let c = Color(red: a.red + (b.red - a.red) * t, green: a.green + (b.green - a.green) * t,
+                                  blue: a.blue + (b.blue - a.blue) * t, opacity: opacity)
+                    let r = axis == .vertical
+                        ? Rect(x: 0, y: (size.height * Double(i) / Double(n)).rounded(.down), width: size.width, height: (size.height / Double(n)).rounded(.up) + 1)
+                        : Rect(x: (size.width * Double(i) / Double(n)).rounded(.down), y: 0, width: (size.width / Double(n)).rounded(.up) + 1, height: size.height)
+                    ctx.fill(Path(rect: r), with: .color(c))
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 }
 

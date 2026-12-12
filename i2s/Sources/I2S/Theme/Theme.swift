@@ -95,6 +95,22 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         var backdropBlur = 6.0
         var backdropSaturation = 0.9
         var backdropVeil = 0.45
+        /// How much of the accent (the cover's, in cover mode) tints the glass: 0 is plain black.
+        var coverTint = 0.0
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Glass()
+            panelOpacity = try c.decodeIfPresent(Double.self, forKey: .panelOpacity) ?? d.panelOpacity
+            contentOpacity = try c.decodeIfPresent(Double.self, forKey: .contentOpacity) ?? d.contentOpacity
+            topHighlight = try c.decodeIfPresent(Double.self, forKey: .topHighlight) ?? d.topHighlight
+            backdropBlur = try c.decodeIfPresent(Double.self, forKey: .backdropBlur) ?? d.backdropBlur
+            backdropSaturation = try c.decodeIfPresent(Double.self, forKey: .backdropSaturation) ?? d.backdropSaturation
+            backdropVeil = try c.decodeIfPresent(Double.self, forKey: .backdropVeil) ?? d.backdropVeil
+            coverTint = try c.decodeIfPresent(Double.self, forKey: .coverTint) ?? d.coverTint
+        }
     }
 
     var name = "i2s"
@@ -132,6 +148,8 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             onAccent = Self.luminance(hex) > 0.55 ? Color.black.opacity(0.85) : .white
         }
         let panel = tokens.panelOpacity != DesignTokens().panelOpacity ? tokens.panelOpacity : glass.panelOpacity
+        let t = min(1, max(0, glass.coverTint))
+        let tint = Color(red: accent.red * t, green: accent.green * t, blue: accent.blue * t)
         return Skin(
             id: name, name: name,
             bgVoid: c.background.color, bgPanel: c.surface.color, bgRow: .clear, bgRowAlt: c.rowAlt.color,
@@ -143,7 +161,7 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             selection: accent.opacity(c.selectionOpacity), hover: c.hover.color,
             backdrop: backdrop, panelOpacity: panel, contentOpacity: glass.contentOpacity + (panel - glass.panelOpacity),
             topHighlight: glass.topHighlight, borderWidth: tokens.borderWidth * lineWidth, radius: radius,
-            showTicks: tokens.cornerTicks, tickLength: tokens.tickLength
+            showTicks: tokens.cornerTicks, tickLength: tokens.tickLength, glassTint: tint
         )
     }
 
@@ -195,6 +213,8 @@ struct Skin: Equatable, Sendable {
     var radius: Double
     var showTicks: Bool
     var tickLength: Double
+    /// The glass panes' colour under their opacity (black unless the theme tints it).
+    var glassTint: Color = .black
 
     /// The theme with the default tokens and no cover.
     static let stock = AppTheme().resolved(coverAccent: nil, tokens: DesignTokens())
@@ -210,10 +230,31 @@ final class ThemeManager {
     var theme: AppTheme {
         didSet {
             guard theme != oldValue else { return }
-            save()
-            if needsArtwork(oldValue) != needsArtwork(theme) { ingestArtwork(key: artworkKey, force: true) }
+            scheduleSave()
+            let basis = Self.skinBasis(theme)
+            if basis != skinTheme { skinTheme = basis }
+            if needsArtwork(oldValue) != needsArtwork(theme) || oldValue.glass.backdropBlur != theme.glass.backdropBlur
+                || oldValue.glass.backdropSaturation != theme.glass.backdropSaturation {
+                ingestArtwork(key: artworkKey, force: true)
+            }
         }
     }
+
+    /// `theme` as the skin sees it (`skinBasis`), set only when that changes.
+    private(set) var skinTheme = AppTheme()
+
+    /// The user's named themes (the studio's theme library), saved in theme.json beside the active one.
+    var saved: [AppTheme] = [] {
+        didSet { if saved != oldValue { scheduleSave() } }
+    }
+
+    /// The theme creator's undo history (theme edits only; styles have the Customize engine's).
+    @ObservationIgnored var undoStack: [AppTheme] = []
+    @ObservationIgnored var redoStack: [AppTheme] = []
+    @ObservationIgnored var lastCoalesce: String?
+    /// Bumped on every undoable change, so undo buttons refresh.
+    var historyRevision = 0
+    @ObservationIgnored private var saving: Task<Void, Never>?
 
     /// The playing cover's accent (nil: none, or not wanted).
     private(set) var coverAccent: Color?
@@ -228,25 +269,58 @@ final class ThemeManager {
     @ObservationIgnored var coverSource: @Sendable (String) -> Bitmap? = { BackdropArtwork.fixtureCover($0) }
 
     /// `folder` nil: nothing is read or written (screens and tests).
+    /// The newest manager: the one the app (or a screen) draws with. The Customize studio's theme
+    /// creator edits it, since the studio is built without a reference to it.
+    static weak var current: ThemeManager?
+
     init(folder: String? = nil, files: any FileSystem = Platform.files, theme: AppTheme? = nil) {
+        defer { Self.current = self }
         file = folder.map { Path.join($0, Self.fileName) }
         self.files = files
         if let theme {
             self.theme = theme
         } else if let file, let bytes = try? files.read(file) {
-            self.theme = AppTheme.decodeLeniently(from: bytes)
+            let read = ThemeFile.read(bytes)
+            self.theme = read.theme
+            self.saved = read.saved
         } else {
             self.theme = AppTheme()
         }
+        skinTheme = Self.skinBasis(self.theme)
     }
 
-    /// The skin for the Customize tokens: the one place views get their colours from.
-    func skin(tokens: DesignTokens) -> Skin { theme.resolved(coverAccent: coverAccent, tokens: tokens) }
+    /// The skin for the Customize tokens: the one place views get their colours from. Reads
+    /// `skinTheme`, so the backdrop's blur, brightness and saturation and the theme's name (which
+    /// only the backdrop and the studio show) do not re-evaluate the window.
+    func skin(tokens: DesignTokens) -> Skin { skinTheme.resolved(coverAccent: coverAccent, tokens: tokens) }
 
-    private func save() {
-        guard let file, let json = try? JSONEncoder().encodeJSON(theme) else { return }
+    /// The theme without what the skin does not hold.
+    static func skinBasis(_ t: AppTheme) -> AppTheme {
+        var b = t
+        let d = AppTheme()
+        b.name = d.name
+        b.glass.backdropBlur = d.glass.backdropBlur
+        b.glass.backdropVeil = d.glass.backdropVeil
+        b.glass.backdropSaturation = d.glass.backdropSaturation
+        return b
+    }
+
+    /// Writes 0.4 s after the last change: a slider drag writes once.
+    private func scheduleSave() {
+        guard file != nil else { return }
+        saving?.cancel()
+        saving = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+
+    func saveNow() {
+        saving?.cancel()
+        guard let file else { return }
         try? files.createDirectory(Path.parent(file))
-        try? files.writeAtomically(Array(json.pretty.utf8), to: file)
+        try? files.writeAtomically(Array(ThemeFile.json(theme: theme, saved: saved).pretty.utf8), to: file)
     }
 
     private func needsArtwork(_ t: AppTheme) -> Bool { t.accentMode == .cover || t.backdrop == .art }

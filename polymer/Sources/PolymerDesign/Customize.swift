@@ -184,9 +184,17 @@ public final class CustomizeState: Equatable {
     /// True when the user is actively inspecting/editing layout and styles in Customize mode.
     public var isCustomizing: Bool = false
     /// Selected target keys, in the order picked; the last is the primary one.
-    public private(set) var selection: [String] = []
+    public private(set) var selection: [String] = [] {
+        didSet { syncSelection(oldValue) }
+    }
     /// The target under the pointer while customizing.
-    public var hoveredTarget: String? = nil
+    public var hoveredTarget: String? = nil {
+        didSet {
+            guard oldValue != hoveredTarget else { return }
+            if let o = oldValue { cells[Self.cellKey(o)]?.isHovered = false }
+            if let n = hoveredTarget { cell(n).isHovered = true }
+        }
+    }
     /// Monotonic counter incremented on every change to the document so views refresh deterministically.
     public private(set) var revision: Int = 0
     /// The current document.
@@ -199,6 +207,9 @@ public final class CustomizeState: Equatable {
     @ObservationIgnored private var undoStack: [CustomizeDocument] = []
     @ObservationIgnored private var redoStack: [CustomizeDocument] = []
     @ObservationIgnored private var lastCoalesce: String? = nil
+    /// One observable cell per element key: a view reads only its own, so a change to one
+    /// element (style, scale, selection, hover) re-evaluates only the views of that element.
+    @ObservationIgnored private var cells: [String: CustomizeKeyCell] = [:]
     /// How many undo steps are kept.
     public static let undoLimit = 200
 
@@ -226,9 +237,10 @@ public final class CustomizeState: Equatable {
     }
 
     /// True when `key` (with or without `#`) is selected.
-    public func isSelected(_ key: String) -> Bool {
-        selection.contains { Self.sameKey($0, key) }
-    }
+    public func isSelected(_ key: String) -> Bool { cell(key).isSelected }
+
+    /// True when `key` is the target under the pointer (reads only that key's cell).
+    public func isHovered(_ key: String) -> Bool { cell(key).isHovered }
 
     /// Selects `key`. With ⇧ or ⌘ held it is added to (or, if already there, taken out of) the selection.
     public func select(_ key: String, modifiers: EventModifiers = []) {
@@ -252,9 +264,7 @@ public final class CustomizeState: Equatable {
     public var allOverrides: [String: ElementCustomization] { document.overrides }
 
     /// Returns the customization for `key` (or `.default` if none is stored).
-    public func customization(for key: String) -> ElementCustomization {
-        Self.lookup(document.overrides, key) ?? .default
-    }
+    public func customization(for key: String) -> ElementCustomization { cell(key).customization }
 
     /// The app-defined style payload of `key`, as JSON.
     public func style(for key: String) -> JSON? { Self.lookup(document.styles, key) }
@@ -499,14 +509,48 @@ public final class CustomizeState: Equatable {
         }
         lastCoalesce = coalesce
         redoStack.removeAll()
+        let old = document
         document = next
         revision += 1
+        syncOverrides(old)
     }
 
     private func replace(_ doc: CustomizeDocument) {
         lastCoalesce = nil
+        let old = document
         document = doc
         revision += 1
+        syncOverrides(old)
+    }
+
+    private static func cellKey(_ key: String) -> String { key.hasPrefix("#") ? String(key.dropFirst()) : key }
+
+    private func cell(_ key: String) -> CustomizeKeyCell {
+        let k = Self.cellKey(key)
+        if let c = cells[k] { return c }
+        let c = CustomizeKeyCell(customization: Self.lookup(document.overrides, k) ?? .default,
+                                 isSelected: selection.contains { Self.sameKey($0, k) }, isHovered: hoveredTarget.map { Self.sameKey($0, k) } ?? false)
+        cells[k] = c
+        return c
+    }
+
+    /// Sets only the cells whose override changed.
+    private func syncOverrides(_ old: CustomizeDocument) {
+        guard old.overrides != document.overrides else { return }
+        for key in Set(old.overrides.keys).union(document.overrides.keys) {
+            guard let c = cells[Self.cellKey(key)] else { continue }
+            let v = Self.lookup(document.overrides, Self.cellKey(key)) ?? .default
+            if c.customization != v { c.customization = v }
+        }
+    }
+
+    private func syncSelection(_ old: [String]) {
+        guard old != selection else { return }
+        for key in Set(old.map(Self.cellKey)).union(selection.map(Self.cellKey)) {
+            guard let c = cells[key] else { continue }
+            let v = selection.contains { Self.sameKey($0, key) }
+            if c.isSelected != v { c.isSelected = v }
+        }
     }
 
     private static func sameKey(_ a: String, _ b: String) -> Bool {
@@ -524,6 +568,21 @@ public final class CustomizeState: Equatable {
         if map[key] != nil { return key }
         let other = key.hasPrefix("#") ? String(key.dropFirst()) : "#\(key)"
         return map[other] != nil ? other : key
+    }
+}
+
+/// The observable state of one element key (see `CustomizeState.cells`).
+@MainActor
+@Observable
+final class CustomizeKeyCell {
+    var customization: ElementCustomization
+    var isSelected: Bool
+    var isHovered: Bool
+
+    init(customization: ElementCustomization, isSelected: Bool, isHovered: Bool) {
+        self.customization = customization
+        self.isSelected = isSelected
+        self.isHovered = isHovered
     }
 }
 
@@ -661,7 +720,7 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
     private func outline(_ state: CustomizeState) -> some View {
         if state.isCustomizing {
             let selected = state.isSelected(id)
-            let hovered = state.hoveredTarget == id
+            let hovered = state.isHovered(id)
             let color = selected ? theme.colors.accent : hovered ? theme.colors.textSecondary : theme.colors.border
             Color.clear.border(color, width: selected ? max(2, theme.borders.borderWidth) : theme.borders.borderWidth)
         }
