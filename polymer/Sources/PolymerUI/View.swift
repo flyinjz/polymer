@@ -197,8 +197,13 @@ final class ForEachNode: ContainerNode {
 
     func update<Content: View>(_ items: [(AnyHashable, Content)], _ c: ResolveContext) {
         // Same ids in the same order: update in place.
-        if ids.count == items.count, zip(ids, items).allSatisfy({ $0 == $1.0 }) {
-            for (i, item) in items.enumerated() { setChild(i, item.1, c) }
+        // An index loop, not `zip(...).allSatisfy`: that form faulted (EXC_ARM_DA_ALIGN) in release builds.
+        var same = ids.count == items.count
+        if same {
+            for i in 0..<items.count where ids[i] != items[i].0 { same = false; break }
+        }
+        if same {
+            for i in 0..<items.count { setChild(i, items[i].1, c) }
             return
         }
         var old: [AnyHashable: Node] = [:]
