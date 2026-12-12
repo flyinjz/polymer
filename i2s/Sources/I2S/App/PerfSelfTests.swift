@@ -44,10 +44,14 @@ enum PerfSelfTests {
         _ = time("second tick", 20) { i in p.seek(5 + Double(i + 1)) }
         let mid = Point(x: 700, y: 500)
         if let n = Platform.process.environment("I2S_PERF_LOOP"), let k = Int(n) {
-            _ = time("loop scroll", k) { i in _ = tree.scroll(at: mid, dy: i % 40 < 20 ? 21 : -21) }
+            if Platform.process.environment("I2S_PERF_HOVER") != nil {
+                _ = time("loop hover", k) { i in tree.pointerMoved(to: Point(x: 700, y: 400 + Double(i % 2) * 21)) }
+            } else {
+                _ = time("loop scroll", k) { i in _ = tree.scroll(at: mid, dy: i % 40 < 20 ? 21 : -21) }
+            }
         }
         _ = time("scroll 21pt", 20) { _ in _ = tree.scroll(at: mid, dy: 21) }
-        _ = time("hover row", 20) { i in tree.pointerMoved(to: Point(x: 700, y: 400 + Double(i % 2) * 21)) }
+        let hover = time("hover row", 20) { i in tree.pointerMoved(to: Point(x: 700, y: 400 + Double(i % 2) * 21)) }
         let rows = browser.rows
         let titles = (0..<5).compactMap { tree.point(ofText: rows[22 + $0].title) }
         let select = time("click row", titles.count) { i in _ = tree.click(at: titles[i]) }
@@ -65,11 +69,12 @@ enum PerfSelfTests {
         _ = time("page albums", 1) { _ in browser.open(.albums) }
         _ = time("page all", 1) { _ in browser.open(.all) }
         _ = time("resize 1px", 10) { i in tree.proposedSize = ProposedViewSize(Size(width: 1240 - Double(i % 2), height: 780)) }
-        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
+        _ = time("resize back", 1) { _ in tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780)) }
         _ = time("pointer idle", 10) { i in tree.pointerMoved(to: Point(x: 30, y: 300 + Double(i % 2))) }
         // A selection change runs the table and the changed rows; playing also the views showing the song.
         if select > 12 { problems.append("a row click re-evaluated \(select) view bodies; only the table and the rows that changed should (\(selectTop))") }
         if play > 40 { problems.append("a row double-click re-evaluated \(play) view bodies (limit 40; 55 before the table): \(top)") }
+        if hover > 4 { problems.append("moving between rows re-evaluated \(hover) view bodies; only the two rows should") }
         if tick > 6 { problems.append("a position tick re-evaluated \(tick) view bodies; only the seek bar and time labels should") }
         return problems
     }

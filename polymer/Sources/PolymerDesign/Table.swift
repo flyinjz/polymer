@@ -134,7 +134,6 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     @State private var viewport = Size.zero
     @State private var anchor: Int? = nil
     @State private var cursor: Int? = nil
-    @State private var hovered: Int? = nil
     @State private var typed = ""
     @State private var typedAt: Duration = .zero
     @Environment(\.theme) private var theme
@@ -284,13 +283,10 @@ public struct PolymerTable<Row, ID: Hashable>: View {
         } else if index < rowCount {
             let id = rowID(index)
             let item = row(index)
+            let selected = selection.contains(id), playing = playingRow == index, stripe = isStriped(index)
             TableRowView(index: index, version: contentVersion, widths: widths, height: rowHeight,
-                         isSelected: selection.contains(id), isHovered: hovered == index, isPlaying: playingRow == index,
-                         isStriped: isStriped(index), columnLines: columnLines,
+                         isSelected: selected, isPlaying: playing, isStriped: stripe, columnLines: columnLines,
                          cells: TableCells(columns: columns, item: item))
-                .onHover { inside in
-                    if inside { hovered = index } else if hovered == index { hovered = nil }
-                }
                 .onClick { click in clickRow(index, click) }
                 .tableRowDrag(dragsRows ? { selection.contains(id) ? selectedInOrder : [id] } : nil)
                 .tableRowDrop(onMoveRows.map { move in { ids in move(ids, index) } })
@@ -478,17 +474,20 @@ private struct TableRowView<Row>: View, Equatable {
     let widths: [Double]
     let height: Double
     let isSelected: Bool
-    let isHovered: Bool
     let isPlaying: Bool
     let isStriped: Bool
     let columnLines: Bool
     let cells: TableCells<Row>
 
     @Environment(\.theme) private var theme
+    /// The row the pointer is over, kept in the slot itself: moving between rows
+    /// re-evaluates only the two rows that changed, not the table.
+    @State private var hovered: Int? = nil
+    private var isHovered: Bool { hovered == index }
 
     nonisolated static func == (a: TableRowView, b: TableRowView) -> Bool {
         a.index == b.index && a.version == b.version && a.widths == b.widths && a.height == b.height
-            && a.isSelected == b.isSelected && a.isHovered == b.isHovered && a.isPlaying == b.isPlaying
+            && a.isSelected == b.isSelected && a.isPlaying == b.isPlaying
             && a.isStriped == b.isStriped && a.columnLines == b.columnLines
     }
 
@@ -526,6 +525,9 @@ private struct TableRowView<Row>: View, Equatable {
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
         .background(ThemedSurfaceFill(color: fill, cornerRadius: 0))
         .contentShape(Rectangle())
+        .onHover { [index] inside in
+            if inside { hovered = index } else if hovered == index { hovered = nil }
+        }
     }
 
     private func frameAlignment(_ a: TextAlignment) -> Alignment {
