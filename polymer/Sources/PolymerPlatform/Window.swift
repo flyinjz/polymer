@@ -302,6 +302,10 @@ public protocol WindowRunner: Sendable {
     /// Runs the event loop for windows opened with `openWindow`.
     @MainActor
     func runEventLoop() throws
+
+    /// The present path run offscreen for checks; see the default in Present.swift.
+    @MainActor
+    func presentProbe(_ frames: [FrameBuffer], flippedHost: Bool) -> PresentProbeReport?
 }
 
 extension WindowRunner {

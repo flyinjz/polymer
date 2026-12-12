@@ -1,4 +1,6 @@
-// macOS desktop backend: native AppKit NSWindow + CGImage presentation + NSPasteboard.
+// macOS desktop backend: native AppKit NSWindow + NSPasteboard. Frames are presented by
+// `MacSurfacePresenter` (MacPresent.swift: display link + IOSurface layer contents, status
+// there) or, with POLYMER_PRESENT=legacy, by the old Timer + CGImage path kept below.
 #if os(macOS)
 import AppKit
 import CoreGraphics
@@ -118,8 +120,7 @@ public struct MacWindowRunner: WindowRunner {
 
         let bounds = hostView.bounds
         handlers.onEvent(.resized(size: Size(width: Double(bounds.width), height: Double(bounds.height)), scale: Double(window.backingScaleFactor)))
-        hostView.needsDisplay = true
-        hostView.syncAnimationTimer()
+        hostView.startPresenting()
         return hostView
     }
 
@@ -207,9 +208,19 @@ final class MacPolymerView: NSView, WindowSession {
     private var animationTimer: Timer?
     private var lastTickTimestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var closedDispatched = false
-    /// The last rendered frame, drawn from in `draw(_:)`; nil when it must be rendered again.
+    /// Legacy path: the last rendered frame, drawn from in `draw(_:)`; nil when it must be rendered again.
     private var frameBuffer: FrameBuffer?
     private var renderScheduled = false
+
+    // Display-link path (nil presenter: legacy). One frame per vsync at most, only when
+    // something changed or an animation runs; the link pauses when idle.
+    private let presenter: MacSurfacePresenter? = MacPresentMode.legacy ? nil : MacSurfacePresenter()
+    private var displayLink: CADisplayLink?
+    private var frameDirty = false
+    private var pendingResize = false
+    /// The previous animated frame's target time; 0 when the last frame did not animate.
+    private var lastTargetTime: CFTimeInterval = 0
+    private let stats: MacPresentStats? = MacPresentMode.stats ? MacPresentStats() : nil
 
     var title: String {
         get { window?.title ?? "" }
@@ -243,6 +254,75 @@ final class MacPolymerView: NSView, WindowSession {
         )
         addTrackingArea(tracking)
         registerForDraggedTypes([.fileURL])
+        if let presenter {
+            wantsLayer = true
+            layerContentsRedrawPolicy = .never
+            layer?.addSublayer(presenter.layer)
+            presenter.layer.frame = bounds
+        }
+    }
+
+    override var wantsUpdateLayer: Bool { presenter != nil }
+    /// The presenter sets the layer's contents; AppKit never asks the view to draw.
+    override func updateLayer() {}
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard let presenter else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        presenter.layer.frame = bounds
+        CATransaction.commit()
+    }
+
+    /// Starts showing frames once the view is in its window.
+    func startPresenting() {
+        guard presenter != nil else {
+            needsDisplay = true
+            syncAnimationTimer()
+            return
+        }
+        let link = displayLink(target: self, selector: #selector(frameTick(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        markDirty()
+    }
+
+    /// Something changed: draw at the next vsync.
+    private func markDirty() {
+        frameDirty = true
+        displayLink?.isPaused = false
+    }
+
+    /// One display frame: apply the latest size, advance animations by the frame clock,
+    /// render and present if anything changed, pause when there is nothing to do.
+    @objc private func frameTick(_ link: CADisplayLink) {
+        if pendingResize {
+            pendingResize = false
+            onEvent(.resized(size: Size(width: Double(bounds.width), height: Double(bounds.height)),
+                             scale: Double(window?.backingScaleFactor ?? 1)))
+            frameDirty = true
+        }
+        if needsAnimation() {
+            // Time between the frames' display times (vsync-aligned); the first frame of an
+            // animation advances one frame interval.
+            let dt = lastTargetTime > 0 ? link.targetTimestamp - lastTargetTime : link.targetTimestamp - link.timestamp
+            lastTargetTime = link.targetTimestamp
+            onEvent(.tick(dt: min(max(dt, 1e-4), 0.1)))
+            frameDirty = true
+        } else {
+            lastTargetTime = 0
+        }
+        guard frameDirty, let presenter else {
+            link.isPaused = true
+            return
+        }
+        frameDirty = false
+        let t0 = CACurrentMediaTime()
+        let fb = renderFrame()
+        let t1 = CACurrentMediaTime()
+        let presented = presenter.present(fb, scale: fb.width > 0 && bounds.width > 0 ? Double(fb.width) / Double(bounds.width) : 1)
+        stats?.record(render: t1 - t0, copy: CACurrentMediaTime() - t1, bytes: presented ? presenter.lastBytesCopied : 0, presented: presented)
     }
 
     @available(*, unavailable)
@@ -254,7 +334,7 @@ final class MacPolymerView: NSView, WindowSession {
     override var acceptsFirstResponder: Bool { true }
 
     func requestRedraw() {
-        scheduleRender()
+        if presenter != nil { markDirty() } else { scheduleRender() }
     }
 
     /// Renders once after the events already queued are handled, then marks only
@@ -270,7 +350,9 @@ final class MacPolymerView: NSView, WindowSession {
     private func renderNow() {
         renderScheduled = false
         let old = frameBuffer
+        let t0 = CACurrentMediaTime()
         let fb = renderFrame()
+        stats?.record(render: CACurrentMediaTime() - t0, copy: 0, bytes: 0, presented: true)
         frameBuffer = fb
         guard let old, old.width == fb.width, old.height == fb.height, let damage = fb.damage else {
             needsDisplay = true
@@ -342,10 +424,16 @@ final class MacPolymerView: NSView, WindowSession {
 
     override func flagsChanged(with event: NSEvent) {
         syncModifiers(event.modifierFlags)
-        scheduleRender()
+        requestRedraw()
     }
 
     func emitResize() {
+        if presenter != nil {
+            // Coalesced: the next frame lays out at the latest size, once.
+            pendingResize = true
+            markDirty()
+            return
+        }
         let scale = Double(window?.backingScaleFactor ?? 1.0)
         onEvent(.resized(size: Size(width: Double(bounds.width), height: Double(bounds.height)), scale: scale))
         frameBuffer = nil
@@ -355,6 +443,10 @@ final class MacPolymerView: NSView, WindowSession {
 
     func syncAnimationTimer() {
         let want = needsAnimation()
+        if presenter != nil {
+            if want { displayLink?.isPaused = false }
+            return
+        }
         if want && animationTimer == nil {
             lastTickTimestamp = ProcessInfo.processInfo.systemUptime
             let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
@@ -382,6 +474,8 @@ final class MacPolymerView: NSView, WindowSession {
     func shutdown() {
         animationTimer?.invalidate()
         animationTimer = nil
+        displayLink?.invalidate()
+        displayLink = nil
         if !closedDispatched {
             closedDispatched = true
             onEvent(.closed)
@@ -439,7 +533,7 @@ final class MacPolymerView: NSView, WindowSession {
 
     private func dispatchAndRefresh(_ event: WindowEvent) {
         onEvent(event)
-        scheduleRender()
+        requestRedraw()
         syncAnimationTimer()
     }
 

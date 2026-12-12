@@ -311,7 +311,10 @@ public final class WindowHost {
     public func renderFrame() -> FrameBuffer {
         let bitmap = tree.render(background: backgroundColor)
         frameCount += 1
-        return FrameBuffer(width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels, damage: tree.damage)
+        // A scroll blit moved pixels without drawing them: the window must copy its rect too.
+        var damage = tree.damage
+        for b in tree.scrollBlits { damage.append(b.rect) }
+        return FrameBuffer(width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels, damage: damage)
     }
 
     /// Runs the window event/render loop using `runner` (or `Platform.windowRunner` when nil).
