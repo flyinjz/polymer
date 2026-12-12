@@ -1,8 +1,8 @@
-// Feel pass (perf, motion, parity against meimei). Status:
-// done: rect/image/byte paths of Canvas 2-3x faster, table hover per row, colours animate (Polymer);
-//       sidebar hover fade, press dip, slider knob fade, genres slide (i2s).
-// next: palette and menu appear fades, cover backdrop crossfade, pill/icon button hover fades,
-//       layout parity walk against meimei (Tests/Reference/main-default.png).
+// Feel pass (perf, motion, parity with meimei), 2026-12-12. Status:
+// done: Canvas fills/images/byte conversion 2-3x faster (scroll 16.5 -> 9 ms over the cover at 2x), per-row table
+//       hover, colours animate; hover/press/slider/menu/palette/page-slide motion; now-playing card and table header.
+// next: cover backdrop crossfade (0.8 s, costly on CPU), pill-button hover fades, table column insets vs main-default,
+//       a scroll blit over the cover backdrop, Mac present path (CADisplayLink, layer contents) once watched by hand.
 import Polymer
 
 /// The motion meimei gives its controls (hover fades, press dips, the slider knob), checked
