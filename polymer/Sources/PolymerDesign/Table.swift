@@ -129,6 +129,8 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     let typeSelect: (@MainActor (Int) -> String)?
     let onDelete: (@MainActor (Set<ID>) -> Void)?
     let onMoveRows: (@MainActor ([ID], Int) -> Void)?
+    let headerLines: Bool
+    let quietHeader: Bool
 
     @State private var offset = 0.0
     @State private var viewport = Size.zero
@@ -154,7 +156,9 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                 headings: [Int] = [], headingHeight: Double? = nil, headingFont: Font? = nil, heading: (@MainActor (Int) -> TableHeading)? = nil,
                 typeSelect: (@MainActor (Int) -> String)? = nil,
                 onDelete: (@MainActor (Set<ID>) -> Void)? = nil,
-                onMoveRows: (@MainActor ([ID], Int) -> Void)? = nil) {
+                onMoveRows: (@MainActor ([ID], Int) -> Void)? = nil,
+                headerLines: Bool = true, quietHeader: Bool = false) {
+        self.headerLines = headerLines; self.quietHeader = quietHeader
         self.rowCount = rowCount; self.row = row; self.rowID = id; self.columns = columns
         self._selection = selection; self._sort = sort; self.playingRow = playingRow
         self.rowHeight = rowHeight; self.headerHeight = headerHeight ?? rowHeight; self.headerFont = headerFont
@@ -249,7 +253,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
         HStack(spacing: 0) {
             ForEach(0..<columns.count) { i in
                 TableHeaderCell(title: columns[i].title, width: widths[i], height: headerHeight,
-                                alignment: columns[i].alignment,
+                                alignment: columns[i].alignment, lines: headerLines, quiet: quietHeader,
                                 indicator: sort?.column == columns[i].id ? (sort!.ascending ? "↑" : "↓") : nil,
                                 onSort: columns[i].isSortable ? { toggleSort(columns[i].id) } : nil,
                                 onResize: onColumnResize.map { hook in { w in hook(columns[i].id, w) } },
@@ -558,6 +562,10 @@ private struct TableHeaderCell: View, Equatable {
     let width: Double
     let height: Double
     let alignment: TextAlignment
+    /// A 1px line at the right edge (the resize grip works either way).
+    let lines: Bool
+    /// Labels in the muted colour, the sorted column's in the primary one (meimei's header).
+    let quiet: Bool
     let indicator: String?
     let onSort: (@MainActor () -> Void)?
     let onResize: (@MainActor (Double) -> Void)?
@@ -568,12 +576,14 @@ private struct TableHeaderCell: View, Equatable {
 
     nonisolated static func == (a: TableHeaderCell, b: TableHeaderCell) -> Bool {
         a.title == b.title && a.width == b.width && a.height == b.height && a.alignment == b.alignment && a.indicator == b.indicator
+            && a.lines == b.lines && a.quiet == b.quiet
             && (a.onSort == nil) == (b.onSort == nil) && (a.onResize == nil) == (b.onResize == nil) && (a.onMove == nil) == (b.onMove == nil)
     }
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(title).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
+            Text(title).foregroundStyle(!quiet ? theme.colors.textSecondary : indicator != nil ? theme.colors.textPrimary : theme.colors.textMuted)
+                .lineLimit(1)
             if let indicator { Text(indicator).foregroundStyle(theme.colors.accent) }
         }
         .padding(horizontal: 6)
@@ -589,7 +599,7 @@ private struct TableHeaderCell: View, Equatable {
     private var resizeHandle: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
-            Rectangle().foregroundStyle(theme.colors.hairline).frame(width: 1, height: height)
+            Rectangle().foregroundStyle(lines ? theme.colors.hairline : Color(white: 0, opacity: 0.0001)).frame(width: 1, height: height)
                 .padding(horizontal: 3)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1)

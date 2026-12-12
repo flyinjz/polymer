@@ -12,7 +12,7 @@ enum FeelSelfTests {
         [AppSelfTest("feel", description: "Hover fades, press dips and the slider knob animate as in meimei, ticking without view bodies") {
             main(fonts)
         },
-        AppSelfTest("parity-now-playing", description: "The now-playing card sizes as meimei's: natural height idle, 60% of the column playing") {
+        AppSelfTest("parity", description: "Main window as meimei: the now-playing card (natural height idle, 60% of the column playing), the quiet table header") {
             nowPlaying(fonts)
         }]
     }
@@ -26,6 +26,18 @@ enum FeelSelfTests {
         func line(_ id: String) -> String { tree.elementTree.split(separator: "\n").first { $0.contains(id) }.map(String.init) ?? "" }
         p.expect(line("#nowPlayingCover").contains("(18, 128, 283x283)"), "idle cover: \(line("#nowPlayingCover"))")
         p.expect(AppSelfTests.shows(tree, Glyph.role("waveform")), "the empty cover has no waveform glyph")
+        // The table header as meimei draws it: muted labels, no column lines.
+        let image = tree.render(background: Theme.i2s.colors.background)
+        if let title = tree.point(ofText: "Title"), let artist = tree.point(ofText: "Artist") {
+            var brightest = 0
+            for y in Int(title.y * 2) - 8...Int(title.y * 2) + 8 { for x in Int(title.x * 2) - 20...Int(title.x * 2) + 20 { brightest = max(brightest, Int(image[x, y].r)) } }
+            p.expect(brightest > 70 && brightest < 120, "header labels are not muted (brightest \(brightest))")
+            var line = 0
+            for x in Int(title.x * 2)...Int(artist.x * 2) { line = max(line, Int(image[x, Int(title.y * 2) + 18].r)) }
+            p.expect(line < 30, "a column line shows in the header (\(line))")
+        } else {
+            p.expect(false, "no Title or Artist header")
+        }
         player.play(library.tracks[0], in: library.tracks)
         tree.update()
         p.expect(line("#nowPlayingCover").contains(", 128, 274x274)"), "playing cover: \(line("#nowPlayingCover"))")

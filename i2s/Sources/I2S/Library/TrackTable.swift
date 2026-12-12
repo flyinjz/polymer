@@ -89,7 +89,9 @@ struct TrackTable: View {
                          // Table rows to playlist positions: the tracks above the drop point.
                          let position = rows[..<min(before, rows.count)].reduce(0) { $0 + ($1.track == nil ? 0 : 1) }
                          browser.library.move(ids, inPlaylist: id, to: position)
-                     } })
+                     } },
+                     // meimei's header: no column lines, labels muted unless sorted by.
+                     headerLines: settings.tableShowGridLines, quietHeader: true)
             .font(look.font(type.mono(settings.density.rowFontSize), scale: scale))
     }
 
