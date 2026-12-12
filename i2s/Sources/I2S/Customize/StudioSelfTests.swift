@@ -232,7 +232,7 @@ enum StudioSelfTests {
         let fresh = ThemeManager(theme: AppTheme())
         p.expect(fresh.importJSON((try? JSONEncoder().encodeJSON(other)) ?? .null) == nil && fresh.theme == other, "a theme file does not import")
         p.expect(fresh.importJSON(ThemeFile.json(theme: old, saved: [old, other])) == nil && fresh.theme == old
-                 && fresh.saved.map(\.name) == ["Mine", "Imported"], "a theme.json import gives \(fresh.saved.map(\.name))")
+                 && fresh.saved.map(\.name) == ["Mine", "Imported"], "a theme.json read gives \(fresh.saved.map(\.name))")
         p.expect(fresh.importJSON(.string("x")) != nil, "a non-object imports")
         // Lenient: a bad colour keeps the rest.
         let lenient = ThemeFile.read(Array(#"{"version":2,"theme":{"name":"L","radius":2,"colors":{"accent":"nope"}},"saved":[1]}"#.utf8))
