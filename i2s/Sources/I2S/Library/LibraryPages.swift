@@ -821,17 +821,17 @@ struct PagePill: View {
     @Environment(\.skin) private var skin
 
     var body: some View {
-        Button(action: action) {
+        PillHover(action: action) { hovering in
+            let quiet = pillLook(hovering, primary: skin.textPrimary, rest: skin.textSecondary, restFill: Color(white: 0, opacity: 0), restBorder: skin.hairline)
             HStack(spacing: 6) {
                 Text(glyph).font(type.icon(12))
                 if let title { Text(title).font(type.mono(12)) }
             }
-            .foregroundStyle(prominent ? skin.textOnAccent : skin.textSecondary)
+            .foregroundStyle(prominent ? skin.textOnAccent : quiet.fg)
             .padding(horizontal: title == nil ? 9 : 11)
             .frame(height: 25)
-            .background(prominent ? skin.accent : Color(white: 0, opacity: 0))
-            .border(prominent ? skin.accent : skin.hairline)
+            .background(prominent ? skin.accent : quiet.fill)
+            .border(prominent ? skin.accent : quiet.border)
         }
-        .buttonStyle(.plain)
     }
 }

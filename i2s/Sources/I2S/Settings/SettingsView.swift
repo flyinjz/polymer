@@ -350,7 +350,9 @@ private struct TablePage: View {
             }
             SettingsCard(title: "Visible Columns") {
                 SettingsNote(text: "Title is always shown.").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                ForEach(Array(TrackColumnKind.allCases.enumerated()), id: \.offset) { index, column in
+                let cols = TrackColumnKind.allCases
+                ForEach(0..<cols.count) { index in
+                    let column = cols[index]
                     if index > 0 { SettingsRowDivider() }
                     SettingsToggleRow(title: column.label,
                                       isOn: Binding(get: { settings.data.visibleColumns.contains(column) }, set: { _ in settings.toggleColumn(column) }),

@@ -33,24 +33,16 @@ extension View {
             if let extra { extra }
             if let gradient { gradient }
         })
-        .overlay(ZStack(alignment: .top) {
-            if highlight, skin.topHighlight > 0 {
-                Color(white: 1, opacity: skin.topHighlight).frame(height: 1)
-                    .padding(EdgeInsets(top: skin.borderWidth, leading: 1, bottom: 0, trailing: 1))
-            }
+        .overlay(
             Color.clear.border(skin.hairline, width: skin.borderWidth)
-        }.allowsHitTesting(false))
+                .allowsHitTesting(false)
+        )
         .fuiCorners(skin, show: ticks ?? skin.showTicks)
     }
 
-    /// Small L-shaped ticks at the four corners, like registration marks on
-    /// a technical drawing.
+    /// Corner ticks removed (clean glass borders only).
     func fuiCorners(_ skin: Skin, show: Bool? = nil, length: Double? = nil) -> some View {
-        overlay(Group {
-            if show ?? skin.showTicks {
-                FUICorners(color: skin.tick, length: length ?? skin.tickLength)
-            }
-        }.allowsHitTesting(false))
+        self
     }
 }
 
@@ -83,20 +75,32 @@ struct WindowBackdrop: View {
     var skin: Skin
     let themes: ThemeManager
     let player: Player
+    @State private var previousArtwork: RenderImage?
 
     var body: some View {
         let artwork = themes.artworkImage, veil = themes.theme.glass.backdropVeil
+        let showPrev = previousArtwork != nil && previousArtwork != artwork
         return ZStack {
             skin.bgVoid
             if skin.backdrop == .art, let artwork {
                 // Blurred once at thumbnail size and scaled up: a live
                 // full-window blur re-rendered on every frame of every
                 // animation and resize.
+                if showPrev, let prev = previousArtwork {
+                    Image(prev)
+                        .resizable()
+                        .interpolation(.bilinear)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 Image(artwork)
                     .resizable()
                     .interpolation(.bilinear)
                     .aspectRatio(contentMode: .fill)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                    .id(artwork)
+                    .animation(.easeInOut(duration: 0.8), value: artwork)
                 Color(white: 0, opacity: veil)
             }
         }
@@ -104,5 +108,8 @@ struct WindowBackdrop: View {
         .clipped()
         .allowsHitTesting(false)
         .onChange(of: player.current?.coverKey, initial: true) { _, key in themes.ingestArtwork(key: key) }
+        .onChange(of: artwork) { old, new in
+            previousArtwork = (old != nil && new != nil && old != new) ? old : nil
+        }
     }
 }

@@ -2,6 +2,7 @@
 import PolymerBase
 import PolymerPlatform
 import PolymerRender
+import PolymerGPU
 import PolymerUI
 import Synchronization
 
@@ -87,6 +88,10 @@ public final class WindowHost {
     var onFrameChanged: (@MainActor (Rect) -> Void)?
     var onFocusChanged: (@MainActor (Bool) -> Void)?
     var onClosed: (@MainActor () -> Void)?
+    private var gpuDevice: (any GPUDevice)?
+    private var gpuCompiler: DisplayListCompiler?
+    private var gpuSurface: (any GPUSurface)?
+    private var gpuDisabled = false
 
     public var needsAnimation: Bool { tree.hasActiveAnimations }
 
@@ -110,7 +115,8 @@ public final class WindowHost {
             id: windowConfig.id,
             titleBarHidden: windowConfig.titleBarHidden,
             windowButtonsHidden: windowConfig.windowButtonsHidden,
-            floating: windowConfig.floating
+            floating: windowConfig.floating,
+            cornerStyle: windowConfig.cornerStyle
         )
     }
 
@@ -129,7 +135,8 @@ public final class WindowHost {
         WindowHandlers(
             onEvent: { [weak self] in self?.handle($0) },
             renderFrame: { [weak self] in self?.renderFrame() ?? .empty },
-            needsAnimation: { [weak self] in self?.needsAnimation ?? false }
+            needsAnimation: { [weak self] in self?.needsAnimation ?? false },
+            renderGPU: { [weak self] w, h, s in self?.renderGPUFrame(width: w, height: h, scale: s) ?? false }
         )
     }
 
@@ -315,6 +322,32 @@ public final class WindowHost {
         var damage = tree.damage
         for b in tree.scrollBlits { damage.append(b.rect) }
         return FrameBuffer(width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels, damage: damage)
+    }
+
+    /// Renders the current `ViewTree` directly to the window's GPU surface when available.
+    /// Returns false to fall back cleanly to CPU `renderFrame()` (e.g. headless or `POLYMER_RENDER=cpu`).
+    public func renderGPUFrame(width: Int, height: Int, scale: Double) -> Bool {
+        guard !gpuDisabled, width > 0, height > 0 else { return false }
+        if Platform.process.environment("POLYMER_RENDER") == "cpu" {
+            gpuDisabled = true
+            return false
+        }
+        if gpuSurface == nil {
+            guard let handle = session?.nativeSurfaceHandle,
+                  let device = gpuDevice ?? GPUBackends.makeDevice(),
+                  let surface = GPUBackends.makeSurface(device: device, nativeHandle: handle.pointer, width: width, height: height) else {
+                gpuDisabled = true
+                return false
+            }
+            gpuDevice = device
+            gpuCompiler = gpuCompiler ?? DisplayListCompiler()
+            gpuSurface = surface
+        }
+        guard let surface = gpuSurface, let compiler = gpuCompiler else { return false }
+        let list = tree.recordDisplayList()
+        let ok = surface.present(list: list, background: backgroundColor, compiler: compiler)
+        if ok { frameCount += 1 }
+        return ok
     }
 
     /// Runs the window event/render loop using `runner` (or `Platform.windowRunner` when nil).

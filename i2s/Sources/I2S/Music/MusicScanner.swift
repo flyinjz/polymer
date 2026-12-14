@@ -150,6 +150,7 @@ enum MusicScanner {
         var frames = Int((duration * Double(rate)).rounded())
         if meta.format == .mp3 { frames += 2 * 1152 }                      // an estimate: the source ends where the frames do
         let coverKey = meta.artwork.flatMap { $0.isEmpty ? nil : artwork.store($0) }
+            ?? folderCoverKey(beside: path, files: files, artwork: artwork)
         func clean(_ s: String?) -> String {
             var out = s ?? ""
             while let last = out.unicodeScalars.last, last == " " || last == "\0" { out.unicodeScalars.removeLast() }
@@ -165,6 +166,24 @@ enum MusicScanner {
             sampleRate: rate, channels: channels, frames: frames, size: info.size, modified: info.modified,
             added: Date(timeIntervalSinceReferenceDate: 0), plays: 0, lastPlayed: nil, liked: false, coverKey: coverKey,
             composer: meta.extraTags["COMPOSER"].map(clean)))
+    }
+
+    /// Checks common cover-art filenames beside an audio file when it has no embedded picture.
+    private static func folderCoverKey(beside audioPath: String, files: any FileSystem, artwork: ArtworkStore) -> String? {
+        let dir = Path.parent(audioPath)
+        guard !dir.isEmpty, let entries = try? files.list(dir) else { return nil }
+        let names = ["cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.jpeg", "folder.png",
+                     "front.jpg", "front.jpeg", "front.png", "artwork.jpg", "artwork.png", "album.jpg", "album.png"]
+        var lowerMap: [String: String] = [:]
+        for e in entries { lowerMap[e.lowercased()] = e }
+        for n in names {
+            if let match = lowerMap[n],
+               let bytes = try? files.read(Path.join(dir, match)),
+               !bytes.isEmpty {
+                return artwork.store(bytes)
+            }
+        }
+        return nil
     }
 
     /// MP3 length from the bitrate and the whole file's size when there is no VBR header

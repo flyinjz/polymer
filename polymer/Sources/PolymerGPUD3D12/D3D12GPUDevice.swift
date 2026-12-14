@@ -21,7 +21,17 @@ import WinSDK
 /// Registers Direct3D 12 with `GPUBackends`; the Windows backend install calls this once.
 public enum D3D12Backend {
     public static func register() {
-        GPUBackends.register(GPUBackend(name: "Direct3D 12", priority: 100) { D3D12GPUDevice() })
+        GPUBackends.register(GPUBackend(
+            name: "Direct3D 12",
+            priority: 100,
+            makeDevice: { D3D12GPUDevice() },
+            makeSurface: { device, handle, width, height in
+                guard let d3d = device as? D3D12GPUDevice else { return nil }
+                let hwnd = HWND(bitPattern: Int(bitPattern: handle))
+                guard let hwnd, let swap = D3D12SwapChain(device: d3d, window: hwnd, width: width, height: height) else { return nil }
+                return D3D12GPUSurface(device: d3d, swapChain: swap)
+            }
+        ))
     }
 }
 

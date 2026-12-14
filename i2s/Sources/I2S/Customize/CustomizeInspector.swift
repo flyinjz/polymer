@@ -8,7 +8,7 @@ struct InspectorUI {
     let fonts: UIFonts
     let theme: Theme
     var body: Font { Font(fonts.mono.face, size: 11) }
-    var bold: Font { Font(Fonts.face("GeistMono-Bold.otf"), size: 12) }
+    var bold: Font { Font(Fonts.face("IBMPlexSans-Bold.otf"), size: 12, fallbacks: Fonts.fallbacks) }
     var label: Font { Font(fonts.mono.face, size: 10) }
     var field: Font { Font(fonts.mono.face, size: 12) }
     static let fieldFill = Color(hex: 0x111111)
@@ -26,15 +26,9 @@ struct InspectorUI {
     /// A segmented choice: a dark strip, the chosen one lighter and outlined.
     func segments<T: Hashable>(_ options: [(T, String)], selected: T?, font: Font? = nil, _ pick: @escaping @MainActor (T) -> Void) -> some View {
         HStack(spacing: 0) {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, o in
-                let on = o.0 == selected
-                Text(o.1).font(font ?? body).foregroundStyle(on ? theme.colors.textPrimary : theme.colors.textSecondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity).frame(height: 24)
-                    .background(on ? Color(hex: 0x2A2A2A) : Color(white: 0, opacity: 0.0001))
-                    .border(on ? Color(hex: 0x444444) : .clear)
-                    .onTapGesture { pick(o.0) }
-                    .accessibilityIdentifier("seg-\(o.1)")
+            ForEach(0..<options.count) { i in
+                let o = options[i]
+                SegmentChip(title: o.1, on: o.0 == selected, font: font ?? body, theme: theme) { pick(o.0) }
             }
         }
         .padding(2)
@@ -52,17 +46,21 @@ struct InspectorUI {
         }
     }
 
-    /// A small on/off switch: a box with the knob left (off) or right in the accent (on).
+    /// A rounded pill on/off switch (`Capsule` track + `Circle` thumb, per Polymer controls UX).
     func toggle(_ on: Bool, id: String, _ set: @escaping @MainActor (Bool) -> Void) -> some View {
-        HStack(spacing: 0) {
-            if on { Spacer() }
-            (on ? Color.white : Color(hex: 0x8A8A8A)).frame(width: 12, height: 12)
-            if !on { Spacer() }
+        ZStack(alignment: .leading) {
+            Capsule()
+                .foregroundStyle(on ? theme.colors.accent : Color(hex: 0x242428))
+                .frame(width: 34, height: 18)
+                .animation(.easeOut(duration: 0.14), value: on)
+            Circle()
+                .foregroundStyle(on ? Color.white : Color(hex: 0xB8B8BE))
+                .frame(width: 12, height: 12)
+                .offset(x: on ? 19 : 3, y: 0)
+                .animation(.easeOut(duration: 0.14), value: on)
         }
-        .padding(3)
         .frame(width: 34, height: 18)
-        .background(on ? theme.colors.accent : Color(hex: 0x1A1A1A))
-        .border(theme.colors.border)
+        .contentShape(Rectangle())
         .onTapGesture { set(!on) }
         .accessibilityIdentifier("toggle-\(id)")
     }
@@ -110,7 +108,10 @@ struct InspectorUI {
     /// The bundled families, each in its own face.
     func fontEntries(_ current: AppFontFamily?, design: String = "design", _ pick: @escaping @MainActor (AppFontFamily?) -> Void) -> [MenuEntry] {
         [.action(design.capitalizedFirst, checked: current == nil) { pick(nil) }, .divider]
-            + AppFontFamily.allCases.map { f in .action(f.label, shortcut: f.isMono ? "mono" : "sans", checked: current == f) { pick(f) } }
+            + AppFontFamily.allCases.map { f in
+                .action(f.label, shortcut: f.isMono ? "mono" : "sans", checked: current == f,
+                        font: Font(Fonts.face(f, .regular), size: 12)) { pick(f) }
+            }
     }
 }
 
@@ -193,3 +194,32 @@ struct ColorField: View {
     }
 }
 
+/// One segment inside Customize Studio's tab bar or segmented controls, with smooth hover & selection fades.
+private struct SegmentChip: View, Equatable {
+    let title: String
+    let on: Bool
+    let font: Font
+    let theme: Theme
+    let pick: @MainActor () -> Void
+    @State private var hovered = false
+
+    nonisolated static func == (a: SegmentChip, b: SegmentChip) -> Bool {
+        a.title == b.title && a.on == b.on && a.font == b.font && a.theme == b.theme
+    }
+
+    var body: some View {
+        let fill = on ? Color(hex: 0x2A2A2A) : (hovered ? Color(white: 1, opacity: 0.06) : Color(white: 0, opacity: 0.0001))
+        let fg = on ? theme.colors.textPrimary : (hovered ? theme.colors.textPrimary : theme.colors.textSecondary)
+        Text(title).font(font).foregroundStyle(fg)
+            .animation(.easeOut(duration: 0.10), value: on)
+            .animation(.easeOut(duration: 0.10), value: hovered)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity).frame(height: 24)
+            .background(fill.animation(.easeOut(duration: 0.10), value: on).animation(.easeOut(duration: 0.10), value: hovered))
+            .border(on ? Color(hex: 0x444444) : .clear)
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+            .onTapGesture(perform: pick)
+            .accessibilityIdentifier("seg-\(title)")
+    }
+}

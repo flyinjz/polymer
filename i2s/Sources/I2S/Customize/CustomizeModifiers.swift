@@ -72,7 +72,7 @@ struct StyledText<Content: View>: View {
             face = Fonts.face(s.font ?? look.typeface ?? family, s.weight ?? weight)
         }
         let size = base.size * (s.sizeScale ?? 1) * look.textScale * scale
-        return face === base.face && size == base.size ? base : Font(face, size: size)
+        return face === base.face && size == base.size ? base : Font(face, size: size, fallbacks: base.fallbacks)
     }
 
     @ViewBuilder
@@ -107,6 +107,7 @@ struct ElementView<Content: View>: View {
     let element: CustomElement
     let content: Content
     @Environment(\.customizeStore) private var store
+    @Environment(\.theme) private var theme
     @Environment(\.textLook) private var look
     @Environment(\.appActions) private var actions
 
@@ -154,16 +155,17 @@ struct ElementView<Content: View>: View {
         if shown {
         GeometryReader { proxy in
         Text("\(element.label)  \(Int(proxy.size.width.rounded()))×\(Int(proxy.size.height.rounded()))")
-            .font(Font(Fonts.face("GeistMono-Regular.otf"), size: 10))
-            .foregroundStyle(Color(hex: 0xF5F3FE))
+            .font(Font(Fonts.face("IBMPlexSans-Regular.otf"), size: 10, fallbacks: Fonts.fallbacks))
+            .foregroundStyle(theme.colors.accentText)
             .padding(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
             .lineLimit(1)
-            .background(Theme.i2s.colors.accent)
+            .background(theme.colors.accent)
             .frame(width: 240, height: 15, alignment: .leading)
             .offset(x: 120 - proxy.size.width / 2, y: -15)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .allowsHitTesting(false)
+        .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.10)))
         }
     }
 

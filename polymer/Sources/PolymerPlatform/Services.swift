@@ -25,13 +25,24 @@ public struct AppPaths: Equatable, Hashable, Sendable {
     public var documents: String
     /// Scratch space that may vanish between runs.
     public var temp: String
+    /// OS system fallback font paths (CJK, Cyrillic, symbols) for glyphs absent from bundled faces.
+    /// Empty in headless mode so headless checks remain deterministic across OSes.
+    public var fallbackFontPaths: [String]
 
-    public init(appData: String, cache: String, music: String, documents: String, temp: String) {
+    public init(
+        appData: String,
+        cache: String,
+        music: String,
+        documents: String,
+        temp: String,
+        fallbackFontPaths: [String] = []
+    ) {
         self.appData = appData
         self.cache = cache
         self.music = music
         self.documents = documents
         self.temp = temp
+        self.fallbackFontPaths = fallbackFontPaths
     }
 
     /// Fixed folders under `/headless`, used until a backend installs real ones.
@@ -451,6 +462,41 @@ public final class HeadlessPowerAssertion: PowerAssertion {
 
 // MARK: - Registry
 
+// MARK: - HTTP Client (explicit user-requested lookups only; headless fake never touches the network)
+
+public struct HTTPError: Error, Equatable, Sendable, CustomStringConvertible {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var description: String { message }
+}
+
+public struct HTTPResponse: Equatable, Sendable {
+    public let status: Int
+    public let body: [UInt8]
+    public init(status: Int, body: [UInt8]) { self.status = status; self.body = body }
+}
+
+public protocol HTTPClient: Sendable {
+    func get(_ url: String, headers: [String: String]) async throws(HTTPError) -> HTTPResponse
+}
+
+extension HTTPClient {
+    public func get(_ url: String) async throws(HTTPError) -> HTTPResponse {
+        try await get(url, headers: [:])
+    }
+}
+
+/// Headless fake HTTP client: never performs network I/O; tests may register stub responses.
+public final class HeadlessHTTPClient: HTTPClient, @unchecked Sendable {
+    private let stubs = Mutex<[String: HTTPResponse]>([:])
+    public init() {}
+    public func stub(_ url: String, response: HTTPResponse) { stubs.withLock { $0[url] = response } }
+    public func get(_ url: String, headers: [String: String]) async throws(HTTPError) -> HTTPResponse {
+        if let r = stubs.withLock({ $0[url] }) { return r }
+        throw HTTPError("Headless HTTP client has no stub for \(url)")
+    }
+}
+
 /// Holds the installed services; headless fakes until a backend installs real ones.
 public enum PlatformServices {
     struct Storage: Sendable {
@@ -466,6 +512,7 @@ public enum PlatformServices {
         var systemPreferences: any SystemPreferencesSource = HeadlessSystemPreferences()
         var operatingSystem: OperatingSystem = .headless
         var resourcesPath = "/headless/Resources"
+        var http: any HTTPClient = HeadlessHTTPClient()
     }
     static let storage = Mutex(Storage())
 }
@@ -484,6 +531,8 @@ extension Platform {
     public static var operatingSystem: OperatingSystem { PlatformServices.storage.withLock { $0.operatingSystem } }
     /// The folder the app's resources are in (see `ResourceLocator.resolve`).
     public static var resourcesPath: String { PlatformServices.storage.withLock { $0.resourcesPath } }
+    /// On-demand HTTP client (headless fake in tests; native TLS client on desktop).
+    public static var http: any HTTPClient { PlatformServices.storage.withLock { $0.http } }
 
     /// Path of the resource `name` ('/'-separated, relative to `resourcesPath`),
     /// or nil when it is not there.
@@ -505,7 +554,8 @@ extension Platform {
         clock: (any PlatformClock)? = nil,
         systemPreferences: (any SystemPreferencesSource)? = nil,
         operatingSystem: OperatingSystem? = nil,
-        resourcesPath: String? = nil
+        resourcesPath: String? = nil,
+        http: (any HTTPClient)? = nil
     ) {
         PlatformServices.storage.withLock { s in
             if let paths { s.paths = paths }
@@ -520,6 +570,7 @@ extension Platform {
             if let systemPreferences { s.systemPreferences = systemPreferences }
             if let operatingSystem { s.operatingSystem = operatingSystem }
             if let resourcesPath { s.resourcesPath = resourcesPath }
+            if let http { s.http = http }
         }
     }
 }

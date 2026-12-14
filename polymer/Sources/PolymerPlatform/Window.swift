@@ -104,6 +104,13 @@ public enum WindowEvent: Equatable, Sendable {
     case closed
 }
 
+/// Window corner shape: `.system` uses the OS default (rounded on macOS/Windows 11);
+/// `.square` overrides the OS to draw perfectly sharp 90° corners.
+public enum WindowCornerStyle: String, Equatable, Hashable, Sendable, CaseIterable {
+    case system
+    case square
+}
+
 /// Creation options for a native or headless window.
 public struct WindowOptions: Equatable, Hashable, Sendable {
     public var title: String
@@ -125,6 +132,8 @@ public struct WindowOptions: Equatable, Hashable, Sendable {
     /// Top-left of the content in points from the top-left of the main display, y down;
     /// nil centres the window. Ignored when it would put the window on no display.
     public var origin: Point?
+    /// Window corner shape (`.system` OS default or `.square` sharp 90° corners).
+    public var cornerStyle: WindowCornerStyle
 
     public init(
         title: String = "Polymer",
@@ -138,7 +147,8 @@ public struct WindowOptions: Equatable, Hashable, Sendable {
         titleBarHidden: Bool = false,
         windowButtonsHidden: Bool = false,
         floating: Bool = false,
-        origin: Point? = nil
+        origin: Point? = nil,
+        cornerStyle: WindowCornerStyle = .system
     ) {
         self.title = title
         self.width = max(1, width)
@@ -152,6 +162,7 @@ public struct WindowOptions: Equatable, Hashable, Sendable {
         self.windowButtonsHidden = windowButtonsHidden
         self.floating = floating
         self.origin = origin
+        self.cornerStyle = cornerStyle
     }
 }
 
@@ -160,16 +171,29 @@ public struct WindowHandlers {
     public var onEvent: @MainActor (WindowEvent) -> Void
     public var renderFrame: @MainActor () -> FrameBuffer
     public var needsAnimation: @MainActor () -> Bool
+    /// Optional GPU present hook `(pixelWidth, pixelHeight, scale) -> presented`.
+    /// When non-nil and returning true, the GPU presented the frame directly to the
+    /// window's native surface and the runner skips `renderFrame()`.
+    public var renderGPU: (@MainActor (Int, Int, Double) -> Bool)?
 
     public init(
         onEvent: @escaping @MainActor (WindowEvent) -> Void,
         renderFrame: @escaping @MainActor () -> FrameBuffer,
-        needsAnimation: @escaping @MainActor () -> Bool
+        needsAnimation: @escaping @MainActor () -> Bool,
+        renderGPU: (@MainActor (Int, Int, Double) -> Bool)? = nil
     ) {
         self.onEvent = onEvent
         self.renderFrame = renderFrame
         self.needsAnimation = needsAnimation
+        self.renderGPU = renderGPU
     }
+}
+
+/// Opaque handle to a window's native GPU presentation surface (`CAMetalLayer` on macOS,
+/// `HWND` on Windows). Nil for headless or CPU-only windows.
+public struct WindowSurfaceHandle: @unchecked Sendable {
+    public let pointer: UnsafeMutableRawPointer
+    public init(_ pointer: UnsafeMutableRawPointer) { self.pointer = pointer }
 }
 
 /// Lightweight 8-bit RGBA straight-alpha framebuffer (top-to-bottom rows).
@@ -259,6 +283,11 @@ public protocol WindowSession: AnyObject {
     /// Keeps the window above other apps' windows (always on top), or stops.
     func setFloating(_ floating: Bool)
     var isFloating: Bool { get }
+    /// Switches the window's corner shape between OS default and sharp 90° corners.
+    func setCornerStyle(_ style: WindowCornerStyle)
+    var cornerStyle: WindowCornerStyle { get }
+    /// Native GPU surface handle for direct GPU presentation, or nil when unavailable.
+    var nativeSurfaceHandle: WindowSurfaceHandle? { get }
 }
 
 extension WindowSession {
@@ -272,6 +301,9 @@ extension WindowSession {
     public func beginDrag() {}
     public func setFloating(_ floating: Bool) {}
     public var isFloating: Bool { false }
+    public func setCornerStyle(_ style: WindowCornerStyle) {}
+    public var cornerStyle: WindowCornerStyle { .system }
+    public var nativeSurfaceHandle: WindowSurfaceHandle? { nil }
 }
 
 /// Opens and drives a window event/render loop until closed.

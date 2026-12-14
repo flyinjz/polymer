@@ -68,8 +68,8 @@ struct UpNextView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(upcoming.enumerated()), id: \.offset) { i, track in
-                            row(i, track, type: type)
+                        ForEach(0..<upcoming.count) { i in
+                            row(i, upcoming[i], type: type)
                         }
                     }
                     .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))

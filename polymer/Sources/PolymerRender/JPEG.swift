@@ -171,7 +171,10 @@ struct JPEGDecoder {
             case 0xC3, 0xC7, 0xCB, 0xCF: throw Self.fail("lossless JPEG is not supported")
             case 0xC5, 0xC6, 0xCD, 0xCE: throw Self.fail("hierarchical JPEG is not supported")
             case 0xC9, 0xCA: throw Self.fail("arithmetic-coded JPEG is not supported (only Huffman)")
-            default: _ = try segment("marker 0x\(String(m, radix: 16))")
+            default:
+                let hex: [Character] = ["0","1","2","3","4","5","6","7","8","9","a","b","c","d","e","f"]
+                let tag = String([hex[Int(m >> 4)], hex[Int(m & 0xF)]])
+                _ = try segment("marker 0x\(tag)")
             }
         }
         guard frameSeen else { throw Self.fail("no frame header (SOF marker) before the end of the file") }
@@ -381,7 +384,10 @@ struct JPEGDecoder {
         var failure: ImageError? = nil
         coefLocal.withUnsafeMutableBufferPointer { cb in
             planeLocal.withUnsafeMutableBufferPointer { pb in
-                do throws(ImageError) { try decodeScan(list, ss, se, ah, al, cb.baseAddress, pb.baseAddress!) } catch { failure = error }
+                // An empty Swift Array may still have a non-nil baseAddress pointing to read-only
+                // _swiftEmptyArrayStorage; only pass coefBase when progressive coefs were allocated.
+                let coefPtr: UnsafeMutablePointer<Int16>? = (progressive && cb.count > 0) ? cb.baseAddress : nil
+                do throws(ImageError) { try decodeScan(list, ss, se, ah, al, coefPtr, pb.baseAddress!) } catch { failure = error }
             }
         }
         swap(&coefLocal, &coefs); swap(&planeLocal, &planes)

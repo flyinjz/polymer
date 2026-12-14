@@ -72,31 +72,31 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         /// The fixed accent, and the cover accent's stand-in.
         var accent = ThemeColor(0x7961DE)
         var accentText = ThemeColor(0xF5F3FE)
-        /// 1px lines: pane borders, dividers.
-        var line = ThemeColor(0x282828)
+        /// 1px lines: clean, even subtle hairline pane borders & dividers.
+        var line = ThemeColor(0xFFFFFF, alpha: 0.08)
         /// The corner ticks on the panes (meimei: primary text at half strength; measured brighter).
         var tick = ThemeColor(0x919191)
         /// Alternate table rows.
         var rowAlt = ThemeColor(0xFFFFFF, alpha: 0.025)
         var hover = ThemeColor(0xFFFFFF, alpha: 0.05)
         /// Selected rows: the accent at this opacity.
-        var selectionOpacity = 0.1
+        var selectionOpacity = 0.22
     }
 
     struct Glass: Codable, Equatable, Sendable {
-        /// Control panes (sidebar, rails, bars): black at this opacity over the backdrop.
-        var panelOpacity = 0.55
+        /// Control panes (sidebar, rails, bars): cover-tinted dark glass over the backdrop.
+        var panelOpacity = 0.52
         /// The content pane (the library): denser, so it reads as its own layer.
-        var contentOpacity = 0.6
-        /// The faint highlight along a glass pane's top edge (white opacity).
-        var topHighlight = 0.07
+        var contentOpacity = 0.64
+        /// Kept for saved theme compatibility; uniform hairlines are drawn without uneven top bars.
+        var topHighlight = 0.0
         /// The cover backdrop: blur (standard deviation, in pixels of its 72 px copy), saturation,
         /// and the black veil over it.
         var backdropBlur = 6.0
-        var backdropSaturation = 0.9
-        var backdropVeil = 0.45
-        /// How much of the accent (the cover's, in cover mode) tints the glass: 0 is plain black.
-        var coverTint = 0.0
+        var backdropSaturation = 1.05
+        var backdropVeil = 0.32
+        /// How much of the cover's colour tints the glass and window base (never pure black).
+        var coverTint = 0.22
 
         init() {}
 
@@ -149,10 +149,15 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         }
         let panel = tokens.panelOpacity != DesignTokens().panelOpacity ? tokens.panelOpacity : glass.panelOpacity
         let t = min(1, max(0, glass.coverTint))
-        let tint = Color(red: accent.red * t, green: accent.green * t, blue: accent.blue * t)
+        // Main window base & glass tint both derive from the cover colour (soft charcoal + cover tint, never pure black).
+        let baseR = 0.09 + accent.red * (t * 0.65)
+        let baseG = 0.09 + accent.green * (t * 0.65)
+        let baseB = 0.10 + accent.blue * (t * 0.65)
+        let bgVoid = accentMode == .cover ? Color(red: min(1, baseR), green: min(1, baseG), blue: min(1, baseB)) : c.background.color
+        let tint = Color(red: min(1, 0.08 + accent.red * t), green: min(1, 0.08 + accent.green * t), blue: min(1, 0.09 + accent.blue * t))
         return Skin(
             id: name, name: name,
-            bgVoid: c.background.color, bgPanel: c.surface.color, bgRow: .clear, bgRowAlt: c.rowAlt.color,
+            bgVoid: bgVoid, bgPanel: c.surface.color, bgRow: .clear, bgRowAlt: c.rowAlt.color,
             bgRaised: c.surfaceElevated.color, hairline: c.line.color, tick: c.tick.color,
             textPrimary: c.textPrimary.color, textSecondary: c.textSecondary.color, textTertiary: c.textMuted.color,
             textDisabled: c.textDisabled.color, textOnAccent: onAccent,

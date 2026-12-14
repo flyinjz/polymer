@@ -24,6 +24,20 @@ final class Equalizer {
     private(set) var activeProfileID: UUID? = EQProfile.flatID
     private(set) var userProfiles: [EQProfile] = []
     private(set) var showAnalyzer = true
+    /// A/B comparison slot and band solo state (DAW-style auditioning).
+    enum Slot: String { case a = "A", b = "B" }
+    struct Snapshot: Equatable {
+        var gains: [Double]
+        var preamp: Double
+        var activeProfileID: UUID?
+    }
+    private(set) var slot: Slot = .a
+    private(set) var soloBand: Int?
+    @ObservationIgnored private var otherSlot = Snapshot(gains: [Double](repeating: 0, count: bandCount), preamp: 0, activeProfileID: EQProfile.flatID)
+    @ObservationIgnored private var undoStack: [Snapshot] = []
+    @ObservationIgnored private var redoStack: [Snapshot] = []
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     @ObservationIgnored let player: Player
     @ObservationIgnored let analyzer: SpectrumAnalyzer
@@ -48,7 +62,28 @@ final class Equalizer {
 
     /// The response in dB at `hz`: what the curve draws (0 when off).
     func response(atHz hz: Double) -> Double {
-        enabled ? preamp + EqualizerResponse.graphicGain(atHz: hz, gains: gains) : 0
+        enabled ? preamp + EqualizerResponse.graphicGain(atHz: hz, gains: effectiveGains) : 0
+    }
+
+    /// Gains pushed to the audio engine (when a band is soloed, all other bands are zeroed).
+    var effectiveGains: [Double] {
+        guard let solo = soloBand, gains.indices.contains(solo) else { return gains }
+        var out = [Double](repeating: 0, count: gains.count)
+        out[solo] = gains[solo]
+        return out
+    }
+
+    private var currentSnapshot: Snapshot {
+        Snapshot(gains: gains, preamp: preamp, activeProfileID: activeProfileID)
+    }
+
+    private func recordUndo() {
+        let snap = currentSnapshot
+        if undoStack.last != snap {
+            undoStack.append(snap)
+            if undoStack.count > 32 { undoStack.removeFirst() }
+            redoStack.removeAll(keepingCapacity: true)
+        }
     }
 
     // MARK: Editing
@@ -59,6 +94,7 @@ final class Equalizer {
         guard gains.indices.contains(band) else { return }
         let v = Self.clamp(db)
         guard v != gains[band] else { return }
+        recordUndo()
         gains[band] = v
         activeProfileID = nil
         push()
@@ -67,6 +103,7 @@ final class Equalizer {
     func setPreamp(_ db: Double) {
         let v = Self.clamp(db)
         guard v != preamp else { return }
+        recordUndo()
         preamp = v
         push()
     }
@@ -76,6 +113,7 @@ final class Equalizer {
     /// Loads a profile's gains and preamp (turning the EQ on).
     func apply(_ id: UUID) {
         guard let p = profiles.first(where: { $0.id == id }) else { return }
+        recordUndo()
         gains = Self.builtInGains[id] ?? EQProfile.graphicGains(fitting: p.bands, limit: Self.range)
         preamp = Self.clamp(p.preampGain)
         activeProfileID = id
@@ -92,6 +130,7 @@ final class Equalizer {
     private func setGains(_ new: [Double]) {
         let v = new.map(Self.clamp)
         guard v != gains else { return }
+        recordUndo()
         gains = v
         activeProfileID = nil
         push()
@@ -99,10 +138,111 @@ final class Equalizer {
 
     /// Every band and the preamp to 0 dB (the Flat profile).
     func reset() {
+        recordUndo()
         gains = [Double](repeating: 0, count: Self.bandCount)
         preamp = 0
+        soloBand = nil
         activeProfileID = EQProfile.flatID
         push()
+    }
+
+    /// Toggles solo on one band so you can audition its contribution in isolation.
+    func toggleSolo(_ band: Int?) {
+        if let band, gains.indices.contains(band) {
+            soloBand = (soloBand == band) ? nil : band
+        } else {
+            soloBand = nil
+        }
+        push(save: false)
+    }
+
+    /// Swaps between A and B curves without losing either.
+    func toggleAB() {
+        let prev = currentSnapshot
+        gains = otherSlot.gains
+        preamp = otherSlot.preamp
+        activeProfileID = otherSlot.activeProfileID
+        otherSlot = prev
+        slot = (slot == .a) ? .b : .a
+        push()
+    }
+
+    /// Copies the active A/B curve into the inactive slot.
+    func copyToOtherSlot() {
+        otherSlot = currentSnapshot
+    }
+
+    func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(currentSnapshot)
+        gains = prev.gains; preamp = prev.preamp; activeProfileID = prev.activeProfileID
+        push()
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(currentSnapshot)
+        gains = next.gains; preamp = next.preamp; activeProfileID = next.activeProfileID
+        push()
+    }
+
+    /// Exports the current curve in Equalizer APO / AutoEQ text format.
+    func exportAPO() -> String {
+        var lines = ["Preamp: \(Format.decimal(preamp, places: 1)) dB"]
+        for i in 0..<gains.count {
+            let hz = Int(EQProfile.graphicFrequencies[i].rounded())
+            lines.append("Filter \(i + 1): ON PK Fc \(hz) Hz Gain \(Format.decimal(gains[i], places: 1)) dB Q \(Format.decimal(EQProfile.graphicQ, places: 2))")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Imports Equalizer APO / AutoEQ text (`Preamp:` + `Filter N: ON PK/LSC/HSC Fc ... Hz Gain ... dB Q ...`).
+    @discardableResult
+    func importAPO(_ text: String) -> Bool {
+        var parsedPreamp = 0.0
+        var bands: [EQBand] = []
+        for rawLine in text.split(separator: "\n") {
+            let line = String(rawLine).trimmingSpaces
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let lower = line.lowercased()
+            if lower.hasPrefix("preamp:") {
+                let rest = String(line.dropFirst(7)).trimmingSpaces
+                if let token = rest.split(separator: " ").first, let v = Double(token) { parsedPreamp = v }
+                continue
+            }
+            guard lower.hasPrefix("filter") else { continue }
+            let tokens = line.split(separator: " ").map(String.init)
+            guard let onIdx = tokens.firstIndex(where: { $0.uppercased() == "ON" }), onIdx + 1 < tokens.count else { continue }
+            let code = tokens[onIdx + 1].uppercased()
+            let type: EQFilterType
+            switch code {
+            case "PK", "PEQ": type = .bell
+            case "LS", "LSC": type = .lowShelf
+            case "HS", "HSC": type = .highShelf
+            case "LP", "LPQ": type = .highCut
+            case "HP", "HPQ": type = .lowCut
+            case "NO": type = .notch
+            case "BP": type = .bandPass
+            default: continue
+            }
+            func value(after key: String) -> Double? {
+                let k = key.lowercased()
+                guard let idx = tokens.firstIndex(where: { $0.lowercased() == k }), idx + 1 < tokens.count else { return nil }
+                return Double(tokens[idx + 1])
+            }
+            guard let fc = value(after: "Fc"), fc > 10, fc < 24000 else { continue }
+            let gain = value(after: "Gain") ?? 0
+            let q = value(after: "Q") ?? EQProfile.graphicQ
+            bands.append(EQBand(type: type, frequency: fc, gain: gain, q: max(0.1, q)))
+        }
+        guard !bands.isEmpty else { return false }
+        recordUndo()
+        gains = EQProfile.graphicGains(fitting: bands, limit: Self.range)
+        preamp = Self.clamp(parsedPreamp)
+        activeProfileID = nil
+        enabled = true
+        push()
+        return true
     }
 
     /// Saves the current curve as a user profile; a free name ("Custom 2"…) when `name` is nil.
@@ -127,7 +267,7 @@ final class Equalizer {
     static func clamp(_ db: Double) -> Double { min(max((db * 10).rounded() / 10, -range), range) }
 
     private func push(save: Bool = true) {
-        player.setEqualizer(gains: gains, preampDB: preamp, enabled: enabled)
+        player.setEqualizer(gains: effectiveGains, preampDB: preamp, enabled: enabled)
         if save { changed() }
     }
 
@@ -222,6 +362,8 @@ final class SpectrumAnalyzer {
 
     /// The player bar's bars (meimei's analyzer): 0…1 per band.
     private(set) var bands: [Double] = []
+    /// Smoothed output peak in dBFS (-60…+3) for the EQ toolbar peak meter.
+    private(set) var peakDB: Double = -60
     private var lastRefresh: Duration?
 
     init(tap: SpectrumTap) { self.tap = tap }
@@ -260,6 +402,17 @@ final class SpectrumAnalyzer {
     /// recomputes the levels.
     func update(sampleRate: Double = Player.sampleRate) {
         let n = chunk.withUnsafeMutableBufferPointer { tap.ring.read(into: $0) }
+        if n == 0 {
+            peakDB = max(-60, peakDB - 2.5)
+        } else {
+            var peak = 0.0
+            for i in 0..<n {
+                let a = abs(chunk[i])
+                if a > peak { peak = a }
+            }
+            let db = peak > 1e-6 ? AudioMath.linearToDB(peak) : -60
+            peakDB = db > peakDB ? db : max(-60, peakDB - 1.5)
+        }
         for i in 0..<n {
             history[write] = chunk[i]
             write = (write + 1) % Self.size

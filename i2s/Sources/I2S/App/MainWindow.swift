@@ -8,14 +8,15 @@ struct UIFonts {
     let iconSmall: Font, step: Font, iconLarge: Font
 
     @MainActor init() {
-        ui = Font(Fonts.face("Geist-Regular.otf"), size: 13)
-        small = Font(Fonts.face("Geist-Regular.otf"), size: 11)
-        let mono = Fonts.face("GeistMono-Regular.otf"), icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
-        self.mono = Font(mono, size: 12)
-        title = Font(mono, size: 13)
-        search = Font(mono, size: 11.5)
-        time = Font(mono, size: 10)
-        status = Font(mono, size: 11)
+        let fb = Fonts.fallbacks
+        let plex = Fonts.face("IBMPlexSans-Regular.otf"), icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
+        ui = Font(plex, size: 13, fallbacks: fb)
+        small = Font(plex, size: 11, fallbacks: fb)
+        self.mono = Font(plex, size: 12, fallbacks: fb)
+        title = Font(plex, size: 13, fallbacks: fb)
+        search = Font(plex, size: 11.5, fallbacks: fb)
+        time = Font(plex, size: 10, fallbacks: fb)
+        status = Font(plex, size: 11, fallbacks: fb)
         icon = Font(icons, size: 15)
         iconSmall = Font(icons, size: 12)
         step = Font(icons, size: 20)
@@ -37,6 +38,7 @@ struct MainWindow: View {
     /// The command palette (⌘K) and the Settings page; commands reach the windows through it.
     var ui = AppUI()
     @State private var sidebarVisible = true
+    @Environment(\.windowControl) private var windowControl
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -72,8 +74,11 @@ struct MainWindow: View {
             }
             if customize.isCustomizing {
                 CustomizeInspector(store: customize, fonts: fonts, themes: themes, settings: settings)
-                    .frame(width: 304)
-                    .padding(EdgeInsets(top: 47, leading: 0, bottom: 14, trailing: 14))
+                    .frame(width: 340)
+                    .padding(EdgeInsets(top: 48, leading: 0, bottom: 12, trailing: 12))
+                    .transition(AnyTransition.move(edge: .trailing)
+                        .combined(with: .opacity)
+                        .animation(.spring(response: 0.28, dampingFraction: 0.88)))
             }
         }
         .font(Font(fonts.mono.face, size: 12))
@@ -87,6 +92,9 @@ struct MainWindow: View {
         .onChange(of: 0, initial: true) { _, _ in
             ui.openWindow = openWindow
             customize.link(themes: themes)
+        }
+        .onChange(of: settings.data.systemWindowFrame, initial: true) { _, sys in
+            windowControl.setCornerStyle(sys ? .system : .square)
         }
     }
 

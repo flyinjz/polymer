@@ -124,6 +124,6 @@ struct ConfirmDialog: View {
 @MainActor
 enum DialogType {
     static func font(_ size: Double, bold: Bool = false) -> Font {
-        Font(Fonts.face(bold ? "GeistMono-Bold.otf" : "GeistMono-Regular.otf"), size: size)
+        Font(Fonts.face(bold ? "IBMPlexSans-Bold.otf" : "IBMPlexSans-Regular.otf"), size: size, fallbacks: Fonts.fallbacks)
     }
 }

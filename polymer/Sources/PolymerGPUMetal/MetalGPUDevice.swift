@@ -7,12 +7,22 @@ import PolymerGPU
 
 #if os(macOS)
 import Metal
+import QuartzCore
 import Dispatch
 
 /// Registers Metal with `GPUBackends`; the macOS backend install calls this once.
 public enum MetalBackend {
     public static func register() {
-        GPUBackends.register(GPUBackend(name: "Metal", priority: 100) { MetalGPUDevice() })
+        GPUBackends.register(GPUBackend(
+            name: "Metal",
+            priority: 100,
+            makeDevice: { MetalGPUDevice() },
+            makeSurface: { device, handle, width, height in
+                guard let metal = device as? MetalGPUDevice else { return nil }
+                let layer = Unmanaged<CAMetalLayer>.fromOpaque(handle).takeUnretainedValue()
+                return MetalGPUSurface(device: metal, layer: layer, width: width, height: height)
+            }
+        ))
     }
 }
 
@@ -310,6 +320,13 @@ public final class MetalGPUDevice: GPUDevice {
         return t
     }
 
+    func wrapRenderTarget(_ texture: MTLTexture, format: GPUFormat = .bgra8Unorm, label: String = "Drawable") -> MetalGPUTexture {
+        let t = MetalGPUTexture(id: allocateID(), texture: texture, format: format, usage: [.renderTarget, .sampled], label: label, owner: self)
+        renderTargets = renderTargets.filter { $0.value.texture != nil }
+        renderTargets[t.id] = WeakTexture(texture: t)
+        return t
+    }
+
     public func makePipeline(_ descriptor: GPUPipelineDescriptor) -> any GPUPipeline {
         let state = makeState(label: descriptor.label, vertex: descriptor.vertexFunction, fragment: descriptor.fragmentFunction,
                               format: Self.pixelFormat(descriptor.colorFormat), blend: descriptor.blendMode)
@@ -462,10 +479,15 @@ public final class MetalGPUDevice: GPUDevice {
 
     /// Commits the frame: its uploads, then its passes. Returns at once; the slot frees on completion.
     public func submit() {
+        submit(presenting: nil)
+    }
+
+    func submit(presenting drawable: (any MTLDrawable)?) {
         guard let cb = commandBuffer, let upload = uploadBuffer else { return }
         uploadBlit?.endEncoding()
         uploadBlit = nil
         upload.commit()
+        if let drawable { cb.present(drawable) }
         let semaphore = inFlight
         cb.addCompletedHandler { _ in semaphore.signal() }
         cb.commit()
@@ -546,6 +568,52 @@ public enum MetalOffscreen {
         return device.readBitmap(target)
     }
 
+}
+
+/// Metal `GPUSurface` presenting directly into a window's `CAMetalLayer`.
+@MainActor
+public final class MetalGPUSurface: GPUSurface {
+    private let device: MetalGPUDevice
+    private let layer: CAMetalLayer
+    public private(set) var width: Int
+    public private(set) var height: Int
+
+    public init(device: MetalGPUDevice, layer: CAMetalLayer, width: Int, height: Int) {
+        self.device = device
+        self.layer = layer
+        self.width = max(1, width)
+        self.height = max(1, height)
+        layer.device = device.device
+        layer.pixelFormat = .bgra8Unorm
+        // backdropBlur reads the render target; framebufferOnly must be false.
+        layer.framebufferOnly = false
+        layer.displaySyncEnabled = true
+        layer.drawableSize = CGSize(width: self.width, height: self.height)
+    }
+
+    public func resize(width: Int, height: Int) {
+        let w = max(1, width), h = max(1, height)
+        guard w != self.width || h != self.height else { return }
+        self.width = w
+        self.height = h
+        layer.drawableSize = CGSize(width: w, height: h)
+    }
+
+    public func present(list: DisplayList, background: Color, compiler: DisplayListCompiler) -> Bool {
+        guard list.width > 0, list.height > 0 else { return false }
+        if list.width != width || list.height != height { resize(width: list.width, height: list.height) }
+        guard let drawable = layer.nextDrawable() else { return false }
+        let target = device.wrapRenderTarget(drawable.texture, format: .bgra8Unorm, label: "MetalDrawable")
+        let frame = compiler.compile(list, device: device)
+        let encoder = device.makeCommandEncoder(pass: GPURenderPassDescriptor(
+            viewport: PixelRect(x: 0, y: 0, width: list.width, height: list.height),
+            loadAction: .clear(background),
+            targetTextureID: target.id
+        ))
+        compiler.encode(frame: frame, into: encoder, device: device)
+        device.submit(presenting: drawable)
+        return true
+    }
 }
 
 #else

@@ -193,6 +193,24 @@ public final class ViewTree {
     /// The tree is recorded as a display list and compared with the last
     /// frame's; only the pixels that can differ (`damage`) are drawn again
     /// into the kept image. The result is identical to drawing everything.
+    /// Records the current tree into a `DisplayList` without touching the CPU canvas.
+    /// Used by GPU window presentation so no CPU framebuffer is allocated or rasterised.
+    public func recordDisplayList() -> DisplayList {
+        update()
+        let scale = environment.displayScale
+        let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
+        var list = spareList.flatMap { $0.width == w && $0.height == h && $0.scale == scale ? $0 : nil }
+            ?? DisplayList(width: w, height: h, scale: scale)
+        spareList = nil
+        list.removeAll()
+        root?.draw(&list)
+        if !state.leaving.isEmpty || state.drag != nil { state.drawOverlays(&list) }
+        contextMenuRoot?.draw(&list)
+        spareList = lastList
+        lastList = list
+        return list
+    }
+
     public func render(background: Color = .clear) -> Bitmap {
         update()
         let scale = environment.displayScale
@@ -229,16 +247,31 @@ public final class ViewTree {
             }
             frameCanvas = canvas
         } else {
-            var canvas = PolymerRender.Canvas(width: w, height: h, scale: scale, background: background)
-            canvas.glyphCache = glyphCache
-            canvas.keepsBlurs = true
-            canvas.backdropBackground = background
+            var canvas: PolymerRender.Canvas
+            if var existing = frameCanvas {
+                frameCanvas = nil
+                existing.reset(width: w, height: h, scale: scale, background: background)
+                existing.backdropBackground = background
+                canvas = existing
+            } else {
+                canvas = PolymerRender.Canvas(width: w, height: h, scale: scale, background: background)
+                canvas.glyphCache = glyphCache
+                canvas.keepsBlurs = true
+                canvas.backdropBackground = background
+            }
             canvas.draw(list)
             canvas.keepBackdrop(of: list)
             scrollBlits = []
             damage = w > 0 && h > 0 ? [list.fullRect] : []
+            if var bitmap = frameBitmap {
+                frameBitmap = nil
+                bitmap.resize(width: w, height: h)
+                if w > 0 && h > 0 { canvas.copy(list.fullRect, into: &bitmap) }
+                frameBitmap = bitmap
+            } else {
+                frameBitmap = canvas.bitmap
+            }
             frameCanvas = canvas
-            frameBitmap = canvas.bitmap
             frameBackground = background
         }
         spareList = lastList

@@ -34,8 +34,8 @@ public final class RenderImage: Hashable, Sendable {
 
 /// 8-bit RGBA, sRGB-encoded, straight alpha, rows top to bottom.
 public struct Bitmap: Hashable, Sendable {
-    public let width: Int
-    public let height: Int
+    public private(set) var width: Int
+    public private(set) var height: Int
     public var pixels: [UInt8]
 
     public init(width: Int, height: Int, fill: (UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0)) {
@@ -50,6 +50,20 @@ public struct Bitmap: Hashable, Sendable {
     public init(width: Int, height: Int, pixels: [UInt8]) {
         precondition(pixels.count == width * height * 4, "Bitmap needs width * height * 4 bytes")
         self.width = width; self.height = height; self.pixels = pixels
+    }
+
+    /// Resizes the bitmap in place, keeping its backing buffer when it already fits
+    /// (avoids reallocating and page-faulting a window-sized buffer on every live resize frame).
+    /// Caller overwrites the pixels before reading.
+    public mutating func resize(width: Int, height: Int) {
+        self.width = width; self.height = height
+        let needed = max(0, width * height * 4)
+        if needed < pixels.count {
+            pixels.removeLast(pixels.count - needed)
+        } else if needed > pixels.count {
+            if needed > pixels.capacity { pixels.reserveCapacity(needed + needed / 8) }
+            pixels.append(contentsOf: repeatElement(0, count: needed - pixels.count))
+        }
     }
 
     @inlinable public subscript(x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {

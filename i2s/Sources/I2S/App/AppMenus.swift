@@ -72,6 +72,9 @@ struct AppActions: Equatable {
             .action("Play", shortcut: "Return") { if many { player.play(first, in: targets) } else { player.play(first, in: shown) } },
             .action("Play Next") { player.playNext(targets) },
             .action("Add to Queue") { player.addToQueue(targets) },
+            .action("Find Cover Online") {
+                if let first = targets.first { OnlineLookup.searchCover(for: first, in: browser.library) }
+            },
             .divider,
             .action(likeAll ? "Like" : "Unlike") { library.setLiked(Set(list), likeAll) },
             .submenu("Add to Playlist", playlists),

@@ -23,7 +23,12 @@ public enum LinuxAppPaths {
             cache: env("XDG_CACHE_HOME") ?? Path.join(home, ".cache"),
             music: userDir("XDG_MUSIC_DIR", in: userDirs, home: home) ?? Path.join(home, "Music"),
             documents: userDir("XDG_DOCUMENTS_DIR", in: userDirs, home: home) ?? Path.join(home, "Documents"),
-            temp: env("TMPDIR") ?? "/tmp"
+            temp: env("TMPDIR") ?? "/tmp",
+            fallbackFontPaths: [
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ].filter { files.exists($0) }
         )
     }
 

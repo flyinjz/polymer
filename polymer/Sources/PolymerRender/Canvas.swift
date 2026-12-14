@@ -6,10 +6,10 @@ import PolymerText
 
 public struct Canvas {
     /// Size in pixels.
-    public let width: Int
-    public let height: Int
+    public private(set) var width: Int
+    public private(set) var height: Int
     /// Pixels per point.
-    public let scale: Double
+    public private(set) var scale: Double
     /// sRGB-encoded, premultiplied RGBA, row-major.
     public private(set) var pixels: [Float]
     /// Glyph masks kept between draws; nil rasterises every glyph afresh (same pixels either way).
@@ -50,6 +50,34 @@ public struct Canvas {
             var i = 0
             while i < count { raw.storeBytes(of: px, toByteOffset: i &* 16, as: SIMD4<Float>.self); i &+= 1 }
             initialized = count * 4
+        }
+    }
+
+    /// Resizes and clears the canvas in place, reusing `pixels` capacity when it already fits
+    /// (avoids 60+ MB kernel page faults on every live-resize frame).
+    public mutating func reset(width: Int, height: Int, scale: Double = 1, background: Color = .clear) {
+        self.width = width; self.height = height; self.scale = scale
+        clip = PixelRect(x: 0, y: 0, width: width, height: height)
+        origin = .zero
+        keptBlurs.removeAll(keepingCapacity: true)
+        backdropItems.removeAll(keepingCapacity: true)
+        backdropPixels.removeAll(keepingCapacity: true)
+        backdropSeen.removeAll(keepingCapacity: true)
+        let count = max(0, width * height)
+        let needed = count * 4
+        if needed < pixels.count {
+            pixels.removeLast(pixels.count - needed)
+        } else if needed > pixels.count {
+            if needed > pixels.capacity { pixels.reserveCapacity(needed + needed / 8) }
+            pixels.append(contentsOf: repeatElement(0, count: needed - pixels.count))
+        }
+        let a = Float(background.opacity)
+        let px = SIMD4<Float>(Float(background.red) * a, Float(background.green) * a, Float(background.blue) * a, a)
+        pixels.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            let raw = UnsafeMutableRawPointer(base)
+            var i = 0
+            while i < count { raw.storeBytes(of: px, toByteOffset: i &* 16, as: SIMD4<Float>.self); i &+= 1 }
         }
     }
 
@@ -104,6 +132,10 @@ public struct Canvas {
         // range and bounds checks (rect fills cover most pixels; debug builds crawl otherwise).
         let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
         let w = width
+        // Where a run of whole pixels ends: the first pixel whose right edge passes x1
+        // (as stepping one pixel at a time while `x + 1 <= x1` would find), at most ix1.
+        let fx1 = x1.rounded(.down)
+        let runLimit = fx1 >= Double(ix1) ? ix1 : Int(fx1)
         pixels.withUnsafeMutableBufferPointer { buf in
             guard let p = buf.baseAddress else { return }
             var y = iy0
@@ -116,8 +148,7 @@ public struct Canvas {
                     if left >= x0, right <= x1 {
                         // Whole pixels across: cx is exactly 1, so every pixel of the run
                         // gets the row's coverage; the same arithmetic, four lanes at a time.
-                        var run = x + 1
-                        while run < ix1, Double(run + 1) <= x1 { run += 1 }
+                        let run = max(x + 1, runLimit)
                         let a = op * Float(1 * cy)
                         if a > 0 {
                             let raw = UnsafeMutableRawPointer(p + i)
@@ -302,6 +333,8 @@ public struct Canvas {
                         let s = row0[sx0] * w00 + row0[sx1] * w10 + row1[sx0] * w01 + row1[sx1] * w11
                         let pa = s[3] * cov
                         guard pa > 0 else { continue }
+                        // Opaque and whole: the blend below gives s exactly (s * 1 + d * 0).
+                        if pa == 1, cov == 1 { dst.storeBytes(of: s, toByteOffset: i, as: SIMD4<Float>.self); continue }
                         let d = dst.loadUnaligned(fromByteOffset: i, as: SIMD4<Float>.self)
                         dst.storeBytes(of: s * cov + d * (1 - pa), toByteOffset: i, as: SIMD4<Float>.self)
                     }

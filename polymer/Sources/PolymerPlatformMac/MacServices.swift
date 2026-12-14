@@ -33,7 +33,13 @@ public enum MacAppPaths {
             cache: folder(.cachesDirectory, "Library/Caches"),
             music: folder(.musicDirectory, "Music"),
             documents: folder(.documentDirectory, "Documents"),
-            temp: trimmed(fm.temporaryDirectory.path)
+            temp: trimmed(fm.temporaryDirectory.path),
+            fallbackFontPaths: [
+                "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+                "/System/Library/Fonts/HelveticaNeue.ttc",
+            ].filter { fm.fileExists(atPath: $0) }
         )
     }
 
@@ -384,4 +390,23 @@ extension MacAudioOutputBackend {
         MacAudioDeviceWatcher.shared.set(handler)
     }
 }
+// MARK: - HTTP Client (URLSession)
+
+public final class MacHTTPClient: HTTPClient, @unchecked Sendable {
+    public init() {}
+    public func get(_ url: String, headers: [String: String]) async throws(HTTPError) -> HTTPResponse {
+        guard let u = URL(string: url) else { throw HTTPError("invalid URL: \(url)") }
+        var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.setValue("i2s/0.2", forHTTPHeaderField: "User-Agent")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            return HTTPResponse(status: code, body: Array(data))
+        } catch {
+            throw HTTPError(error.localizedDescription)
+        }
+    }
+}
+
 #endif

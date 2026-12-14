@@ -77,7 +77,14 @@ struct I2S: PolymerApplication {
     }
 
     var windowConfig: WindowConfig {
-        WindowConfig(id: "main", title: "i2s", initialSize: Size(width: 1240, height: 780))
+        WindowConfig(
+            id: "main",
+            title: "i2s",
+            initialSize: Size(width: 1240, height: 780),
+            titleBarHidden: true,
+            windowButtonsHidden: true,
+            cornerStyle: settings.data.systemWindowFrame ? .system : .square
+        )
     }
 
     /// The live window: the saved library at once, then a rescan and the folder watch.

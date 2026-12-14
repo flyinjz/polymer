@@ -17,8 +17,8 @@ enum PanelGlyph {
 @MainActor
 struct PanelType {
     let fonts: UIFonts
-    private static let monoBold = Fonts.face("GeistMono-Bold.otf")
-    private static let sansBold = Fonts.face("Geist-Bold.otf")
+    private static let monoBold = Fonts.face("IBMPlexSans-Bold.otf")
+    private static let sansBold = Fonts.face("IBMPlexSans-Bold.otf")
 
     func mono(_ size: Double) -> Font { Font(fonts.mono.face, size: size) }
     func bold(_ size: Double) -> Font { Font(Self.monoBold, size: size) }

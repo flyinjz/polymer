@@ -24,3 +24,43 @@ struct IconButton: View, Equatable {
         .help(Glyph.help(glyph))
     }
 }
+
+/// meimei `PillButtonStyle`'s motion for a pill: `label(hovering)` draws the look, and the change
+/// under the pointer eases over 0.12 s. With an `action` it is a button that sinks 1 pt while
+/// pressed (0.08 s); without, only the hover (a pill that opens a menu).
+struct PillHover<Label: View>: View {
+    var enabled = true
+    var action: (@MainActor () -> Void)? = nil
+    let label: (Bool) -> Label
+    @State private var hovering = false
+
+    init(enabled: Bool = true, action: (@MainActor () -> Void)? = nil, @ViewBuilder label: @escaping (Bool) -> Label) {
+        self.enabled = enabled; self.action = action; self.label = label
+    }
+
+    var body: some View {
+        let look = label(hovering && enabled).animation(.easeOut(duration: 0.12), value: hovering && enabled)
+        Group {
+            if let action {
+                Button(action: action) { look }.buttonStyle(PillPress()).disabled(!enabled)
+            } else {
+                look
+            }
+        }
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Sinks the label 1 pt while pressed, easing over 0.08 s (meimei `PillButtonStyle`).
+struct PillPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.offset(y: configuration.isPressed ? 1 : 0)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+/// A quiet pill's colours (meimei `ButtonLook`, solid fill): at rest as given; under the pointer
+/// the label in `primary`, a faint fill of it and a brighter frame.
+func pillLook(_ hovering: Bool, primary: Color, rest: Color, restFill: Color, restBorder: Color) -> (fg: Color, fill: Color, border: Color) {
+    hovering ? (primary, primary.opacity(0.08), primary.opacity(0.55)) : (rest, restFill, restBorder)
+}

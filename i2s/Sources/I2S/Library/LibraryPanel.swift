@@ -80,7 +80,7 @@ struct LibraryPanel: View {
                 }
                 toolbar(type, data).element(.libraryToolbar).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
             }
-            .padding(EdgeInsets(top: 16.5, leading: 18.5, bottom: 16, trailing: 17))
+            .padding(EdgeInsets(top: 16.5, leading: 18.5, bottom: 14, trailing: 17))
             if case .artist = browser.section, browser.library.trackCount > 0 {
                 let keys = Set(browser.rows.map(\.albumKey))
                 ArtistAlbumsStrip(albums: browser.library.albums.filter { keys.contains($0.key) }.sorted { ($0.year ?? 0) > ($1.year ?? 0) },
@@ -150,7 +150,10 @@ struct LibraryPanel: View {
                 toolButton(PanelGlyph.rules, "Rules", type) { browser.editPlaylist(id) }
             }
             if !browser.section.isGrid {
-                toolLabel(PanelGlyph.group, browser.groupBy == .none ? "Group" : browser.groupBy.label, type, filled: browser.groupBy != .none)
+                let grouped = browser.groupBy != .none
+                PillHover { hovering in
+                    toolLabel(PanelGlyph.group, grouped ? browser.groupBy.label : "Group", type, filled: grouped, hovering: hovering)
+                }
                     .contentShape(Rectangle())
                     .popupMenu {
                         PolymerMenuPanel(TableGroupMode.allCases.map { mode in
@@ -182,24 +185,25 @@ struct LibraryPanel: View {
 
     private func toolButton(_ glyph: String, _ title: String, _ type: PanelType, filled: Bool = false, accent: Bool = false, padding: Double = 11,
                             enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View {
-        Button(action: action) {
-            toolLabel(glyph, title, type, filled: filled, accent: accent, padding: padding).opacity(enabled ? 1 : 0.4)
+        PillHover(enabled: enabled, action: action) { hovering in
+            toolLabel(glyph, title, type, filled: filled, accent: accent, padding: padding, hovering: hovering).opacity(enabled ? 1 : 0.4)
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
     }
 
     private func toolLabel(_ glyph: String, _ title: String, _ type: PanelType, filled: Bool = false, accent: Bool = false,
-                           padding: Double = 11) -> some View {
-        HStack(spacing: 6) {
+                           padding: Double = 11, hovering: Bool = false) -> some View {
+        let c = theme.colors
+        // meimei `ButtonLook`: a quiet pill brightens under the pointer (the accent one is full at rest, as in main-default).
+        let quiet = pillLook(hovering, primary: c.textPrimary, rest: c.textSecondary, restFill: filled ? c.hover : Color(white: 0, opacity: 0), restBorder: c.border)
+        return HStack(spacing: 6) {
             Text(glyph).font(type.icon(12))
             Text(title).font(type.mono(12))
         }
-        .foregroundStyle(accent ? theme.colors.accentText : theme.colors.textSecondary)
+        .foregroundStyle(accent ? c.accentText : quiet.fg)
         .padding(horizontal: padding)
         .frame(height: 25)
-        .background(accent ? theme.colors.accent : filled ? theme.colors.hover : Color(white: 0, opacity: 0))
-        .border(accent ? theme.colors.accent : theme.colors.border)
+        .background(accent ? c.accent : quiet.fill)
+        .border(accent ? c.accent : quiet.border)
     }
 }
 

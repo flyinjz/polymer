@@ -51,7 +51,7 @@ let package = Package(
         .target(name: "PolymerUI", dependencies: ["PolymerBase", "PolymerText", "PolymerRender"]),
 
         // App runtime: commands, deterministic JSON settings, scenes, and screen registry.
-        .target(name: "PolymerApp", dependencies: ["PolymerBase", "PolymerPlatform", "PolymerText", "PolymerRender", "PolymerUI"]),
+        .target(name: "PolymerApp", dependencies: ["PolymerBase", "PolymerPlatform", "PolymerText", "PolymerRender", "PolymerGPU", "PolymerUI"]),
 
         // Composable theme system, opt-in pgr design lint, themed controls, and Customize engine.
         .target(name: "PolymerDesign", dependencies: ["PolymerBase", "PolymerPlatform", "PolymerText", "PolymerRender", "PolymerUI", "PolymerApp"]),

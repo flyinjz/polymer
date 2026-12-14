@@ -7,6 +7,21 @@ import Polymer
 enum Fonts {
     private static var cache: [String: FontFace] = [:]
     private static var names: [ObjectIdentifier: String] = [:]
+    private static var cachedFallbacks: [FontFace]?
+
+    /// Ordered fallback faces for glyphs missing from the primary face (Cyrillic/Greek via
+    /// bundled Inter, then OS CJK/Unicode system faces when running outside headless tests).
+    static var fallbacks: [FontFace] {
+        if let cachedFallbacks { return cachedFallbacks }
+        var list: [FontFace] = [face("Inter-Regular.otf")]
+        for path in Platform.paths.fallbackFontPaths {
+            if let bytes = try? Platform.files.read(path), let f = try? FontFace(data: bytes) {
+                list.append(f)
+            }
+        }
+        cachedFallbacks = list
+        return list
+    }
 
     static func face(_ name: String) -> FontFace {
         if let f = cache[name] { return f }

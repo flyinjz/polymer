@@ -141,6 +141,10 @@ public final class DisplayListCompiler {
     private var nextSyntheticTextureID: UInt64 = 10_000
     private var pipelines: [GPUQuadInstance.Kind: any GPUPipeline] = [:]
     private var boundDeviceID: ObjectIdentifier?
+    private var instanceBufferDeviceID: ObjectIdentifier?
+    private var instanceBufferRing: [(any GPUBuffer)?] = [nil, nil, nil]
+    private var instanceRingIndex = 0
+    private var scratchInstances: [GPUQuadInstance] = []
 
     public init(
         glyphAtlas: GlyphAtlas = GlyphAtlas(),
@@ -217,7 +221,7 @@ public final class DisplayListCompiler {
         let canvasRect = PixelRect(x: 0, y: 0, width: list.width, height: list.height)
 
         // Reset path coverage atlas each frame (paths and clip masks are frame-ephemeral).
-        pathAtlas.reset()
+        pathAtlas.resetSkyline()
         transientTextures.removeAll(keepingCapacity: true)
         let pathTextureID: UInt64 = (device != nil) ? pathAtlas.attachTexture(from: device!).id : 9_000
 
@@ -519,15 +523,33 @@ public final class DisplayListCompiler {
         }
 
         // Pack all instances into one contiguous GPU instance buffer.
-        var allInstances: [GPUQuadInstance] = []
-        allInstances.reserveCapacity(frame.totalInstances)
+        scratchInstances.removeAll(keepingCapacity: true)
+        if scratchInstances.capacity < frame.totalInstances {
+            scratchInstances.reserveCapacity(frame.totalInstances)
+        }
         for batch in frame.batches {
-            allInstances.append(contentsOf: batch.instances)
+            scratchInstances.append(contentsOf: batch.instances)
         }
 
-        let byteLength = allInstances.count * MemoryLayout<GPUQuadInstance>.stride
-        let instanceBuffer = device.makeBuffer(length: byteLength, usage: [.vertex, .instance], label: "FrameInstances")
-        allInstances.withUnsafeBytes { raw in
+        let byteLength = scratchInstances.count * MemoryLayout<GPUQuadInstance>.stride
+        let devID = ObjectIdentifier(device)
+        if instanceBufferDeviceID != devID {
+            instanceBufferDeviceID = devID
+            instanceBufferRing = [nil, nil, nil]
+            instanceRingIndex = 0
+        }
+        let slot = instanceRingIndex
+        instanceRingIndex = (instanceRingIndex + 1) % instanceBufferRing.count
+        let instanceBuffer: any GPUBuffer
+        if let existing = instanceBufferRing[slot], existing.length >= byteLength {
+            instanceBuffer = existing
+        } else {
+            let allocBytes = max(byteLength, byteLength + byteLength / 4)
+            let created = device.makeBuffer(length: allocBytes, usage: [.vertex, .instance], label: "FrameInstances[\(slot)]")
+            instanceBufferRing[slot] = created
+            instanceBuffer = created
+        }
+        scratchInstances.withUnsafeBytes { raw in
             instanceBuffer.write(raw, offset: 0)
         }
 

@@ -131,6 +131,16 @@ public final class GlyphAtlasPage {
         dirtyRects = [PixelRect(x: 0, y: 0, width: width, height: height)]
     }
 
+    /// Resets the skyline for a new frame without zeroing or uploading the whole page.
+    /// Each subsequent `writeCoverage` clears its own 1-pixel padding border and marks only
+    /// that small region dirty, so frames with few or no paths upload almost nothing.
+    public func resetSkyline() {
+        skyline = [SkylineNode(x: padding, y: padding, width: max(0, width - padding))]
+        packedCount = 0
+        usedArea = 0
+        dirtyRects.removeAll(keepingCapacity: true)
+    }
+
     /// Packs a rectangle of `(glyphWidth, glyphHeight)` with `padding` separation.
     /// Returns the glyph's exact `PixelRect` (excluding padding), or `nil` if the page is full.
     public func allocate(width glyphWidth: Int, height glyphHeight: Int) -> PixelRect? {
@@ -212,6 +222,25 @@ public final class GlyphAtlasPage {
     /// Copies floating-point coverage (`0...1`) into `rect` and records a dirty upload region.
     public func writeCoverage(_ coverage: [Float], into rect: PixelRect) {
         guard !rect.isEmpty, coverage.count >= rect.width * rect.height else { return }
+        let pad = padding
+        let px0 = max(0, rect.x - pad), py0 = max(0, rect.y - pad)
+        let px1 = min(width, rect.x + rect.width + pad), py1 = min(height, rect.y + rect.height + pad)
+        if pad > 0 {
+            // Zero the padding border so bilinear sampling never bleeds previous-frame masks.
+            for y in py0..<rect.y {
+                let row = y * width
+                for x in px0..<px1 { pixels[row + x] = 0 }
+            }
+            for y in (rect.y + rect.height)..<py1 {
+                let row = y * width
+                for x in px0..<px1 { pixels[row + x] = 0 }
+            }
+            for y in rect.y..<(rect.y + rect.height) {
+                let row = y * width
+                for x in px0..<rect.x { pixels[row + x] = 0 }
+                for x in (rect.x + rect.width)..<px1 { pixels[row + x] = 0 }
+            }
+        }
         for row in 0..<rect.height {
             let dstRow = (rect.y + row) * width + rect.x
             let srcRow = row * rect.width
@@ -220,7 +249,7 @@ public final class GlyphAtlasPage {
                 pixels[dstRow + col] = UInt8(min(max(v * 255.0 + 0.5, 0.0), 255.0))
             }
         }
-        dirtyRects.append(rect)
+        dirtyRects.append(PixelRect(x: px0, y: py0, width: px1 - px0, height: py1 - py0))
     }
 
     /// Attaches a `r8Unorm` GPU texture created from `device` if not already attached.

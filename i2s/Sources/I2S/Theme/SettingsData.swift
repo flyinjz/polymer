@@ -380,7 +380,7 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     // Appearance (the look itself is the theme: Theme/Theme.swift)
     var sliderStyle: SliderStyleOption = .line
     var useMonospacedNumbers = true
-    var fontFamily: AppFontFamily = .geistMono
+    var fontFamily: AppFontFamily = .plexSans
 
     // Behavior
     var playOnSingleClick = false

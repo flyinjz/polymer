@@ -5,6 +5,8 @@ import PolymerPlatform
 import PolymerText
 import PolymerRender
 import PolymerGPU
+import PolymerUI
+import PolymerApp
 
 @MainActor public let platformAndGPUShaderChecks: [Check] = [
     Check("platform.window-headless") { c in
@@ -247,5 +249,58 @@ import PolymerGPU
         for n in names { GPUBackends.unregister(n) }
         c.expectEqual(GPUBackends.registered, before, "unregister restores the registry")
         c.note("registered on this OS: \(before.isEmpty ? "none (CPU Canvas)" : before.joined(separator: ", "))")
+    },
+
+    Check("gpu.surface-host") { c in
+        @MainActor
+        final class FakeSurfaceSession: WindowSession {
+            var title: String = "GPU"
+            var cursor: CursorShape = .arrow
+            func requestRedraw() {}
+            func close() {}
+            var token: Int = 42
+            var nativeSurfaceHandle: WindowSurfaceHandle? {
+                withUnsafeMutablePointer(to: &token) { WindowSurfaceHandle(UnsafeMutableRawPointer($0)) }
+            }
+        }
+        final class Box: @unchecked Sendable { var surface: RecordingGPUSurface? }
+        let box = Box()
+        let backendName = "check.surface"
+        defer { GPUBackends.unregister(backendName) }
+        GPUBackends.register(GPUBackend(
+            name: backendName,
+            priority: 1_000_000,
+            makeDevice: { RecordingGPUDevice(name: "surface-rec") },
+            makeSurface: { device, _, w, h in
+                let s = RecordingGPUSurface(device: device, width: w, height: h)
+                box.surface = s
+                return s
+            }
+        ))
+        let host = WindowHost(
+            windowConfig: WindowConfig(title: "GPU", initialSize: Size(width: 200, height: 120), scale: 2),
+            backgroundColor: Color(hex: 0x101214)
+        ) {
+            Color(hex: 0x3366FF).frame(width: 80, height: 40)
+        }
+        // Without a session/surface handle, renderGPUFrame returns false (clean CPU fallback).
+        c.expect(!host.renderGPUFrame(width: 400, height: 240, scale: 2), "no native surface falls back to CPU")
+        let fb = host.renderFrame()
+        c.expectEqual(fb.width, 160, "CPU fallback renders view width at 2x scale")
+
+        // With a native surface handle, WindowHost drives GPUSurface directly via DisplayListCompiler.
+        let host2 = WindowHost(
+            windowConfig: WindowConfig(title: "GPU2", initialSize: Size(width: 200, height: 120), scale: 2),
+            backgroundColor: Color(hex: 0x101214)
+        ) {
+            Color(hex: 0x3366FF).frame(width: 80, height: 40)
+        }
+        let session = FakeSurfaceSession()
+        host2.attach(session)
+        c.expect(host2.renderGPUFrame(width: 400, height: 240, scale: 2), "GPU surface presents first frame")
+        c.expect(host2.renderGPUFrame(width: 400, height: 240, scale: 2), "GPU surface presents second frame")
+        c.expectEqual(box.surface?.presentedFrames, 2, "two frames presented on GPUSurface")
+        c.expect((box.surface?.lastInstanceCount ?? 0) >= 1, "compiled frame contains rect instance")
+        c.expectEqual(host2.frameCount, 2, "host frameCount tracks GPU frames")
     },
 ]

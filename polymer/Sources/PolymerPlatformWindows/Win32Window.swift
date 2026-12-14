@@ -551,6 +551,18 @@ private enum Win32WindowHost {
         _ = fn(hwnd, 20, &enabled, DWORD(MemoryLayout<DWORD>.size))
     }
 
+    static func applyCornerStyle(hwnd: HWND, style: WindowCornerStyle) {
+        typealias DwmSetWindowAttributeFn = @convention(c) (HWND, DWORD, UnsafeRawPointer?, DWORD) -> HRESULT
+        let dllName = Array("dwmapi.dll".utf16) + [0]
+        guard let module = LoadLibraryW(dllName) else { return }
+        defer { _ = FreeLibrary(module) }
+        guard let sym = GetProcAddress(module, "DwmSetWindowAttribute") else { return }
+        let fn = unsafeBitCast(sym, to: DwmSetWindowAttributeFn.self)
+        // DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_DEFAULT = 0, DWMWCP_DONOTROUND = 1.
+        var pref: DWORD = (style == .square) ? 1 : 0
+        _ = fn(hwnd, 33, &pref, DWORD(MemoryLayout<DWORD>.size))
+    }
+
     static func pointFromLParam(_ lParam: LPARAM, scale: Double) -> Point {
         let rawX = Int16(truncatingIfNeeded: Int(lParam) & 0xFFFF)
         let rawY = Int16(truncatingIfNeeded: (Int(lParam) >> 16) & 0xFFFF)

@@ -55,7 +55,15 @@ private struct EqualizerToolbar: View {
                 .help("Presets")
             ToolButton(title: "Save", font: fonts.mono) { eq.saveProfile() }.accessibilityIdentifier("eq-save").help("Save as a preset")
             ToolButton(title: "Reset", font: fonts.mono) { eq.reset() }.accessibilityIdentifier("eq-reset").help("All bands to 0 dB")
+            ToolButton(title: eq.slot.rawValue, on: eq.slot == .b, font: fonts.mono) { eq.toggleAB() }
+                .accessibilityIdentifier("eq-ab")
+                .help("Compare A / B curves")
+            ToolButton(title: "Undo", font: fonts.mono) { eq.undo() }
+                .disabled(!eq.canUndo)
+                .accessibilityIdentifier("eq-undo")
+                .help("Undo EQ edit")
             Spacer()
+            PeakMeter(analyzer: eq.analyzer, font: fonts.time)
             Text("[\(Equalizer.bandCount) bands]").styledFont(fonts.mono).foregroundStyle(theme.colors.textMuted).element(.eqLabels)
             Text("±\(Int(Equalizer.range)) dB").font(fonts.mono).foregroundStyle(theme.colors.textSecondary)
                 .padding(horizontal: 10).frame(height: 26).border(theme.colors.border, width: 1)
@@ -66,6 +74,20 @@ private struct EqualizerToolbar: View {
                 .header("bands"),
                 .action("Invert Gains") { eq.invertGains() },
                 .action("Halve Gains") { eq.scaleGains(by: 0.5) },
+                .action("Copy \(eq.slot.rawValue) to \(eq.slot == .a ? "B" : "A")") { eq.copyToOtherSlot() },
+                .action("Clear Solo", enabled: eq.soloBand != nil) { eq.toggleSolo(nil) },
+                .divider,
+                .header("equalizer apo"),
+                .action("Import APO…") {
+                    Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Equalizer APO", filters: [FileTypeFilter("Equalizer APO", extensions: ["txt"])])) { paths in
+                        if let path = paths.first, let text = try? Platform.files.readText(path) { _ = eq.importAPO(text) }
+                    }
+                },
+                .action("Export APO…") {
+                    Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Equalizer APO", filters: [FileTypeFilter("Equalizer APO", extensions: ["txt"])], suggestedName: "\(eq.activeName).txt")) { path in
+                        if let path { try? Platform.files.write(Array(eq.exportAPO().utf8), to: path) }
+                    }
+                },
                 .divider,
                 .action("Reset to Flat", destructive: true) { eq.reset() },
             ])
@@ -98,13 +120,48 @@ struct ToolButton: View {
     let font: Font
     let action: @MainActor () -> Void
     @Environment(\.theme) private var theme
+    @State private var hovered = false
 
     var body: some View {
+        let bg = on ? theme.colors.accent : (hovered ? Color(white: 1, opacity: 0.08) : Color(white: 0, opacity: 0.0001))
+        let fg = on ? theme.colors.accentText : (hovered ? theme.colors.textPrimary : theme.colors.textSecondary)
+        let bd = on ? theme.colors.accent : (hovered ? theme.colors.textMuted : theme.colors.border)
         Button(action: action) {
-            Text(title).font(font).foregroundStyle(on ? theme.colors.accentText : theme.colors.textSecondary)
+            Text(title).font(font).foregroundStyle(fg)
+                .animation(.easeOut(duration: 0.10), value: on)
+                .animation(.easeOut(duration: 0.10), value: hovered)
                 .padding(horizontal: 12).frame(height: 26)
-                .background(on ? theme.colors.accent : Color(white: 0, opacity: 0.0001))
-                .border(on ? theme.colors.accent : theme.colors.border, width: 1)
+                .background(bg.animation(.easeOut(duration: 0.10), value: on).animation(.easeOut(duration: 0.10), value: hovered))
+                .border(bd, width: 1)
+        }
+        .onHover { hovered = $0 }
+    }
+}
+
+/// Compact live output peak meter in the EQ toolbar (-48…0 dBFS, red on clip).
+private struct PeakMeter: View {
+    let analyzer: SpectrumAnalyzer
+    let font: Font
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
+            let _ = analyzer.refresh()
+            let db = analyzer.peakDB
+            let frac = min(max((db + 48) / 48, 0), 1)
+            let clip = db >= -0.3
+            HStack(spacing: 6) {
+                ZStack(alignment: .leading) {
+                    Color(white: 1, opacity: 0.08).frame(width: 48, height: 4)
+                    (clip ? Color(hex: 0xE05555) : theme.colors.accent).frame(width: 48 * frac, height: 4)
+                }
+                .frame(width: 48, height: 4)
+                Text(db <= -59 ? "-∞" : Format.decimal(db, places: 1))
+                    .font(font).monospacedDigit()
+                    .foregroundStyle(clip ? Color(hex: 0xE05555) : theme.colors.textMuted)
+                    .frame(width: 34, alignment: .trailing)
+            }
+            .padding(horizontal: 8).frame(height: 26).border(theme.colors.border, width: 1)
         }
     }
 }

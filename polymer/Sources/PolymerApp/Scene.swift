@@ -28,6 +28,8 @@ public struct WindowConfig: Equatable, Hashable, Sendable {
     public var floating: Bool
     public var backdrop: WindowBackdrop
     public var scale: Double
+    /// Window corner shape: OS default (`.system`) or sharp 90° corners (`.square`).
+    public var cornerStyle: WindowCornerStyle
 
     public init(
         id: String = "main",
@@ -40,7 +42,8 @@ public struct WindowConfig: Equatable, Hashable, Sendable {
         backdrop: WindowBackdrop = .darkGlass,
         scale: Double = 1,
         windowButtonsHidden: Bool = false,
-        floating: Bool = false
+        floating: Bool = false,
+        cornerStyle: WindowCornerStyle = .system
     ) {
         self.id = id
         self.title = title
@@ -53,6 +56,7 @@ public struct WindowConfig: Equatable, Hashable, Sendable {
         self.floating = floating
         self.backdrop = backdrop
         self.scale = max(1, scale)
+        self.cornerStyle = cornerStyle
     }
 
     public func toJSON() -> JSON {
@@ -179,12 +183,13 @@ public struct Window: Scene {
         titleBarHidden: Bool = false,
         windowButtonsHidden: Bool = false,
         backdrop: WindowBackdrop = .darkGlass,
+        cornerStyle: WindowCornerStyle = .system,
         @ViewBuilder content: @escaping @MainActor () -> Content
     ) {
         windowConfig = WindowConfig(
             id: id, title: title, initialSize: defaultSize, minSize: minSize, resizable: resizable,
             titleBarHidden: titleBarHidden, backdrop: backdrop,
-            windowButtonsHidden: windowButtonsHidden, floating: floating
+            windowButtonsHidden: windowButtonsHidden, floating: floating, cornerStyle: cornerStyle
         )
         build = { env in ViewTree(content(), environment: env) }
     }
@@ -384,6 +389,9 @@ public struct WindowControl: Equatable {
     /// Always on top: keeps the window above other apps' windows (`Window(floating:)` starts it on).
     @MainActor public func setFloating(_ floating: Bool) { manager?.hosts[id]?.session?.setFloating(floating) }
     @MainActor public var isFloating: Bool { manager?.hosts[id]?.session?.isFloating ?? false }
+    /// Window corner shape: OS default (`.system`) or sharp 90° corners (`.square`).
+    @MainActor public func setCornerStyle(_ style: WindowCornerStyle) { manager?.hosts[id]?.session?.setCornerStyle(style) }
+    @MainActor public var cornerStyle: WindowCornerStyle { manager?.hosts[id]?.session?.cornerStyle ?? .system }
     public static func == (a: Self, b: Self) -> Bool { a.manager === b.manager && a.id == b.id }
 }
 

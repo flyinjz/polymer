@@ -17,12 +17,15 @@ public struct MenuItem {
     public var isDestructive: Bool
     /// Entries of the submenu this row opens; nil for an action row.
     public var submenu: [MenuEntry]?
+    /// Optional custom font for this row's title (e.g. font pickers previewing each typeface).
+    public var font: Font?
     public var action: (@MainActor () -> Void)?
 
     public init(_ title: String, shortcut: String? = nil, isChecked: Bool = false, isEnabled: Bool = true,
-                isDestructive: Bool = false, submenu: [MenuEntry]? = nil, action: (@MainActor () -> Void)? = nil) {
+                isDestructive: Bool = false, submenu: [MenuEntry]? = nil, font: Font? = nil,
+                action: (@MainActor () -> Void)? = nil) {
         self.title = title; self.shortcut = shortcut; self.isChecked = isChecked; self.isEnabled = isEnabled
-        self.isDestructive = isDestructive; self.submenu = submenu; self.action = action
+        self.isDestructive = isDestructive; self.submenu = submenu; self.font = font; self.action = action
     }
 }
 
@@ -34,8 +37,9 @@ public enum MenuEntry {
 
     /// An action row.
     public static func action(_ title: String, shortcut: String? = nil, checked: Bool = false, enabled: Bool = true,
-                              destructive: Bool = false, _ action: @escaping @MainActor () -> Void) -> MenuEntry {
-        .item(MenuItem(title, shortcut: shortcut, isChecked: checked, isEnabled: enabled, isDestructive: destructive, action: action))
+                              destructive: Bool = false, font: Font? = nil,
+                              _ action: @escaping @MainActor () -> Void) -> MenuEntry {
+        .item(MenuItem(title, shortcut: shortcut, isChecked: checked, isEnabled: enabled, isDestructive: destructive, font: font, action: action))
     }
 
     /// A row that opens `entries` to its right.
@@ -277,7 +281,8 @@ private struct MenuRow: View {
                 }
             }
             .frame(width: 14, height: 14)
-            Text(item.title)
+            let titleText = Text(item.title)
+            (item.font.map { titleText.font($0) } ?? titleText)
                 .foregroundStyle(text)
                 .lineLimit(1)
                 .layoutPriority(1)

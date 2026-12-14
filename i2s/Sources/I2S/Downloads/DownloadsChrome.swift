@@ -12,7 +12,7 @@ enum TypeScale {
     static var caption: Font { SettingsType.font(10.5) }
     static let leading = 3.0
     static func mono(_ size: Double, bold: Bool = false) -> Font { DialogType.font(size, bold: bold) }
-    static func light(_ size: Double) -> Font { Font(Fonts.face("GeistMono-Light.otf"), size: size) }
+    static func light(_ size: Double) -> Font { Font(Fonts.face("IBMPlexSans-Light.otf"), size: size, fallbacks: Fonts.fallbacks) }
 }
 
 /// An icon from the app's icon set (meimei `Glyph(name, size:)`).

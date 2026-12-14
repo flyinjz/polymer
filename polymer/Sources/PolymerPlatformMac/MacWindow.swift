@@ -55,11 +55,20 @@ public struct MacWindowRunner: WindowRunner {
     }
 
     @MainActor
+    /// Borderless windows cannot become key/main by default on macOS; this keeps them
+    /// interactive when `WindowCornerStyle.square` removes `.titled` for sharp corners.
+    private final class MacPolymerWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+    }
+
     public func openWindow(options: WindowOptions, handlers: WindowHandlers) throws -> any WindowSession {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
 
-        var styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+        var styleMask: NSWindow.StyleMask = options.cornerStyle == .square
+            ? [.borderless, .closable, .miniaturizable]
+            : [.titled, .closable, .miniaturizable]
         if options.resizable {
             styleMask.insert(.resizable)
         }
@@ -68,7 +77,7 @@ public struct MacWindowRunner: WindowRunner {
         }
 
         let contentRect = NSRect(x: 0, y: 0, width: options.width, height: options.height)
-        let window = NSWindow(
+        let window = MacPolymerWindow(
             contentRect: contentRect,
             styleMask: styleMask,
             backing: .buffered,
@@ -109,6 +118,10 @@ public struct MacWindowRunner: WindowRunner {
         }
 
         let hostView = MacPolymerView(frame: contentRect, handlers: handlers)
+        hostView.currentCornerStyle = options.cornerStyle
+        hostView.windowButtonsHidden = options.windowButtonsHidden
+        hostView.titleBarHidden = options.titleBarHidden
+        hostView.isResizableWindow = options.resizable
         let delegate = MacWindowDelegate(hostView: hostView)
         hostView.delegate = delegate
         window.delegate = delegate
@@ -199,6 +212,12 @@ final class MacPolymerView: NSView, WindowSession {
     private let onEvent: @MainActor (WindowEvent) -> Void
     private let renderFrame: @MainActor () -> FrameBuffer
     private let needsAnimation: @MainActor () -> Bool
+    private let renderGPU: (@MainActor (Int, Int, Double) -> Bool)?
+    var currentCornerStyle: WindowCornerStyle = .system
+    var windowButtonsHidden = false
+    var titleBarHidden = false
+    var isResizableWindow = true
+    private var preZoomFrame: NSRect?
     /// Kept here: `NSWindow.delegate` is weak.
     fileprivate var delegate: MacWindowDelegate?
     private var modifiers: WindowModifiers = []
@@ -215,6 +234,7 @@ final class MacPolymerView: NSView, WindowSession {
     // Display-link path (nil presenter: legacy). One frame per vsync at most, only when
     // something changed or an animation runs; the link pauses when idle.
     private let presenter: MacSurfacePresenter? = MacPresentMode.legacy ? nil : MacSurfacePresenter()
+    private let metalLayer: CAMetalLayer?
     private var displayLink: CADisplayLink?
     private var frameDirty = false
     private var pendingResize = false
@@ -245,6 +265,8 @@ final class MacPolymerView: NSView, WindowSession {
         self.onEvent = handlers.onEvent
         self.renderFrame = handlers.renderFrame
         self.needsAnimation = handlers.needsAnimation
+        self.renderGPU = handlers.renderGPU
+        self.metalLayer = (handlers.renderGPU != nil && !MacPresentMode.legacy) ? CAMetalLayer() : nil
         super.init(frame: frame)
         let tracking = NSTrackingArea(
             rect: .zero,
@@ -259,7 +281,44 @@ final class MacPolymerView: NSView, WindowSession {
             layerContentsRedrawPolicy = .never
             layer?.addSublayer(presenter.layer)
             presenter.layer.frame = bounds
+            if let metalLayer {
+                metalLayer.isHidden = true
+                metalLayer.frame = bounds
+                layer?.addSublayer(metalLayer)
+            }
         }
+    }
+
+    var nativeSurfaceHandle: WindowSurfaceHandle? {
+        guard let metalLayer else { return nil }
+        return WindowSurfaceHandle(Unmanaged.passUnretained(metalLayer).toOpaque())
+    }
+
+    var cornerStyle: WindowCornerStyle { currentCornerStyle }
+
+    func setCornerStyle(_ style: WindowCornerStyle) {
+        guard style != currentCornerStyle, let window else { return }
+        currentCornerStyle = style
+        var mask: NSWindow.StyleMask = style == .square
+            ? [.borderless, .closable, .miniaturizable]
+            : [.titled, .closable, .miniaturizable]
+        if isResizableWindow { mask.insert(.resizable) }
+        if titleBarHidden || !window.isOpaque { mask.insert(.fullSizeContentView) }
+        let savedFrame = window.frame
+        window.styleMask = mask
+        if style == .system {
+            if titleBarHidden {
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+            }
+            if windowButtonsHidden {
+                for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                    window.standardWindowButton(b)?.isHidden = true
+                }
+            }
+        }
+        window.setFrame(savedFrame, display: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     override var wantsUpdateLayer: Bool { presenter != nil }
@@ -272,6 +331,7 @@ final class MacPolymerView: NSView, WindowSession {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         presenter.layer.frame = bounds
+        metalLayer?.frame = bounds
         CATransaction.commit()
     }
 
@@ -319,6 +379,19 @@ final class MacPolymerView: NSView, WindowSession {
         }
         frameDirty = false
         let t0 = CACurrentMediaTime()
+        if let renderGPU, let metalLayer {
+            let scale = Double(window?.backingScaleFactor ?? 1)
+            let pw = Int((Double(bounds.width) * scale).rounded())
+            let ph = Int((Double(bounds.height) * scale).rounded())
+            if pw > 0, ph > 0, renderGPU(pw, ph, scale) {
+                if !presenter.layer.isHidden { presenter.layer.isHidden = true }
+                if metalLayer.isHidden { metalLayer.isHidden = false }
+                stats?.record(render: CACurrentMediaTime() - t0, copy: 0, bytes: 0, presented: true)
+                return
+            }
+            if !metalLayer.isHidden { metalLayer.isHidden = true }
+            if presenter.layer.isHidden { presenter.layer.isHidden = false }
+        }
         let fb = renderFrame()
         let t1 = CACurrentMediaTime()
         let presented = presenter.present(fb, scale: fb.width > 0 && bounds.width > 0 ? Double(fb.width) / Double(bounds.width) : 1)
@@ -383,7 +456,22 @@ final class MacPolymerView: NSView, WindowSession {
     }
 
     func minimize() { window?.miniaturize(nil) }
-    func zoom() { window?.zoom(nil) }
+    func zoom() {
+        guard let window else { return }
+        if window.styleMask.contains(.titled) {
+            window.zoom(nil)
+            return
+        }
+        // Borderless (.square) windows ignore NSWindow.zoom(_:); toggle visibleFrame manually.
+        guard let visible = window.screen?.visibleFrame else { return }
+        if let saved = preZoomFrame, abs(window.frame.width - visible.width) < 4, abs(window.frame.height - visible.height) < 4 {
+            preZoomFrame = nil
+            window.setFrame(saved, display: true, animate: true)
+        } else {
+            preZoomFrame = window.frame
+            window.setFrame(visible, display: true, animate: true)
+        }
+    }
     func toggleFullScreen() { window?.toggleFullScreen(nil) }
     var isFullScreen: Bool { window?.styleMask.contains(.fullScreen) ?? false }
     func setFloating(_ floating: Bool) { window?.level = floating ? .floating : .normal }
@@ -611,8 +699,8 @@ final class MacPolymerView: NSView, WindowSession {
         let mul: Double = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
         dispatchAndRefresh(.scroll(
             at: localPoint(from: event),
-            dx: Double(event.scrollingDeltaX) * mul,
-            dy: Double(event.scrollingDeltaY) * mul
+            dx: -Double(event.scrollingDeltaX) * mul,
+            dy: -Double(event.scrollingDeltaY) * mul
         ))
     }
 

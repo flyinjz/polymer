@@ -152,7 +152,9 @@ struct SettingsSegmented<T: Hashable>: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(options.enumerated()), id: \.offset) { i, option in
+            // Index loop avoids Swift 6.2 release-mode Array(enumerated()) SIGSEGV on generic enum arrays.
+            ForEach(0..<options.count) { i in
+                let option = options[i]
                 let isSelected = option == selection
                 Button { selection = option } label: {
                     Text(label(option))
@@ -300,16 +302,16 @@ struct PillButton: View {
     var enabled = true
     var id: String? = nil
     var action: @MainActor () -> Void
-    @State private var hovering = false
     @Environment(\.skin) private var skin
     @Environment(\.appSettings) private var settings
 
     var body: some View {
         let d = settings?.data ?? AppSettingsData()
         let accent = isActive || (prominent && d.buttonAccentPrimary)
-        let look = ButtonLook(fill: d.buttonFill, accent: accent, hovering: hovering && enabled, skin: skin)
         let size = (compact ? 11 : 12) + d.buttonSize.delta / 3
-        Button { if enabled { action() } } label: {
+        // meimei's hover fades over 0.12 s and the 1 pt press (PillHover); a disabled pill stays put.
+        PillHover(action: { if enabled { action() } }) { hover in
+            let look = ButtonLook(fill: d.buttonFill, accent: accent, hovering: hover && enabled, skin: skin)
             HStack(spacing: 5) {
                 if let glyph, d.buttonContent != .text {
                     Text(Glyph.role(glyph)).font(SettingsType.icon(size))
@@ -327,7 +329,6 @@ struct PillButton: View {
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.4)
         }
-        .onHover { hovering = $0 }
         .accessibilityIdentifier("settings-" + (id ?? settingsSlug(title)))
         .help(glyph != nil && d.buttonContent == .icon ? title : "")
     }

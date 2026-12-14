@@ -56,7 +56,13 @@ public enum WindowsAppPaths {
             cache: known(FOLDERID_LocalAppData, "C:/Users/Default/AppData/Local"),
             music: known(FOLDERID_Music, "C:/Users/Default/Music"),
             documents: known(FOLDERID_Documents, "C:/Users/Default/Documents"),
-            temp: temp
+            temp: temp,
+            fallbackFontPaths: [
+                "C:/Windows/Fonts/malgun.ttf",
+                "C:/Windows/Fonts/YuGothR.ttc",
+                "C:/Windows/Fonts/msyh.ttc",
+                "C:/Windows/Fonts/segoeui.ttf",
+            ]
         )
     }
 }

@@ -6,10 +6,24 @@ import PolymerText
 public struct Font: Hashable, Sendable {
     public let face: FontFace
     public let size: Double
-    public init(_ face: FontFace, size: Double) { self.face = face; self.size = size }
+    /// Ordered fallback faces used when a character has no glyph in `face` (e.g. CJK/Cyrillic).
+    public let fallbacks: [FontFace]
+    public init(_ face: FontFace, size: Double, fallbacks: [FontFace] = []) {
+        self.face = face
+        self.size = size
+        self.fallbacks = fallbacks
+    }
 
-    public static func == (a: Font, b: Font) -> Bool { a.face === b.face && a.size == b.size }
-    public func hash(into h: inout Hasher) { h.combine(ObjectIdentifier(face)); h.combine(size) }
+    public static func == (a: Font, b: Font) -> Bool {
+        guard a.face === b.face && a.size == b.size && a.fallbacks.count == b.fallbacks.count else { return false }
+        for i in 0..<a.fallbacks.count where a.fallbacks[i] !== b.fallbacks[i] { return false }
+        return true
+    }
+    public func hash(into h: inout Hasher) {
+        h.combine(ObjectIdentifier(face))
+        h.combine(size)
+        for f in fallbacks { h.combine(ObjectIdentifier(f)) }
+    }
 
     var scale: Double { size / Double(face.unitsPerEm) }
     /// Line height in points (ascender - descender + line gap), as CoreText.

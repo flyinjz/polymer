@@ -91,7 +91,7 @@ struct PageText: View {
         self.text = text; self.role = role; self.size = size; self.bold = bold; self.color = color
     }
 
-    private static let regular = Fonts.face("GeistMono-Regular.otf"), heavy = Fonts.face("GeistMono-Bold.otf")
+    private static let regular = Fonts.face("IBMPlexSans-Regular.otf"), heavy = Fonts.face("IBMPlexSans-Bold.otf")
 
     var body: some View {
         let l = TextLook(style: store?.style(role) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface)

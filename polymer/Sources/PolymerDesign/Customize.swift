@@ -719,14 +719,62 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
         }
     }
 
-    /// While customizing: the outline, accent when selected, lighter when hovered.
+    /// While customizing: nothing on untouched elements; a subtle dotted outline on hover,
+    /// and a Photoshop-style animated marching-ants outline on selected elements.
     @ViewBuilder
     private func outline(_ state: CustomizeState) -> some View {
         if state.isCustomizing {
             let selected = state.isSelected(id)
             let hovered = state.isHovered(id)
-            let color = selected ? theme.colors.accent : hovered ? theme.colors.textSecondary : theme.colors.border
-            Color.clear.border(color, width: selected ? max(2, theme.borders.borderWidth) : theme.borders.borderWidth)
+            if selected {
+                MarchingAntsOutline(primary: theme.colors.accent, secondary: Color(white: 1, opacity: 0.9), animated: true)
+            } else if hovered {
+                MarchingAntsOutline(primary: theme.colors.textSecondary.opacity(0.8), secondary: Color(white: 0, opacity: 0.45), animated: false)
+            }
+        }
+    }
+}
+
+/// Photoshop-style dotted "marching ants" selection/hover border drawn with Canvas (1:1 on all OSes).
+private struct MarchingAntsOutline: View {
+    let primary: Color
+    let secondary: Color
+    let animated: Bool
+
+    var body: some View {
+        let speed = animated ? 28.0 : 12.0
+        TimelineView(.animation) { ctx in
+            let phase = (ctx.time * speed).truncatingRemainder(dividingBy: 10.0)
+            borderCanvas(phase: phase)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func borderCanvas(phase: Double) -> some View {
+        Canvas { g, size in
+            let w = size.width, h = size.height
+            guard w >= 2, h >= 2 else { return }
+            let dash = 5.0, period = 10.0, t = animated ? 1.5 : 1.0
+            // Draw top (left->right), right (top->bottom), bottom (right->left), left (bottom->top)
+            // so the dashes march continuously clockwise around the perimeter.
+            func drawEdge(length: Double, startPhase: Double, rect: (Double, Double) -> Rect) {
+                var pos = -startPhase
+                while pos < length {
+                    let s0 = max(0, pos), e0 = min(length, pos + dash)
+                    if e0 > s0 { g.fill(Path(rect: rect(s0, e0 - s0)), with: .color(primary)) }
+                    let s1 = max(0, pos + dash), e1 = min(length, pos + period)
+                    if e1 > s1 { g.fill(Path(rect: rect(s1, e1 - s1)), with: .color(secondary)) }
+                    pos += period
+                }
+            }
+            let p0 = phase
+            drawEdge(length: w, startPhase: p0) { x, len in Rect(x: x, y: 0, width: len, height: t) }
+            let p1 = (p0 + w).truncatingRemainder(dividingBy: period)
+            drawEdge(length: h, startPhase: p1) { y, len in Rect(x: w - t, y: y, width: t, height: len) }
+            let p2 = (p1 + h).truncatingRemainder(dividingBy: period)
+            drawEdge(length: w, startPhase: p2) { x, len in Rect(x: w - x - len, y: h - t, width: len, height: t) }
+            let p3 = (p2 + w).truncatingRemainder(dividingBy: period)
+            drawEdge(length: h, startPhase: p3) { y, len in Rect(x: 0, y: h - y - len, width: t, height: len) }
         }
     }
 }

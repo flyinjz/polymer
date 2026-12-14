@@ -13,8 +13,9 @@ struct TopBar: View {
 
     var body: some View {
         ZStack {
+            WindowDragArea { Color(white: 0, opacity: 0.0001).frame(maxWidth: .infinity, maxHeight: .infinity) }
             HStack(spacing: 0) {
-                HStack(spacing: 6.5) { square; square; square }.element(.windowControls)
+                WindowSquares(zoom: true, prefix: "main")
                 Button { sidebarVisible.toggle() } label: { sidebarIcon }.accessibilityIdentifier("sidebar-toggle")
                     .help(sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
                     .element(.sidebarToggle)
@@ -39,14 +40,13 @@ struct TopBar: View {
                 .element(.toolbarButtons)
             }
             .padding(EdgeInsets(top: 0, leading: 14.5, bottom: 0, trailing: 6.5))
-            if customize.isCustomizing { banner } else { search.element(.searchField) }
+            if customize.isCustomizing {
+                banner.transition(AnyTransition.opacity.animation(.easeOut(duration: 0.14)))
+            } else {
+                search.element(.searchField)
+            }
         }
         .frame(height: 46)
-    }
-
-    /// One of the three window squares.
-    private var square: some View {
-        Color(hex: 0x2A2A2A).frame(width: 12.5, height: 12.5).border(Color(hex: 0x636363), width: 1)
     }
 
     /// A box with its left part filled: the sidebar toggle.

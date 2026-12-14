@@ -21,9 +21,11 @@ private struct LyricsContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if store.lines.isEmpty {
-                LyricsEmptyState(hasTrack: store.hasTrack)
-            } else if store.isSynced {
+        if store.lines.isEmpty {
+            LyricsEmptyState(hasTrack: store.hasTrack, onSearch: {
+                if let track = player.current { OnlineLookup.searchLyrics(for: track, into: store) }
+            })
+        } else if store.isSynced {
                 SyncedLyrics(player: player, store: store)
             } else {
                 PlainLyrics(player: player, store: store)
@@ -37,13 +39,6 @@ private struct LyricsContent: View {
             Text("lyrics").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
                 .element(.sectionLabels)
             Spacer()
-            if !store.sourceLabel.isEmpty {
-                Text(store.isSynced ? "[synced]" : "[plain]").styledFont(type.mono(9.5))
-                    .foregroundStyle(store.isSynced ? theme.colors.accent : theme.colors.textMuted)
-                    .help(store.sourceLabel)
-                    .element(.lyricsBadge)
-                    .accessibilityIdentifier("lyrics-badge")
-            }
         }
         .padding(horizontal: 14)
         .frame(height: 30)
@@ -54,6 +49,7 @@ private struct LyricsContent: View {
 /// in this version: disabled) and the hint about `.lrc` files.
 private struct LyricsEmptyState: View, Equatable {
     let hasTrack: Bool
+    let onSearch: @MainActor () -> Void
     @Environment(\.theme) private var theme
 
     nonisolated static func == (a: LyricsEmptyState, b: LyricsEmptyState) -> Bool { a.hasTrack == b.hasTrack }
@@ -65,15 +61,14 @@ private struct LyricsEmptyState: View, Equatable {
             Text(hasTrack ? "No lyrics for this track" : "Nothing playing").styledFont(type.mono(12))
                 .foregroundStyle(theme.colors.textSecondary)
             if hasTrack {
-                Button {} label: {
+                Button(action: onSearch) {
                     HStack(spacing: 6) {
                         Text(Glyph.search).font(type.icon(11))
                         Text("Search for Lyrics").font(type.mono(11))
                     }
                 }
                 .buttonStyle(.polymerSecondary)
-                .disabled(true)
-                .help("Online lyrics search is not available in this version")
+                .help("Search LRCLIB and lyrics.ovh for lyrics")
                 .accessibilityIdentifier("lyrics-search")
                 Text("Or put a matching .lrc next to the audio file.").styledFont(type.mono(10.5))
                     .foregroundStyle(theme.colors.textMuted).multilineTextAlignment(.center)
@@ -107,7 +102,9 @@ private struct PlainLyrics: View {
         }
         .polymerContextMenu {
             [.action("Copy All Lyrics") { LyricsMenu.copy(store.lines.map(\.text).joined(separator: "\n")) },
-             .action("Find Synced Lyrics…", enabled: false) {}]
+             .action("Find Synced Lyrics…") {
+                 if let track = player.current { OnlineLookup.searchLyrics(for: track, into: store) }
+             }]
                 + (customize.map { [.divider, $0.menuEntry(.lyricsText)] } ?? [])
         }
     }
@@ -134,7 +131,7 @@ private struct SyncedLyrics: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(lines) { line in
                         let distance = min(current.map { abs(line.id - $0) } ?? 0, 6)
-                        SyncedLine(store: store, line: line, count: lines.count, isCurrent: line.id == current,
+                        SyncedLine(player: player, store: store, line: line, count: lines.count, isCurrent: line.id == current,
                                    isPast: current.map { line.id < $0 } ?? false, distance: distance,
                                    offset: store.offset) {
                             jumped = true
@@ -161,6 +158,7 @@ private struct SyncedLyrics: View {
 /// colour and opacity only. Hover brightens it; click plays from it; right-click has the line's
 /// and the song's actions (copy, timing).
 private struct SyncedLine: View, Equatable {
+    let player: Player
     let store: LyricsStore
     let line: LyricLine
     let count: Int
@@ -187,7 +185,7 @@ private struct SyncedLine: View, Equatable {
             .animation(SyncedLyrics.glide, value: isCurrent)
             .onHover { hovering = $0 }
             .onTapGesture(perform: play)
-            .polymerContextMenu { LyricsMenu.entries(store: store, line: line, count: count, offset: offset, play: play, customize: customize) }
+            .polymerContextMenu { LyricsMenu.entries(player: player, store: store, line: line, count: count, offset: offset, play: play, customize: customize) }
             .frame(maxWidth: .infinity, alignment: .leading)
             .element(.lyricsText)
             .accessibilityIdentifier("lyric-\(line.id)")
@@ -197,7 +195,7 @@ private struct SyncedLine: View, Equatable {
 /// The synced lines' right-click menu (meimei): the line's actions, then the song's.
 @MainActor
 enum LyricsMenu {
-    static func entries(store: LyricsStore, line: LyricLine, count: Int, offset: Double, play: @escaping @MainActor () -> Void,
+    static func entries(player: Player, store: LyricsStore, line: LyricLine, count: Int, offset: Double, play: @escaping @MainActor () -> Void,
                         customize: CustomizeStore?) -> [MenuEntry] {
         let timing = offset == 0 ? "in sync with the file" : signed(offset)
         var out: [MenuEntry] = [
@@ -213,7 +211,9 @@ enum LyricsMenu {
                 .action("Later", shortcut: "+0.5 s") { store.offset += 0.5 },
                 .action("Reset", enabled: offset != 0) { store.offset = 0 },
             ]),
-            .action("Find Other Lyrics…", enabled: false) {},
+            .action("Find Other Lyrics…") {
+                if let track = player.current { OnlineLookup.searchLyrics(for: track, into: store) }
+            },
         ]
         if let customize { out += [.divider, customize.menuEntry(.lyricsText)] }
         return out

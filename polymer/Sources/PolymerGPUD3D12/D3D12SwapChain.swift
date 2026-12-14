@@ -5,6 +5,7 @@
 // the frame-latency waitable object (at most one frame queued), `present()` presents with
 // sync interval 1, so frames come exactly at the display's refresh rate, whatever it is.
 import PolymerBase
+import PolymerRender
 import PolymerGPU
 
 #if os(Windows)
@@ -103,6 +104,39 @@ public final class D3D12SwapChain {
         self.width = w
         self.height = h
         wrapBuffers()
+    }
+}
+
+/// Direct3D 12 `GPUSurface` presenting directly into a window's `D3D12SwapChain`.
+@MainActor
+public final class D3D12GPUSurface: GPUSurface {
+    private let device: D3D12GPUDevice
+    private let swapChain: D3D12SwapChain
+    public var width: Int { swapChain.width }
+    public var height: Int { swapChain.height }
+
+    public init(device: D3D12GPUDevice, swapChain: D3D12SwapChain) {
+        self.device = device
+        self.swapChain = swapChain
+    }
+
+    public func resize(width: Int, height: Int) {
+        swapChain.resize(width: width, height: height)
+    }
+
+    public func present(list: DisplayList, background: Color, compiler: DisplayListCompiler) -> Bool {
+        guard list.width > 0, list.height > 0 else { return false }
+        if list.width != width || list.height != height { swapChain.resize(width: list.width, height: list.height) }
+        let target = swapChain.nextTarget()
+        let frame = compiler.compile(list, device: device)
+        let encoder = device.makeCommandEncoder(pass: GPURenderPassDescriptor(
+            viewport: PixelRect(x: 0, y: 0, width: list.width, height: list.height),
+            loadAction: .clear(background),
+            targetTextureID: target.id
+        ))
+        compiler.encode(frame: frame, into: encoder, device: device)
+        swapChain.present()
+        return true
     }
 }
 

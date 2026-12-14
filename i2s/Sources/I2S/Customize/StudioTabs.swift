@@ -12,7 +12,8 @@ struct ElementsTab: View {
         let layout = store.layout
         VStack(alignment: .leading, spacing: 0) {
             ui.section("columns", id: "layout", reset: ui.when(layout != .standard) { store.setLayout(nil) })
-            ForEach(Array(layout.columns.enumerated()), id: \.offset) { k, column in
+            ForEach(0..<layout.columns.count) { k in
+                let column = layout.columns[k]
                 Text("column \(k + 1) · \(layout.isFlexible(k) ? "stretches" : column.width.map { "\(Int($0)) pt" } ?? "default width")")
                     .font(ui.label).foregroundStyle(ui.theme.colors.textMuted).frame(height: 22)
                 ForEach(column.panes, id: \.self) { p in
@@ -249,9 +250,10 @@ private struct ThemeSwatches: View, Equatable {
 
     var body: some View {
         let c = theme.colors
+        let swatches = [c.background, c.surface, c.surfaceElevated, c.line, c.textMuted, c.textSecondary, c.textPrimary, c.accent]
         HStack(spacing: 2) {
-            ForEach(Array([c.background, c.surface, c.surfaceElevated, c.line, c.textMuted, c.textSecondary, c.textPrimary, c.accent].enumerated()), id: \.offset) { _, color in
-                color.color.frame(maxWidth: .infinity).frame(height: 18)
+            ForEach(0..<swatches.count) { i in
+                swatches[i].color.frame(maxWidth: .infinity).frame(height: 18)
             }
         }
         .border(Color(hex: 0x333333))
@@ -323,6 +325,9 @@ struct WindowTab: View {
             }
 
             ui.section("window buttons", id: "window-buttons")
+            ui.row("window shape") {
+                ui.segments([(false, "Square"), (true, "System OS")], selected: d.systemWindowFrame) { settings.data.systemWindowFrame = $0 }
+            }
             ui.row("style") { ui.menu(d.windowControlStyle.label, id: "wc-style", WindowControlStyle.allCases.map { s in .action(s.label, checked: s == d.windowControlStyle) { settings.data.windowControlStyle = s } }) }
             ui.row("shape") { ui.segments(WindowControlShape.allCases.map { ($0, $0.label) }, selected: d.windowControlShape) { settings.data.windowControlShape = $0 } }
             ui.row("colours") { ui.menu(d.windowControlColoring.label, id: "wc-coloring", WindowControlColoring.allCases.map { s in .action(s.label, checked: s == d.windowControlColoring) { settings.data.windowControlColoring = s } }) }

@@ -91,6 +91,25 @@ enum EqualizerSelfTests {
         let eq3 = Equalizer(player: player, folder: "/meimei", files: fs)
         p.expect(eq3.enabled && eq3.preamp == -4 && eq3.gains[0] > 2.5 && abs(eq3.gains[7]) < 0.5 && !eq3.showAnalyzer && eq3.activeName == "Rock",
                  "meimei file: \(eq3.gains) preamp \(eq3.preamp) \(eq3.activeName)")
+
+        // A/B compare, undo/redo, band solo, and Equalizer APO round-trip.
+        let beforeEdit = eq3.gains
+        eq3.setGain(2, 6.0)
+        p.expect(eq3.canUndo && eq3.gains[2] == 6.0, "edit records undo")
+        eq3.undo()
+        p.expect(eq3.gains == beforeEdit && eq3.canRedo, "undo restores previous curve")
+        eq3.redo()
+        p.expect(eq3.gains[2] == 6.0, "redo reapplies edit")
+        eq3.toggleAB()
+        p.expect(eq3.slot == .b && eq3.isFlat, "slot B starts flat")
+        eq3.toggleAB()
+        p.expect(eq3.slot == .a && eq3.gains[2] == 6.0, "slot A keeps its curve")
+        eq3.toggleSolo(2)
+        p.expect(eq3.soloBand == 2 && eq3.effectiveGains[0] == 0 && eq3.effectiveGains[2] == 6.0, "band solo isolates band 2")
+        eq3.toggleSolo(nil)
+        let apo = eq3.exportAPO()
+        eq3.reset()
+        p.expect(eq3.importAPO(apo) && abs(eq3.gains[2] - 6.0) < 0.2 && abs(eq3.preamp - (-4.0)) < 0.2, "APO export/import round-trip")
         return p.list
     }
 

@@ -131,6 +131,9 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     let onMoveRows: (@MainActor ([ID], Int) -> Void)?
     let headerLines: Bool
     let quietHeader: Bool
+    let cellPadding: Double
+    let headerPadding: Double
+    let showsScrollBar: Bool
 
     @State private var offset = 0.0
     @State private var viewport = Size.zero
@@ -144,6 +147,8 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     ///   - contentVersion: bump it when row values change in place, so visible rows show the new text.
     ///   - onColumnResize / onColumnMove: header drag hooks; the app stores the new width or order.
     ///   - menu: right-click menu for the selection (a right-click on an unselected row selects it first).
+    ///   - cellPadding / headerPadding: the text's inset from each side of its column, in rows and in the header.
+    ///   - showsScrollBar: false for an app without scroll bars (wheel, trackpad and keys still scroll).
     public init(rowCount: Int, row: @escaping @MainActor (Int) -> Row, id: @escaping @MainActor (Int) -> ID,
                 columns: [TableColumn<Row>], selection: Binding<Set<ID>>, sort: Binding<TableSort?>,
                 playingRow: Int? = nil, rowHeight: Double = 24, headerHeight: Double? = nil, headerFont: Font? = nil,
@@ -157,8 +162,10 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                 typeSelect: (@MainActor (Int) -> String)? = nil,
                 onDelete: (@MainActor (Set<ID>) -> Void)? = nil,
                 onMoveRows: (@MainActor ([ID], Int) -> Void)? = nil,
-                headerLines: Bool = true, quietHeader: Bool = false) {
+                headerLines: Bool = true, quietHeader: Bool = false,
+                cellPadding: Double = 6, headerPadding: Double = 6, showsScrollBar: Bool = true) {
         self.headerLines = headerLines; self.quietHeader = quietHeader
+        self.cellPadding = cellPadding; self.headerPadding = headerPadding; self.showsScrollBar = showsScrollBar
         self.rowCount = rowCount; self.row = row; self.rowID = id; self.columns = columns
         self._selection = selection; self._sort = sort; self.playingRow = playingRow
         self.rowHeight = rowHeight; self.headerHeight = headerHeight ?? rowHeight; self.headerFont = headerFont
@@ -252,7 +259,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     private func header(_ widths: [Double]) -> some View {
         HStack(spacing: 0) {
             ForEach(0..<columns.count) { i in
-                TableHeaderCell(title: columns[i].title, width: widths[i], height: headerHeight,
+                TableHeaderCell(title: columns[i].title, width: widths[i], height: headerHeight, padding: headerPadding,
                                 alignment: columns[i].alignment, lines: headerLines, quiet: quietHeader,
                                 indicator: sort?.column == columns[i].id ? (sort!.ascending ? "↑" : "↓") : nil,
                                 onSort: columns[i].isSortable ? { toggleSort(columns[i].id) } : nil,
@@ -288,7 +295,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
             let id = rowID(index)
             let item = row(index)
             let selected = selection.contains(id), playing = playingRow == index, stripe = isStriped(index)
-            TableRowView(index: index, version: contentVersion, widths: widths, height: rowHeight,
+            TableRowView(index: index, version: contentVersion, widths: widths, height: rowHeight, padding: cellPadding,
                          isSelected: selected, isPlaying: playing, isStriped: stripe, columnLines: columnLines,
                          cells: TableCells(columns: columns, item: item))
                 .onClick { click in clickRow(index, click) }
@@ -432,10 +439,12 @@ public struct PolymerTable<Row, ID: Hashable>: View {
 
     @ViewBuilder
     private var scrollBar: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            PolymerScrollBar(axis: .vertical, contentLength: top(rowCount),
-                             viewportLength: bodyHeight, offset: offset)
+        if showsScrollBar {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                PolymerScrollBar(axis: .vertical, contentLength: top(rowCount),
+                                 viewportLength: bodyHeight, offset: offset)
+            }
         }
     }
 }
@@ -477,6 +486,7 @@ private struct TableRowView<Row>: View, Equatable {
     let version: Int
     let widths: [Double]
     let height: Double
+    let padding: Double
     let isSelected: Bool
     let isPlaying: Bool
     let isStriped: Bool
@@ -490,7 +500,7 @@ private struct TableRowView<Row>: View, Equatable {
     private var isHovered: Bool { hovered == index }
 
     nonisolated static func == (a: TableRowView, b: TableRowView) -> Bool {
-        a.index == b.index && a.version == b.version && a.widths == b.widths && a.height == b.height
+        a.index == b.index && a.version == b.version && a.widths == b.widths && a.height == b.height && a.padding == b.padding
             && a.isSelected == b.isSelected && a.isPlaying == b.isPlaying
             && a.isStriped == b.isStriped && a.columnLines == b.columnLines
     }
@@ -507,7 +517,7 @@ private struct TableRowView<Row>: View, Equatable {
                 let width = max(0, widths[i] - (i == 0 ? 2 : 0))
                 if let marker, marker.replacesValue {
                     markerText(marker, color: color)
-                        .padding(horizontal: 6)
+                        .padding(horizontal: padding)
                         .frame(width: width, height: height, alignment: frameAlignment(column.alignment))
                         .overlay(columnLine(i))
                 } else {
@@ -520,7 +530,7 @@ private struct TableRowView<Row>: View, Equatable {
                             .frame(maxWidth: .infinity, alignment: frameAlignment(column.alignment))
                         if let marker { markerText(marker, color: color) }
                     }
-                    .padding(horizontal: 6)
+                    .padding(horizontal: padding)
                     .frame(width: width, height: height, alignment: frameAlignment(column.alignment))
                     .overlay(columnLine(i))
                 }
@@ -561,6 +571,7 @@ private struct TableHeaderCell: View, Equatable {
     let title: String
     let width: Double
     let height: Double
+    let padding: Double
     let alignment: TextAlignment
     /// A 1px line at the right edge (the resize grip works either way).
     let lines: Bool
@@ -575,7 +586,7 @@ private struct TableHeaderCell: View, Equatable {
     @State private var startWidth: Double? = nil
 
     nonisolated static func == (a: TableHeaderCell, b: TableHeaderCell) -> Bool {
-        a.title == b.title && a.width == b.width && a.height == b.height && a.alignment == b.alignment && a.indicator == b.indicator
+        a.title == b.title && a.width == b.width && a.height == b.height && a.padding == b.padding && a.alignment == b.alignment && a.indicator == b.indicator
             && a.lines == b.lines && a.quiet == b.quiet
             && (a.onSort == nil) == (b.onSort == nil) && (a.onResize == nil) == (b.onResize == nil) && (a.onMove == nil) == (b.onMove == nil)
     }
@@ -586,7 +597,7 @@ private struct TableHeaderCell: View, Equatable {
                 .lineLimit(1)
             if let indicator { Text(indicator).foregroundStyle(theme.colors.accent) }
         }
-        .padding(horizontal: 6)
+        .padding(horizontal: padding)
         .frame(width: max(0, width - 1), height: height, alignment: alignment == .trailing ? .trailing : .leading)
         .contentShape(Rectangle())
         .onTapGesture { onSort?() }

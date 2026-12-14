@@ -63,7 +63,7 @@ enum PlayerSelfTests {
         let tree = ViewTree(LyricsPanel(player: player).theme(Theme.i2s).frame(width: 280, height: 500), environment: EnvironmentValues())
         tree.proposedSize = ProposedViewSize(Size(width: 280, height: 500))
         _ = tree.render(background: Theme.i2s.colors.background)
-        p.expect(AppSelfTests.shows(tree, "[synced]"), "no [synced] badge")
+        p.expect(!AppSelfTests.shows(tree, "[synced]"), "[synced] badge should not be shown")
         p.expect(tree.click(text: "b"), "line b cannot be clicked")  // only the text itself takes clicks (meimei)
         p.expect(abs(player.position - 1) < 0.01 && store.current == 1, "click on line b: at \(player.position) s, line \(String(describing: store.current))")
         player.next()

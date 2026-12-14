@@ -1,6 +1,7 @@
 // Backend-agnostic GPU abstraction protocols (designed for Metal and Direct3D 12)
 // plus a pure-Swift headless RecordingGPUDevice for deterministic verification.
 import PolymerBase
+import PolymerRender
 import Synchronization
 
 /// Pixel formats supported by Polymer GPU textures and render targets.
@@ -449,6 +450,60 @@ public final class RecordingGPUDevice: GPUDevice {
 /// Alias for headless / null GPU device usage.
 public typealias NullGPUDevice = RecordingGPUDevice
 
+// MARK: - Window presentation surface
+
+/// Backend-agnostic GPU presentation surface bound to a native window (`CAMetalLayer` on
+/// macOS, `IDXGISwapChain3` on Windows). Apps never touch this directly; `WindowHost` drives it.
+@MainActor
+public protocol GPUSurface: AnyObject {
+    var width: Int { get }
+    var height: Int { get }
+    func resize(width: Int, height: Int)
+    /// Compiles and presents `list` to the window surface. Returns false if presentation
+    /// could not proceed (e.g. minimized window or lost surface) so the caller may fall back.
+    func present(list: DisplayList, background: Color, compiler: DisplayListCompiler) -> Bool
+}
+
+/// Headless recording `GPUSurface` for testing the full `WindowHost` -> `DisplayListCompiler`
+/// -> `GPUSurface` pipeline without opening a native window.
+@MainActor
+public final class RecordingGPUSurface: GPUSurface {
+    public private(set) var width: Int
+    public private(set) var height: Int
+    public let device: any GPUDevice
+    public private(set) var presentedFrames: Int = 0
+    public private(set) var lastBatchCount: Int = 0
+    public private(set) var lastInstanceCount: Int = 0
+
+    public init(device: any GPUDevice, width: Int, height: Int) {
+        self.device = device
+        self.width = width
+        self.height = height
+    }
+
+    public func resize(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+
+    public func present(list: DisplayList, background: Color, compiler: DisplayListCompiler) -> Bool {
+        guard list.width > 0, list.height > 0 else { return false }
+        if list.width != width || list.height != height { resize(width: list.width, height: list.height) }
+        let frame = compiler.compile(list, device: device)
+        let encoder = device.makeCommandEncoder(pass: GPURenderPassDescriptor(
+            viewport: PixelRect(x: 0, y: 0, width: list.width, height: list.height),
+            loadAction: .clear(background),
+            targetTextureID: 0
+        ))
+        compiler.encode(frame: frame, into: encoder, device: device)
+        device.submit()
+        presentedFrames += 1
+        lastBatchCount = frame.batches.count
+        lastInstanceCount = frame.totalInstances
+        return true
+    }
+}
+
 // MARK: - Backend registry
 
 /// A GPU backend a platform makes available (Metal, Direct3D 12, ...).
@@ -459,11 +514,19 @@ public struct GPUBackend: Sendable {
     public let priority: Int
     /// Makes a device, or nil when this machine cannot run the backend.
     public let makeDevice: @Sendable () -> (any GPUDevice)?
+    /// Makes a presentation surface bound to a native window handle, or nil if unsupported.
+    public let makeSurface: (@MainActor @Sendable (any GPUDevice, UnsafeMutableRawPointer, Int, Int) -> (any GPUSurface)?)?
 
-    public init(name: String, priority: Int = 0, makeDevice: @escaping @Sendable () -> (any GPUDevice)?) {
+    public init(
+        name: String,
+        priority: Int = 0,
+        makeDevice: @escaping @Sendable () -> (any GPUDevice)?,
+        makeSurface: (@MainActor @Sendable (any GPUDevice, UnsafeMutableRawPointer, Int, Int) -> (any GPUSurface)?)? = nil
+    ) {
         self.name = name
         self.priority = priority
         self.makeDevice = makeDevice
+        self.makeSurface = makeSurface
     }
 }
 
@@ -493,6 +556,24 @@ public enum GPUBackends {
         let list = registry.withLock { $0 }
         for backend in list {
             if let device = backend.makeDevice() { return device }
+        }
+        return nil
+    }
+
+    /// Makes a presentation surface for `device` and an opaque native window handle,
+    /// trying registered backends in priority order.
+    @MainActor
+    public static func makeSurface(
+        device: any GPUDevice,
+        nativeHandle: UnsafeMutableRawPointer,
+        width: Int,
+        height: Int
+    ) -> (any GPUSurface)? {
+        let list = registry.withLock { $0 }
+        for backend in list {
+            if let make = backend.makeSurface, let surface = make(device, nativeHandle, width, height) {
+                return surface
+            }
         }
         return nil
     }

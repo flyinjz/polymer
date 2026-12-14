@@ -30,7 +30,7 @@ struct TrackTable: View {
     /// From the reference layout (Tests/Reference/main-default.png): text starts where it does there.
     /// Year, Plays and Quality: meimei's widths.
     static let defaultWidths: [String: Double] = ["track": 58, "artist": 106, "album": 134, "year": 48, "time": 52, "genre": 86,
-                                                  "plays": 48, "format": 82, "quality": 74]
+                                                  "plays": 48, "format": 87, "quality": 74]
     /// A group heading's row id (headings are never selected).
     nonisolated static let headingID = UUID(bytes: [UInt8](repeating: 0, count: 16))
 
@@ -51,7 +51,7 @@ struct TrackTable: View {
                      id: { rows[$0].track?.id ?? Self.headingID }, columns: columns,
                      selection: Binding(get: { browser.selection }, set: { browser.selection = $0 }),
                      sort: Binding(get: { browser.tableSort }, set: { browser.tableSort = $0 }),
-                     playingRow: playing, rowHeight: settings.density.rowHeight, headerHeight: 24,
+                     playingRow: playing, rowHeight: settings.density.rowHeight, headerHeight: 27.5,
                      headerFont: header.font(type.mono(10.5), scale: scale), striped: settings.tableAlternatingRows,
                      columnLines: settings.tableShowGridLines, activatesOnClick: settings.playOnSingleClick,
                      contentVersion: browser.rowsVersion, dragsRows: true,
@@ -91,7 +91,10 @@ struct TrackTable: View {
                          browser.library.move(ids, inPlaylist: id, to: position)
                      } },
                      // meimei's header: no column lines, labels muted unless sorted by.
-                     headerLines: settings.tableShowGridLines, quietHeader: true)
+                     headerLines: settings.tableShowGridLines, quietHeader: true,
+                     // meimei: header labels 7 pt in from the column edge, cell text 12 (6 in the
+                     // cell view, 4 of intercell space, 2 of text field); no scroll bars in i2s.
+                     cellPadding: 12, headerPadding: 7, showsScrollBar: false)
             .font(look.font(type.mono(settings.density.rowFontSize), scale: scale))
     }
 

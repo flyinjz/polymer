@@ -60,7 +60,8 @@ struct ManagerSegmentBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+            ForEach(0..<items.count) { i in
+                let item = items[i]
                 if i > 0 { skin.textPrimary.opacity(0.12).frame(width: 1) }
                 Button { if item.enabled { item.action() } } label: {
                     Text(Glyph.role(item.glyph)).font(SettingsType.icon(11)).foregroundStyle(skin.textSecondary)

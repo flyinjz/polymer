@@ -35,6 +35,29 @@ enum FeelSelfTests {
             var line = 0
             for x in Int(title.x * 2)...Int(artist.x * 2) { line = max(line, Int(image[x, Int(title.y * 2) + 18].r)) }
             p.expect(line < 30, "a column line shows in the header (\(line))")
+            // meimei's insets: header labels 7 pt into their column, cell text 12, so a left-aligned
+            // column's text starts 5 pt right of its label and the # column's ends 5 pt left of it.
+            func edge(_ x0: Double, _ x1: Double, _ y: Double, last: Bool) -> Int? {
+                var found: Int?
+                for x in Int(x0 * 2)...Int(x1 * 2) {
+                    var lit = false
+                    for yy in Int((y - 6) * 2)...Int((y + 6) * 2) where image[x, yy].r > 60 { lit = true; break }
+                    if lit { if !last && found == nil { found = x }; if last { found = x } }
+                }
+                return found
+            }
+            let rowY = title.y + 25.5
+            if let hl = edge(artist.x - 40, artist.x, title.y, last: false), let rl = edge(artist.x - 40, artist.x, rowY, last: false) {
+                p.expect(abs(rl - hl - 10) <= 2, "Artist cell text starts \(Double(rl - hl) / 2) pt right of its label (meimei 5)")
+            } else {
+                p.expect(false, "no Artist label or cell text")
+            }
+            if let hash = tree.point(ofText: "#"), let hr = edge(hash.x - 20, hash.x + 10, title.y, last: true),
+               let rr = edge(hash.x - 20, hash.x + 10, rowY, last: true) {
+                p.expect(abs(hr - rr - 10) <= 3, "the track number ends \(Double(hr - rr) / 2) pt left of #'s right edge (meimei 5)")
+            } else {
+                p.expect(false, "no # label or track number")
+            }
         } else {
             p.expect(false, "no Title or Artist header")
         }
@@ -47,7 +70,7 @@ enum FeelSelfTests {
     @MainActor static func main(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
         let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
-        let (tree, _, browser, _) = TableSelfTests.window(library, fonts)
+        let (tree, player, browser, _) = TableSelfTests.window(library, fonts)
         /// `seconds` of motion; a control with a tooltip also fades that in after `Tooltip.delay`.
         func settles(_ what: String, within seconds: Double, tooltip: Bool = false) {
             tree.update()
@@ -76,6 +99,17 @@ enum FeelSelfTests {
             settles("the play button's release", within: 0.1)
         } else {
             p.expect(false, "no play button")
+        }
+        // A pill (the library's Shuffle) brightens under the pointer over 0.12 s and sinks while pressed.
+        if let pill = tree.point(ofText: "Shuffle") {
+            tree.pointerMoved(to: pill)
+            settles("the Shuffle pill's hover", within: 0.12, tooltip: true)
+            tree.pointerDown(at: pill)
+            settles("the Shuffle pill's press", within: 0.08)
+            _ = tree.pointerUp(at: Point(x: pill.x, y: pill.y + 300))
+            settles("the Shuffle pill's release and hover fade", within: 0.12)
+        } else {
+            p.expect(false, "no Shuffle pill")
         }
         // The seek bar's knob fades in under the pointer (0.12 s).
         if let seek = tree.point(ofID: "seek") {
@@ -112,6 +146,26 @@ enum FeelSelfTests {
         p.expect(palette.hasActiveAnimations, "the palette does not fade out")
         _ = palette.tick(0.2)
         p.expect(!palette.hasActiveAnimations, "the palette's fade does not end")
+        // Changing to a track with a different cover crossfades the blurred backdrop over 0.8 s.
+        let firstKey = library.tracks.first?.coverKey
+        if let k1 = firstKey,
+           let k2 = library.tracks.first(where: { $0.coverKey != k1 })?.coverKey {
+            let tm = ThemeManager()
+            let bgTree = ViewTree(MainWindow(player: Player(library: library, outputEnabled: false),
+                                             browser: Browser(library: library), fonts: fonts, themes: tm), environment: env)
+            bgTree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
+            _ = bgTree.render(background: Theme.i2s.colors.background)
+            tm.ingestNow(key: k1)
+            _ = bgTree.render(background: Theme.i2s.colors.background)
+            tm.ingestNow(key: k2)
+            bgTree.update()
+            p.expect(bgTree.hasActiveAnimations, "the cover backdrop crossfade does not animate")
+            let evals = bgTree.bodyEvaluations
+            _ = bgTree.tick(0.4)
+            p.expect(bgTree.bodyEvaluations == evals, "the cover backdrop crossfade evaluated view bodies while animating")
+            _ = bgTree.tick(0.5)
+            p.expect(!bgTree.hasActiveAnimations, "the cover backdrop crossfade does not settle within 0.9 s")
+        }
         return p.list
     }
 }

@@ -79,16 +79,69 @@ final class TextNode: Node, AnimatableTicking {
     private func layout(_ font: Font, width: Double?, limit: Int?) -> [TextLine] {
         for l in layouts where l.width == width && l.limit == limit { return l.lines }
         let l: [TextLine]
-        if others.isEmpty {
+        let resolved = resolvedRuns(font)
+        if resolved.count == 1 && resolved[0].font.face === font.face && resolved[0].font.size == font.size {
             l = TextLayout.lines(first.string, font: font.face, pixelSize: font.size, maxWidth: width, lineLimit: limit,
                                  style: first.style, truncation: truncation)
         } else {
-            let runs = ([first] + others).map { TextRun($0.string, font: ($0.font ?? font).face, pixelSize: ($0.font ?? font).size, style: $0.style) }
+            let runs = resolved.map { TextRun($0.string, font: $0.font.face, pixelSize: $0.font.size, style: $0.style) }
             l = TextLayout.lines(runs: runs, maxWidth: width, lineLimit: limit, truncation: truncation)
         }
         if layouts.count >= 6 { layouts.removeFirst() }
         layouts.append((width, limit, l))
         return l
+    }
+
+    /// Expands `first` + `others` across `Font.fallbacks` only when a scalar is missing from its face.
+    private func resolvedRuns(_ font: Font) -> [(string: String, font: Font, color: Color, usePrimaryColor: Bool, style: TextStyle)] {
+        let source = [first] + others
+        var needsSplit = false
+        for (idx, run) in source.enumerated() {
+            let f = run.font ?? font
+            if idx > 0 { needsSplit = true }
+            if !f.fallbacks.isEmpty {
+                for scalar in run.string.unicodeScalars {
+                    if scalar.value >= 0x20 && f.face.glyph(for: scalar) == 0 { needsSplit = true; break }
+                }
+            }
+            if needsSplit { break }
+        }
+        if !needsSplit {
+            return [(first.string, first.font ?? font, first.color, true, first.style)]
+        }
+        var out: [(string: String, font: Font, color: Color, usePrimaryColor: Bool, style: TextStyle)] = []
+        for (idx, run) in source.enumerated() {
+            let base = run.font ?? font
+            let primaryColor = idx == 0
+            if base.fallbacks.isEmpty {
+                out.append((run.string, base, run.color, primaryColor, run.style))
+                continue
+            }
+            var currentFace = base.face
+            var chunk = ""
+            for scalar in run.string.unicodeScalars {
+                let chosen: FontFace
+                if scalar.value < 0x20 || base.face.glyph(for: scalar) != 0 {
+                    chosen = base.face
+                } else if let fb = base.fallbacks.first(where: { $0.glyph(for: scalar) != 0 }) {
+                    chosen = fb
+                } else {
+                    chosen = base.face
+                }
+                if chosen !== currentFace {
+                    if !chunk.isEmpty {
+                        out.append((chunk, Font(currentFace, size: base.size), run.color, primaryColor, run.style))
+                        chunk = ""
+                    }
+                    currentFace = chosen
+                }
+                chunk.unicodeScalars.append(scalar)
+            }
+            if !chunk.isEmpty {
+                out.append((chunk, Font(currentFace, size: base.size), run.color, primaryColor, run.style))
+            }
+        }
+        return out.isEmpty ? [(first.string, first.font ?? font, first.color, true, first.style)] : out
     }
 
     /// A styled line split into stretches of one run each; kept per line.
@@ -142,17 +195,17 @@ final class TextNode: Node, AnimatableTicking {
             let slack = max(0, frame.width - line.width)
             let dx: Double = switch alignment { case .leading: 0; case .center: slack / 2; case .trailing: slack }
             let x = ((frame.minX + dx) * scale).rounded() / scale
-            if others.isEmpty {
+            let resolved = resolvedRuns(font)
+            if resolved.count == 1 && resolved[0].font.face === font.face && resolved[0].font.size == font.size {
                 list.drawText(line.glyphs, font: font.face, size: font.size, at: Point(x: x, y: baseline),
                               color: colorAnimation.current, options: options, shadow: shadow)
                 continue
             }
             // One draw per stretch of glyphs from the same run (split once, when laid out).
             for part in parts(line) {
-                let run = part.run == 0 ? first : others[part.run - 1]
-                let f = run.font ?? font
-                list.drawText(part.glyphs, font: f.face, size: f.size, at: Point(x: x, y: baseline),
-                              color: part.run == 0 ? colorAnimation.current : run.color, options: options, shadow: shadow)
+                let run = part.run < resolved.count ? resolved[part.run] : resolved[0]
+                list.drawText(part.glyphs, font: run.font.face, size: run.font.size, at: Point(x: x, y: baseline),
+                              color: run.usePrimaryColor ? colorAnimation.current : run.color, options: options, shadow: shadow)
             }
         }
     }
