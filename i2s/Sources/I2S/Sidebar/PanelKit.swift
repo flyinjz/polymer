@@ -35,6 +35,7 @@ struct PanelBox<Content: View>: View {
     let content: Content
     @Environment(\.skin) private var skin
     @Environment(\.customizeStore) private var store
+    @Environment(\.panelSeams) private var seams
 
     init(_ element: CustomElement? = nil, height: Double? = nil, @ViewBuilder content: () -> Content) {
         self.element = element
@@ -57,9 +58,9 @@ struct PanelBox<Content: View>: View {
         // The library and the EQ graph are the content layer (meimei `contentSurface`); the rest glass.
         let box = Group {
             if element == .libraryPanel || element == .eqGraph {
-                inner.contentSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient)
+                inner.contentSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient, border: !seams)
             } else {
-                inner.glassSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient)
+                inner.glassSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient, border: !seams)
             }
         }
         .overlay(ZStack {

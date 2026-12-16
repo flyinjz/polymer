@@ -37,9 +37,19 @@ enum AlbumColorExtractor {
     /// The accent `accent(from:)` derives, as 24-bit sRGB.
     static func accentHex(from image: Bitmap) -> UInt32? { accent(from: image)?.toHex() }
 
-    /// Text on the cover accent: dark on a light accent (luma above 0.6), else white.
+    /// Text on the cover accent: whichever ink has more contrast, using WCAG relative luminance.
+    /// Bright album covers produce light accents, so white ink would wash out; those get dark ink.
     static func textOnAccent(_ accent: Color) -> Color {
-        RGB(r: accent.red, g: accent.green, b: accent.blue).luma > 0.6 ? Color.black.opacity(0.85) : .white
+        let l = relativeLuminance(accent)
+        let white = 1.05 / (l + 0.05)
+        let dark = (l + 0.05) / (0.15 * l + 0.05)   // black at 85 % over the accent
+        return dark >= white ? Color.black.opacity(0.85) : .white
+    }
+
+    /// WCAG relative luminance of a colour.
+    static func relativeLuminance(_ c: Color) -> Double {
+        func lin(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow(base: (v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue)
     }
 
     private static func accentRGB(from image: Bitmap) -> RGB? {

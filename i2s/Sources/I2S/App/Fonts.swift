@@ -20,6 +20,9 @@ enum Fonts {
             }
         }
         cachedFallbacks = list
+        // Every Font made anywhere in the app (components, tables, lyrics, panel types) inherits
+        // this chain, so foreign scripts never fall back to "?" because a helper forgot to pass it.
+        Font.defaultFallbacks = list
         return list
     }
 

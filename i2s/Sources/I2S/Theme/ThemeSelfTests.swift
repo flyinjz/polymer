@@ -96,6 +96,32 @@ enum ThemeSelfTests {
         if l.textOnAccent != Color.black.opacity(0.85) || d.textOnAccent != .white || l.accentDim.opacity != 0.45 {
             p.append("an accent override picks readable text")
         }
+        // Selected rows stay a dark accent tint even for a near-white accent from a bright or
+        // monochrome cover, so light text remains readable; the tint is still visibly the accent.
+        func luma(_ c: Color) -> Double { 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue }
+        let base = Color(hex: 0x121212)
+        let brightSel = AppTheme.selectionTint(accent: Color(hex: 0xEDEDF2), base: base, strength: 0.30)
+        let purpleSel = AppTheme.selectionTint(accent: Color(hex: 0xB581CF), base: base, strength: 0.30)
+        if luma(brightSel) > 0.24 || luma(purpleSel) > 0.24 {
+            p.append("selection tint is too bright: bright \(brightSel.toHex().hexString) purple \(purpleSel.toHex().hexString)")
+        }
+        if brightSel.toHex() == 0x121212 || purpleSel.toHex() == 0x121212 {
+            p.append("selection tint is indistinguishable from the surface")
+        }
+        if luma(brightSel) <= luma(base) || luma(purpleSel) <= luma(base) {
+            p.append("selection tint does not lift off the surface")
+        }
+        // Ink on the accent is the higher-contrast choice: dark on a bright cover accent, white on
+        // the default purple, so buttons and selected pills stay readable on bright album art.
+        if AlbumColorExtractor.textOnAccent(Color(hex: 0xB581CF)) != Color.black.opacity(0.85) {
+            p.append("a bright cover accent should use dark ink")
+        }
+        if AlbumColorExtractor.textOnAccent(Color(hex: 0x7961DE)) != .white {
+            p.append("the default purple accent should keep white ink")
+        }
+        if AlbumColorExtractor.textOnAccent(Color(hex: 0xEDEDF2)) != Color.black.opacity(0.85) {
+            p.append("a white accent should use dark ink")
+        }
         return p
     }
 

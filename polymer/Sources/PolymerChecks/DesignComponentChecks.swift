@@ -279,11 +279,20 @@ public let designComponentChecks: [Check] = [
         let horizontal = CustomizeSnap.result(baseOffset: Point(x: 10, y: 5), startFrame: Rect(x: 130, y: 85, width: 80, height: 20),
                                               translation: Size(width: 20, height: 0), container: container, grid: 2, distance: 6)
         c.expectClose(horizontal.offset.y, 5, tolerance: 0.001, "a horizontal drag leaves y untouched")
+        // Clamping: a far drag stops at the container edge and reports that it is locked to the pane.
+        let inside = CustomizeSnap.clamp(origin: Point(x: 500, y: 500), size: Size(width: 80, height: 20), container: container)
+        c.expectEqual(inside, Point(x: 420, y: 330), "clamp keeps the element fully inside its container")
+        let far = CustomizeSnap.result(baseOffset: Point.zero, startFrame: start, translation: Size(width: 900, height: 900),
+                                       container: container, grid: 2, distance: 6)
+        c.expectEqual(far.offset, Point(x: 300, y: 250), "a far drag clamps to the container")
+        c.expect(far.label == "locked to pane" && far.guides.isEmpty, "clamped drag label \(far.label)")
         // Per-element snap steps and live state.
         let state = CustomizeState()
         state.snapGrid["title"] = 2
         c.expectEqual(state.snapStep(for: "#title"), 2, "per-key snap grid")
         c.expectEqual(state.snapStep(for: "other"), 4, "default snap grid")
+        state.pinnedTargets = ["#cover"]
+        c.expect(state.isPinned("cover") && state.isPinned("#cover") && !state.isPinned("title"), "pinned target lookup")
         state.snapGuides = [SnapGuide(axis: .x, position: 300)]
         state.dragInfo = CustomizeState.DragInfo(key: "title", offset: Point(x: 12, y: 4),
                                                  position: Point(x: 144, y: 88), label: "grid 2 pt")

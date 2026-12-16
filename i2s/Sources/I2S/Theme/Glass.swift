@@ -12,29 +12,42 @@ enum Corners {
     static let inset = 6.0
 }
 
+private enum PanelSeamsKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    /// True on a zero-gap panes grid: panes draw no border of their own and the grid draws one
+    /// shared seam per boundary instead (see `PaneSeams`).
+    var panelSeams: Bool {
+        get { self[PanelSeamsKey.self] }
+        set { self[PanelSeamsKey.self] = newValue }
+    }
+}
+
 extension View {
     /// A panel of the control layer (sidebar, rails, bars): dark frosted glass
     /// of our own making — a translucent fill over the blurred backdrop, a
     /// 1px border, a faint top highlight — drawn the same on every platform.
-    func glassSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil, gradient: GradientFill? = nil) -> some View {
-        surface(skin, opacity: skin.panelOpacity, highlight: true, fill: extra, ticks: ticks, gradient: gradient)
+    func glassSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil, gradient: GradientFill? = nil, border: Bool = true) -> some View {
+        surface(skin, opacity: skin.panelOpacity, highlight: true, fill: extra, ticks: ticks, gradient: gradient, border: border)
     }
 
     /// The content layer (the library, the EQ graph): denser and darker
     /// than the control panels, so the panels read as a separate layer.
-    func contentSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil, gradient: GradientFill? = nil) -> some View {
-        surface(skin, opacity: min(0.95, skin.contentOpacity), highlight: false, fill: extra, ticks: ticks, gradient: gradient)
+    func contentSurface(_ skin: Skin, fill extra: Color? = nil, ticks: Bool? = nil, gradient: GradientFill? = nil, border: Bool = true) -> some View {
+        surface(skin, opacity: min(0.95, skin.contentOpacity), highlight: false, fill: extra, ticks: ticks, gradient: gradient, border: border)
     }
 
     /// A Customize fill or gradient lies over the glass tint, so it shows at its own strength.
-    private func surface(_ skin: Skin, opacity: Double, highlight: Bool, fill extra: Color?, ticks: Bool?, gradient: GradientFill?) -> some View {
+    private func surface(_ skin: Skin, opacity: Double, highlight: Bool, fill extra: Color?, ticks: Bool?, gradient: GradientFill?, border: Bool) -> some View {
         background(ZStack {
             skin.glassTint.opacity(opacity)
             if let extra { extra }
             if let gradient { gradient }
         })
         .overlay(
-            Color.clear.border(skin.hairline, width: skin.borderWidth)
+            Color.clear.border(skin.hairline, width: border ? skin.borderWidth : 0)
                 .allowsHitTesting(false)
         )
         .fuiCorners(skin, show: ticks ?? skin.showTicks)

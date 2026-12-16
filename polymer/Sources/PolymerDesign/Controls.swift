@@ -151,8 +151,10 @@ private struct PolymerButtonBody: View {
         switch variant {
         case .primary:
             if !isEnabled { return (c.surface, c.textDisabled, c.hairline) }
-            if configuration.isPressed { return (c.pressed, c.accentText, c.accent) }
-            if isHovered { return (c.selection, c.accentText, c.selection) }
+            // Pressed/hovered keep the solid accent (with contrasting ink); `selection` is a dark
+            // row tint, not a button fill, so using it here would make the label unreadable.
+            if configuration.isPressed { return (c.accent.opacity(0.72), c.accentText, c.accent) }
+            if isHovered { return (c.accent.opacity(0.84), c.accentText, c.accent) }
             return (c.accent, c.accentText, c.accent)
         case .secondary:
             if !isEnabled { return (c.background, c.textDisabled, c.hairline) }

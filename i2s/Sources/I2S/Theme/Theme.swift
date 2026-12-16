@@ -79,8 +79,8 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         /// Alternate table rows.
         var rowAlt = ThemeColor(0xFFFFFF, alpha: 0.025)
         var hover = ThemeColor(0xFFFFFF, alpha: 0.05)
-        /// Selected rows: the accent at this opacity.
-        var selectionOpacity = 0.22
+        /// Selected rows: strength of the accent in the dark accent tint.
+        var selectionOpacity = 0.30
     }
 
     struct Glass: Codable, Equatable, Sendable {
@@ -156,7 +156,7 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         }
         if let hex = tokens.accent {      // meimei SkinRules: an override picks readable text
             accent = Color(hex: hex)
-            onAccent = Self.luminance(hex) > 0.55 ? Color.black.opacity(0.85) : .white
+            onAccent = AlbumColorExtractor.textOnAccent(accent)
         }
         let panel = tokens.panelOpacity != DesignTokens().panelOpacity ? tokens.panelOpacity : glass.panelOpacity
         let k = min(1, max(0, glass.coverTint))
@@ -192,7 +192,7 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             textDisabled: textDisabled, textOnAccent: onAccent,
             accent: accent, accentDim: accent.opacity(0.45), accentGlow: accent,
             lcdOn: textPrimary, lcdOff: Color(white: 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: 0.3),
-            selection: accent.opacity(c.selectionOpacity), hover: hover,
+            selection: Self.selectionTint(accent: accent, base: bgPanel, strength: c.selectionOpacity), hover: hover,
             backdrop: backdrop, panelOpacity: panel, contentOpacity: glass.contentOpacity + (panel - glass.panelOpacity),
             topHighlight: glass.topHighlight, borderWidth: tokens.borderWidth * lineWidth, radius: radius,
             showTicks: tokens.cornerTicks, tickLength: tokens.tickLength, glassTint: glassTint
@@ -204,6 +204,19 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         let k = min(1, max(0, t))
         return Color(red: a.red + (b.red - a.red) * k, green: a.green + (b.green - a.green) * k,
                      blue: a.blue + (b.blue - a.blue) * k, opacity: a.opacity + (b.opacity - a.opacity) * k)
+    }
+
+    /// Selected-row fill: the accent mixed into the panel surface, capped to a dark tint so light
+    /// text stays readable, and the accent stays legible on top, even for a near-white accent from
+    /// a bright or monochrome cover. The bright accent itself is still used for bars, icons and fills.
+    static func selectionTint(accent: Color, base: Color, strength: Double) -> Color {
+        let b = Color(red: base.red, green: base.green, blue: base.blue, opacity: 1)
+        let k = min(0.5, max(0.14, strength * 1.35))
+        var c = colorMix(b, accent, k)
+        func luma(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
+        let baseL = luma(b), cap = 0.22, l = luma(c)
+        if l > cap && l > baseL { c = colorMix(b, c, (cap - baseL) / (l - baseL)) }
+        return Color(red: c.red, green: c.green, blue: c.blue, opacity: 1)
     }
 
     /// WCAG relative luminance of a 24-bit colour.

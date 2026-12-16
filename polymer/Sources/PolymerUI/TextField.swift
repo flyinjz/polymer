@@ -250,7 +250,8 @@ final class TextFieldNode: Node, TextEditableNode {
         guard let font else { return nil }
         let currentText = editorState.text
         if let cachedLine, cachedLineText == currentText { return cachedLine }
-        let line = ShapedLine.shape(shownText, font: font.face, pixelSize: font.size, baseOffset: 0, style: style)
+        let line = ShapedLine.shape(shownText, font: font.face, pixelSize: font.size, baseOffset: 0, style: style,
+                                    fallbacks: font.fallbacks)
         cachedLineText = currentText
         cachedLine = line
         return line
@@ -444,14 +445,14 @@ final class TextFieldNode: Node, TextEditableNode {
 
     // MARK: Drawing
 
-    private var cachedCompletion: (text: String, glyphs: [PositionedGlyph])?
+    private var cachedCompletion: (text: String, line: ShapedLine)?
 
-    /// Glyphs of the completion's rest, kept while it stays the same.
-    private func completionGlyphs(_ suffix: String, _ font: Font) -> [PositionedGlyph] {
-        if let c = cachedCompletion, c.text == suffix { return c.glyphs }
-        let g = TextLayout.line(suffix, font: font.face, pixelSize: font.size, style: style)
-        cachedCompletion = (suffix, g)
-        return g
+    /// The completion's rest shaped with the font's fallbacks, kept while it stays the same.
+    private func completionLine(_ suffix: String, _ font: Font) -> ShapedLine {
+        if let c = cachedCompletion, c.text == suffix { return c.line }
+        let line = ShapedLine.shape(suffix, font: font.face, pixelSize: font.size, style: style, fallbacks: font.fallbacks)
+        cachedCompletion = (suffix, line)
+        return line
     }
 
     override func draw(_ list: inout DisplayList) {
@@ -465,10 +466,10 @@ final class TextFieldNode: Node, TextEditableNode {
         list.clipped(to: frame) { c in
             if editorState.text.isEmpty {
                 if !placeholder.isEmpty {
-                    let phGlyphs = TextLayout.line(placeholder, font: font.face, pixelSize: font.size)
+                    let ph = ShapedLine.shape(placeholder, font: font.face, pixelSize: font.size, fallbacks: font.fallbacks)
                     let px = ((frame.minX + insetX) * scale).rounded() / scale
-                    c.drawText(phGlyphs, font: font.face, size: font.size, at: Point(x: px, y: baseline),
-                               color: effectiveColor.opacity(0.42), options: options, shadow: shadow)
+                    drawShapedLine(&c, ph, font: font, at: Point(x: px, y: baseline),
+                                   color: effectiveColor.opacity(0.42), options: options, shadow: shadow)
                 }
             } else if let line = shapedLine() {
                 if !editorState.selection.isCollapsed {
@@ -479,12 +480,12 @@ final class TextFieldNode: Node, TextEditableNode {
                     c.fill(selRect, effectiveColor.opacity(isFocused ? 0.28 : 0.14))
                 }
                 let tx = (originX * scale).rounded() / scale
-                c.drawText(line.glyphs, font: font.face, size: font.size, at: Point(x: tx, y: baseline),
-                           color: effectiveColor, options: options, shadow: shadow)
+                drawShapedLine(&c, line, font: font, at: Point(x: tx, y: baseline),
+                               color: effectiveColor, options: options, shadow: shadow)
                 if let suffix = completionSuffix {
-                    let g = completionGlyphs(suffix, font)
-                    c.drawGlyphs(g, font: font.face, size: font.size, at: Point(x: tx + line.width, y: baseline),
-                                 color: effectiveColor.opacity(0.42), options: options)
+                    let g = completionLine(suffix, font)
+                    drawShapedLine(&c, g, font: font, at: Point(x: tx + line.width, y: baseline),
+                                   color: effectiveColor.opacity(0.42), options: options, shadow: nil)
                 }
                 if let marked = editorState.markedText, !marked.range.isEmpty {
                     let mx0 = originX + line.caretPosition(at: marked.range.lowerBound)
@@ -618,7 +619,7 @@ final class TextEditorNode: Node, TextEditableNode {
         if let cachedLines, cachedText == currentText, cachedWrapWidth == wrapW {
             return cachedLines
         }
-        let lines = ShapedLine.wrap(currentText, font: font.face, pixelSize: font.size, maxWidth: wrapW)
+        let lines = ShapedLine.wrap(currentText, font: font.face, pixelSize: font.size, maxWidth: wrapW, fallbacks: font.fallbacks)
         cachedText = currentText
         cachedWrapWidth = wrapW
         cachedLines = lines
@@ -856,8 +857,8 @@ final class TextEditorNode: Node, TextEditableNode {
 
                 if !line.glyphs.isEmpty {
                     let tx = (originX * scale).rounded() / scale
-                    c.drawGlyphs(line.glyphs, font: font.face, size: font.size, at: Point(x: tx, y: baseline),
-                                 color: effectiveColor, options: options)
+                    drawShapedLine(&c, line, font: font, at: Point(x: tx, y: baseline),
+                                   color: effectiveColor, options: options, shadow: nil)
                 }
 
                 if let marked = editorState.markedText, !marked.range.isEmpty {
@@ -878,5 +879,33 @@ final class TextEditorNode: Node, TextEditableNode {
                 }
             }
         }
+    }
+}
+
+/// The faces a shaped line may use: the font's primary face, then its fallback chain.
+private func shapedFaces(_ font: Font) -> [FontFace] {
+    [font.face] + font.fallbacks.filter { $0 !== font.face }
+}
+
+/// Draws a shaped line, splitting its glyphs by fallback run when it uses more than the primary
+/// face, so foreign scripts entered in a text field render in the same fallback faces as `Text`.
+private func drawShapedLine(_ list: inout DisplayList, _ line: ShapedLine, font: Font, at origin: Point, color: Color,
+                            options: TextRenderingOptions, shadow: TextShadow?) {
+    let glyphs = line.glyphs
+    guard !glyphs.isEmpty else { return }
+    if line.runFaceIndices.count <= 1 || line.runFaceIndices.allSatisfy({ $0 == 0 }) {
+        list.drawText(glyphs, font: font.face, size: font.size, at: origin, color: color, options: options, shadow: shadow)
+        return
+    }
+    let faces = shapedFaces(font)
+    var i = 0
+    while i < glyphs.count {
+        let r = Int(glyphs[i].run)
+        var j = i + 1
+        while j < glyphs.count, Int(glyphs[j].run) == r { j += 1 }
+        let idx = r < line.runFaceIndices.count ? line.runFaceIndices[r] : 0
+        let face = idx < faces.count ? faces[idx] : font.face
+        list.drawText(Array(glyphs[i..<j]), font: face, size: font.size, at: origin, color: color, options: options, shadow: shadow)
+        i = j
     }
 }

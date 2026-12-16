@@ -193,6 +193,9 @@ public final class CustomizeState: Equatable {
     public var snapDistance: Double = 6
     /// False: dragged elements move freely at whole points (no grid, edges or home snap).
     public var snapEnabled: Bool = true
+    /// Targets whose position is part of the app's layout: they cannot be dragged, nudged, or
+    /// carry a pixel offset (the album cover, lyrics block, table and list rows, shared labels).
+    public var pinnedTargets: Set<String> = []
     /// Live guides while an element is dragged (window coordinates); read by `CustomizeSnapGuides`.
     public var snapGuides: [SnapGuide] = []
     /// The element being dragged right now: its snapped offset/position, for the selection tag.
@@ -286,6 +289,13 @@ public final class CustomizeState: Equatable {
         if let v = snapGrid[bare] { return v }
         if let v = snapGrid["#" + bare] { return v }
         return defaultSnapGrid
+    }
+
+    /// True when `key` is pinned to its layout position (accepts keys with or without `#`).
+    public func isPinned(_ key: String) -> Bool {
+        if pinnedTargets.contains(key) { return true }
+        let bare = Self.cellKey(key)
+        return pinnedTargets.contains(bare) || pinnedTargets.contains("#" + bare)
     }
 
     // MARK: Reading
@@ -714,6 +724,7 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
             let effectiveForeground = customization.foregroundColor ?? envForeground
 
             let editing = state.isCustomizing
+            let movable = freeMove && !state.isPinned(id)
             // While customizing, the content takes no clicks and the element's own handlers do
             // (an inner customizable turns its own back on, so the innermost one wins).
             let base = content
@@ -739,8 +750,9 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
             let styled = withDrag(base, state: state)
                 .frameAnchor(dragAnchor)
                 .allowsHitTesting(editing)
-            // Grid-managed elements ignore any stored pixel offset so they always sit on the layout.
-            let offset = freeMove ? customization.offset : .zero
+            // Layout-managed and pinned elements ignore any stored pixel offset so they always sit
+            // on the layout; pinned elements also ignore drags and nudges.
+            let offset = movable ? customization.offset : .zero
             if marksElement {
                 styled.accessibilityIdentifier(id).offset(offset)
             } else {
@@ -751,7 +763,21 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
 
     @ViewBuilder
     private func withDrag<V: View>(_ content: V, state: CustomizeState) -> some View {
-        if freeMove {
+        if freeMove && state.isPinned(id) {
+            // Pinned parts keep their layout place: swallow the drag so it neither moves the part
+            // nor falls through to a parent (the window's pane drag), and show "pinned".
+            content.gesture(
+                DragGesture(minimumDistance: 3)
+                    .onChanged { _ in
+                        if !state.isSelected(id) { state.select(id) }
+                        if state.dragInfo == nil, let f = dragAnchor.frame {
+                            state.dragInfo = CustomizeState.DragInfo(key: id, offset: .zero, position: f.origin, label: "pinned")
+                        }
+                        state.snapGuides = []
+                    }
+                    .onEnded { _ in state.dragInfo = nil; state.snapGuides = []; state.endGesture() }
+            )
+        } else if freeMove {
             content.gesture(
                 DragGesture(minimumDistance: 3)
                     .onChanged { v in
@@ -772,9 +798,15 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
                         } else {
                             let offset = Point(x: (s.baseOffset.x + v.translation.width).rounded(),
                                                y: (s.baseOffset.y + v.translation.height).rounded())
-                            let origin = Point(x: s.startFrame.minX - s.baseOffset.x + offset.x,
-                                               y: s.startFrame.minY - s.baseOffset.y + offset.y)
-                            snap = ElementSnap(offset: offset, origin: origin, guides: [], label: "free", snapped: false)
+                            let rawOrigin = Point(x: s.startFrame.minX - s.baseOffset.x + offset.x,
+                                                  y: s.startFrame.minY - s.baseOffset.y + offset.y)
+                            let clamped = CustomizeSnap.clamp(origin: rawOrigin, size: Size(width: s.startFrame.width, height: s.startFrame.height),
+                                                              container: s.container)
+                            let pinned = abs(clamped.x - rawOrigin.x) > 0.05 || abs(clamped.y - rawOrigin.y) > 0.05
+                            snap = ElementSnap(
+                                offset: Point(x: clamped.x - (s.startFrame.minX - s.baseOffset.x),
+                                              y: clamped.y - (s.startFrame.minY - s.baseOffset.y)),
+                                origin: clamped, guides: [], label: pinned ? "locked to pane" : "free", snapped: false)
                         }
                         state.snapGuides = snap.guides
                         state.dragInfo = CustomizeState.DragInfo(key: id, offset: snap.offset, position: snap.origin, label: snap.label)

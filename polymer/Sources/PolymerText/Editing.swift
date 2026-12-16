@@ -364,18 +364,22 @@ public struct ShapedLine: Hashable, Sendable {
     public var graphemeRange: TextRange
     /// X position (relative to line start) for each local grapheme offset `0...graphemeRange.count`.
     public var caretPositions: [Double]
+    /// For each glyph run, the index into `[primary face] + fallbacks` (empty / 0 = the primary face).
+    public var runFaceIndices: [Int]
 
-    public init(text: String, glyphs: [PositionedGlyph], width: Double, graphemeRange: TextRange, caretPositions: [Double]) {
+    public init(text: String, glyphs: [PositionedGlyph], width: Double, graphemeRange: TextRange, caretPositions: [Double],
+                runFaceIndices: [Int] = []) {
         self.text = text
         self.glyphs = glyphs
         self.width = width
         self.graphemeRange = graphemeRange
         self.caretPositions = caretPositions
+        self.runFaceIndices = runFaceIndices
     }
 
     /// Shapes a single line (without explicit newlines) and computes per-grapheme caret x positions.
     public static func shape(_ text: String, font: FontFace, pixelSize: Double, baseOffset: Int = 0,
-                             style: TextStyle = .plain) -> ShapedLine {
+                             style: TextStyle = .plain, fallbacks: [FontFace] = []) -> ShapedLine {
         let chars = Array(text)
         let n = chars.count
         guard n > 0 else {
@@ -384,7 +388,8 @@ public struct ShapedLine: Hashable, Sendable {
                 glyphs: [],
                 width: 0,
                 graphemeRange: TextRange(start: baseOffset, end: baseOffset),
-                caretPositions: [0]
+                caretPositions: [0],
+                runFaceIndices: [0]
             )
         }
 
@@ -396,7 +401,20 @@ public struct ShapedLine: Hashable, Sendable {
         }
         let totalScalars = scalarToGrapheme.count
 
-        let glyphs = TextLayout.line(text, font: font, pixelSize: pixelSize, style: style)
+        // Foreign scripts: shape each scalar with the first face that has a glyph for it, and draw
+        // per run (the same fallback chain as `Text` views). Latin-only text stays on the fast path.
+        let faces = [font] + fallbacks.filter { $0 !== font }
+        let runList = Self.resolveRuns(text, faces: faces)
+        let glyphs: [PositionedGlyph]
+        let runFaceIndices: [Int]
+        if runList.count == 1 && runList[0].faceIndex == 0 {
+            glyphs = TextLayout.line(text, font: font, pixelSize: pixelSize, style: style)
+            runFaceIndices = [0]
+        } else {
+            let runs = runList.map { TextRun($0.text, font: faces[$0.faceIndex], pixelSize: pixelSize, style: style) }
+            glyphs = TextLayout.lines(runs: runs, maxWidth: nil, lineLimit: 1).first?.glyphs ?? []
+            runFaceIndices = runList.map(\.faceIndex)
+        }
         let totalWidth = TextLayout.width(glyphs)
         var positions = [Double](repeating: 0, count: n + 1)
         var assigned = [Bool](repeating: false, count: n + 1)
@@ -465,13 +483,37 @@ public struct ShapedLine: Hashable, Sendable {
             glyphs: glyphs,
             width: totalWidth,
             graphemeRange: TextRange(start: baseOffset, end: baseOffset + n),
-            caretPositions: positions
+            caretPositions: positions,
+            runFaceIndices: runFaceIndices
         )
+    }
+
+    /// Splits `text` into runs whose face is the first in `faces` that can draw the scalar.
+    private static func resolveRuns(_ text: String, faces: [FontFace]) -> [(text: String, faceIndex: Int)] {
+        guard faces.count > 1, !text.isEmpty else { return [(text, 0)] }
+        let primary = faces[0]
+        var out: [(text: String, faceIndex: Int)] = []
+        var current = ""
+        var currentFace = 0
+        for sc in text.unicodeScalars {
+            var face = 0
+            if primary.glyph(for: sc) == 0 {
+                for i in 1..<faces.count where faces[i].glyph(for: sc) != 0 { face = i; break }
+            }
+            if face != currentFace, !current.isEmpty {
+                out.append((current, currentFace))
+                current = ""
+            }
+            currentFace = face
+            current.unicodeScalars.append(sc)
+        }
+        if !current.isEmpty { out.append((current, currentFace)) }
+        return out.isEmpty ? [(text, 0)] : out
     }
 
     /// Wraps multi-line text into visual `ShapedLine`s whose `graphemeRange`s correspond
     /// directly to grapheme offsets in `text`. Always returns at least one line.
-    public static func wrap(_ text: String, font: FontFace, pixelSize: Double, maxWidth: Double?) -> [ShapedLine] {
+    public static func wrap(_ text: String, font: FontFace, pixelSize: Double, maxWidth: Double?, fallbacks: [FontFace] = []) -> [ShapedLine] {
         let chars = Array(text)
         var lines: [ShapedLine] = []
         var paraStart = 0
@@ -488,10 +530,11 @@ public struct ShapedLine: Hashable, Sendable {
                     glyphs: [],
                     width: 0,
                     graphemeRange: TextRange(start: paraStart, end: paraStart),
-                    caretPositions: [0]
+                    caretPositions: [0],
+                    runFaceIndices: [0]
                 ))
             } else if let maxW = maxWidth, maxW.isFinite, maxW > 0 {
-                let full = ShapedLine.shape(String(paraChars), font: font, pixelSize: pixelSize, baseOffset: paraStart)
+                let full = ShapedLine.shape(String(paraChars), font: font, pixelSize: pixelSize, baseOffset: paraStart, fallbacks: fallbacks)
                 let m = paraChars.count
                 var segStart = 0
                 while segStart < m {
@@ -524,11 +567,11 @@ public struct ShapedLine: Hashable, Sendable {
                     }
 
                     let sliceStr = String(paraChars[segStart..<segEnd])
-                    lines.append(ShapedLine.shape(sliceStr, font: font, pixelSize: pixelSize, baseOffset: paraStart + segStart))
+                    lines.append(ShapedLine.shape(sliceStr, font: font, pixelSize: pixelSize, baseOffset: paraStart + segStart, fallbacks: fallbacks))
                     segStart = segEnd
                 }
             } else {
-                lines.append(ShapedLine.shape(String(paraChars), font: font, pixelSize: pixelSize, baseOffset: paraStart))
+                lines.append(ShapedLine.shape(String(paraChars), font: font, pixelSize: pixelSize, baseOffset: paraStart, fallbacks: fallbacks))
             }
 
             if isLastParagraph { break }

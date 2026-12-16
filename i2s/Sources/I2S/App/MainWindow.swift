@@ -135,6 +135,7 @@ struct PaneArea: View {
     @State private var paneDrag = PaneDragModel()
     @State private var areaAnchor = FrameAnchor()
     @Environment(\.theme) private var theme
+    @Environment(\.skin) private var skin
 
     var body: some View {
         var layout = customize.layout
@@ -146,19 +147,27 @@ struct PaneArea: View {
         let info = NowPlayingPanel.infoHeight(playing: player.hasTrack)
         return GeometryReader { proxy in
             let frames = PaneGeometry.frames(layout, size: proxy.size, gap: gap, info: info)
+            let seamless = gap <= 0
+            let bleed = seamless ? 0.0 : 1.0
             ZStack(alignment: .topLeading) {
                 ForEach(PaneID.allCases.filter { frames[$0] != nil }, id: \.self) { p in
                     let f = frames[p]!
-                    let content = pane(p).frame(width: f.width, height: f.height, alignment: .topLeading)
-                        .frame(width: f.width + 2, height: f.height + 2).clipped()   // keeps the corner ticks, cuts a too-wide table
+                    let content = pane(p)
+                        .frame(width: f.width, height: f.height, alignment: .topLeading)
+                        .frame(width: f.width + 2 * bleed, height: f.height + 2 * bleed)
+                        .clipped()   // keeps the corner ticks, cuts a too-wide table
+                        .environment(\.panelSeams, seamless)
                     // The drag gesture sits inside `.offset` so hit-testing is in the pane's
                     // shifted coordinates and its content frame never overlaps another pane.
                     if editing {
                         content.gesture(paneDragGesture(p, frames: frames, layout: layout, size: proxy.size))
-                            .offset(x: f.minX - 1, y: f.minY - 1)
+                            .offset(x: f.minX - bleed, y: f.minY - bleed)
                     } else {
-                        content.offset(x: f.minX - 1, y: f.minY - 1)
+                        content.offset(x: f.minX - bleed, y: f.minY - bleed)
                     }
+                }
+                if seamless {
+                    PaneSeams(frames: frames, width: skin.borderWidth, color: skin.hairline)
                 }
                 if editing {
                     PaneDragOverlay(model: paneDrag, fonts: fonts, gap: gap, info: info, size: proxy.size)

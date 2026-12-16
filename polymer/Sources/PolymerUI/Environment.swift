@@ -8,10 +8,14 @@ public struct Font: Hashable, Sendable {
     public let size: Double
     /// Ordered fallback faces used when a character has no glyph in `face` (e.g. CJK/Cyrillic).
     public let fallbacks: [FontFace]
+    /// Fallback faces every `Font` gets automatically when none are passed. Apps set this once
+    /// (their bundled + OS foreign-script faces) so fonts created deep inside components still
+    /// render every language; empty in headless checks unless set.
+    public nonisolated(unsafe) static var defaultFallbacks: [FontFace] = []
     public init(_ face: FontFace, size: Double, fallbacks: [FontFace] = []) {
         self.face = face
         self.size = size
-        self.fallbacks = fallbacks
+        self.fallbacks = fallbacks.isEmpty ? Font.defaultFallbacks : fallbacks
     }
 
     public static func == (a: Font, b: Font) -> Bool {

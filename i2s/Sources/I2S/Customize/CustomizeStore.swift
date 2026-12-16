@@ -69,6 +69,9 @@ final class CustomizeStore {
             }
             engine.snapGrid[e.key] = step
         }
+        for e in CustomElement.allCases where e.isPositionPinned {
+            engine.pinnedTargets.insert(e.key)
+        }
         engine.defaultSnapGrid = 4
         engine.snapDistance = 6
     }
@@ -255,10 +258,11 @@ final class CustomizeStore {
 
     /// Arrow keys: nudge the selection by `dx`, `dy` points.
     func nudge(dx: Double, dy: Double) {
-        // Panels snap to the layout grid, so arrows nudge only non-panel parts.
+        // Panels snap to the layout grid and pinned parts hold their layout position, so arrows
+        // nudge only the movable parts.
         let keys = engine.selection.filter { k in
             guard let e = CustomElement.from(key: k) else { return true }
-            return e.kind != .panel
+            return e.kind != .panel && !e.isPositionPinned
         }
         guard !keys.isEmpty else { return }
         engine.update(keys, coalesce: "nudge") { $0.offset = Point(x: $0.offset.x + dx, y: $0.offset.y + dy) }

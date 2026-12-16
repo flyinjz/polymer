@@ -55,6 +55,21 @@ enum CustomElement: String, CaseIterable, Sendable {
         }
     }
 
+    /// Parts whose position is fixed by the layout: the album cover, lyrics block, table/track
+    /// list, sidebar/rail rows, shared section labels and the status/player readouts. Moving them
+    /// would break the composition, so they can be restyled and scaled but never dragged; every
+    /// other part can move, but snaps and stays inside its own pane (see `CustomizeSnap`).
+    var isPositionPinned: Bool {
+        switch self {
+        case .nowPlayingCover, .miniCover, .upNextList, .lyricsText,
+             .tableText, .tableHeaderText, .sidebarRows, .railRows, .sectionLabels, .eqLabels,
+             .nowPlayingDetails, .playerTimes, .miniTimes, .librarySummary, .statusText:
+            true
+        default:
+            false
+        }
+    }
+
     /// The page a section belongs to.
     var page: PageID? { PageID.allCases.first { $0.sections.contains(self) } }
 

@@ -12,7 +12,58 @@ enum AppSelfTests {
             AppSelfTest("app-library", description: "Empty library state, Choose Folder, scanned songs in every panel") { library(fonts) },
             AppSelfTest("app-play", description: "A row double-click plays the file; plays and last played are counted and saved") { play(fonts) },
             AppSelfTest("app-browse", description: "Filter, header sort, Group, sections, albums and liked songs") { browse(fonts) },
+            AppSelfTest("font-fallback", description: "Every font family inherits the bundled + OS fallback chain so foreign scripts never render as '?'") { fontFallbacks(fonts) },
         ]
+    }
+
+    /// Foreign-script coverage: every family and every Font made by a component must inherit the
+    /// fallback chain (Inter for Cyrillic/Greek; OS CJK/Unicode faces when installed) rather than
+    /// silently dropping to `.notdef`/“?”. In headless checks only the bundled Inter face is
+    /// loaded; the full OS chain is added in the live app (`Platform.paths.fallbackFontPaths`).
+    @MainActor static func fontFallbacks(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let chain = Fonts.fallbacks
+        p.expect(chain.contains { $0.glyph(for: "П") != 0 }, "the fallback chain has no Cyrillic coverage")
+        p.expect(Font.defaultFallbacks.count == chain.count, "Font.defaultFallbacks was not installed")
+        for family in AppFontFamily.allCases {
+            let f = Font(Fonts.face(family, .regular), size: 13)
+            let covered = "Привет".unicodeScalars.allSatisfy { sc in
+                f.face.glyph(for: sc) != 0 || f.fallbacks.contains { $0.glyph(for: sc) != 0 }
+            }
+            p.expect(covered && f.fallbacks.count == chain.count, "\(family.label) cannot render Cyrillic with the fallback chain")
+        }
+        // Fonts created deep inside components (no explicit fallbacks argument) inherit the chain too.
+        let component = Font(Fonts.face(.plexSans, .regular), size: 13)
+        p.expect(component.fallbacks.contains { $0.glyph(for: "П") != 0 }, "component fonts do not inherit the fallback chain")
+        let panel = PanelType(fonts: fonts).mono(13)
+        p.expect(panel.fallbacks.count == chain.count, "table/lyrics fonts do not inherit the fallback chain")
+        // End to end: a face with no Cyrillic (the symbol font) draws "Привет" through the fallback
+        // run instead of question marks / .notdef, so the pixels differ from "??????".
+        func bitmap(_ text: String) -> Bitmap? {
+            let icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
+            let t = ViewTree(Text(text).font(Font(icons, size: 22)).foregroundStyle(.white), environment: EnvironmentValues())
+            t.proposedSize = ProposedViewSize(Size(width: 180, height: 44))
+            return t.render(background: .black)
+        }
+        if let real = bitmap("Привет"), let missing = bitmap("??????") {
+            p.expect(real != missing, "foreign text is drawn as question marks instead of fallback glyphs")
+        } else {
+            p.expect(false, "could not render fallback text")
+        }
+        // Text fields / editors shape through the same fallback runs.
+        let iconsFace = Fonts.face("SymbolsNerdFont-Regular.ttf")
+        let shaped = ShapedLine.shape("Привет", font: iconsFace, pixelSize: 16, fallbacks: chain)
+        p.expect(shaped.glyphs.count >= 6 && shaped.runFaceIndices.contains { $0 > 0 },
+                 "a text field's shaped line does not split into fallback runs: \(shaped.runFaceIndices)")
+        if !Platform.paths.fallbackFontPaths.isEmpty {
+            for text in ["안녕하세요", "你好世界", "こんにちは", "Привет мир"] {
+                let ok = text.unicodeScalars.allSatisfy { sc in
+                    component.face.glyph(for: sc) != 0 || component.fallbacks.contains { $0.glyph(for: sc) != 0 }
+                }
+                p.expect(ok, "the OS fallback faces do not cover \(text)")
+            }
+        }
+        return p.list
     }
 
     /// Library order of the generated songs: Band / First (1 Delta, 2 alpha), Band / Second (1 Charlie, 2 Bravo).

@@ -13,8 +13,9 @@ enum PaneGeometry {
         return min(natural, (0.6 * (columnHeight - 1)).rounded(.down))
     }
 
-    /// Space between panes stacked in a column: one point more than the gap, as measured.
-    static func stackSpacing(_ gap: Double) -> Double { gap + 1 }
+    /// Space between panes stacked in a column: one point more than the gap, as measured. With
+    /// no gap the panes touch, so a zero gap is a true seamless grid (seams are drawn once).
+    static func stackSpacing(_ gap: Double) -> Double { gap <= 0 ? 0 : gap + 1 }
 
     /// The frame of every visible pane inside an area of `size`.
     /// `info`: the height of the details under the now-playing cover (`NowPlayingPanel.infoHeight`; 89 playing).
@@ -47,6 +48,64 @@ enum PaneGeometry {
             x += widths[k] + gap
         }
         return out
+    }
+}
+
+/// With a zero gap the panes touch and share edges: drawing every pane's own border would give a
+/// double-thick line between neighbours and a half-hidden line at the window edge. This draws one
+/// even grid instead: an outer frame plus a single shared line on every seam between panes.
+struct PaneSeams: View {
+    let frames: [PaneID: Rect]
+    let width: Double
+    let color: Color
+
+    var body: some View {
+        let rects = Self.seamRects(frames: frames, width: width)
+        Canvas { g, _ in
+            var path = Path()
+            for r in rects { path.elements += Path(rect: r).elements }
+            g.fill(path, with: .color(color))
+        }
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("pane-seams")
+    }
+
+    /// Disjoint rectangles: the outer frame, one vertical line per column boundary, and one
+    /// horizontal line per stack boundary (inset so they meet without doubling up).
+    static func seamRects(frames: [PaneID: Rect], width: Double) -> [Rect] {
+        let w = max(0, width)
+        guard w > 0, !frames.isEmpty else { return [] }
+        let all = Array(frames.values)
+        let minX = all.map(\.minX).min()!, minY = all.map(\.minY).min()!
+        let maxX = all.map(\.maxX).max()!, maxY = all.map(\.maxY).max()!
+        var rects: [Rect] = [
+            Rect(x: minX, y: minY, width: maxX - minX, height: w),                 // top
+            Rect(x: minX, y: maxY - w, width: maxX - minX, height: w),             // bottom
+            Rect(x: minX, y: minY + w, width: w, height: max(0, maxY - minY - 2 * w)),     // left (between the corners)
+            Rect(x: maxX - w, y: minY + w, width: w, height: max(0, maxY - minY - 2 * w)), // right
+        ]
+        let byColumn = Dictionary(grouping: frames, by: { $0.value.minX })
+        let xs = byColumn.keys.sorted()
+        if xs.count > 1 {
+            for k in 1..<xs.count {
+                rects.append(Rect(x: xs[k] - w, y: minY + w, width: w, height: max(0, maxY - minY - 2 * w)))
+            }
+        }
+        for x in xs {
+            let panes = byColumn[x]!.map(\.value).sorted { $0.minY < $1.minY }
+            guard panes.count > 1 else { continue }
+            let isFirst = x == xs.first
+            let colMinX = panes.map(\.minX).min()!, colMaxX = panes.map(\.maxX).max()!
+            let x0 = colMinX + (isFirst ? w : 0)
+            // The rightmost `w` of every column is either the outer border or the shared vertical
+            // seam; ending just before it keeps all seam rectangles disjoint (no brighter joints).
+            let x1 = colMaxX - w
+            for k in 0..<(panes.count - 1) {
+                let boundary = panes[k].maxY
+                rects.append(Rect(x: x0, y: boundary - w, width: max(0, x1 - x0), height: w))
+            }
+        }
+        return rects
     }
 }
 

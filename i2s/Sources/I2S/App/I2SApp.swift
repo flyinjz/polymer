@@ -151,6 +151,11 @@ struct I2S: PolymerApplication {
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }
+        screens.register(name: "main-gap-zero", description: "Main window with gap 0: panes touch and share one even hairline grid", defaultSize: size) {
+            let store = CustomizeStore()
+            store.setTokens { $0.gap = 0 }
+            return window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: store)
+        }
     }
 
     var selfTests: [AppSelfTest] {

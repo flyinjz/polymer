@@ -509,11 +509,13 @@ private struct TableRowView<Row>: View, Equatable {
         let c = theme.colors
         let fill: Color = isSelected ? c.selection : isHovered ? c.hover : isStriped ? c.surface : .clear
         HStack(spacing: 0) {
-            Rectangle().foregroundStyle(isPlaying ? c.accent : .clear).frame(width: 2, height: height)
+            Rectangle().foregroundStyle(isPlaying || isSelected ? c.accent : .clear).frame(width: 2, height: height)
             ForEach(0..<cells.columns.count) { i in
                 let column = cells.columns[i]
                 let marker = column.marker?(cells.item, isPlaying)
-                let color = isSelected ? c.accentText : isPlaying ? c.accent : column.isSecondary ? c.textSecondary : c.textPrimary
+                // selected rows use the primary text colour: their fill is a dark accent tint, not a
+                // solid bright accent, so dark-on-accent ink would vanish (especially on bright covers).
+                let color = isSelected ? c.textPrimary : isPlaying ? c.accent : column.isSecondary ? c.textSecondary : c.textPrimary
                 let width = max(0, widths[i] - (i == 0 ? 2 : 0))
                 if let marker, marker.replacesValue {
                     markerText(marker, color: color)

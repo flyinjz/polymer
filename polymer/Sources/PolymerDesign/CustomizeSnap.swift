@@ -24,6 +24,15 @@ public struct ElementSnap: Equatable, Sendable {
 }
 
 public enum CustomizeSnap {
+    /// Keeps an element's origin inside its container so it can never be dragged out of view
+    /// (an element wider than its container locks to the container's leading edge).
+    public static func clamp(origin: Point, size: Size, container: Rect?) -> Point {
+        guard let c = container, c.width > 0, c.height > 0 else { return origin }
+        let maxX = max(c.minX, c.maxX - size.width)
+        let maxY = max(c.minY, c.maxY - size.height)
+        return Point(x: min(max(origin.x, c.minX), maxX), y: min(max(origin.y, c.minY), maxY))
+    }
+
     /// Snaps a dragged element.
     /// - Parameters:
     ///   - baseOffset: the element's stored offset before this drag.
@@ -74,20 +83,27 @@ public enum CustomizeSnap {
 
         let sx = snapAxis(active: activeX, raw: rawX, natural: naturalX, moved: rawOffset.x, size: w, isX: true)
         let sy = snapAxis(active: activeY, raw: rawY, natural: naturalY, moved: rawOffset.y, size: h, isX: false)
+        // Never leave the container: an element cannot be moved out of its pane or off the window.
+        let target = Point(x: sx.origin, y: sy.origin)
+        let clamped = clamp(origin: target, size: Size(width: w, height: h), container: container)
+        let pinnedX = abs(clamped.x - sx.origin) > 0.05
+        let pinnedY = abs(clamped.y - sy.origin) > 0.05
         var guides: [SnapGuide] = []
-        if let g = sx.guide { guides.append(g) }
-        if let g = sy.guide { guides.append(g) }
+        if let g = sx.guide, !pinnedX { guides.append(g) }
+        if let g = sy.guide, !pinnedY { guides.append(g) }
         // The label names alignment/home snaps; when both axes only snapped to the grid, say the grid.
         var parts: [String] = []
+        if pinnedX || pinnedY { parts.append("locked to pane") }
         for label in [sx.label, sy.label].compactMap({ $0 }) where !label.hasPrefix("grid ") {
-            if !parts.contains(label) { parts.append(label) }
+            let pinned = (label == sx.label && pinnedX) || (label == sy.label && pinnedY)
+            if !pinned && !parts.contains(label) { parts.append(label) }
         }
         if parts.isEmpty {
             if let g = [sx.label, sy.label].compactMap({ $0 }).first(where: { $0.hasPrefix("grid ") }) { parts.append(g) }
         }
         return ElementSnap(
-            offset: Point(x: sx.origin - naturalX, y: sy.origin - naturalY),
-            origin: Point(x: sx.origin, y: sy.origin),
+            offset: Point(x: clamped.x - naturalX, y: clamped.y - naturalY),
+            origin: clamped,
             guides: guides,
             label: parts.joined(separator: " · "),
             snapped: activeX || activeY
