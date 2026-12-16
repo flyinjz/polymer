@@ -67,9 +67,9 @@ struct TopBar: View {
             let n = customize.engine.selection.count
             if n > 1 { return "\(n) selected · edits apply to all · right-click to copy style" }
             switch customize.primary?.kind {
-            case .text?: return "scroll to size · ↑↓ nudge · ⇧-click adds · right-click for more"
+            case .text?: return "scroll to size · ⇧-click adds · right-click for more"
             case .panel?: return "drag to move · edges resize and snap · ⇧-click adds"
-            case .controls?: return "drag to move · scroll to size · ⇧-click adds"
+            case .controls?: return "scroll to size · ⇧-click adds · right-click for more"
             case nil: return "click to select · ⇧-click adds · drag a grip to move a pane · esc to finish"
             }
         }()

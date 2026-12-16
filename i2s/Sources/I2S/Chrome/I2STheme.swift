@@ -28,6 +28,7 @@ extension Theme {
         t.colors.separator = skin.hairline
         t.colors.selection = skin.selection
         t.colors.hover = skin.hover
+        t.colors.stripe = skin.bgRowAlt
         t.colors.focusRing = skin.accent
         return t
     }

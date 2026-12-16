@@ -335,3 +335,13 @@ face may already have been made; add one line-pair per new decision.
 - `MetalOffscreen.makeDevice()`/`readBitmap` exist on every OS (nil off Apple) so shared checks need no `#if`.
 - App executables link with an 8 MB main-thread stack on Windows (`-Xlinker /STACK:8388608`, see `i2s/Package.swift`), matching macOS. Windows' 1 MB default overflowed in 28 i2s self-tests: a debug view-tree update recurses ~370 frames. Apps built on Polymer should copy that line.
 - Commits are no longer GPG-signed (owner, 2026-12-16): signing needed the owner at the PC to type a passphrase, which left finished work uncommitted. Author stays `xpgr`, no AI attribution.
+
+## 2026-12-16: bright covers, mixed-font text, title-band buttons, fixed parts
+
+- Text runs: `shapeParagraph` measured each run's width after moving it, so every run past the second started twice as far along. A fallback face switches runs at each space, so Hangul lyrics broke into one word per line with huge gaps. Fixed; `text.styled-runs` now checks five runs.
+- Striped tables wash alternate rows with `ThemeColors.stripe` (new; defaults to the primary text colour at 3 %) instead of filling them with `surface`, which was opaque and drew black bars over glass.
+- A button or tap handler nearer the press now wins over a zero-distance `DragGesture` around it (SwiftUI's rule), unless that gesture is high-priority or simultaneous. Window buttons inside a `WindowDragArea` were starting window drags instead of closing the window. Drags that wait for movement are unchanged.
+- Mac: windows that draw their own buttons (`windowButtonsHidden`) accept the first click, as the system buttons do; before, the first press on a background window's close button only brought it forward.
+- i2s, cover backdrop: the blurred cover is darkened to a mean brightness of at most 0.55 before the veil, and on the art backdrop the secondary, muted and disabled text tones become the primary ink at partial strength (at least 68 %, 46 % and 34 %, meimei's glass skin). Opaque greys tuned for black vanished over bright covers.
+- i2s, window buttons: drawn as meimei's `WindowControls` (style, shape, colouring, hover, glyphs on hover, close last from Settings), no longer fixed dark squares.
+- i2s Customize (owner, 2026-12-16): parts never take free pixel offsets. Freedom stays in style, scale, hiding, pane arrangement, section order and alignment, so a layout cannot overlap or leave its pane. Offsets saved by older versions are ignored; arrow-key nudges, the position controls and the snapping toggle are gone.

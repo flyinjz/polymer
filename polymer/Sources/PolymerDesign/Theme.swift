@@ -32,6 +32,9 @@ public struct ThemeColors: Equatable, Hashable, Sendable {
     public var warning: Color
     public var success: Color
     public var focusRing: Color
+    /// Alternate rows of a striped table: a faint wash, never an opaque surface, so stripes stay
+    /// subtle over glass and bright backdrops. Defaults to the primary text colour at 3 %.
+    public var stripe: Color
 
     public init(
         background: Color,
@@ -53,7 +56,8 @@ public struct ThemeColors: Equatable, Hashable, Sendable {
         danger: Color,
         warning: Color,
         success: Color,
-        focusRing: Color
+        focusRing: Color,
+        stripe: Color? = nil
     ) {
         self.background = background
         self.surface = surface
@@ -75,6 +79,7 @@ public struct ThemeColors: Equatable, Hashable, Sendable {
         self.warning = warning
         self.success = success
         self.focusRing = focusRing
+        self.stripe = stripe ?? Color(red: textPrimary.red, green: textPrimary.green, blue: textPrimary.blue, opacity: 0.03)
     }
 
     /// All semantic palette colours defined in this token set.
@@ -83,7 +88,7 @@ public struct ThemeColors: Equatable, Hashable, Sendable {
             background, surface, surfaceElevated, surfaceGlass,
             textPrimary, textSecondary, textMuted, textDisabled,
             accent, accentText, border, hairline, separator,
-            selection, hover, pressed, danger, warning, success, focusRing,
+            selection, hover, pressed, danger, warning, success, focusRing, stripe,
         ]
     }
 
@@ -109,6 +114,7 @@ public struct ThemeColors: Equatable, Hashable, Sendable {
             "warning": .string(warning.description),
             "success": .string(success.description),
             "focusRing": .string(focusRing.description),
+            "stripe": .string(stripe.description),
         ])
     }
 }

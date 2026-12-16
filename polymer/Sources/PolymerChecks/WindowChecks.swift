@@ -40,7 +40,14 @@ private struct WindowCheckMini: View {
     @Environment(\.windowControl) private var window
     var body: some View {
         HStack(spacing: 0) {
-            WindowDragArea { Color(hex: 0x3050C0) }.frame(width: 80).accessibilityIdentifier("mini-drag")
+            WindowDragArea {
+                HStack(spacing: 0) {
+                    // A title band's own buttons sit inside its drag area: a press on one is a click.
+                    Button { window.minimize() } label: { Color(hex: 0x2040A0).frame(width: 16, height: 16) }
+                        .accessibilityIdentifier("mini-inner-min")
+                    Color(hex: 0x3050C0).accessibilityIdentifier("mini-drag")
+                }
+            }.frame(width: 80)
             Color(hex: 0x505050).frame(width: 20, height: 20).onTapGesture { window.minimize() }.accessibilityIdentifier("mini-min")
             Color(hex: 0x606060).frame(width: 20, height: 20).onTapGesture { window.zoom() }.accessibilityIdentifier("mini-zoom")
             Color(hex: 0x707070).frame(width: 20, height: 20).onTapGesture { window.toggleFullScreen() }.accessibilityIdentifier("mini-full")
@@ -165,6 +172,10 @@ private func middle(_ fb: FrameBuffer) -> [UInt8] {
         guard let mini = server.window(id: "mini"), let host = manager.hosts["mini"] else { return c.fail("mini did not open") }
         let o = mini.options
         c.expect(o.floating && o.titleBarHidden && o.windowButtonsHidden && !o.resizable, "window options reach the backend: \(o)")
+        c.expect(host.tree.click(id: "mini-inner-min"), "a button inside the drag area")
+        c.expect(mini.isMinimized, "a button inside the drag area is clicked")
+        c.expect(!server.log.contains("drag mini"), "a press on a button inside the drag area does not drag the window")
+        manager.focus("mini")
         c.expect(host.tree.click(id: "mini-min"), "minimise square")
         c.expect(mini.isMinimized, "minimised")
         manager.focus("mini")

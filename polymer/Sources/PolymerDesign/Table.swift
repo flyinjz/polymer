@@ -507,7 +507,7 @@ private struct TableRowView<Row>: View, Equatable {
 
     var body: some View {
         let c = theme.colors
-        let fill: Color = isSelected ? c.selection : isHovered ? c.hover : isStriped ? c.surface : .clear
+        let fill: Color = isSelected ? c.selection : isHovered ? c.hover : isStriped ? c.stripe : .clear
         HStack(spacing: 0) {
             Rectangle().foregroundStyle(isPlaying || isSelected ? c.accent : .clear).frame(width: 2, height: height)
             ForEach(0..<cells.columns.count) { i in

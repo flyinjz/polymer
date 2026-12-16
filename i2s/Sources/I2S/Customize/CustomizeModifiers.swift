@@ -118,9 +118,10 @@ struct ElementView<Content: View>: View {
             let drag = selected ? store.engine.dragInfo : nil
             let dragInfo = drag?.key == element.rawValue ? drag : nil
             looked(store)
-                // Panels live on the layout grid: they are snapped by the window's pane drag,
-                // never moved by free pixel offsets.
-                .customizable(element.rawValue, freeMove: element.kind != .panel)
+                // Every part keeps its layout place: panes move on the layout grid (the window's
+                // pane drag), sections reorder and text aligns, but nothing takes a free pixel
+                // offset that could push it over another part or out of its pane.
+                .customizable(element.rawValue, freeMove: false)
                 .overlay(tag(selected, drag: dragInfo))
                 .polymerContextMenu { menu(store) }
         } else {

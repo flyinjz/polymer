@@ -424,14 +424,20 @@ public final class ViewTree {
         }
 
         // Candidate drag gesture along the ancestor chain (highPriorityGesture wins over normal).
+        // As in SwiftUI, a button or tap handler nearer the press wins over an ordinary drag
+        // that would take the press at once (minimum distance 0): a title band's buttons inside a
+        // `WindowDragArea` are clicked. Drags that wait for movement still start from a button.
         var chosenDrag: DragGestureNode? = nil
+        var nearerTap = false
         n = hit
         while let node = n {
-            if let dg = node as? DragGestureNode, dg.isEnabled {
+            if let dg = node as? DragGestureNode, dg.isEnabled,
+               !nearerTap || dg.priority != .normal || dg.gesture.minimumDistance > 0 {
                 if chosenDrag == nil || dg.priority == .high {
                     chosenDrag = dg
                 }
             }
+            if node.tapAction != nil || (node as? TapNode)?.isButton == true { nearerTap = true }
             n = node.parent
         }
 

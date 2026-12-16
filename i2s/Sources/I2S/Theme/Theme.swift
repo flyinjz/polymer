@@ -184,6 +184,14 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             textDisabled = Self.colorMix(textDisabled, p.textDisabled, k)
             glassTint = Self.colorMix(c.background.color, p.glass, k)
         }
+        if backdrop == .art {
+            // Over the cover the glass can be any brightness: opaque greys tuned for black vanish
+            // on a bright cover, so the quieter tones become the primary ink at partial strength
+            // (meimei's glass skin: 68 %, 46 %), which keeps the same contrast on any backdrop.
+            textSecondary = Self.translucent(textSecondary, ink: textPrimary, over: bgVoid, floor: 0.68)
+            textMuted = Self.translucent(textMuted, ink: textPrimary, over: bgVoid, floor: 0.46)
+            textDisabled = Self.translucent(textDisabled, ink: textPrimary, over: bgVoid, floor: 0.34)
+        }
         return Skin(
             id: name, name: name,
             bgVoid: bgVoid, bgPanel: bgPanel, bgRow: .clear, bgRowAlt: rowAlt,
@@ -197,6 +205,14 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             topHighlight: glass.topHighlight, borderWidth: tokens.borderWidth * lineWidth, radius: radius,
             showTicks: tokens.cornerTicks, tickLength: tokens.tickLength, glassTint: glassTint
         )
+    }
+
+    /// `tone` as `ink` at the strength that gives the same brightness over `base`, at least `floor`.
+    static func translucent(_ tone: Color, ink: Color, over base: Color, floor: Double) -> Color {
+        func luma(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
+        let span = luma(ink) - luma(base)
+        let strength = span > 0.05 ? (luma(tone) - luma(base)) / span : 1
+        return Color(red: ink.red, green: ink.green, blue: ink.blue, opacity: min(1, max(floor, strength)) * tone.opacity)
     }
 
     /// Linear mix of two colours (RGBA), `t` clamped to 0...1.
@@ -417,7 +433,7 @@ final class ThemeManager {
         guard let cover = source(key) else { return (nil, nil) }
         let palette = AlbumColorExtractor.palette(from: cover)
         let backdrop = BackdropArtwork.render(cover).map {
-            RenderImage(BackdropArtwork.blurredForWindow($0, sigma: glass.backdropBlur, saturation: glass.backdropSaturation))
+            RenderImage(BackdropArtwork.dimmed(BackdropArtwork.blurredForWindow($0, sigma: glass.backdropBlur, saturation: glass.backdropSaturation)))
         }
         return (backdrop, palette)
     }

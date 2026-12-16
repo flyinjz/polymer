@@ -98,10 +98,11 @@ struct I2S: PolymerApplication {
         let fonts = fonts
         let size = windowConfig.initialSize
         func window(_ library: MusicLibrary, _ player: Player? = nil, customize: CustomizeStore = CustomizeStore(),
-                    theme: AppTheme = AppTheme()) -> MainWindow {
+                    theme: AppTheme = AppTheme(), cover: (@Sendable (String) -> Bitmap?)? = nil) -> MainWindow {
             let player = player ?? Player(library: library, outputEnabled: false)
             // A screen is one frame: the cover's accent and backdrop are derived at once.
             let themes = ThemeManager(theme: theme)
+            if let cover { themes.coverSource = cover }
             themes.ingestNow(key: player.current?.coverKey ?? library.ambientCoverKey)
             return MainWindow(player: player, browser: Browser(library: library), fonts: fonts, customize: customize, themes: themes)
         }
@@ -119,7 +120,12 @@ struct I2S: PolymerApplication {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
         }
-        screens.register(name: "main-solid", description: "As main-playing with the solid backdrop", defaultSize: size) {
+        screens.register(name: "main-bright-cover", description: "As main-playing: Clear Glass over a near-white cover", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true),
+                          theme: AppTheme.presets[4], cover: { _ in BackdropArtwork.brightFixtureCover() })
+        }
+        screens.register(name: "main-solid",description: "As main-playing with the solid backdrop", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             var theme = AppTheme()
             theme.backdrop = .solid

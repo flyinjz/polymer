@@ -68,8 +68,9 @@ enum StudioSelfTests {
         store.edit([.playerTitle]) { $0.sizeScale = 1.1 }
         store.isCustomizing = true
         store.engine.select(CustomElement.playerTitle.rawValue)
-        p.expect(key("down") && key("shift+right") && store.customization(.playerTitle).offset == Point(x: 10, y: 1),
-                 "the arrows did not nudge the selection: \(store.customization(.playerTitle).offset)")
+        // Parts keep their layout place: the arrows are not taken and move nothing.
+        p.expect(!key("down") && store.customization(.playerTitle).offset == .zero,
+                 "the arrows moved the selection: \(store.customization(.playerTitle).offset)")
         p.expect(key("escape") && !store.isCustomizing, "Escape did not leave customize mode")
         p.expect(!key("cmd+z") && store.style(.playerTitle).sizeScale == 1.1, "⌘Z outside customize changed styles")
         return p.list

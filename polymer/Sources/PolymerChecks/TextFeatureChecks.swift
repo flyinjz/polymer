@@ -163,6 +163,10 @@ public let textFeatureChecks: [Check] = [
         c.expectEqual(runs[0].glyphs.map(\.run), [0, 0, 1, 1], "glyphs carry their run")
         let ab = TextLayout.width(TextLayout.line("ab", font: inter, pixelSize: 16))
         c.expectClose(runs[0].glyphs[2].x, ab, tolerance: 1e-9, "the second run starts where the first ends")
+        // Every later run too (a fallback face switches runs at each space: "암흑 같은 곳" is five).
+        let five = TextLayout.lines(runs: ["ab", " ", "cd", " ", "ef"].map { TextRun($0, font: inter, pixelSize: 16) })
+        let whole = TextLayout.line("ab cd ef", font: inter, pixelSize: 16)
+        c.expectClose(five[0].glyphs[7].x, whole[7].x, tolerance: 0.5, "the fifth run starts where the fourth ends")
         let red = Color(red: 1, green: 0, blue: 0)
         let tree = ViewTree((Text("III").foregroundStyle(red) + Text("III")).font(font).foregroundStyle(.white))
         tree.update()

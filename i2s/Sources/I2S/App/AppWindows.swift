@@ -89,69 +89,155 @@ struct WindowRoot<Content: View>: View {
     }
 }
 
-/// The app's own window buttons: grey squares for close, minimise and (optionally) zoom, or close alone.
+/// The app's own window buttons (meimei `WindowControls`): close, minimise and (optionally) zoom,
+/// or close alone, drawn as Settings → Window Buttons asks (outline, filled or icon only; square,
+/// rounded or circle; the theme's, the accent's or each button's own colour; glyphs on hover).
 struct WindowSquares: View {
     var zoom = false
     var closeOnly = false
-    /// Prefix of the squares' ids (`<prefix>-close`, `-minimize`, `-zoom`).
+    /// Prefix of the buttons' ids (`<prefix>-close`, `-minimize`, `-zoom`).
     let prefix: String
     @Environment(\.windowControl) private var window
     @Environment(\.appSettings) private var settings
     @Environment(\.theme) private var theme
+    @State private var hoveringGroup = false
+
+    enum Kind: String { case close, minimize, zoom }
 
     var body: some View {
-        let d = settings?.data
-        let spacing = d?.windowControlSpacing ?? 6.5
-        let side = d?.windowControlSide ?? 12.5
-        let shape = d?.windowControlShape ?? .square
-        let rest = d?.windowControlRestOpacity ?? 0.65
-        HStack(spacing: spacing) {
-            WindowSquareButton(id: "\(prefix)-close", help: "Close", side: side, shape: shape, restOpacity: rest,
-                               hoverColor: Color(hex: 0xE05555)) { window.close() }
-            if !closeOnly {
-                WindowSquareButton(id: "\(prefix)-minimize", help: "Minimize", side: side, shape: shape, restOpacity: rest,
-                                   hoverColor: Color(hex: 0xD8A24A)) { window.minimize() }
-            }
-            if zoom, !closeOnly {
-                WindowSquareButton(id: "\(prefix)-zoom", help: "Zoom", side: side, shape: shape, restOpacity: rest,
-                                   hoverColor: theme.colors.accent) { window.zoom() }
+        let d = settings?.data ?? AppSettingsData()
+        var kinds: [Kind] = closeOnly ? [.close] : zoom ? [.close, .minimize, .zoom] : [.close, .minimize]
+        if d.windowControlCloseLast { kinds = kinds.filter { $0 != .close } + [.close] }
+        let glyphs: Bool = switch (d.windowControlStyle, d.windowControlGlyphs) {
+        case (.bare, _), (_, .always): true
+        case (_, .hover): hoveringGroup
+        case (_, .never): false
+        }
+        return HStack(spacing: d.windowControlStyle == .bare ? d.windowControlSpacing + 2 : d.windowControlSpacing) {
+            ForEach(kinds, id: \.self) { kind in
+                WindowControlButton(id: "\(prefix)-\(kind.rawValue)", kind: kind, data: d, showsGlyph: glyphs,
+                                    ink: theme.colors.textPrimary, accent: theme.colors.accent) { perform(kind) }
             }
         }
+        .onHover { hoveringGroup = $0 }
+        .animation(.easeOut(duration: 0.12), value: glyphs)
         .element(.windowControls)
+    }
+
+    private func perform(_ kind: Kind) {
+        switch kind {
+        case .close: window.close()
+        case .minimize: window.minimize()
+        case .zoom: window.zoom()
+        }
     }
 }
 
-private struct WindowSquareButton: View {
+private struct WindowControlButton: View {
     let id: String
-    let help: String
-    let side: Double
-    let shape: WindowControlShape
-    let restOpacity: Double
-    let hoverColor: Color
+    let kind: WindowSquares.Kind
+    let data: AppSettingsData
+    let showsGlyph: Bool
+    /// The theme's primary text and accent (meimei: `skin.textPrimary`, `skin.accent`).
+    let ink: Color
+    let accent: Color
     let action: @MainActor () -> Void
-    @State private var hovered = false
+    @State private var hovering = false
+
+    private static let icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
 
     var body: some View {
-        let fill = hovered ? hoverColor.opacity(0.85) : Color(hex: 0x2A2A2A).opacity(restOpacity)
-        let border = hovered ? hoverColor : Color(hex: 0x636363).opacity(restOpacity)
+        let side = data.windowControlSide, style = data.windowControlStyle
+        let iconScale = style == .bare ? min(1, data.windowControlIconScale * 1.35) : data.windowControlIconScale
+        let width = style == .outline ? data.windowControlBorder : 0
         Button(action: action) {
             ZStack {
-                if shape == .circle {
-                    Circle().foregroundStyle(fill)
-                        .animation(.easeOut(duration: 0.12), value: hovered)
-                        .frame(width: side, height: side)
-                } else {
-                    fill.frame(width: side, height: side)
-                        .border(border, width: 1)
-                        .animation(.easeOut(duration: 0.12), value: hovered)
-                        .clipShape(RoundedRectangle(cornerRadius: shape == .rounded ? side * 0.28 : 0))
-                }
+                shape.foregroundStyle(fill)
+                if width > 0 { ring(width).foregroundStyle(border) }
+                Text(Glyph.role("window." + kind.rawValue))
+                    .font(Font(Self.icons, size: side * iconScale))
+                    .foregroundStyle(glyphColor)
+                    .opacity(showsGlyph ? 1 : 0)
             }
-            .frame(width: max(16, side + 4), height: max(16, side + 4))
+            .frame(width: side, height: side)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .frame(width: side + 6, height: side + 6)
             .contentShape(Rectangle())
         }
-        .onHover { hovered = $0 }
+        .onHover { hovering = $0 }
         .accessibilityIdentifier(id)
-        .help(help)
+        .help(kind == .close ? "Close" : kind == .minimize ? "Minimize" : "Zoom")
+    }
+
+    /// The button's own colour at rest.
+    private var base: Color {
+        switch data.windowControlColoring {
+        case .accent: accent
+        case .custom: data.windowControlColors[kind.rawValue].map { Color(hex: $0) } ?? ink
+        case .theme: data.windowControlAccent ? accent : ink
+        }
+    }
+
+    private var hoverColor: Color { data.windowControlHover == .accent ? accent : base }
+    private var rest: Double { data.windowControlRestOpacity }
+
+    private var glyphColor: Color {
+        switch data.windowControlStyle {
+        case .bare: return hovering ? hoverColor : base.opacity(rest)
+        case .outline, .filled:
+            guard hovering else { return base.opacity(min(1, rest + 0.3)) }
+            if data.windowControlHover == .brighten { return base }
+            return 0.2126 * hoverColor.red + 0.7152 * hoverColor.green + 0.0722 * hoverColor.blue > 0.55 ? Color.black.opacity(0.85) : .white
+        }
+    }
+
+    private var fill: Color {
+        switch data.windowControlStyle {
+        case .bare: return .clear
+        case .outline: return hovering ? (data.windowControlHover == .brighten ? base.opacity(0.18) : hoverColor) : base.opacity(0.06)
+        case .filled: return hovering ? (data.windowControlHover == .brighten ? base.opacity(0.6) : hoverColor) : base.opacity(rest * 0.5)
+        }
+    }
+
+    private var border: Color { hovering ? hoverColor : base.opacity(rest * 0.6) }
+
+    private var radius: Double {
+        switch data.windowControlShape {
+        case .square: 0
+        case .rounded: data.windowControlSide * 0.28
+        case .circle: data.windowControlSide / 2
+        }
+    }
+
+    @ViewBuilder
+    private var shape: some View {
+        if data.windowControlShape == .circle { Circle() } else { RoundedRectangle(cornerRadius: radius) }
+    }
+
+    /// The outline: the shape's edge less the same shape `width` inside it (wound the other way).
+    private func ring(_ width: Double) -> some View {
+        let side = data.windowControlSide
+        var p = Path()
+        for contour in [Self.contour(inset: 0, side: side, radius: radius),
+                        Self.contour(inset: width, side: side, radius: max(0, radius - width)).reversed()] {
+            p.move(to: contour[0])
+            for q in contour.dropFirst() { p.line(to: q) }
+            p.close()
+        }
+        return p
+    }
+
+    /// A rounded square `inset` inside a `side` box, clockwise, corners sampled as arcs.
+    private static func contour(inset: Double, side: Double, radius: Double) -> [Point] {
+        let lo = inset, hi = side - inset, r = min(radius, (hi - lo) / 2)
+        var points: [Point] = []
+        let corners = [(hi - r, lo + r, -0.5), (hi - r, hi - r, 0.0), (lo + r, hi - r, 0.5), (lo + r, lo + r, 1.0)]
+        for (cx, cy, start) in corners {
+            for k in 0...8 {
+                let a = (start + Double(k) / 16) * Double.pi
+                points.append(Point(x: cx + r * Math.cos(a), y: cy + r * Math.sin(a)))
+            }
+        }
+        return points
     }
 }

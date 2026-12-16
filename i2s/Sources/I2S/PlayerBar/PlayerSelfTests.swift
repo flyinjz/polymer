@@ -192,6 +192,14 @@ enum PlayerScreens {
         [00:05.00]quiet now, the needle lifts
         """
 
+    /// Hangul with Latin mixed in (fonts without Hangul fall back per run).
+    static let koreanLyrics = """
+        [00:00.00]암흑 같은 곳 한 줄기의 빛도 없는걸
+        [00:01.00]둘러봐도, uh, 나뿐인걸
+        [00:02.00]I'm out of control (control), 다시 한번 잡은 방향키
+        [00:03.00]시간마저, uh, 멈춘듯해
+        """
+
     static func register(in screens: ScreenRegistry, fonts: UIFonts) {
         func root<V: View>(_ v: V) -> some View {
             WindowRoot(customize: CustomizeStore(), fonts: fonts) { v }.background(Theme.i2s.colors.background)
@@ -205,6 +213,19 @@ enum PlayerScreens {
             p.lyrics.apply(fixtureLyrics, label: "fixture.lrc")
             p.lyrics.sync(position: 2.5)
             return root(LyricsPanel(player: p))
+        }
+        screens.register(name: "pane-lyrics-korean", description: "Korean lyrics in Space Grotesk Light at 114 %: the Hangul fallback wraps by words",
+                         defaultSize: Size(width: 480, height: 600)) {
+            // The live app's Hangul face where the OS has one (headless runs load only Inter).
+            if let bytes = try? Platform.files.read("/System/Library/Fonts/AppleSDGothicNeo.ttc"), let face = try? FontFace(data: bytes) {
+                Font.defaultFallbacks = Fonts.fallbacks + [face]
+            }
+            let p = playing()
+            p.lyrics.apply(koreanLyrics, label: "korean.lrc")
+            p.lyrics.sync(position: 0.5)
+            let store = CustomizeStore()
+            store.edit([.lyricsText]) { $0.font = .spaceGrotesk; $0.weight = .light; $0.sizeScale = 1.14 }
+            return WindowRoot(customize: store, fonts: fonts) { LyricsPanel(player: p) }.background(Theme.i2s.colors.background)
         }
         screens.register(name: "pane-lyrics-empty", description: "Lyrics pane, a track without lyrics", defaultSize: Size(width: 280, height: 600)) {
             root(LyricsPanel(player: playing()))

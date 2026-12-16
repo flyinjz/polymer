@@ -48,32 +48,7 @@ final class CustomizeStore {
     init(folder: String? = nil, files: any FileSystem = Platform.files) {
         file = folder.map { Path.join($0, Self.fileName) }
         self.files = files
-        configureSnapGrids()
         load()
-    }
-
-    /// Snap grids for moved elements: text on a 2 pt type grid, controls on 4 pt, covers (images)
-    /// on 8 pt. Panels snap on the window's layout grid instead (pane drag).
-    private func configureSnapGrids() {
-        for e in CustomElement.allCases {
-            let step: Double
-            switch e {
-            case .nowPlayingCover, .miniCover:
-                step = 8
-            default:
-                switch e.kind {
-                case .text: step = 2
-                case .controls: step = 4
-                case .panel: continue
-                }
-            }
-            engine.snapGrid[e.key] = step
-        }
-        for e in CustomElement.allCases where e.isPositionPinned {
-            engine.pinnedTargets.insert(e.key)
-        }
-        engine.defaultSnapGrid = 4
-        engine.snapDistance = 6
     }
 
     // MARK: Reading
@@ -256,19 +231,6 @@ final class CustomizeStore {
         edit(elements) { $0 = clipboard }
     }
 
-    /// Arrow keys: nudge the selection by `dx`, `dy` points.
-    func nudge(dx: Double, dy: Double) {
-        // Panels snap to the layout grid and pinned parts hold their layout position, so arrows
-        // nudge only the movable parts.
-        let keys = engine.selection.filter { k in
-            guard let e = CustomElement.from(key: k) else { return true }
-            return e.kind != .panel && !e.isPositionPinned
-        }
-        guard !keys.isEmpty else { return }
-        engine.update(keys, coalesce: "nudge") { $0.offset = Point(x: $0.offset.x + dx, y: $0.offset.y + dy) }
-        changed()
-    }
-
     // MARK: Workspaces
 
     func saveWorkspace(_ name: String) {
@@ -389,11 +351,11 @@ final class CustomizeStore {
 
 extension CustomizeStore {
     /// Customize mode's keys, live only while customizing: ⌘Z / ⇧⌘Z undo and redo style and theme
-    /// edits in the order they were made, Escape leaves, the arrows nudge the selection (⇧: 10 pt).
+    /// edits in the order they were made, Escape leaves.
     /// Commands rather than a key handler on the window, so they work with nothing focused.
     func register(in registry: CommandRegistry) {
         let on: @MainActor @Sendable () -> Bool = { [weak self] in self?.isCustomizing ?? false }
-        var list = [
+        let list = [
             Command(id: "customize.undo", title: "Undo Customize Edit", category: "Customize", shortcut: KeyShortcut("z", modifiers: .command),
                     isEnabled: on) { [weak self] in self?.undoAll() },
             Command(id: "customize.redo", title: "Redo Customize Edit", category: "Customize", shortcut: KeyShortcut("z", modifiers: [.command, .shift]),
@@ -401,16 +363,6 @@ extension CustomizeStore {
             Command(id: "customize.done", title: "Done Customizing", category: "Customize", shortcut: KeyShortcut(.escape),
                     isEnabled: on) { [weak self] in self?.isCustomizing = false },
         ]
-        let arrows: [(KeyEquivalent, String, Double, Double)] = [(.leftArrow, "Left", -1, 0), (.rightArrow, "Right", 1, 0), (.upArrow, "Up", 0, -1), (.downArrow, "Down", 0, 1)]
-        for (key, name, dx, dy) in arrows {
-            for big in [false, true] {
-                let step = big ? 10.0 : 1.0
-                list.append(Command(id: CommandID("customize.nudge\(name)\(big ? "10" : "")"), title: "Nudge \(name)\(big ? " 10 pt" : "")", category: "Customize",
-                                    shortcut: KeyShortcut(key, modifiers: big ? .shift : []), isEnabled: on) { [weak self] in
-                    self?.nudge(dx: dx * step, dy: dy * step)
-                })
-            }
-        }
         registry.register(list)
     }
 }

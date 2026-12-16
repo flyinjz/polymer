@@ -264,23 +264,8 @@ private struct PlacementSection: View {
             }
             if pane != nil {
                 ui.note("Panels snap to the layout grid. Drag a pane to swap columns or stack it above/below another; drag its edge to resize.")
-            } else if e.isPositionPinned {
-                ui.note("Pinned to its layout: the album cover, lyrics, lists and readouts keep their place so the composition always holds. Restyle and scale it here; drag other parts to arrange them.")
             } else {
-                ui.row("position") {
-                    HStack(spacing: 8) {
-                        Text("x \(Int(c.offset.x))  y \(Int(c.offset.y)) pt").font(ui.body).foregroundStyle(ui.theme.colors.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        ui.button("←") { store.nudge(dx: -1, dy: 0) }
-                        ui.button("→") { store.nudge(dx: 1, dy: 0) }
-                        ui.button("↑") { store.nudge(dx: 0, dy: -1) }
-                        ui.button("↓") { store.nudge(dx: 0, dy: 1) }
-                    }
-                }
-                if c.offset != .zero {
-                    ui.button("Put Back") { store.place { $0.offset = .zero } }.padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
-                }
-                ui.note("Drag a part to move it — it snaps to a grid, the panel's edges and centre, or back home, and can never leave its pane; the tag shows the snap. Scroll to scale; arrow keys nudge (⇧: 10 pt).")
+                ui.note("Parts keep their place in the layout, so nothing can overlap or leave its pane. Arrange the window by dragging panes; set text alignment above. Scroll to scale.")
             }
         }
     }

@@ -37,7 +37,7 @@ enum CustomizeSelfTests {
             AppSelfTest("customize-hidden", description: "A hidden element is not drawn; a hidden pane leaves the layout") { hidden(fonts) },
             AppSelfTest("customize-panes", description: "Pane frames, resize snapping and limits, dropping a pane in a new column, seamless zero-gap borders") { panes(fonts) },
             AppSelfTest("customize-snap", description: "Dragging a pane previews its snapped grid slot and lands on the grid; panels never free-move") { snap(fonts) },
-            AppSelfTest("customize-element-snap", description: "Text, controls and images snap to their own grids, panel edges/centres and home, with guides and a position tag") { snapElements(fonts) },
+            AppSelfTest("customize-element-fixed", description: "Text, controls and covers keep their layout place: no free drags, nudges or saved offsets") { fixedElements(fonts) },
             AppSelfTest("customize-mode", description: "The brush toggles Customize; click, ⇧-click, right-click menu, Done") { mode(fonts) },
         ] + StudioSelfTests.all(fonts: fonts)
     }
@@ -295,95 +295,32 @@ enum CustomizeSelfTests {
         return p.list
     }
 
-    @MainActor static func snapElements(_ fonts: UIFonts) -> [String] {
+    /// Parts keep their place in the layout: a drag on text, a control or the cover never gives
+    /// it a free pixel offset, arrow keys do not nudge, and an offset saved by an older version is
+    /// not drawn. Arranging is the layout's job (panes, sections, alignment).
+    @MainActor static func fixedElements(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
         let store = CustomizeStore()
-        // Per-element snap parameters: text 2 pt, controls 4 pt, covers/images 8 pt, panels on the grid.
-        p.expect(store.engine.snapStep(for: "nowPlayingTitle") == 2 && store.engine.snapStep(for: "playerTitle") == 2,
-                 "text snap step is \(store.engine.snapStep(for: "playerTitle"))")
-        p.expect(store.engine.snapStep(for: "transportButtons") == 4, "control snap step is \(store.engine.snapStep(for: "transportButtons"))")
-        p.expect(store.engine.snapStep(for: "nowPlayingCover") == 8 && store.engine.snapStep(for: "miniCover") == 8,
-                 "image snap step is \(store.engine.snapStep(for: "nowPlayingCover"))")
         let tree = window(fonts, store)
         p.expect(tree.click(id: "customize") && store.isCustomizing, "the brush does not start Customize")
         tree.update()
-        guard let title = tree.point(ofID: "nowPlayingTitle") else { return p.list + ["no nowPlayingTitle"] }
-        // Small drag: snaps back home (offset zero) and labels it.
-        _ = tree.pointerDown(at: title)
-        tree.pointerMoved(to: Point(x: title.x + 3, y: title.y + 2))
-        tree.update()
-        p.expect(store.customization(.nowPlayingTitle).offset == .zero, "a small drag did not snap home: \(store.customization(.nowPlayingTitle).offset)")
-        p.expect(store.engine.dragInfo?.label == "home", "home drag label is \(String(describing: store.engine.dragInfo?.label))")
-        // Far right drag: snaps to the now-playing pane's right edge, draws a guide and shows the position tag.
-        tree.pointerMoved(to: Point(x: title.x + 200, y: title.y + 1))
-        tree.update()
-        let right = store.customization(.nowPlayingTitle).offset
-        p.expect(right.x > 100 && abs(right.y) < 0.001, "right-edge drag gave \(right)")
-        p.expect(store.engine.snapGuides.contains { $0.axis == .x && abs($0.position - 313) <= 1 },
-                 "no pane-edge guide: \(store.engine.snapGuides)")
-        p.expect(tree.point(ofID: "snap-guide-0") != nil, "the guide is not drawn")
-        p.expect(store.engine.dragInfo?.label.contains("right edge") == true, "drag label is \(String(describing: store.engine.dragInfo?.label))")
-        p.expect(tree.elementTree.contains("right edge") && tree.elementTree.contains("x \(Int((store.engine.dragInfo?.position.x ?? 0).rounded()))"),
-                 "the position tag is missing")
-        _ = tree.pointerUp(at: Point(x: title.x + 200, y: title.y + 1))
-        tree.update()
-        p.expect(store.engine.dragInfo == nil && store.engine.snapGuides.isEmpty, "guides stayed after release")
-        // With snapping off in the Window tab, the same drag moves freely at whole points.
-        guard let now = tree.point(ofID: "nowPlayingTitle") else { return p.list + ["title disappeared"] }
-        let base = store.customization(.nowPlayingTitle).offset
-        store.engine.snapEnabled = false
-        _ = tree.pointerDown(at: now)
-        tree.pointerMoved(to: Point(x: now.x - 30, y: now.y - 20))
-        tree.update()
-        p.expect(store.customization(.nowPlayingTitle).offset == Point(x: base.x - 30, y: base.y - 20),
-                 "snap off did not move freely: \(store.customization(.nowPlayingTitle).offset) from \(base)")
-        p.expect(store.engine.dragInfo?.label == "free" && store.engine.snapGuides.isEmpty, "snap off label \(String(describing: store.engine.dragInfo?.label))")
-        _ = tree.pointerUp(at: Point(x: now.x - 30, y: now.y - 20))
-        tree.update()
-        // Snap back on: a grid drag lands on the 2 pt text grid / edge with a label.
-        store.engine.snapEnabled = true
-        guard let free = tree.point(ofID: "nowPlayingTitle") else { return p.list + ["title disappeared"] }
-        let freeOffset = store.customization(.nowPlayingTitle).offset
-        _ = tree.pointerDown(at: free)
-        tree.pointerMoved(to: Point(x: free.x + 24, y: free.y + 24))
-        tree.update()
-        p.expect(store.engine.dragInfo?.label.contains("grid 2 pt") == true || store.engine.dragInfo?.label.contains("edge") == true,
-                 "grid drag label is \(String(describing: store.engine.dragInfo?.label))")
-        let moved = store.customization(.nowPlayingTitle).offset
-        p.expect(moved != freeOffset, "the grid drag did not move the title")
-        // Dragging far beyond the pane clamps the part inside it: it can never leave the view.
-        tree.pointerMoved(to: Point(x: free.x + 1000, y: free.y + 1000))
-        tree.update()
-        let drag = store.engine.dragInfo
-        p.expect(drag?.label.contains("locked to pane") == true, "clamp label is \(String(describing: drag?.label))")
-        p.expect((drag?.position.x ?? 0) >= 6 && (drag?.position.x ?? 999) <= 313
-                 && (drag?.position.y ?? 0) >= 116 && (drag?.position.y ?? 999) <= 459,
-                 "the title left its pane: \(String(describing: drag?.position))")
-        _ = tree.pointerUp(at: Point(x: free.x + 1000, y: free.y + 1000))
-        tree.update()
-        // Pinned parts (the album cover, lyrics, lists and readouts) cannot be dragged or nudged,
-        // and trying shows "pinned" without falling through to the pane drag.
-        let layoutBefore = store.layout
-        p.expect(store.engine.isPinned("nowPlayingCover") && store.engine.isPinned("lyricsText")
-                 && store.engine.isPinned("tableText") && !store.engine.isPinned("nowPlayingTitle"),
-                 "pinned targets wrong")
-        if let cover = tree.point(ofID: "nowPlayingCover") {
-            _ = tree.pointerDown(at: cover)
-            tree.pointerMoved(to: Point(x: cover.x + 30, y: cover.y + 30))
+        for e in [CustomElement.nowPlayingTitle, .transportButtons, .nowPlayingCover] {
+            guard let at = tree.point(ofID: e.rawValue) else { p.expect(false, "no \(e.rawValue)"); continue }
+            _ = tree.pointerDown(at: at)
+            tree.pointerMoved(to: Point(x: at.x + 120, y: at.y + 60))
             tree.update()
-            p.expect(store.customization(.nowPlayingCover).offset == .zero, "the cover moved: \(store.customization(.nowPlayingCover).offset)")
-            p.expect(store.engine.dragInfo?.label == "pinned", "cover drag label is \(String(describing: store.engine.dragInfo?.label))")
-            p.expect(store.layout == layoutBefore, "dragging the pinned cover moved the pane")
-            _ = tree.pointerUp(at: Point(x: cover.x + 30, y: cover.y + 30))
+            _ = tree.pointerUp(at: Point(x: at.x + 120, y: at.y + 60))
             tree.update()
-            store.engine.select("nowPlayingCover")
-            store.nudge(dx: 10, dy: 10)
-            p.expect(store.customization(.nowPlayingCover).offset == .zero, "arrow keys moved the pinned cover")
-        } else {
-            p.expect(false, "no nowPlayingCover to drag")
+            p.expect(store.customization(e).offset == .zero, "dragging \(e.rawValue) moved it: \(store.customization(e).offset)")
         }
-        _ = tree.pointerUp(at: Point(x: 0, y: 0))
+        let registry = CommandRegistry()
+        store.register(in: registry)
+        p.expect(!registry.allCommands.contains { $0.id.rawValue.hasPrefix("customize.nudge") }, "arrow keys still nudge parts")
+        // An offset from an older version's saved file is ignored: the title stays where the layout puts it.
+        guard let home = tree.point(ofID: CustomElement.nowPlayingTitle.rawValue) else { return p.list + ["no title"] }
+        store.place([.nowPlayingTitle]) { $0.offset = Point(x: 80, y: 40) }
         tree.update()
+        p.expect(tree.point(ofID: CustomElement.nowPlayingTitle.rawValue) == home, "a saved offset moved the title")
         store.isCustomizing = false
         tree.update()
         return p.list

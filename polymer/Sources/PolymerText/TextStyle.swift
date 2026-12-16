@@ -99,8 +99,11 @@ extension TextLayout {
             guard lo < hi else { continue }
             let s = scalars[lo..<hi]
             var g = styled(line(s, font: r.font, pixelSize: r.pixelSize, features: r.style.shapingFeatures), r, s)
+            // The run's own width, measured before it is moved to `x` (measured after, every run
+            // after the first started twice as far along as it should).
+            let w = width(g)
             for i in g.indices { g[i].x += x; g[i].cluster += lo - range.lowerBound; g[i].run = UInt16(k) }
-            x += width(g)
+            x += w
             out += g
         }
         return out

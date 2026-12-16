@@ -420,6 +420,9 @@ final class MacPolymerView: NSView, WindowSession {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    /// A window that draws its own close, minimise and zoom buttons takes the click that brings it
+    /// forward, as the system buttons do: otherwise the first press on them only activates it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { windowButtonsHidden }
 
     func requestRedraw() {
         if presenter != nil { markDirty() } else { scheduleRender() }

@@ -289,6 +289,26 @@ enum BackdropArtwork {
         process(image, side: 72, sigma: sigma, saturation: saturation, brightness: 0)
     }
 
+    /// A bright cover darkened so its mean brightness is at most `cap`: a near-white backdrop
+    /// would wash the glass out to flat grey (darker covers are left alone).
+    static func dimmed(_ image: Bitmap, cap: Double = 0.55) -> Bitmap {
+        let count = image.width * image.height
+        guard count > 0 else { return image }
+        var sum = 0.0
+        for i in 0..<count {
+            let o = i * 4
+            sum += 0.2126 * Double(image.pixels[o]) + 0.7152 * Double(image.pixels[o + 1]) + 0.0722 * Double(image.pixels[o + 2])
+        }
+        let mean = sum / Double(count) / 255
+        guard mean > cap else { return image }
+        let k = cap / mean
+        var out = image
+        for i in 0..<count {
+            for c in 0..<3 { out.pixels[i * 4 + c] = UInt8((Double(image.pixels[i * 4 + c]) * k).rounded()) }
+        }
+        return out
+    }
+
     private static func process(_ image: Bitmap, side: Double, sigma: Double, saturation: Double, brightness: Double) -> Bitmap {
         let scale = side / Double(max(image.width, image.height))
         let w = max(1, Int((Double(image.width) * scale).rounded())), h = max(1, Int((Double(image.height) * scale).rounded()))
@@ -313,6 +333,28 @@ enum BackdropArtwork {
             out.pixels[i * 4 + 3] = UInt8((a.clamped01() * 255).rounded())
         }
         return out
+    }
+
+    /// A near-white cover with a grey line drawing and two small pink and green stickers (bright
+    /// covers are where glass, stripes and muted text are easiest to get wrong), drawn at 256 px.
+    @Sendable static func brightFixtureCover() -> Bitmap {
+        let n = 256
+        var bitmap = Bitmap(width: n, height: n, fill: (0xF4, 0xF4, 0xF2, 0xFF))
+        func disc(_ cx: Double, _ cy: Double, _ r: Double, _ rgb: (UInt8, UInt8, UInt8), ring: Double? = nil) {
+            for y in 0..<n {
+                for x in 0..<n {
+                    let dx = Double(x) - cx, dy = Double(y) - cy, d = (dx * dx + dy * dy).squareRoot()
+                    guard d <= r, ring.map({ d >= r - $0 }) ?? true else { continue }
+                    let o = (y * n + x) * 4
+                    bitmap.pixels[o] = rgb.0; bitmap.pixels[o + 1] = rgb.1; bitmap.pixels[o + 2] = rgb.2
+                }
+            }
+        }
+        disc(128, 140, 70, (0x9A, 0x9A, 0x9E), ring: 5)
+        disc(128, 140, 40, (0xB8, 0xB8, 0xBC), ring: 4)
+        disc(200, 60, 16, (0xEE, 0x6A, 0xB4))
+        disc(52, 96, 10, (0x4C, 0xB0, 0x5A))
+        return bitmap
     }
 
     /// The generated fixture cover for "rec:n" keys (`CoverArt`: a dark purple square and a green
