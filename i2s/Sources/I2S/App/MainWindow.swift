@@ -83,7 +83,7 @@ struct MainWindow: View {
         }
         .font(Font(fonts.mono.face, size: 12))
         .foregroundStyle(theme.colors.textPrimary)
-        .background(WindowBackdrop(skin: skin, themes: themes, player: player))
+        .background(WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .librarySheets(browser: browser)
         .theme(theme)
@@ -119,8 +119,8 @@ struct MainWindow: View {
 }
 
 /// The columns of panes, placed by `PaneGeometry` from the layout. While customizing, shared
-/// edges get resize handles (snapping, with guides) and each pane a grip to drag it to another
-/// column or stack.
+/// edges get resize handles (snapping, with guides), each pane a grip, and dragging a pane
+/// previews its snapped grid slot before it lands (panes never move freely off the grid).
 struct PaneArea: View {
     let player: Player
     let browser: Browser
@@ -129,6 +129,8 @@ struct PaneArea: View {
     let settings: AppSettings
     let sidebarVisible: Bool
     @State private var resizeStart: (frames: [PaneID: Rect], layout: PaneLayout)? = nil
+    @State private var paneDrag = PaneDragModel()
+    @State private var areaAnchor = FrameAnchor()
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -144,13 +146,21 @@ struct PaneArea: View {
             ZStack(alignment: .topLeading) {
                 ForEach(PaneID.allCases.filter { frames[$0] != nil }, id: \.self) { p in
                     let f = frames[p]!
-                    pane(p).frame(width: f.width, height: f.height, alignment: .topLeading)
+                    let content = pane(p).frame(width: f.width, height: f.height, alignment: .topLeading)
                         .frame(width: f.width + 2, height: f.height + 2).clipped()   // keeps the corner ticks, cuts a too-wide table
-                        .offset(x: f.minX - 1, y: f.minY - 1)
+                    // The drag gesture sits inside `.offset` so hit-testing is in the pane's
+                    // shifted coordinates and its content frame never overlaps another pane.
+                    if editing {
+                        content.gesture(paneDragGesture(p, frames: frames, layout: layout, size: proxy.size))
+                            .offset(x: f.minX - 1, y: f.minY - 1)
+                    } else {
+                        content.offset(x: f.minX - 1, y: f.minY - 1)
+                    }
                 }
                 if editing {
+                    PaneDragOverlay(model: paneDrag, fonts: fonts, gap: gap, info: info, size: proxy.size)
                     ForEach(PaneID.allCases.filter { frames[$0] != nil }, id: \.self) { p in
-                        handles(p, frames: frames, layout: layout, gap: gap)
+                        handles(p, frames: frames, layout: layout, gap: gap, size: proxy.size)
                     }
                     ForEach(customize.guides, id: \.self) { g in
                         if g.axis == .x {
@@ -162,6 +172,7 @@ struct PaneArea: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frameAnchor(areaAnchor)
         }
     }
 
@@ -177,8 +188,8 @@ struct PaneArea: View {
         }
     }
 
-    /// Resize strips on the pane's shared edges and a grip on its top edge.
-    private func handles(_ p: PaneID, frames: [PaneID: Rect], layout: PaneLayout, gap: Double) -> some View {
+    /// Resize strips on the pane's shared edges and a grip near its top edge.
+    private func handles(_ p: PaneID, frames: [PaneID: Rect], layout: PaneLayout, gap: Double, size: Size) -> some View {
         let f = frames[p]!
         let edges = PaneResize.movableEdges(of: p, layout: layout, frames: frames)
         return ZStack(alignment: .topLeading) {
@@ -192,8 +203,8 @@ struct PaneArea: View {
                     .frame(width: f.width, height: 8).offset(x: f.minX, y: f.maxY - 4)
                     .accessibilityIdentifier("resize-\(p.rawValue)-bottom")
             }
-            grip(p, frames: frames, layout: layout)
-                .offset(x: f.midX - 18, y: f.minY - 3)
+            PaneGrip(pane: p, drag: paneDragGesture(p, frames: frames, layout: layout, size: size))
+                .offset(x: f.midX - 23, y: f.minY + 6)
         }
     }
 
@@ -217,32 +228,37 @@ struct PaneArea: View {
             )
     }
 
-    /// Drag a pane by its grip: dropped on another pane's left or right quarter it starts a new
-    /// column there, on its top or bottom half it stacks above or below it.
-    private func grip(_ p: PaneID, frames: [PaneID: Rect], layout: PaneLayout) -> some View {
-        theme.colors.textSecondary.frame(width: 36, height: 6)
-            .border(theme.colors.border)
-            .gesture(
-                DragGesture(minimumDistance: 3)
-                    .onEnded { value in
-                        guard let f = frames[p] else { return }
-                        let drop = Point(x: f.midX - 18 + value.location.x, y: f.minY - 3 + value.location.y)
-                        guard let target = Self.dropTarget(drop, frames: frames, layout: layout, moving: p) else { return }
-                        var l = layout
-                        l.move(p, to: target)
-                        customize.setLayout(l)
-                    }
-            )
-            .accessibilityIdentifier("grip-\(p.rawValue)")
+    /// Dragging a pane (its body or its grip): follows the pointer in the panes' area, previews
+    /// the snapped grid slot, and on release commits the layout — the pane always lands on the grid.
+    private func paneDragGesture(_ p: PaneID, frames: [PaneID: Rect], layout: PaneLayout, size: Size) -> DragGesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { value in
+                let origin = areaAnchor.frame?.origin ?? .zero
+                let point = Point(x: value.location.x - origin.x, y: value.location.y - origin.y)
+                if paneDrag.drag?.pane != p {
+                    customize.engine.select(p.element.rawValue)
+                    paneDrag.drag = PaneDragSession(pane: p, pointer: point, target: nil, layout: layout, frames: frames)
+                }
+                let previous = paneDrag.drag?.target
+                paneDrag.drag?.pointer = point
+                paneDrag.drag?.target = PaneDrag.target(point: point, frames: frames, layout: layout, moving: p,
+                                                         area: size, previous: previous)
+            }
+            .onEnded { value in
+                guard let drag = paneDrag.drag, drag.pane == p else { paneDrag.drag = nil; return }
+                let origin = areaAnchor.frame?.origin ?? .zero
+                let point = Point(x: value.location.x - origin.x, y: value.location.y - origin.y)
+                if let target = PaneDrag.target(point: point, frames: drag.frames, layout: drag.layout, moving: p,
+                                                area: size, previous: nil) {
+                    var next = drag.layout
+                    next.move(p, to: target)
+                    customize.setLayout(next)
+                }
+                paneDrag.drag = nil
+            }
     }
 
     static func dropTarget(_ point: Point, frames: [PaneID: Rect], layout: PaneLayout, moving: PaneID) -> DropTarget? {
-        for (q, r) in frames where q != moving && r.contains(point) {
-            guard let c = layout.columnIndex(of: q), let i = layout.columns[c].panes.firstIndex(of: q) else { continue }
-            if point.x < r.minX + r.width / 4 { return .newColumn(index: c) }
-            if point.x > r.maxX - r.width / 4 { return .newColumn(index: c + 1) }
-            return .stack(column: c, index: point.y < r.midY ? i : i + 1)
-        }
-        return nil
+        PaneDrag.target(point: point, frames: frames, layout: layout, moving: moving)
     }
 }

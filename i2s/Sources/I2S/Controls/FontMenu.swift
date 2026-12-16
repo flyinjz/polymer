@@ -8,7 +8,8 @@ extension AppFontFamily {
     /// meimei `AppFontFamily.note`: one line about the family, shown under its name.
     var note: String {
         switch self {
-        case .geistMono: "Calm and thin. The default."
+        case .plexSans: "The default typeface."
+        case .geistMono: "Calm and thin."
         case .jetBrainsMono: "Taller letters, very legible."
         case .blexMono: "IBM Plex Mono, warm and engineered."
         case .iosevka: "Narrow; fits the most into dense tables."
@@ -16,7 +17,6 @@ extension AppFontFamily {
         case .monaspiceNeon: "GitHub's Monaspace Neon, crisp and technical."
         case .inter: "The neutral interface sans."
         case .geist: "Geist Mono's proportional sibling."
-        case .plexSans: "IBM's sans, warm and engineered."
         case .spaceGrotesk: "Geometric, with a technical edge."
         }
     }
@@ -37,7 +37,6 @@ struct FontMenu: View {
                 HStack(spacing: 8) {
                     Text(selection.label).font(Self.font(selection, 12.5)).foregroundStyle(skin.textPrimary)
                     Spacer(minLength: 4)
-                    Text(selection.isMono ? "[mono]" : "[sans]").styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
                     Text(Glyph.role(open ? "chevron.up" : "chevron.down")).font(SettingsType.icon(8)).foregroundStyle(skin.textTertiary)
                 }
                 .padding(horizontal: 9)

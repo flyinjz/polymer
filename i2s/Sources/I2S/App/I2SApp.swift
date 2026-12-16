@@ -102,7 +102,7 @@ struct I2S: PolymerApplication {
             let player = player ?? Player(library: library, outputEnabled: false)
             // A screen is one frame: the cover's accent and backdrop are derived at once.
             let themes = ThemeManager(theme: theme)
-            themes.ingestNow(key: player.current?.coverKey)
+            themes.ingestNow(key: player.current?.coverKey ?? library.ambientCoverKey)
             return MainWindow(player: player, browser: Browser(library: library), fonts: fonts, customize: customize, themes: themes)
         }
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {

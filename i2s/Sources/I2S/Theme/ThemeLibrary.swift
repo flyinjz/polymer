@@ -5,11 +5,11 @@ import Polymer
 // import and export of one theme. A theme.json from before the library (a bare `AppTheme`) reads
 // as the active theme with no saved ones, and is rewritten in the new shape on the next change.
 
-/// theme.json: `{"version": 2, "theme": {…}, "saved": [{…}, …]}`.
+/// theme.json: `{"version": 3, "theme": {…}, "saved": [{…}, …]}`.
 enum ThemeFile {
     static func json(theme: AppTheme, saved: [AppTheme]) -> JSON {
         let encode = { (t: AppTheme) in (try? JSONEncoder().encodeJSON(t)) ?? .object([:]) }
-        return ["version": 2, "theme": encode(theme), "saved": .array(saved.map(encode))]
+        return ["version": 3, "theme": encode(theme), "saved": .array(saved.map(encode))]
     }
 
     /// Lenient: an unreadable file is the default theme; each theme keeps what it can.
@@ -22,8 +22,17 @@ enum ThemeFile {
         guard let top = json.object, let theme = top["theme"], theme.object != nil else {
             return (AppTheme.decodeLeniently(from: json), [])
         }
-        let saved = (top["saved"]?.array ?? []).filter { $0.object != nil }.map { AppTheme.decodeLeniently(from: $0) }
-        return (AppTheme.decodeLeniently(from: theme), saved)
+        // Version 2's `coverTint` was a 0…0.4 accent tint; version 3 uses it as the 0…1 strength
+        // of the full From Cover palette, so old values are scaled to keep the same strength.
+        let version = Int(top["version"]?.double ?? 2)
+        func migrated(_ t: AppTheme) -> AppTheme {
+            guard version < 3 else { return t }
+            var m = t
+            m.glass.coverTint = min(1, max(0, m.glass.coverTint * 2.5))
+            return m
+        }
+        let saved = (top["saved"]?.array ?? []).filter { $0.object != nil }.map { migrated(AppTheme.decodeLeniently(from: $0)) }
+        return (migrated(AppTheme.decodeLeniently(from: theme)), saved)
     }
 }
 

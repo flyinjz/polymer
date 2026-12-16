@@ -81,7 +81,7 @@ private struct TypeSection: View {
     let s: ElementStyle
 
     var body: some View {
-        let family = s.font ?? store.tokens.typeface ?? .geistMono
+        let family = s.font ?? store.tokens.typeface ?? .plexSans
         VStack(alignment: .leading, spacing: 0) {
             ui.section("type", id: "type", reset: ui.when(s.has(.type)) { store.edit { $0.clear(.type) } })
             ui.row("font") {
@@ -262,20 +262,24 @@ private struct PlacementSection: View {
                           { v in store.place(coalesce: "scale") { $0.scale = (v * 100).rounded() / 100 } },
                           ended: { store.engine.endGesture() })
             }
-            ui.row("position") {
-                HStack(spacing: 8) {
-                    Text("x \(Int(c.offset.x))  y \(Int(c.offset.y)) pt").font(ui.body).foregroundStyle(ui.theme.colors.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ui.button("←") { store.nudge(dx: -1, dy: 0) }
-                    ui.button("→") { store.nudge(dx: 1, dy: 0) }
-                    ui.button("↑") { store.nudge(dx: 0, dy: -1) }
-                    ui.button("↓") { store.nudge(dx: 0, dy: 1) }
+            if pane != nil {
+                ui.note("Panels snap to the layout grid. Drag a pane to swap columns or stack it above/below another; drag its edge to resize.")
+            } else {
+                ui.row("position") {
+                    HStack(spacing: 8) {
+                        Text("x \(Int(c.offset.x))  y \(Int(c.offset.y)) pt").font(ui.body).foregroundStyle(ui.theme.colors.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ui.button("←") { store.nudge(dx: -1, dy: 0) }
+                        ui.button("→") { store.nudge(dx: 1, dy: 0) }
+                        ui.button("↑") { store.nudge(dx: 0, dy: -1) }
+                        ui.button("↓") { store.nudge(dx: 0, dy: 1) }
+                    }
                 }
+                if c.offset != .zero {
+                    ui.button("Put Back") { store.place { $0.offset = .zero } }.padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
+                }
+                ui.note("Drag a selected part to move it, scroll over it to scale; arrow keys nudge (⇧: 10 pt).")
             }
-            if c.offset != .zero {
-                ui.button("Put Back") { store.place { $0.offset = .zero } }.padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
-            }
-            ui.note("Drag a selected part to move it, scroll over it to scale; arrow keys nudge (⇧: 10 pt).")
         }
     }
 }

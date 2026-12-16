@@ -95,8 +95,8 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         var backdropBlur = 6.0
         var backdropSaturation = 1.05
         var backdropVeil = 0.32
-        /// How much of the cover's colour tints the glass and window base (never pure black).
-        var coverTint = 0.22
+        /// How strongly the cover's palette tints the glass, surfaces and text (0: theme colours, 1: full cover palette).
+        var coverTint = 0.65
 
         init() {}
 
@@ -135,11 +135,22 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
 
     /// The one place the theme is applied: the runtime skin for this theme, the cover's accent
     /// (nil: none yet, or the accent mode is fixed) and the Customize tokens (accent override,
-    /// border width, corner ticks; panel opacity when moved off its default).
+    /// border width, panel opacity when moved off its default).
     func resolved(coverAccent: Color?, tokens: DesignTokens) -> Skin {
+        resolved(palette: nil, coverAccent: coverAccent, tokens: tokens)
+    }
+
+    /// The skin with the cover's full palette: accent *and* surfaces, lines and text tones
+    /// derive from the cover (mixed by `glass.coverTint`) when `accentMode == .cover`.
+    func resolved(coverPalette: CoverPalette?, tokens: DesignTokens) -> Skin {
+        resolved(palette: coverPalette, coverAccent: coverPalette?.accent, tokens: tokens)
+    }
+
+    private func resolved(palette: CoverPalette?, coverAccent: Color?, tokens: DesignTokens) -> Skin {
         let c = colors
+        let usesCover = accentMode == .cover && coverAccent != nil
         var accent = c.accent.color, onAccent = c.accentText.color
-        if accentMode == .cover, let coverAccent {
+        if usesCover, let coverAccent {
             accent = coverAccent
             onAccent = AlbumColorExtractor.textOnAccent(coverAccent)
         }
@@ -148,26 +159,51 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             onAccent = Self.luminance(hex) > 0.55 ? Color.black.opacity(0.85) : .white
         }
         let panel = tokens.panelOpacity != DesignTokens().panelOpacity ? tokens.panelOpacity : glass.panelOpacity
-        let t = min(1, max(0, glass.coverTint))
-        // Main window base & glass tint both derive from the cover colour (soft charcoal + cover tint, never pure black).
-        let baseR = 0.09 + accent.red * (t * 0.65)
-        let baseG = 0.09 + accent.green * (t * 0.65)
-        let baseB = 0.10 + accent.blue * (t * 0.65)
-        let bgVoid = accentMode == .cover ? Color(red: min(1, baseR), green: min(1, baseG), blue: min(1, baseB)) : c.background.color
-        let tint = Color(red: min(1, 0.08 + accent.red * t), green: min(1, 0.08 + accent.green * t), blue: min(1, 0.09 + accent.blue * t))
+        let k = min(1, max(0, glass.coverTint))
+        // Base: the theme's own colours. With a cover palette, every surface/tone is mixed toward
+        // the cover-derived palette (hue of the cover's dominant colour, never pure black).
+        var bgVoid = c.background.color, bgPanel = c.surface.color, bgRaised = c.surfaceElevated.color
+        var hairline = c.line.color, tick = c.tick.color, rowAlt = c.rowAlt.color, hover = c.hover.color
+        var textPrimary = c.textPrimary.color, textSecondary = c.textSecondary.color
+        var textMuted = c.textMuted.color, textDisabled = c.textDisabled.color
+        var glassTint = Color.black
+        if accentMode == .fixed {
+            glassTint = Color(red: accent.red * k, green: accent.green * k, blue: accent.blue * k)
+        }
+        if usesCover, let p = palette {
+            bgVoid = Self.colorMix(bgVoid, p.background, k)
+            bgPanel = Self.colorMix(bgPanel, p.surface, k)
+            bgRaised = Self.colorMix(bgRaised, p.surfaceElevated, k)
+            hairline = Self.colorMix(hairline, p.line, k)
+            tick = Self.colorMix(tick, p.tick, k)
+            rowAlt = Self.colorMix(rowAlt, p.rowAlt, k)
+            hover = Self.colorMix(hover, p.hover, k)
+            textPrimary = Self.colorMix(textPrimary, p.textPrimary, k)
+            textSecondary = Self.colorMix(textSecondary, p.textSecondary, k)
+            textMuted = Self.colorMix(textMuted, p.textMuted, k)
+            textDisabled = Self.colorMix(textDisabled, p.textDisabled, k)
+            glassTint = Self.colorMix(c.background.color, p.glass, k)
+        }
         return Skin(
             id: name, name: name,
-            bgVoid: bgVoid, bgPanel: c.surface.color, bgRow: .clear, bgRowAlt: c.rowAlt.color,
-            bgRaised: c.surfaceElevated.color, hairline: c.line.color, tick: c.tick.color,
-            textPrimary: c.textPrimary.color, textSecondary: c.textSecondary.color, textTertiary: c.textMuted.color,
-            textDisabled: c.textDisabled.color, textOnAccent: onAccent,
+            bgVoid: bgVoid, bgPanel: bgPanel, bgRow: .clear, bgRowAlt: rowAlt,
+            bgRaised: bgRaised, hairline: hairline, tick: tick,
+            textPrimary: textPrimary, textSecondary: textSecondary, textTertiary: textMuted,
+            textDisabled: textDisabled, textOnAccent: onAccent,
             accent: accent, accentDim: accent.opacity(0.45), accentGlow: accent,
-            lcdOn: c.textPrimary.color, lcdOff: Color(white: 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: 0.3),
-            selection: accent.opacity(c.selectionOpacity), hover: c.hover.color,
+            lcdOn: textPrimary, lcdOff: Color(white: 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: 0.3),
+            selection: accent.opacity(c.selectionOpacity), hover: hover,
             backdrop: backdrop, panelOpacity: panel, contentOpacity: glass.contentOpacity + (panel - glass.panelOpacity),
             topHighlight: glass.topHighlight, borderWidth: tokens.borderWidth * lineWidth, radius: radius,
-            showTicks: tokens.cornerTicks, tickLength: tokens.tickLength, glassTint: tint
+            showTicks: tokens.cornerTicks, tickLength: tokens.tickLength, glassTint: glassTint
         )
+    }
+
+    /// Linear mix of two colours (RGBA), `t` clamped to 0...1.
+    static func colorMix(_ a: Color, _ b: Color, _ t: Double) -> Color {
+        let k = min(1, max(0, t))
+        return Color(red: a.red + (b.red - a.red) * k, green: a.green + (b.green - a.green) * k,
+                     blue: a.blue + (b.blue - a.blue) * k, opacity: a.opacity + (b.opacity - a.opacity) * k)
     }
 
     /// WCAG relative luminance of a 24-bit colour.
@@ -265,6 +301,8 @@ final class ThemeManager {
 
     /// The playing cover's accent (nil: none, or not wanted).
     private(set) var coverAccent: Color?
+    /// The playing cover's full palette (surfaces, lines, text tones and accent); nil when no cover.
+    private(set) var coverPalette: CoverPalette?
     /// The blurred cover for the art backdrop, rendered once per track; nil when not wanted.
     private(set) var artworkImage: RenderImage?
 
@@ -294,7 +332,7 @@ final class ThemeManager {
     /// The skin for the Customize tokens: the one place views get their colours from. Reads
     /// `skinTheme`, so the backdrop's blur, brightness and saturation and the theme's name (which
     /// only the backdrop and the studio show) do not re-evaluate the window.
-    func skin(tokens: DesignTokens) -> Skin { skinTheme.resolved(coverAccent: coverAccent, tokens: tokens) }
+    func skin(tokens: DesignTokens) -> Skin { skinTheme.resolved(coverPalette: coverPalette, tokens: tokens) }
 
     /// The theme without what the skin does not hold.
     static func skinBasis(_ t: AppTheme) -> AppTheme {
@@ -335,13 +373,13 @@ final class ThemeManager {
         ingestGeneration += 1
         let generation = ingestGeneration
         guard needsArtwork(theme), let key else {
-            set(image: nil, accent: nil)
+            set(image: nil, palette: nil)
             return
         }
         let source = coverSource, glass = theme.glass
         Task.detached(priority: .userInitiated) { [weak self] in
-            let (image, accent) = Self.ingest(key, source, glass)
-            await self?.applyIngested(image: image, accent: accent, generation: generation)
+            let (image, palette) = Self.ingest(key, source, glass)
+            await self?.applyIngested(image: image, palette: palette, generation: generation)
         }
     }
 
@@ -349,29 +387,31 @@ final class ThemeManager {
     func ingestNow(key: String?) {
         artworkKey = key
         ingestGeneration += 1
-        guard needsArtwork(theme), let key else { set(image: nil, accent: nil); return }
-        let (image, accent) = Self.ingest(key, coverSource, theme.glass)
-        set(image: image, accent: accent)
+        guard needsArtwork(theme), let key else { set(image: nil, palette: nil); return }
+        let (image, palette) = Self.ingest(key, coverSource, theme.glass)
+        set(image: image, palette: palette)
     }
 
     /// Only what changed is set: views that read the accent stay put when the next cover has the same one.
-    private func set(image: RenderImage?, accent: Color?) {
+    private func set(image: RenderImage?, palette: CoverPalette?) {
         if image != artworkImage { artworkImage = image }
+        if palette != coverPalette { coverPalette = palette }
+        let accent = palette?.accent
         if accent != coverAccent { coverAccent = accent }
     }
 
-    nonisolated private static func ingest(_ key: String, _ source: (String) -> Bitmap?, _ glass: AppTheme.Glass) -> (RenderImage?, Color?) {
+    nonisolated private static func ingest(_ key: String, _ source: (String) -> Bitmap?, _ glass: AppTheme.Glass) -> (RenderImage?, CoverPalette?) {
         guard let cover = source(key) else { return (nil, nil) }
-        let accent = AlbumColorExtractor.accent(from: cover)
+        let palette = AlbumColorExtractor.palette(from: cover)
         let backdrop = BackdropArtwork.render(cover).map {
             RenderImage(BackdropArtwork.blurredForWindow($0, sigma: glass.backdropBlur, saturation: glass.backdropSaturation))
         }
-        return (backdrop, accent)
+        return (backdrop, palette)
     }
 
-    private func applyIngested(image: RenderImage?, accent: Color?, generation: Int) {
+    private func applyIngested(image: RenderImage?, palette: CoverPalette?, generation: Int) {
         guard generation == ingestGeneration, needsArtwork(theme) else { return }
-        set(image: image, accent: accent)
+        set(image: image, palette: palette)
     }
 }
 

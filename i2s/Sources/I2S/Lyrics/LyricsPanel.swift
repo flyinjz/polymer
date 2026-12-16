@@ -177,12 +177,22 @@ private struct SyncedLine: View, Equatable {
 
     var body: some View {
         let hovered = hovering && !isCurrent
-        let opacity = isCurrent ? 1 : hovered ? 0.85 : max(0.28, (isPast ? 0.62 : 0.78) - Double(distance) * 0.07)
-        Text(line.text.isEmpty ? "♪" : line.text).styledFont(LyricsContent.type.mono(15))
-            .foregroundStyle(isCurrent || hovered ? theme.colors.textPrimary : theme.colors.textMuted)
-            .opacity(opacity)
-            .animation(.easeOut(duration: 0.14), value: hovered)
-            .animation(SyncedLyrics.glide, value: isCurrent)
+        let opacity = isCurrent ? 1 : hovered ? 0.96 : max(0.28, (isPast ? 0.62 : 0.78) - Double(distance) * 0.07)
+        let tone = isCurrent ? theme.colors.textPrimary : hovered ? theme.colors.textPrimary : (isPast ? theme.colors.textMuted : theme.colors.textSecondary)
+        HStack(alignment: .top, spacing: 9) {
+            // A quiet accent bar marks the line in play; it fades in on hover too.
+            Rectangle()
+                .foregroundStyle(isCurrent ? theme.colors.accent : (hovered ? theme.colors.textSecondary.opacity(0.65) : Color(white: 1, opacity: 0.0001)))
+                .frame(width: 2, height: 16)
+                .animation(.easeOut(duration: 0.16), value: isCurrent)
+                .animation(.easeOut(duration: 0.12), value: hovered)
+            Text(line.text.isEmpty ? "♪" : line.text).styledFont(LyricsContent.type.mono(15))
+                .foregroundStyle(tone)
+                .opacity(opacity)
+        }
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.12), value: hovered)
+            .animation(.easeOut(duration: 0.28), value: isCurrent)
             .onHover { hovering = $0 }
             .onTapGesture(perform: play)
             .polymerContextMenu { LyricsMenu.entries(player: player, store: store, line: line, count: count, offset: offset, play: play, customize: customize) }

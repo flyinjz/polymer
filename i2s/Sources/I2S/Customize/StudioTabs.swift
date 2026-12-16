@@ -20,7 +20,7 @@ struct ElementsTab: View {
                     ElementRow(store: store, ui: ui, e: p.element, indent: 12, hidden: layout.hidden.contains(p))
                 }
             }
-            ui.note("Drag a pane by its grip to another column; drag its edge to resize.")
+            ui.note("Drag a pane onto the grid — its edges snap to new columns or stacks; drag a pane edge to resize.")
             ForEach(CustomElement.groups, id: \.self) { g in
                 ui.section(g, id: "group-\(g)")
                 ForEach(CustomElement.allCases.filter { $0.group == g && !CustomElement.panes.contains($0) }, id: \.self) { e in
@@ -82,6 +82,10 @@ struct ThemeTab: View {
             ThemeLibraryCard(themes: themes, ui: ui)
             ThemeSwatches(theme: t)
                 .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+            if let palette = themes.coverPalette {
+                CoverPaletteRow(palette: palette, ui: ui)
+                    .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+            }
             ForEach(ThemeSection.Part.allCases, id: \.self) { part in
                 ThemeSection(part: part, t: t, accent: ui.theme.colors.accent, themes: themes, ui: ui)
             }
@@ -137,8 +141,10 @@ private struct ThemeSection: View, Equatable {
         }
         ui.row(t.accentMode == .cover ? "accent until a cover plays" : "accent") { color(\.colors.accent, "accent") }
         ui.row("text on accent") { color(\.colors.accentText, "accent-text") }
-        ui.row("glass tint") { slider(\.glass.coverTint, 0...0.4, "tint", text: ui.percent(t.glass.coverTint)) }
-        ui.note(t.accentMode == .cover ? "The tint takes the playing cover's colour into the glass." : "The tint takes the accent into the glass.")
+        ui.row("cover tint") { slider(\.glass.coverTint, 0...1, "tint", step: 0.05, text: ui.percent(t.glass.coverTint)) }
+        ui.note(t.accentMode == .cover
+                ? "From the cover: the accent, surfaces, lines and text tones all derive from the cover's main colour; the tint sets how strongly they colour the window."
+                : "A fixed theme uses its own colours; the tint adds the accent to the glass.")
     }
 
     @ViewBuilder private var backdropRows: some View {
@@ -237,6 +243,7 @@ private struct ThemeLibraryCard: View {
                 ui.button("Save", prominent: !isSaved || themes.saved.first { $0.name == t.name } != t) { themes.saveCurrent() }
                 ui.button("Duplicate") { themes.duplicateCurrent() }
                 ui.button(editing ? "Cancel" : "Rename") { name = t.name; editing.toggle() }
+                ui.button("Reset", enabled: t != AppTheme()) { themes.apply(AppTheme()) }
                 ui.button("Delete", enabled: isSaved) { themes.deleteSaved(t.name) }
             }
             .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
@@ -258,6 +265,37 @@ private struct ThemeSwatches: View, Equatable {
         }
         .border(Color(hex: 0x333333))
         .accessibilityIdentifier("theme-swatches")
+    }
+}
+
+/// The palette derived from the playing cover (or the library's first cover when idle): the
+/// surfaces, lines, text tones and accent that "From Cover" uses, shown live beside the theme.
+private struct CoverPaletteRow: View, Equatable {
+    let palette: CoverPalette
+    let ui: InspectorUI
+
+    nonisolated static func == (a: CoverPaletteRow, b: CoverPaletteRow) -> Bool {
+        a.palette == b.palette && a.ui.theme == b.ui.theme
+    }
+
+    var body: some View {
+        let swatches = [palette.background, palette.surface, palette.surfaceElevated, palette.glass,
+                        palette.line, palette.textSecondary, palette.textPrimary, palette.accent]
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("from the cover").font(ui.label).foregroundStyle(ui.theme.colors.textMuted)
+                Spacer()
+                Text("#" + Format.hex(UInt64(palette.dominantHex), width: 6))
+                    .font(ui.label).foregroundStyle(ui.theme.colors.textMuted)
+            }
+            HStack(spacing: 2) {
+                ForEach(0..<swatches.count) { i in
+                    swatches[i].frame(maxWidth: .infinity).frame(height: 14)
+                }
+            }
+            .border(Color(hex: 0x333333))
+            .accessibilityIdentifier("cover-palette")
+        }
     }
 }
 
@@ -283,7 +321,7 @@ struct WindowTab: View {
 
             ui.section("type", id: "tokens-type", reset: ui.when(t.textScale != 1 || t.typeface != nil) { store.setTokens { $0.textScale = 1; $0.typeface = nil } })
             ui.row("typeface") {
-                ui.menu((t.typeface ?? .geistMono).label, note: (t.typeface ?? .geistMono).isMono ? "mono" : "sans", id: "typeface",
+                ui.menu((t.typeface ?? .plexSans).label, note: (t.typeface ?? .plexSans).isMono ? "mono" : "sans", id: "typeface",
                         ui.fontEntries(t.typeface) { f in store.setTokens { $0.typeface = f } })
             }
             ui.row("text scale") {

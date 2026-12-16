@@ -220,6 +220,9 @@ final class TreeState {
     var pendingCallbacks: [@MainActor () -> Void] = []
     /// The animation of the view being resolved, for views removed while it resolves (`.transition`).
     var passAnimation: Animation?
+    /// True while the very first tree is being resolved: views present from the start appear
+    /// settled, so an initial `.transition` does not start hidden or off-screen.
+    var initialResolve = true
     /// Views leaving with a transition, drawn until it ends.
     var leaving: [TransitionNode] = []
     /// The in-app drag in progress (`.draggable`).

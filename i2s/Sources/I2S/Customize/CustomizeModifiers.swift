@@ -116,7 +116,9 @@ struct ElementView<Content: View>: View {
             let editing = store.isCustomizing
             let selected = editing && store.engine.isSelected(element.rawValue)
             looked(store)
-                .customizable(element.rawValue)
+                // Panels live on the layout grid: they are snapped by the window's pane drag,
+                // never moved by free pixel offsets.
+                .customizable(element.rawValue, freeMove: element.kind != .panel)
                 .overlay(tag(selected))
                 .polymerContextMenu { menu(store) }
         } else {

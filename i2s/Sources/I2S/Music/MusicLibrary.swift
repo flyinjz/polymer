@@ -89,6 +89,9 @@ final class MusicLibrary {
     private(set) var loadError: String?
     /// Changes whenever a cover finishes decoding.
     private(set) var coverVersion = 0
+    /// A cover to theme the window with when nothing is playing (the first cover in the library),
+    /// so the "From Cover" skin is present at launch instead of pure black.
+    private(set) var ambientCoverKey: String?
 
     /// Audio files under the music folder that Polymer can't play, by kind ("aac", "ogg", ...).
     var skipped: [String: Int] { lastScan?.skipped ?? [:] }
@@ -304,6 +307,11 @@ final class MusicLibrary {
         genres = c.genres
         totalDuration = c.totalDuration
         likedCount = liked
+        if let first = list.first(where: { $0.coverKey != nil })?.coverKey {
+            if ambientCoverKey == nil || !list.contains(where: { $0.coverKey == ambientCoverKey }) { ambientCoverKey = first }
+        } else if ambientCoverKey != nil {
+            ambientCoverKey = nil
+        }
         if trackCount != list.count { trackCount = list.count }
         revision += 1
         tracksRevision += 1

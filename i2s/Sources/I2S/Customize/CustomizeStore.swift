@@ -233,7 +233,13 @@ final class CustomizeStore {
 
     /// Arrow keys: nudge the selection by `dx`, `dy` points.
     func nudge(dx: Double, dy: Double) {
-        engine.update(engine.selection, coalesce: "nudge") { $0.offset = Point(x: $0.offset.x + dx, y: $0.offset.y + dy) }
+        // Panels snap to the layout grid, so arrows nudge only non-panel parts.
+        let keys = engine.selection.filter { k in
+            guard let e = CustomElement.from(key: k) else { return true }
+            return e.kind != .panel
+        }
+        guard !keys.isEmpty else { return }
+        engine.update(keys, coalesce: "nudge") { $0.offset = Point(x: $0.offset.x + dx, y: $0.offset.y + dy) }
         changed()
     }
 

@@ -114,6 +114,7 @@ public final class ViewTree {
             needsResolve = false
             let c = ResolveContext(environment: environment, stackAxis: nil, tree: state, host: nil)
             let new = resolveRoot(root, c)
+            state.initialResolve = false
             if new !== root { root?.unmount(); root = new }
             changed = true
         }

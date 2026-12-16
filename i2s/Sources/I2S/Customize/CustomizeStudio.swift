@@ -40,7 +40,7 @@ struct CustomizeStudio: View {
             }
             StudioBody(store: store, themes: themes, settings: settings, ui: ui)
         }
-        .background(Color(red: 0.06, green: 0.06, blue: 0.08, opacity: 0.95))
+        .background(theme.colors.surface)
         .border(Color(white: 1, opacity: 0.13), width: 1)
         .accessibilityIdentifier("inspector")
     }

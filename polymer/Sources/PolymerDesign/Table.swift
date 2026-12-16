@@ -538,6 +538,8 @@ private struct TableRowView<Row>: View, Equatable {
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
         .background(ThemedSurfaceFill(color: fill, cornerRadius: 0))
+        .animation(.easeOut(duration: 0.10), value: isHovered)
+        .animation(.easeOut(duration: 0.12), value: isSelected)
         .contentShape(Rectangle())
         .onHover { [index] inside in
             if inside { hovered = index } else if hovered == index { hovered = nil }

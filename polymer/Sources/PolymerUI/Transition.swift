@@ -87,7 +87,10 @@ struct TransitionView<Content: View>: View, PrimitiveView {
             n = e
         } else {
             n = TransitionNode()
-            n.begin(reduce ? AnyTransition.reduced(transition.insertion) : transition.insertion, inserting: true, c.animation, c.tree)
+            // Views present on the very first tree build appear settled (no phantom slide/fade in).
+            if !c.tree.initialResolve {
+                n.begin(reduce ? AnyTransition.reduced(transition.insertion) : transition.insertion, inserting: true, c.animation, c.tree)
+            }
         }
         n.transition = transition
         n.reduceMotion = reduce

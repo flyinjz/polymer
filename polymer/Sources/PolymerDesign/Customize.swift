@@ -623,21 +623,24 @@ extension View {
     /// active `EnvironmentValues.customizeState`, and attaches `.accessibilityIdentifier(id)`.
     /// While customizing, clicking it selects it (⇧/⌘ adds to the selection), dragging moves it
     /// and the scroll wheel scales the selection.
-    public func customizable(_ id: String) -> some View {
-        CustomizableView(id: id, marksElement: true, content: self)
+    /// - Parameter freeMove: false locks the element to its layout (no free pixel drag or stored
+    ///   offset); use for grid-managed panels that the app snaps into place itself.
+    public func customizable(_ id: String, freeMove: Bool = true) -> some View {
+        CustomizableView(id: id, marksElement: true, freeMove: freeMove, content: self)
     }
 
     /// What every Polymer control applies: customizable under its kind (for example
     /// `polymer.button`), so a style set there reaches every control of that kind. Adds no
     /// element id and no work when no `CustomizeState` is installed.
     func polymerCustomizable(_ kind: String) -> some View {
-        CustomizableView(id: kind, marksElement: false, content: self)
+        CustomizableView(id: kind, marksElement: false, freeMove: true, content: self)
     }
 }
 
 struct CustomizableView<Content: View>: View, HiddenFromElementTree {
     let id: String
     let marksElement: Bool
+    let freeMove: Bool
     let content: Content
 
     @Environment(\.customizeState) private var state
@@ -673,7 +676,7 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
             let editing = state.isCustomizing
             // While customizing, the content takes no clicks and the element's own handlers do
             // (an inner customizable turns its own back on, so the innermost one wins).
-            let styled = content
+            let base = content
                 .environment(\.font, scaledFont)
                 .environment(\.foregroundColor, effectiveForeground)
                 .environment(\.theme, effectiveTheme)
@@ -693,22 +696,33 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
                     state.scaleSelection(by: wheel.dy < 0 ? 1.05 : 1 / 1.05)
                     return true
                 }
-                .gesture(
-                    DragGesture(minimumDistance: 3)
-                        .onChanged { v in
-                            let base = dragBase ?? state.customization(for: id).offset
-                            if dragBase == nil { dragBase = base }
-                            let p = Point(x: (base.x + v.translation.width).rounded(), y: (base.y + v.translation.height).rounded())
-                            state.update([id], coalesce: "move:\(id)") { $0.offset = p }
-                        }
-                        .onEnded { _ in dragBase = nil; state.endGesture() }
-                )
+            let styled = withDrag(base, state: state)
                 .allowsHitTesting(editing)
+            // Grid-managed elements ignore any stored pixel offset so they always sit on the layout.
+            let offset = freeMove ? customization.offset : .zero
             if marksElement {
-                styled.accessibilityIdentifier(id).offset(customization.offset)
+                styled.accessibilityIdentifier(id).offset(offset)
             } else {
-                styled.offset(customization.offset)
+                styled.offset(offset)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func withDrag<V: View>(_ content: V, state: CustomizeState) -> some View {
+        if freeMove {
+            content.gesture(
+                DragGesture(minimumDistance: 3)
+                    .onChanged { v in
+                        let base = dragBase ?? state.customization(for: id).offset
+                        if dragBase == nil { dragBase = base }
+                        let p = Point(x: (base.x + v.translation.width).rounded(), y: (base.y + v.translation.height).rounded())
+                        state.update([id], coalesce: "move:\(id)") { $0.offset = p }
+                    }
+                    .onEnded { _ in dragBase = nil; state.endGesture() }
+            )
+        } else {
+            content
         }
     }
 

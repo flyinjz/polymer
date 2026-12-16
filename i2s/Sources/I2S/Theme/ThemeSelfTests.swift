@@ -26,16 +26,18 @@ enum ThemeSelfTests {
         let partial = ##"{"backdrop":"neon","accentMode":"fixed","colors":{"accent":"#FF0000","line":"bad"},"glass":{"panelOpacity":0.4}}"##
         let read = AppTheme.decodeLeniently(from: Array(partial.utf8))
         if read.backdrop != .art || read.accentMode != .fixed || read.colors.accent != ThemeColor(0xFF0000)
-            || read.glass.panelOpacity != 0.4 || read.glass.contentOpacity != 0.6 {
+            || read.glass.panelOpacity != 0.4 || read.glass.contentOpacity != 0.64 {
             p.append("lenient theme read keeps good keys and defaults the rest: got \(read)")
         }
         if AppTheme.decodeLeniently(from: Array("not json".utf8)) != AppTheme() { p.append("an unreadable theme file is the default") }
         // The default look, measured from Tests/Reference/main-default.png.
         let s = Skin.stock
-        let want: [(String, Color, UInt32)] = [("background", s.bgVoid, 0x0A0A0A), ("line", s.hairline, 0x282828), ("accent", s.accent, 0x7961DE),
+        let want: [(String, Color, UInt32)] = [("background", s.bgVoid, 0x0A0A0A), ("line", s.hairline, 0xFFFFFF), ("accent", s.accent, 0x7961DE),
                                                ("text", s.textPrimary, 0xEBEBEB), ("tick", s.tick, 0x919191)]
         for (name, c, hex) in want where c.toHex() != hex { p.append("default \(name) is \(c.toHex().hexString), want \(hex.hexString)") }
-        if s.panelOpacity != 0.55 || s.contentOpacity != 0.6 || s.backdrop != .art { p.append("default glass or backdrop changed") }
+        if s.panelOpacity != 0.52 || s.contentOpacity != 0.64 || s.backdrop != .art { p.append("default glass or backdrop changed") }
+        if abs(s.hairline.opacity - 0.08) > 0.01 { p.append("default hairline opacity is \(s.hairline.opacity), want 0.08") }
+        if s.glassTint != .black { p.append("default glass tint is not black: \(s.glassTint)") }
         return p
     }
 
@@ -51,6 +53,37 @@ enum ThemeSelfTests {
         if AlbumColorExtractor.accentHex(from: Bitmap(width: 64, height: 64)) != nil { p.append("a transparent cover gives no accent") }
         let blue = Bitmap(width: 64, height: 64, fill: (0x10, 0x30, 0xC0, 0xFF))
         if let h = AlbumColorExtractor.accentHex(from: blue), !(h & 0xFF > (h >> 16) & 0xFF) { p.append("a blue cover gives a blue accent, got \(h.hexString)") }
+        // The full From Cover palette: accent plus tinted dark surfaces, lines and text.
+        if let pal = AlbumColorExtractor.palette(from: cover) {
+            if pal.accent.toHex() != 0xB581CF { p.append("palette accent is \(pal.accent.toHex().hexString), want B581CF") }
+            let bg = pal.background, surf = pal.surface, raised = pal.surfaceElevated
+            // The fixture cover is violet (blue > green): the surfaces are dark and tinted violet.
+            if bg.blue <= bg.green || surf.blue <= surf.green || raised.blue <= raised.green {
+                p.append("surfaces are not tinted from the cover: \(bg) \(surf) \(raised)")
+            }
+            if bg.red > 0.25 || surf.red > 0.30 || raised.red > 0.35 { p.append("surfaces are too light for dark glass") }
+            if !(raised.red > surf.red && surf.red > bg.red) { p.append("surface layers do not step up: \(bg) \(surf) \(raised)") }
+            if let mono = AlbumColorExtractor.palette(from: gray) {
+                if abs(mono.background.red - mono.background.blue) > 0.03 { p.append("a monochrome cover gives neutral surfaces") }
+            }
+            // Full cover tint: the resolved skin takes the palette's surfaces, layers and accent.
+            var coverTheme = AppTheme()
+            coverTheme.glass.coverTint = 1
+            let skin = coverTheme.resolved(coverPalette: pal, tokens: DesignTokens())
+            if skin.bgVoid.toHex() != pal.background.toHex() || skin.bgPanel.toHex() != pal.surface.toHex()
+                || skin.bgRaised.toHex() != pal.surfaceElevated.toHex() || skin.accent.toHex() != 0xB581CF {
+                p.append("cover palette skin: bg \(skin.bgVoid.toHex().hexString) panel \(skin.bgPanel.toHex().hexString) accent \(skin.accent.toHex().hexString)")
+            }
+            // Fixed mode keeps the theme's own colours and ignores the cover palette.
+            coverTheme.accentMode = .fixed
+            let fixed = coverTheme.resolved(coverPalette: pal, tokens: DesignTokens())
+            if fixed.bgVoid.toHex() != 0x0A0A0A || fixed.accent.toHex() != 0x7961DE { p.append("fixed mode used the cover palette") }
+            if let bluePal = AlbumColorExtractor.palette(from: blue), bluePal.dominantHex != 0x1030C0 {
+                p.append("a flat blue cover's dominant is \(bluePal.dominantHex.hexString), want 1030C0")
+            }
+        } else {
+            p.append("the fixture cover gave no palette")
+        }
         let coverAccent = Color(hex: 0xB581CF)
         var theme = AppTheme()
         if theme.resolved(coverAccent: coverAccent, tokens: DesignTokens()).accent.toHex() != 0xB581CF { p.append("cover mode takes the cover accent") }
@@ -138,6 +171,23 @@ enum ThemeSelfTests {
         }
         if px(3, 650) != 0x0A0A0A { p.append("window background at (3, 650) is \(px(3, 650).hexString), want 0A0A0A") }
         if px(320, 650) != 0x040404 && px(320, 650) != 0x050505 { p.append("library pane fill is \(px(320, 650).hexString)") }
+        // With a cover, the window, backdrop and panes take the cover palette (never a plain black window).
+        let coverTheme = ThemeManager()
+        coverTheme.coverSource = { key in BackdropArtwork.fixtureCover(key) }
+        coverTheme.ingestNow(key: "rec:0")
+        let covered = ViewTree(MainWindow(player: Player(library: library, outputEnabled: false), browser: Browser(library: library),
+                                          fonts: fonts, themes: coverTheme), environment: EnvironmentValues())
+        covered.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
+        let ci = covered.render(background: Theme.i2s.colors.background)
+        func cpx(_ x: Int, _ y: Int) -> UInt32 {
+            let c = ci[x, y]; return UInt32(c.r) << 16 | UInt32(c.g) << 8 | UInt32(c.b)
+        }
+        let bg = cpx(3, 650), pane = cpx(320, 650)
+        if bg == 0x0A0A0A { p.append("a cover theme left the window black") }
+        // The fixture cover is violet: the backdrop and glass are tinted violet (blue > green).
+        if !((bg & 0xFF) > (bg >> 8) & 0xFF) { p.append("cover backdrop is not tinted from the violet cover: \(bg.hexString)") }
+        if pane == 0x040404 || pane == 0x050505 || pane == bg { p.append("library pane did not take the cover-tinted glass: \(pane.hexString)") }
+        if coverTheme.coverPalette == nil { p.append("the cover theme kept no palette") }
         return p
     }
 

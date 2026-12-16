@@ -446,7 +446,7 @@ private struct AppearancePage: View {
                 FontMenu(selection: settings.data.fontFamily, id: "settings-typeface") { family in
                     settings.data.fontFamily = family
                     // The app's type is the Customize typeface token: one source for every window.
-                    models.customize.setTokens { $0.typeface = family == .geistMono ? nil : family }
+                    models.customize.setTokens { $0.typeface = family == .plexSans ? nil : family }
                 }
             }
         }

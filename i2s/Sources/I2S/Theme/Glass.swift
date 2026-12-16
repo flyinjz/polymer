@@ -75,11 +75,14 @@ struct WindowBackdrop: View {
     var skin: Skin
     let themes: ThemeManager
     let player: Player
+    /// The cover to theme with when nothing is playing, so the window is never a plain black void.
+    var ambientKey: String? = nil
     @State private var previousArtwork: RenderImage?
 
     var body: some View {
         let artwork = themes.artworkImage, veil = themes.theme.glass.backdropVeil
         let showPrev = previousArtwork != nil && previousArtwork != artwork
+        let coverKey = player.current?.coverKey ?? ambientKey
         return ZStack {
             skin.bgVoid
             if skin.backdrop == .art, let artwork {
@@ -107,7 +110,7 @@ struct WindowBackdrop: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .allowsHitTesting(false)
-        .onChange(of: player.current?.coverKey, initial: true) { _, key in themes.ingestArtwork(key: key) }
+        .onChange(of: coverKey, initial: true) { _, key in themes.ingestArtwork(key: key) }
         .onChange(of: artwork) { old, new in
             previousArtwork = (old != nil && new != nil && old != new) ? old : nil
         }

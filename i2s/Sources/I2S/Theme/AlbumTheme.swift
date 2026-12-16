@@ -9,6 +9,27 @@ import Polymer
 /// The cover-derived accent (meimei's "From Cover" theme): the cover's most vivid color, lifted
 /// until it reads clearly on dark glass. meimei built a whole glass skin around it; here the theme
 /// (Theme.swift) keeps every other colour and takes only the accent.
+/// The whole "From Cover" palette: the accent plus every surface, line and text tone derived from
+/// the cover's main hue, so the window reads as one cohesive skin instead of black with a tint.
+struct CoverPalette: Equatable, Sendable {
+    var accent: Color
+    var accentText: Color
+    var background: Color
+    var surface: Color
+    var surfaceElevated: Color
+    var glass: Color
+    var line: Color
+    var tick: Color
+    var rowAlt: Color
+    var hover: Color
+    var textPrimary: Color
+    var textSecondary: Color
+    var textMuted: Color
+    var textDisabled: Color
+    /// The cover's most dominant hue, as 24-bit sRGB (the surfaces are built around it).
+    var dominantHex: UInt32
+}
+
 enum AlbumColorExtractor {
     /// The accent for `image`; nil when the cover has no usable pixels.
     static func accent(from image: Bitmap) -> Color? { accentRGB(from: image)?.color() }
@@ -30,6 +51,44 @@ enum AlbumColorExtractor {
         return hsl.s < 0.12
             ? RGB(r: 0.93, g: 0.93, b: 0.95)                          // monochrome cover: white accent
             : RGB.hsl(h: hsl.h, s: max(0.45, min(0.72, hsl.s)), l: max(0.66, min(0.74, hsl.l)))
+    }
+
+    /// The cover's full palette: the accent, dark tinted surfaces, hairlines and text tones
+    /// (all in the cover's dominant hue), for a window that looks derived from the art.
+    static func palette(from image: Bitmap) -> CoverPalette? {
+        let samples = samplePixels(image, dimension: 48)
+        guard !samples.isEmpty else { return nil }
+        let dominant = dominantColor(samples)
+        let vivid = vividColor(samples) ?? dominant
+        let vhsl = vivid.hsl, dhsl = dominant.hsl
+        let accentRGB: RGB = vhsl.s < 0.12
+            ? RGB(r: 0.93, g: 0.93, b: 0.95)
+            : RGB.hsl(h: vhsl.h, s: max(0.45, min(0.72, vhsl.s)), l: max(0.66, min(0.74, vhsl.l)))
+        // The main hue drives the surfaces; a grey/monochrome cover gets near-neutral tones.
+        let monochrome = dhsl.s < 0.10 && vhsl.s < 0.12
+        let hue = monochrome ? 0.0 : (dhsl.s >= 0.10 ? dhsl.h : vhsl.h)
+        let sat = monochrome ? 0.03 : max(0.18, dhsl.s, vhsl.s * 0.75)
+        func tone(_ s: Double, _ l: Double, alpha: Double = 1) -> Color {
+            RGB.hsl(h: hue, s: min(1, max(0, s)), l: min(1, max(0, l))).color(alpha: alpha)
+        }
+        let accent = accentRGB.color()
+        return CoverPalette(
+            accent: accent,
+            accentText: textOnAccent(accent),
+            background: tone(sat * 0.55, 0.075),
+            surface: tone(sat * 0.48, 0.115),
+            surfaceElevated: tone(sat * 0.44, 0.155),
+            glass: tone(sat * 0.55, 0.085),
+            line: tone(sat * 0.35, 0.78, alpha: 0.11),
+            tick: tone(sat * 0.30, 0.62, alpha: 0.85),
+            rowAlt: tone(sat * 0.35, 0.88, alpha: 0.03),
+            hover: tone(sat * 0.35, 0.88, alpha: 0.07),
+            textPrimary: tone(0.06, 0.94),
+            textSecondary: tone(0.10, 0.68),
+            textMuted: tone(0.09, 0.50),
+            textDisabled: tone(0.08, 0.44),
+            dominantHex: RGB(r: dominant.r, g: dominant.g, b: dominant.b).hex
+        )
     }
 
     /// The most saturated well-populated hue: the color a person would call
@@ -192,6 +251,11 @@ private struct RGB {
 
     func color(alpha: Double = 1) -> Color {
         Color(red: r, green: g, blue: b, opacity: alpha)
+    }
+
+    var hex: UInt32 {
+        func ch(_ v: Double) -> UInt32 { UInt32(min(255, max(0, (v * 255).rounded()))) }
+        return ch(r) << 16 | ch(g) << 8 | ch(b)
     }
 }
 

@@ -36,6 +36,7 @@ enum CustomizeSelfTests {
             AppSelfTest("customize-import", description: "meimei's customize.v2 imports leniently; unknown entries are skipped") { importing() },
             AppSelfTest("customize-hidden", description: "A hidden element is not drawn; a hidden pane leaves the layout") { hidden(fonts) },
             AppSelfTest("customize-panes", description: "Pane frames, resize snapping and limits, dropping a pane in a new column") { panes() },
+            AppSelfTest("customize-snap", description: "Dragging a pane previews its snapped grid slot and lands on the grid; panels never free-move") { snap(fonts) },
             AppSelfTest("customize-mode", description: "The brush toggles Customize; click, ⇧-click, right-click menu, Done") { mode(fonts) },
         ] + StudioSelfTests.all(fonts: fonts)
     }
@@ -218,6 +219,58 @@ enum CustomizeSelfTests {
             return p.list + ["layout does not encode"]
         }
         p.expect(back == moved, "layout JSON round trip differs")
+        // Grid snapping: only whole grid slots, never pixel positions.
+        let mid = Point(x: 700, y: 300)
+        p.expect(PaneDrag.target(point: mid, frames: f, layout: layout, moving: .browse) == .stack(column: 1, index: 0),
+                 "top half of the library stacks above it")
+        p.expect(PaneDrag.target(point: Point(x: 700, y: 500), frames: f, layout: layout, moving: .browse) == .stack(column: 1, index: 1),
+                 "bottom half of the library stacks below it")
+        p.expect(PaneDrag.target(point: Point(x: 340, y: 300), frames: f, layout: layout, moving: .browse) == .newColumn(index: 1),
+                 "left quarter of the library starts a column before it")
+        p.expect(PaneDrag.target(point: Point(x: 30, y: 430), frames: f, layout: layout, moving: .browse, previous: .newColumn(index: 1)) == .newColumn(index: 1),
+                 "over its own slot the last target stays")
+        p.expect(PaneDrag.target(point: Point(x: -50, y: 300), frames: f, layout: layout, moving: .browse, area: size, previous: nil) == nil,
+                 "outside the area there is no target")
+        if let t = PaneDrag.target(point: Point(x: 340, y: 300), frames: f, layout: layout, moving: .browse),
+           let preview = PaneDrag.preview(layout: layout, moving: .browse, target: t, size: size, gap: 6, info: 89) {
+            let g = PaneGeometry.frames(preview.layout, size: size, gap: 6, info: 89)
+            p.expect(preview.frames == g && preview.slot == g[.browse], "preview slot is not the snapped grid frame")
+            p.expect(preview.layout.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists]],
+                     "preview layout \(preview.layout.columns.map(\.panes))")
+            p.expect(preview.label == "new column before library", "preview label is \(preview.label)")
+            // The snapped slot never overlaps another pane in the preview grid.
+            let overlapping = preview.frames.filter { $0.key != .browse && !$0.value.intersection(preview.slot).isEmpty }
+            p.expect(overlapping.isEmpty, "preview slot overlaps \(overlapping.keys)")
+        } else {
+            p.expect(false, "no drop preview for the library's left quarter")
+        }
+        return p.list
+    }
+
+    @MainActor static func snap(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let store = CustomizeStore()
+        let tree = window(fonts, store)
+        p.expect(tree.click(id: "customize") && store.isCustomizing, "the brush does not start Customize")
+        tree.update()
+        guard let grip = tree.point(ofID: "grip-browse") else { return p.list + ["no grip-browse"] }
+        _ = tree.pointerDown(at: grip)
+        tree.pointerMoved(to: Point(x: grip.x + 6, y: grip.y + 6))
+        tree.pointerMoved(to: Point(x: 340, y: 300))
+        tree.update()
+        p.expect(store.layout == PaneLayout.standard, "the layout changed before the drop")
+        p.expect(tree.point(ofID: "pane-drop-slot") != nil, "no snapped drop preview while dragging")
+        p.expect(tree.point(ofID: "pane-drag-card") != nil, "no lifted pane preview while dragging")
+        p.expect(tree.elementTree.contains("new column before library"), "the preview does not name its slot")
+        _ = tree.pointerUp(at: Point(x: 340, y: 300))
+        tree.update()
+        p.expect(store.layout.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists]],
+                 "drop landed at \(store.layout.columns.map(\.panes))")
+        p.expect(store.customization(.browsePanel).offset == .zero, "a pane took a pixel offset")
+        // Dragging a panel itself never moves it freely: its offset stays zero.
+        p.expect(!store.isCustomizing || store.customization(.browsePanel).offset == .zero, "panel offset")
+        store.isCustomizing = false
+        tree.update()
         return p.list
     }
 
@@ -229,6 +282,11 @@ enum CustomizeSelfTests {
         tree.update()
         p.expect(tree.point(ofID: "inspector") != nil, "no inspector while customizing")
         p.expect(tree.click(id: "nowPlayingTitle") && store.primary == .nowPlayingTitle, "click selected \(String(describing: store.primary))")
+        p.expect(tree.hasActiveAnimations, "the selected element's marching-ants outline does not animate")
+        let antsBefore = CustomizeSelfTests.render(tree)
+        _ = tree.tick(0.25)
+        let antsAfter = CustomizeSelfTests.render(tree)
+        p.expect(antsBefore != antsAfter, "the marching ants did not move between frames")
         p.expect(tree.click(id: "statusText", modifiers: .shift) && store.selected == [.nowPlayingTitle, .statusText],
                  "⇧-click gave \(store.selected)")
         tree.update()
