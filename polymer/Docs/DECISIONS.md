@@ -324,3 +324,14 @@ face may already have been made; add one line-pair per new decision.
 - Menus fade in and drop 3 pt over 0.13 s (meimei AppMenu); `.scale` (0.97) is left out: the display list has no scale transform.
 - i2s: the now-playing card follows meimei's `WeightedStack`: natural height up to 60% of the column (calibrated: 375 pt in a 780 pt window); back/forward use meimei's `NavigationSlide` (44 pt spring + fade, old page leaves at once) instead of a two-page slide.
 - Not done: the cover backdrop's 0.8 s crossfade (a full-window redraw per frame on the CPU), scale effects, the Mac present path (Timer at 120 Hz, CGImage per draw) which cannot be checked headlessly.
+
+## 2026-12-16: hostile input, byte conversion, Windows build
+
+- Float-to-byte conversions go through `byteClamped(_:)` (PolymerBase/Color.swift): comparisons instead of `min`/`max`, so NaN lands on 0 instead of trapping in `UInt8(_:)`. Used by the GPU batch compiler, glyph atlas, shader readback and colour emoji.
+- Decoders never trust sizes from files: `Zlib.decompress(_:limit:)` stops at the expected output size; PNG validates IHDR length, bit depth/colour type and caps 32768 px per side and 2^26 pixels before inflating; AIFF sample rates outside 1 Hz-10 MHz are ignored (was an Int overflow); FLAC caps its up-front reserve (was a 118 GB allocation on a damaged header). Both crashes were found by the new `fuzz.*` checks: fixed-seed byte flips, truncations and splices over generated files and the image fixtures, identical on every OS.
+- WASAPI COM headers are not in Swift's WinSDK module map, so a tiny C target (`PolymerWindowsC`, header only, Windows only) includes them. Chosen over hand-written vtable declarations: fewer lines, and the SDK stays the source of truth.
+- Function keys: backends name them "f1"..."f12" and `KeyEquivalent` uses AppKit's characters (F1 = U+F704), so `.keyboardShortcut("cmd+f5")` means the same on both OSes.
+- Window callbacks that can arrive off the UI thread (Win32 window procs, the Mac legacy timer) fall back (DefWindowProcW, or a hop to the main queue) instead of `MainActor.assumeIsolated` trapping.
+- `MetalOffscreen.makeDevice()`/`readBitmap` exist on every OS (nil off Apple) so shared checks need no `#if`.
+- App executables link with an 8 MB main-thread stack on Windows (`-Xlinker /STACK:8388608`, see `i2s/Package.swift`), matching macOS. Windows' 1 MB default overflowed in 28 i2s self-tests: a debug view-tree update recurses ~370 frames. Apps built on Polymer should copy that line.
+- Commits are no longer GPG-signed (owner, 2026-12-16): signing needed the owner at the PC to type a passphrase, which left finished work uncommitted. Author stays `xpgr`, no AI attribution.

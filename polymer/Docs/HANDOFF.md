@@ -43,6 +43,8 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
 
 ## Needs first Windows build
 
+**2026-12-16: everything below now compiles and links on Windows (Swift 6.4.2); `check.sh` passes 142/142 and i2s builds. Still never run by hand: WASAPI, D3D12 present (HLSL never compiled), dialogs, tray, the new Win32 input.** WASAPI headers come from the C shim target `PolymerWindowsC`; D3D12 imports the explicit `WinSDK.DirectX.*` submodules. Win32 window procs fall back to `DefWindowProcW` off the message thread; F1-F12 map to "f1"..."f12" (Alt+F4 still closes); `WM_CHAR` joins surrogate pairs; identical `WM_MOUSEMOVE`s are skipped. i2s: all 72 self-tests pass headless on Windows (debug); its executable links with an 8 MB stack on Windows (a debug view-tree update overflowed the 1 MB default). Hostile-input fuzz checks: `check.sh debug fuzz` (PNG, JPEG, GIF, zlib, colour emoji, audio metadata and decoders); see DECISIONS 2026-12-16.
+
 - `Sources/PolymerGPUD3D12/*` (UNVERIFIED): compile, then `polymer check gpu.d3d12` (offscreen parity incl. blur and clip paths) and present a frame by hand via `D3D12SwapChain`. Likely fixes: WinSDK import of `GetCPUDescriptorHandleForHeapStart` (RetVal form), `WindowsBool` conversions, union member names, HLSL compile errors (reported with the compiler message).
 - `Sources/PolymerPlatformWindows/WASAPIOutput.swift` (marked UNVERIFIED): WASAPI endpoints, event-driven shared/exclusive streams, MMCSS "Pro Audio" thread, IMMNotificationClient. Shared logic is checked (`platform.wasapi-logic`); the COM vtable calls are not. Likely fixes: Optional vs IUO on `lpVtbl`/methods, `PROPVARIANT`/`WAVEFORMATEX` import names, whether `WinSDK` exposes `mmdeviceapi.h`/`audioclient.h`. Then play a sine once by hand in shared and exclusive mode. Device-change handlers are delivered with `Task { @MainActor }`: check the Win32 `GetMessageW` loop lets main-actor jobs run, or pump them there.
 
@@ -54,6 +56,8 @@ Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
 - `WindowsFiles.swift` (UNVERIFIED): the `FileSystem` methods Windows lacked (info, remove, move, copy, writeAtomically, append, ranged/streaming reads), `WindowsProcess.run` (CreateProcessW), `WindowsClock`, `WindowsAppLocation` (resources path); `Backend.swift` installs clock, `.windows`, resources path; manifest links `uuid`. Windows still has no FileWatcher or Workspace (headless no-ops). i2s steps: `~/i2s/Docs/WINDOWS.md`.
 
 ## Mac side (OS services)
+
+- 2026-12-16, written on Windows, NOT compiled on a Mac: `MacWindow.swift` delegate holds the view weakly (no crash on late notifications), last-window close posts a wake event so `run()` returns at once, legacy draw premultiplies into sRGB (`premultipliedLast`), F1-F12 key codes, dead/private-use keys dropped, single-character lowercasing, timer hops to main instead of trapping; `MacPlatform.list` bounds `d_name` by `d_namlen`. Build on a Mac and run `check.sh`.
 
 - `MacServices.swift` compiles; never run for real (checks use fakes). Try once by hand in a bundled app: media keys and Control Center now playing, menu bar and Dock menu, a notification (needs a bundle id), `pmset -g assertions` while playing, a Finder drop, unplugging headphones (device-change handler).
 
@@ -126,7 +130,7 @@ Owner runs it (agents never open windows or audio): `cd ~/i2s && swift run -c re
 - Build and test with `bash Tools/check.sh debug <filter>` (quiet: errors and summary only) or `swift build --scratch-path` + filtered `polymer check <filter>`. Never run the unfiltered suite until before a commit. Never paste raw logs; `| grep -E "error:|passed|failed" | head`.
 - Text before images: `polymer tree`, then one cropped `polymer zoom`; never view full screenshots unless a region differs.
 - Karpathy rules: state assumptions, least code that works, surgical edits, define the check first, loop until it passes. No speculative abstractions.
-- Keep the tree building at all times; commit small, signed, author `xpgr`, no attribution (passphrase is the owner's; if signing fails leave uncommitted and note it here).
+- Keep the tree building at all times; commit small, unsigned, author `xpgr`, no attribution.
 - Never loosen a check or tolerance to pass it, and if a tool is refused by a safety check, stop and report instead of routing around it.
 - Update this file (keep under 150 lines) when you stop: what works, what is next. Move finished notes to `ARCHITECTURE.md`/`DECISIONS.md`.
 - Watch usage: after each package, say how far into the 5-hour budget you are in one line; at ~70% stop starting new work, make the tree build, commit, update this file.

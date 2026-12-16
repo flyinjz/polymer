@@ -5,8 +5,25 @@ import WinSDK
 // Linked for the main-queue handle below: main-actor jobs (tasks, timers) run on
 // libdispatch's main queue, which nothing drains in a plain Win32 message loop.
 import Dispatch
+import Synchronization
 import PolymerBase
 import PolymerPlatform
+
+/// The thread that runs the message loop (the main actor's). Window procedures enter
+/// the main actor only on it; a message sent from any other thread gets DefWindowProcW.
+let win32MessageThread = Atomic<DWORD>(0)
+
+/// Records the calling (main-actor) thread as the message thread; done before the first
+/// window is created, since CreateWindowExW sends its first messages straight away.
+@MainActor func claimWin32MessageThread() {
+    win32MessageThread.store(GetCurrentThreadId(), ordering: .relaxed)
+}
+
+/// True on the message-loop thread, where window procedures may assume the main actor.
+func onWin32MessageThread() -> Bool {
+    let owner = win32MessageThread.load(ordering: .relaxed)
+    return owner != 0 && owner == GetCurrentThreadId()
+}
 
 // MARK: - Windows Clipboard
 
@@ -115,6 +132,10 @@ private final class Win32WindowState: WindowSession {
     var hwnd: HWND?
     var scale: Double = 1.0
     var trackingMouseLeave: Bool = false
+    /// lParam of the last WM_MOUSEMOVE: Windows repeats moves with an unchanged position.
+    var lastMoveLParam: LPARAM?
+    /// The first half of a surrogate pair from WM_CHAR, waiting for the second.
+    var highSurrogate: UInt32?
     var timerRunning: Bool = false
     var lastTickCounter: Int64 = 0
     var perfFrequency: Double = 1.0
@@ -273,7 +294,9 @@ private final class Win32WindowState: WindowSession {
 
     func setFloating(_ floating: Bool) {
         guard let hwnd else { return }
-        _ = SetWindowPos(hwnd, floating ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
+        // HWND_TOPMOST is (HWND)-1 and HWND_NOTOPMOST (HWND)-2; the importer drops both macros.
+        let after = HWND(bitPattern: floating ? -1 : -2)
+        _ = SetWindowPos(hwnd, after, 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
     }
 
     var isFloating: Bool {
@@ -415,6 +438,7 @@ private enum Win32WindowHost {
     }
 
     static func open(options: WindowOptions, handlers: WindowHandlers) throws -> Win32WindowState {
+        claimWin32MessageThread()
         let hInstance = GetModuleHandleW(nil)
         let wideClass = Array(className.utf16) + [0]
 
@@ -515,6 +539,7 @@ private enum Win32WindowHost {
     /// a message or main-queue work arrives. Returns when the last window is destroyed.
     static func runLoop() {
         guard !windows.isEmpty else { return }
+        claimWin32MessageThread()
         // UNVERIFIED: written without a Windows compiler.
         let mainQueue = dispatchMainQueueHandle()
         var msg = MSG()
@@ -601,6 +626,10 @@ private enum Win32WindowHost {
             if vk >= 0x41 && vk <= 0x5A {
                 let lower = String(Unicode.Scalar(vk + 32)!)
                 return (lower, lower)
+            }
+            if vk >= 0x70 && vk <= 0x7B { // VK_F1...VK_F12: "f1"..."f12", U+F704...U+F70F as AppKit.
+                let n = vk - 0x6F
+                return ("f\(n)", String(Unicode.Scalar(0xF703 + n)!))
             }
             return nil
         }
@@ -704,6 +733,9 @@ private enum Win32WindowHost {
             return 1
 
         case UINT(WM_MOUSEMOVE):
+            // Windows sends moves without motion (after clicks, key presses, window changes).
+            if lParam == state.lastMoveLParam { return 0 }
+            state.lastMoveLParam = lParam
             if !state.trackingMouseLeave {
                 var tme = TRACKMOUSEEVENT()
                 tme.cbSize = DWORD(MemoryLayout<TRACKMOUSEEVENT>.size)
@@ -720,6 +752,7 @@ private enum Win32WindowHost {
 
         case UINT(WM_MOUSELEAVE):
             state.trackingMouseLeave = false
+            state.lastMoveLParam = nil
             state.onEvent(.pointerExited)
             state.scheduleRender()
             state.syncAnimationTimer()
@@ -820,11 +853,21 @@ private enum Win32WindowHost {
                 state.onEvent(.key(ev))
                 state.scheduleRender()
                 state.syncAnimationTimer()
-                return 0
+                // Alt+F4 still reaches DefWindowProcW, which closes the window.
+                if !(mods.option && wParam == WPARAM(VK_F4)) { return 0 }
             }
 
         case UINT(WM_CHAR):
-            let codeUnit = UInt32(truncatingIfNeeded: wParam)
+            var codeUnit = UInt32(truncatingIfNeeded: wParam)
+            // Characters past U+FFFF (emoji) arrive as two WM_CHARs, a UTF-16 surrogate pair.
+            if codeUnit >= 0xD800 && codeUnit <= 0xDBFF {
+                state.highSurrogate = codeUnit
+                return 0
+            }
+            if codeUnit >= 0xDC00 && codeUnit <= 0xDFFF, let high = state.highSurrogate {
+                codeUnit = 0x10000 + ((high - 0xD800) << 10) + (codeUnit - 0xDC00)
+            }
+            state.highSurrogate = nil
             if codeUnit >= 0x20 && codeUnit != 0x7F, let scalar = Unicode.Scalar(codeUnit) {
                 let text = String(scalar)
                 let mods = currentModifiers()
@@ -894,6 +937,7 @@ private enum Win32WindowHost {
 
 private let polymerWin32WndProc: WNDPROC = { hwnd, uMsg, wParam, lParam in
     guard let hwnd else { return 0 }
+    guard onWin32MessageThread() else { return DefWindowProcW(hwnd, uMsg, wParam, lParam) }
     let bits = Int(bitPattern: hwnd)
     return MainActor.assumeIsolated {
         Win32WindowHost.handleMessage(hwnd: HWND(bitPattern: bits)!, uMsg: uMsg, wParam: wParam, lParam: lParam)

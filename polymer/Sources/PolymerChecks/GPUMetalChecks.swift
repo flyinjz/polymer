@@ -136,7 +136,7 @@ func gpuSceneDifferences(_ gpu: Bitmap, _ cpu: Bitmap) -> (probes: [(String, Int
 
         // Frames in flight: eight frames submitted back to back without waiting, each
         // rewriting the path atlas with a different shape. Each must show its own shape.
-        guard let device = MetalGPUDevice() else { return }
+        guard let device = MetalOffscreen.makeDevice() else { return }
         let compiler = DisplayListCompiler()
         var pending: [(DisplayList, any GPUTexture)] = []
         for f in 0..<8 {
@@ -152,7 +152,7 @@ func gpuSceneDifferences(_ gpu: Bitmap, _ cpu: Bitmap) -> (probes: [(String, Int
         }
         var worstFrame = 0.0
         for (l, target) in pending {
-            guard let got = device.readBitmap(target) else { c.expect(false, "frame reads back"); return }
+            guard let got = MetalOffscreen.readBitmap(device, target) else { c.expect(false, "frame reads back"); return }
             var cv = Canvas(width: l.width, height: l.height, scale: 1, background: bg)
             cv.draw(l)
             let want = cv.bitmap

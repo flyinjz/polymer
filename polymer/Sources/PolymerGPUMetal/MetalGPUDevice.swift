@@ -549,6 +549,13 @@ public final class MetalGPUDevice: GPUDevice {
 }
 
 public enum MetalOffscreen {
+    /// The default Metal device, or nil without Metal.
+    public static func makeDevice() -> (any GPUDevice)? { MetalGPUDevice() }
+    /// Reads a texture of a `makeDevice()` device back as straight-alpha RGBA.
+    public static func readBitmap(_ device: any GPUDevice, _ texture: any GPUTexture) -> Bitmap? {
+        (device as? MetalGPUDevice)?.readBitmap(texture)
+    }
+
     /// Renders `list` through `DisplayListCompiler` on the default Metal device into an
     /// offscreen texture and returns it as a straight-alpha RGBA bitmap, or nil without Metal.
     public static func render(_ list: DisplayList, background: Color = .clear) -> Bitmap? {
@@ -624,6 +631,10 @@ public enum MetalBackend {
 }
 
 public enum MetalOffscreen {
+    /// Metal exists only on Apple platforms; elsewhere this is always nil.
+    public static func makeDevice() -> (any GPUDevice)? { nil }
+    public static func readBitmap(_ device: any GPUDevice, _ texture: any GPUTexture) -> Bitmap? { nil }
+
     /// Metal exists only on Apple platforms; elsewhere this is always nil.
     public static func render(_ list: DisplayList, background: Color = .clear) -> Bitmap? { nil }
 }

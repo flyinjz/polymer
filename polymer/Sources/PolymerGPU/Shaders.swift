@@ -791,9 +791,9 @@ public enum SoftwareGPURasterizer {
             let a = fb[i + 3]
             let inv: Float = a > 0 ? 1.0 / a : 0.0
             for c in 0..<3 {
-                out[i + c] = UInt8(min(max(fb[i + c] * inv * 255.0 + 0.5, 0.0), 255.0))
+                out[i + c] = byteClamped(fb[i + c] * inv * 255.0)
             }
-            out[i + 3] = UInt8(min(max(a * 255.0 + 0.5, 0.0), 255.0))
+            out[i + 3] = byteClamped(a * 255.0)
         }
         return Bitmap(width: w, height: h, pixels: out)
     }

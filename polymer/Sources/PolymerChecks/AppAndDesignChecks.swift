@@ -233,6 +233,12 @@ public let appAndDesignChecks: [Check] = [
         }
         c.expectEqual(probe.saves, 1, "save ran once")
 
+        // Function keys: both backends name them "f1"..."f12"; AppKit's characters (F1 is U+F704).
+        c.expectEqual(KeyPress("cmd+f5")?.key, KeyEquivalent("\u{F708}"), "F5 parses as a shortcut key")
+        c.expect(KeyPress("f13") == nil, "only F1 to F12 are named")
+        let f12 = WindowHost.keyPress(from: WindowKeyEvent(key: "f12"))
+        c.expectEqual(f12?.key, KeyEquivalent("\u{F70F}"), "a backend's f12 arrives as F12")
+
         // Disabled command rejection via both execute and shortcut.
         probe.canSave = false
         c.expect(!registry.execute("file.save"), "disabled command rejected by execute")

@@ -34,7 +34,7 @@ public struct KeyEquivalent: Hashable, Sendable, ExpressibleByExtendedGraphemeCl
         ("deleteforward", .deleteForward), ("home", .home), ("end", .end), ("pageup", .pageUp),
         ("pagedown", .pageDown), ("clear", .clear), ("escape", .escape), ("delete", .delete),
         ("tab", .tab), ("space", .space), ("return", .return),
-    ]
+    ] + (1...12).map { ("f\($0)", KeyEquivalent(Character(Unicode.Scalar(0xF703 + UInt32($0))!))) } // F1 is U+F704, as AppKit
 }
 
 /// Modifier keys held during a key press (SwiftUI's `EventModifiers`).

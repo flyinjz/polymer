@@ -91,6 +91,7 @@ final class WindowsServiceWindow {
     /// A hidden top-level popup (not message-only, so it can own the tray menu).
     func window() -> HWND? {
         if let hwnd { return hwnd }
+        claimWin32MessageThread()
         let instance = GetModuleHandleW(nil)
         let className = wide("PolymerServiceWindow")
         var wc = WNDCLASSEXW()
@@ -237,8 +238,10 @@ final class WindowsServiceWindow {
 
 private let polymerServiceWndProc: WNDPROC = { hwnd, msg, wParam, lParam in
     guard let hwnd else { return 0 }
+    guard onWin32MessageThread() else { return DefWindowProcW(hwnd, msg, wParam, lParam) }
+    let bits = Int(bitPattern: hwnd)
     return MainActor.assumeIsolated {
-        WindowsServiceWindow.shared.handle(hwnd, msg, wParam, lParam)
+        WindowsServiceWindow.shared.handle(HWND(bitPattern: bits)!, msg, wParam, lParam)
     }
 }
 

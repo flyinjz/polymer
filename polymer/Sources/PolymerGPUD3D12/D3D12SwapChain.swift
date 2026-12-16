@@ -10,6 +10,9 @@ import PolymerGPU
 
 #if os(Windows)
 import WinSDK
+import WinSDK.DirectX.Direct3D11
+import WinSDK.DirectX.Direct3D12
+import WinSDK.DirectX._DXGI
 
 public final class D3D12SwapChain {
     public static let bufferCount = 3

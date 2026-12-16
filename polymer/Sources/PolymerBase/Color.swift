@@ -59,12 +59,23 @@ public enum SRGB {
 
     /// Linear to 8-bit sRGB, rounded. Table of 4096 entries plus interpolation-free lookup.
     @inlinable public static func encode8(_ v: Float) -> UInt8 {
-        let i = Int(min(max(v, 0), 1) * 4095 + 0.5)
+        // Comparisons, not min/max: NaN fails both and lands on 0 instead of trapping in Int().
+        let i = v > 0 ? (v < 1 ? Int(v * 4095 + 0.5) : 4095) : 0
         return encodeTable[i]
     }
     public static let encodeTable: [UInt8] = (0..<4096).map {
         UInt8(min(max(encode(Double($0) / 4095) * 255 + 0.5, 0), 255))
     }
+}
+
+/// A value on the 0...255 scale to a rounded byte. NaN and negatives give 0,
+/// values at or above 254.5 give 255. Never traps.
+@inlinable @inline(__always) public func byteClamped(_ v: Float) -> UInt8 {
+    v > 0 ? (v < 254.5 ? UInt8(v + 0.5) : 255) : 0
+}
+/// Double version of `byteClamped(_:)`.
+@inlinable @inline(__always) public func byteClamped(_ v: Double) -> UInt8 {
+    v > 0 ? (v < 254.5 ? UInt8(v + 0.5) : 255) : 0
 }
 
 /// x^y for x > 0 without Foundation: exp(y * ln x).

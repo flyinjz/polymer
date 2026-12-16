@@ -179,7 +179,7 @@ public final class DisplayListCompiler {
         let tex = device.makeTexture(width: width, height: height, format: .r8Unorm,
                                      usage: [.sampled, .transferDst], label: "Coverage(\(width)x\(height))")
         var bytes = [UInt8](repeating: 0, count: width * height)
-        for i in 0..<bytes.count { bytes[i] = UInt8(min(max(coverage[i] * 255.0 + 0.5, 0.0), 255.0)) }
+        for i in 0..<bytes.count { bytes[i] = byteClamped(coverage[i] * 255.0) }
         bytes.withUnsafeBytes { raw in
             tex.upload(bytes: raw, bytesPerRow: width, region: PixelRect(x: 0, y: 0, width: width, height: height))
         }

@@ -254,10 +254,10 @@ public struct ColorGlyphTable: Equatable, Sendable {
         for palette in palettes {
             for idx in 0..<numEntries {
                 let c = idx < palette.count ? palette[idx] : .clear
-                let b = UInt8(min(max((c.blue * 255.0).rounded(), 0.0), 255.0))
-                let g = UInt8(min(max((c.green * 255.0).rounded(), 0.0), 255.0))
-                let r = UInt8(min(max((c.red * 255.0).rounded(), 0.0), 255.0))
-                let a = UInt8(min(max((c.opacity * 255.0).rounded(), 0.0), 255.0))
+                let b = byteClamped(c.blue * 255.0)
+                let g = byteClamped(c.green * 255.0)
+                let r = byteClamped(c.red * 255.0)
+                let a = byteClamped(c.opacity * 255.0)
                 out.append(b)
                 out.append(g)
                 out.append(r)

@@ -634,7 +634,7 @@ public let designWidgetChecks: [Check] = [
         let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
         c.expect(worst <= 17 * 3 + 2, "a frame evaluates at most a few bodies per visible row (worst \(worst))")
         c.expectEqual(countLines(tree.elementTree, "TableRowView"), 17, "built rows stay bounded after scrolling 2,100pt")
-        c.note(String(format: "table 100k rows: %.3f ms per scrolled frame (scroll + render, 640x400)", ms / 300))
+        c.note("table 100k rows: \(Format.decimal(ms / 300, places: 3)) ms per scrolled frame (scroll + render, 640x400)")
     },
 
     Check("design.menu") { c in

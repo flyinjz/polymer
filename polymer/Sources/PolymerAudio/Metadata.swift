@@ -1201,7 +1201,7 @@ public enum AudioMetadataParser {
                     let sr = AIFFDecoder.decodeExtended80(bytes, at: bodyStart + 8)
                     if ch > 0 { meta.channels = ch }
                     if bps > 0 { meta.bitDepth = bps }
-                    if sr > 0 && sr.isFinite {
+                    if sr >= 1 && sr <= 10_000_000 {
                         meta.sampleRate = Int(sr.rounded())
                         if frames > 0 {
                             meta.durationSeconds = Double(frames) / sr

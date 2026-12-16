@@ -170,40 +170,53 @@ enum MacWindowGeometry {
 
 @MainActor
 private final class MacWindowDelegate: NSObject, NSWindowDelegate {
-    private unowned let hostView: MacPolymerView
+    // Weak: the view owns this delegate, and AppKit can still send it notifications
+    // (resign key, backing changes) after the view is gone; unowned would crash there.
+    private weak var hostView: MacPolymerView?
 
     init(hostView: MacPolymerView) {
         self.hostView = hostView
     }
 
     func windowDidResize(_ notification: Notification) {
-        hostView.emitResize()
+        hostView?.emitResize()
     }
 
     func windowDidChangeBackingProperties(_ notification: Notification) {
-        hostView.emitResize()
+        hostView?.emitResize()
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        hostView.emitFrameChanged()
+        hostView?.emitFrameChanged()
     }
 
     func windowDidMove(_ notification: Notification) {
-        hostView.emitFrameChanged()
+        hostView?.emitFrameChanged()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        hostView.emit(.focusChanged(true))
+        hostView?.emit(.focusChanged(true))
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        hostView.emit(.focusChanged(false))
+        hostView?.emit(.focusChanged(false))
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard let hostView else { return }
         hostView.shutdown()
         MacWindowGeometry.open.removeAll { $0 === hostView }
-        if MacWindowGeometry.open.isEmpty { NSApplication.shared.stop(nil) }
+        if MacWindowGeometry.open.isEmpty {
+            let app = NSApplication.shared
+            app.stop(nil)
+            // stop() only takes effect after the next event; post one so run() returns now.
+            if let wake = NSEvent.otherEvent(
+                with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0
+            ) {
+                app.postEvent(wake, atStart: false)
+            }
+        }
     }
 }
 
@@ -227,6 +240,8 @@ final class MacPolymerView: NSView, WindowSession {
     private var animationTimer: Timer?
     private var lastTickTimestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var closedDispatched = false
+    /// Frames are sRGB; made once rather than per draw.
+    private static let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     /// Legacy path: the last rendered frame, drawn from in `draw(_:)`; nil when it must be rendered again.
     private var frameBuffer: FrameBuffer?
     private var renderScheduled = false
@@ -538,8 +553,12 @@ final class MacPolymerView: NSView, WindowSession {
         if want && animationTimer == nil {
             lastTickTimestamp = ProcessInfo.processInfo.systemUptime
             let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.handleTick()
+                // Added to the main run loop, so this fires on the main thread; hop there
+                // rather than trap if that ever changes.
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.handleTick() }
+                } else {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.handleTick() } }
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
@@ -580,23 +599,39 @@ final class MacPolymerView: NSView, WindowSession {
         let x1 = min(fb.width, Int((Double(dirtyRect.maxX) * s).rounded(.up))), y1 = min(fb.height, Int((Double(dirtyRect.maxY) * s).rounded(.up)))
         guard x0 < x1, y0 < y1 else { return }
         let w = x1 - x0, h = y1 - y0
+        guard fb.pixels.count >= fb.width * fb.height * 4 else { return }
+        // CoreGraphics composites premultiplied alpha natively; straight alpha makes it
+        // convert (and log) on every draw. Premultiply while copying the dirty rows.
         var data = Data(count: w * h * 4)
-        data.withUnsafeMutableBytes { dst in
-            fb.pixels.withUnsafeBytes { src in
+        data.withUnsafeMutableBytes { dstRaw in
+            fb.pixels.withUnsafeBytes { srcRaw in
+                let dst = dstRaw.bindMemory(to: UInt8.self), src = srcRaw.bindMemory(to: UInt8.self)
                 for row in 0..<h {
-                    (dst.baseAddress! + row * w * 4).copyMemory(from: src.baseAddress! + ((y0 + row) * fb.width + x0) * 4, byteCount: w * 4)
+                    var s = ((y0 + row) * fb.width + x0) * 4, d = row * w * 4
+                    for _ in 0..<w {
+                        let a = UInt32(src[s + 3])
+                        if a == 255 {
+                            dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]
+                        } else {
+                            dst[d] = UInt8((UInt32(src[s]) * a + 127) / 255)
+                            dst[d + 1] = UInt8((UInt32(src[s + 1]) * a + 127) / 255)
+                            dst[d + 2] = UInt8((UInt32(src[s + 2]) * a + 127) / 255)
+                        }
+                        dst[d + 3] = UInt8(a)
+                        s += 4; d += 4
+                    }
                 }
             }
         }
         guard let provider = CGDataProvider(data: data as CFData) else { return }
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue).union(.byteOrder32Big)
         guard let image = CGImage(
             width: w,
             height: h,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: w * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: Self.srgb,
             bitmapInfo: bitmapInfo,
             provider: provider,
             decode: nil,
@@ -734,9 +769,27 @@ final class MacPolymerView: NSView, WindowSession {
         case 116: keyName = "pageup"
         case 121: keyName = "pagedown"
         case 49: keyName = "space"
+        case 122: keyName = "f1"
+        case 120: keyName = "f2"
+        case 99: keyName = "f3"
+        case 118: keyName = "f4"
+        case 96: keyName = "f5"
+        case 97: keyName = "f6"
+        case 98: keyName = "f7"
+        case 100: keyName = "f8"
+        case 101: keyName = "f9"
+        case 109: keyName = "f10"
+        case 103: keyName = "f11"
+        case 111: keyName = "f12"
         default:
-            guard let raw = event.charactersIgnoringModifiers, !raw.isEmpty else { return nil }
-            keyName = raw.lowercased()
+            // Dead keys give an empty string (composition needs NSTextInputClient). Other
+            // function keys are private-use characters (U+F700–U+F8FF) with no name: dropped.
+            guard let raw = event.charactersIgnoringModifiers, raw.count == 1,
+                  let scalar = raw.unicodeScalars.first,
+                  !(0xF700...0xF8FF).contains(scalar.value) else { return nil }
+            // lowercased() can turn one character into several ("İ" → "i̇"): keep one.
+            let lower = raw.lowercased()
+            keyName = lower.count == 1 ? lower : raw
         }
         return WindowKeyEvent(
             key: keyName,

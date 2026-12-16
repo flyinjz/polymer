@@ -843,7 +843,8 @@ public enum FLACDecoder {
         var reader = FLACBitReader(data, byteOffset: pos)
         var rawInts: [Int32] = []
         if info.totalSamples > 0 {
-            rawInts.reserveCapacity(info.totalSamples * info.channels)
+            // The header count is a hint, not a promise: cap what it can reserve up front.
+            rawInts.reserveCapacity(min(info.totalSamples * info.channels, 1 << 24))
         }
 
         var channelBuffers: [[Int64]] = (0..<info.channels).map { _ in

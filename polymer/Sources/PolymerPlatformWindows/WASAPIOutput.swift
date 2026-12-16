@@ -11,6 +11,7 @@
 // or on which macros the importer keeps; avrt.dll is loaded at run time like dwmapi.dll.
 #if os(Windows)
 import WinSDK
+import PolymerWindowsC
 import PolymerPlatform
 import Synchronization
 

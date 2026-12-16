@@ -17,6 +17,12 @@ import PolymerGPU
 
 #if os(Windows)
 import WinSDK
+// DirectX is an explicit submodule of WinSDK: `import WinSDK` alone leaves it out.
+// Direct3D11 owns DXGI and d3dcommon (DXGI_FORMAT, ID3DBlob, IDXGIFactory4).
+import WinSDK.DirectX.Direct3D11
+import WinSDK.DirectX.Direct3D12
+import WinSDK.DirectX._DXGI
+import WinSDK.DirectX.D3DCompiler
 
 /// Registers Direct3D 12 with `GPUBackends`; the Windows backend install calls this once.
 public enum D3D12Backend {

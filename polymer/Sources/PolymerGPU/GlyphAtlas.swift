@@ -246,7 +246,7 @@ public final class GlyphAtlasPage {
             let srcRow = row * rect.width
             for col in 0..<rect.width {
                 let v = coverage[srcRow + col]
-                pixels[dstRow + col] = UInt8(min(max(v * 255.0 + 0.5, 0.0), 255.0))
+                pixels[dstRow + col] = byteClamped(v * 255.0)
             }
         }
         dirtyRects.append(PixelRect(x: px0, y: py0, width: px1 - px0, height: py1 - py0))

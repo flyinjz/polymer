@@ -24,7 +24,12 @@ let package = Package(
         // Backends are the only place `#if os(...)` is allowed.
         .target(name: "PolymerPlatform", dependencies: ["PolymerBase"]),
         // uuid: the FOLDERID_*, CLSID_* and IID_* GUIDs WindowsServices uses (UNVERIFIED: may already be autolinked).
-        .target(name: "PolymerPlatformWindows", dependencies: ["PolymerPlatform"],
+        // PolymerWindowsC: the SDK headers the WinSDK module leaves out (mmdeviceapi.h, audioclient.h).
+        .target(name: "PolymerWindowsC"),
+        .target(name: "PolymerPlatformWindows", dependencies: [
+                    "PolymerPlatform",
+                    .target(name: "PolymerWindowsC", condition: .when(platforms: [.windows])),
+                ],
                 linkerSettings: [.linkedLibrary("uuid", .when(platforms: [.windows]))]),
         .target(name: "PolymerPlatformMac", dependencies: ["PolymerPlatform"]),
         .target(name: "PolymerPlatformLinux", dependencies: ["PolymerPlatform"]),

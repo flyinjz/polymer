@@ -116,6 +116,9 @@ public struct ImageError: Error, Sendable, CustomStringConvertible {
 
 public enum PNG {
     static let signature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    /// Size limits for decoding, so a hostile header cannot ask for gigabytes.
+    public static let maxSide = 1 << 15
+    public static let maxPixels = 1 << 26
 
     public static func decode(_ data: [UInt8]) throws(ImageError) -> Bitmap {
         guard data.count > 8, Array(data[0..<8]) == signature else { throw ImageError("not a PNG file") }
@@ -131,6 +134,7 @@ public enum PNG {
             guard body + len + 4 <= data.count else { throw ImageError("chunk \(type) runs past the end") }
             switch type {
             case "IHDR":
+                guard len >= 13 else { throw ImageError("IHDR chunk is \(len) bytes; it must be 13") }
                 width = Int(data.u32(at: body)); height = Int(data.u32(at: body + 4))
                 depth = Int(data[body + 8]); colorType = Int(data[body + 9]); interlace = Int(data[body + 12])
             case "PLTE": palette = Array(data[body..<body + len])
@@ -152,14 +156,18 @@ public enum PNG {
         case 6: channels = 4
         default: throw ImageError("unknown colour type \(colorType)")
         }
-        guard depth == 8 || depth == 16 || (depth < 8 && (colorType == 0 || colorType == 3)) else {
+        let lowDepth = depth == 1 || depth == 2 || depth == 4
+        guard (depth == 8) || (depth == 16 && colorType != 3) || (lowDepth && (colorType == 0 || colorType == 3)) else {
             throw ImageError("bit depth \(depth) with colour type \(colorType) is not supported")
         }
-        let raw: [UInt8]
-        do { raw = try Zlib.decompress(idat) } catch { throw ImageError(error.description) }
+        guard width <= maxSide, height <= maxSide, width * height <= maxPixels else {
+            throw ImageError("image is \(width)x\(height); the largest supported is \(maxSide) a side and \(maxPixels) pixels")
+        }
         let bitsPerPixel = channels * depth
         let stride = (width * bitsPerPixel + 7) / 8
         let bpp = max(1, bitsPerPixel / 8)
+        let raw: [UInt8]
+        do { raw = try Zlib.decompress(idat, limit: (stride + 1) * height) } catch { throw ImageError(error.description) }
         guard raw.count >= (stride + 1) * height else { throw ImageError("image data too short") }
         var rows = [UInt8](repeating: 0, count: stride * height)
         try unfilter(raw, into: &rows, stride: stride, height: height, bpp: bpp)

@@ -38,15 +38,16 @@ public struct CompressionError: Error, Sendable, CustomStringConvertible {
 }
 
 public enum Zlib {
-    /// Decompresses a zlib stream.
-    public static func decompress(_ data: [UInt8]) throws(CompressionError) -> [UInt8] {
+    /// Decompresses a zlib stream. `limit` caps the output size so a small hostile
+    /// file cannot expand into gigabytes; past it the stream is rejected.
+    public static func decompress(_ data: [UInt8], limit: Int = Int.max) throws(CompressionError) -> [UInt8] {
         guard data.count >= 6 else { throw CompressionError("zlib stream too short") }
         let cmf = data[0], flg = data[1]
         guard cmf & 0x0F == 8, (UInt16(cmf) << 8 | UInt16(flg)) % 31 == 0 else {
             throw CompressionError("not a zlib stream (bad header)")
         }
         guard flg & 0x20 == 0 else { throw CompressionError("preset dictionaries are not supported") }
-        var inflater = Inflater(data, start: 2)
+        var inflater = Inflater(data, start: 2, limit: limit)
         let out = try inflater.run()
         let p = inflater.bytePosition
         let expected = data.u32(at: p)
@@ -98,8 +99,12 @@ struct Inflater {
     var bitBuf: UInt32 = 0
     var bitCount = 0
     var out: [UInt8] = []
+    let limit: Int
 
-    init(_ src: [UInt8], start: Int) { self.src = src; pos = start; out.reserveCapacity(src.count * 4) }
+    init(_ src: [UInt8], start: Int, limit: Int = Int.max) {
+        self.src = src; pos = start; self.limit = limit
+        out.reserveCapacity(min(limit, src.count * 4))
+    }
 
     /// Byte position after the last fully consumed byte (for the trailer).
     var bytePosition: Int { pos - bitCount / 8 }
@@ -167,6 +172,7 @@ struct Inflater {
         guard len == ~nlen & 0xFFFF else { throw CompressionError("stored block length mismatch") }
         pos += 4
         guard pos + len <= src.count else { throw CompressionError("data ended early") }
+        guard out.count + len <= limit else { throw CompressionError("output larger than expected") }
         out.append(contentsOf: src[pos..<pos + len])
         pos += len
     }
@@ -204,7 +210,10 @@ struct Inflater {
     mutating func codes(_ lit: Huffman, _ dist: Huffman) throws(CompressionError) {
         while true {
             var sym = try decode(lit)
-            if sym < 256 { out.append(UInt8(sym)); continue }
+            if sym < 256 {
+                guard out.count < limit else { throw CompressionError("output larger than expected") }
+                out.append(UInt8(sym)); continue
+            }
             if sym == 256 { return }
             sym -= 257
             guard sym < 29 else { throw CompressionError("bad length symbol") }
@@ -213,6 +222,7 @@ struct Inflater {
             guard ds < 30 else { throw CompressionError("bad distance symbol") }
             let d = Inflater.distBase[ds] + (try bits(Inflater.distExtra[ds]))
             guard d <= out.count else { throw CompressionError("distance too far back") }
+            guard out.count + len <= limit else { throw CompressionError("output larger than expected") }
             var k = out.count - d
             let end = k + len
             while k < end { out.append(out[k]); k += 1 }

@@ -54,8 +54,9 @@ public struct MacFileSystem: FileSystem {
         defer { closedir(dir) }
         var names: [String] = []
         while let e = readdir(dir) {
+            // Bounded by d_namlen: never read past the fixed-size field.
             let name = withUnsafeBytes(of: e.pointee.d_name) { raw in
-                String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
+                String(decoding: raw.prefix(min(Int(e.pointee.d_namlen), raw.count)), as: UTF8.self)
             }
             if name != ".", name != ".." { names.append(name) }
         }
