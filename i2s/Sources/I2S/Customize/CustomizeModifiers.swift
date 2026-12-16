@@ -115,11 +115,13 @@ struct ElementView<Content: View>: View {
         if let store {
             let editing = store.isCustomizing
             let selected = editing && store.engine.isSelected(element.rawValue)
+            let drag = selected ? store.engine.dragInfo : nil
+            let dragInfo = drag?.key == element.rawValue ? drag : nil
             looked(store)
                 // Panels live on the layout grid: they are snapped by the window's pane drag,
                 // never moved by free pixel offsets.
                 .customizable(element.rawValue, freeMove: element.kind != .panel)
-                .overlay(tag(selected))
+                .overlay(tag(selected, drag: dragInfo))
                 .polymerContextMenu { menu(store) }
         } else {
             content
@@ -151,12 +153,14 @@ struct ElementView<Content: View>: View {
             .opacity(s.opacity ?? 1)
     }
 
-    /// The selected element's name and size, above its top-left corner.
+    /// The selected element's name and size above its top-left corner; while dragging, its
+    /// snapped position and what it snapped to (grid, edge, centre, home).
     @ViewBuilder
-    private func tag(_ shown: Bool) -> some View {
+    private func tag(_ shown: Bool, drag: CustomizeState.DragInfo?) -> some View {
         if shown {
         GeometryReader { proxy in
-        Text("\(element.label)  \(Int(proxy.size.width.rounded()))×\(Int(proxy.size.height.rounded()))")
+        Text(drag.map { "\(element.label)  x \(Int($0.position.x.rounded()))  y \(Int($0.position.y.rounded()))" + ($0.label.isEmpty ? "" : "  ·  \($0.label)") }
+             ?? "\(element.label)  \(Int(proxy.size.width.rounded()))×\(Int(proxy.size.height.rounded()))")
             .font(Font(Fonts.face("IBMPlexSans-Regular.otf"), size: 10, fallbacks: Fonts.fallbacks))
             .foregroundStyle(theme.colors.accentText)
             .padding(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))

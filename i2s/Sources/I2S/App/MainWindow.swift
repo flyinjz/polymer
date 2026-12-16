@@ -65,6 +65,9 @@ struct MainWindow: View {
             .environment(\.appActions, AppActions(player: player, browser: browser))
             .environment(\.appSettings, settings)
             .environment(\.appUI, ui)
+            if customize.isCustomizing {
+                CustomizeSnapGuides(state: customize.engine)
+            }
             if ui.paletteOpen {
                 CommandPaletteView(player: player, browser: browser, ui: ui, fonts: fonts) { run($0) }
                     .environment(\.skin, skin)

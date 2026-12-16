@@ -71,7 +71,12 @@ struct WindowRoot<Content: View>: View {
         let t = customize.tokens
         let skin = themes?.skin(tokens: t)
         let theme = skin.map { Theme.i2s($0) } ?? t.accent.map { Theme.i2s.withAccent(Color(hex: $0)) } ?? Theme.i2s
-        content()
+        ZStack(alignment: .topLeading) {
+            content()
+            if customize.isCustomizing {
+                CustomizeSnapGuides(state: customize.engine)
+            }
+        }
             .environment(\.skin, skin ?? .stock)
             .background(skin.map { $0.bgVoid } ?? Color.clear)
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))

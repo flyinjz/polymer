@@ -19,6 +19,21 @@ public final class FrameAnchor {
         guard let node, node.isMounted else { return nil }
         return node.screenFrame
     }
+
+    /// The frame of the nearest container around this view: the first ancestor that clips
+    /// (a pane, a sheet, a scroll view) or the root's frame when nothing clips. Customize
+    /// uses it to snap a moved element to its container's edges and centre.
+    public var containerFrame: Rect? {
+        guard let node, node.isMounted else { return nil }
+        var n = node.parent
+        var rootFrame: Rect?
+        while let x = n {
+            if x.clipsContent, x.frame.width > 0, x.frame.height > 0 { return x.screenFrame }
+            if x.parent == nil { rootFrame = x.screenFrame }
+            n = x.parent
+        }
+        return rootFrame ?? node.screenFrame
+    }
 }
 
 extension View {

@@ -182,7 +182,30 @@ public struct CustomizeDocument: Equatable, Sendable {
 @Observable
 public final class CustomizeState: Equatable {
     /// True when the user is actively inspecting/editing layout and styles in Customize mode.
-    public var isCustomizing: Bool = false
+    public var isCustomizing: Bool = false {
+        didSet { if !isCustomizing { snapGuides = []; dragInfo = nil } }
+    }
+    /// Snap grid step (points) for moved elements: `snapGrid[key]` overrides `defaultSnapGrid`.
+    /// Apps use a finer grid for text, a coarser one for images (and panels snap on the layout grid).
+    public var snapGrid: [String: Double] = [:]
+    public var defaultSnapGrid: Double = 4
+    /// How close (points) an element must be to a container edge, centre or its home to snap there.
+    public var snapDistance: Double = 6
+    /// False: dragged elements move freely at whole points (no grid, edges or home snap).
+    public var snapEnabled: Bool = true
+    /// Live guides while an element is dragged (window coordinates); read by `CustomizeSnapGuides`.
+    public var snapGuides: [SnapGuide] = []
+    /// The element being dragged right now: its snapped offset/position, for the selection tag.
+    public struct DragInfo: Equatable, Sendable {
+        public var key: String
+        public var offset: Point
+        public var position: Point
+        public var label: String
+        public init(key: String, offset: Point, position: Point, label: String) {
+            self.key = key; self.offset = offset; self.position = position; self.label = label
+        }
+    }
+    public var dragInfo: DragInfo? = nil
     /// Selected target keys, in the order picked; the last is the primary one.
     public private(set) var selection: [String] = [] {
         didSet { syncSelection(oldValue) }
@@ -255,6 +278,15 @@ public final class CustomizeState: Equatable {
     }
 
     public func clearSelection() { selection = [] }
+
+    /// The snap grid step for an element key (accepts it with or without `#`).
+    public func snapStep(for key: String) -> Double {
+        if let v = snapGrid[key] { return v }
+        let bare = Self.cellKey(key)
+        if let v = snapGrid[bare] { return v }
+        if let v = snapGrid["#" + bare] { return v }
+        return defaultSnapGrid
+    }
 
     // MARK: Reading
 
@@ -637,6 +669,13 @@ extension View {
     }
 }
 
+/// One element drag in progress: where it started on screen and its stored offset at that moment.
+private struct DragSnapSession {
+    var startFrame: Rect
+    var baseOffset: Point
+    var container: Rect?
+}
+
 struct CustomizableView<Content: View>: View, HiddenFromElementTree {
     let id: String
     let marksElement: Bool
@@ -648,7 +687,8 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
     @Environment(\.font) private var envFont
     @Environment(\.foregroundColor) private var envForeground
     @Environment(\.allowsHitTesting) private var hitTesting
-    @State private var dragBase: Point? = nil
+    @State private var dragAnchor = FrameAnchor()
+    @State private var dragSession: DragSnapSession? = nil
 
     // One view (not a wrapper around a second one): every customizable element costs one body.
     var body: some View {
@@ -697,6 +737,7 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
                     return true
                 }
             let styled = withDrag(base, state: state)
+                .frameAnchor(dragAnchor)
                 .allowsHitTesting(editing)
             // Grid-managed elements ignore any stored pixel offset so they always sit on the layout.
             let offset = freeMove ? customization.offset : .zero
@@ -714,12 +755,37 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
             content.gesture(
                 DragGesture(minimumDistance: 3)
                     .onChanged { v in
-                        let base = dragBase ?? state.customization(for: id).offset
-                        if dragBase == nil { dragBase = base }
-                        let p = Point(x: (base.x + v.translation.width).rounded(), y: (base.y + v.translation.height).rounded())
-                        state.update([id], coalesce: "move:\(id)") { $0.offset = p }
+                        var session = dragSession
+                        if session == nil {
+                            let start = dragAnchor.frame ?? Rect(origin: .zero, size: .zero)
+                            let base = state.customization(for: id).offset
+                            session = DragSnapSession(startFrame: start, baseOffset: base, container: dragAnchor.containerFrame)
+                            dragSession = session
+                            if !state.isSelected(id) { state.select(id) }
+                        }
+                        guard let s = session else { return }
+                        let snap: ElementSnap
+                        if state.snapEnabled {
+                            snap = CustomizeSnap.result(baseOffset: s.baseOffset, startFrame: s.startFrame,
+                                                        translation: v.translation, container: s.container,
+                                                        grid: state.snapStep(for: id), distance: state.snapDistance)
+                        } else {
+                            let offset = Point(x: (s.baseOffset.x + v.translation.width).rounded(),
+                                               y: (s.baseOffset.y + v.translation.height).rounded())
+                            let origin = Point(x: s.startFrame.minX - s.baseOffset.x + offset.x,
+                                               y: s.startFrame.minY - s.baseOffset.y + offset.y)
+                            snap = ElementSnap(offset: offset, origin: origin, guides: [], label: "free", snapped: false)
+                        }
+                        state.snapGuides = snap.guides
+                        state.dragInfo = CustomizeState.DragInfo(key: id, offset: snap.offset, position: snap.origin, label: snap.label)
+                        state.update([id], coalesce: "move:\(id)") { $0.offset = snap.offset }
                     }
-                    .onEnded { _ in dragBase = nil; state.endGesture() }
+                    .onEnded { _ in
+                        dragSession = nil
+                        state.snapGuides = []
+                        state.dragInfo = nil
+                        state.endGesture()
+                    }
             )
         } else {
             content

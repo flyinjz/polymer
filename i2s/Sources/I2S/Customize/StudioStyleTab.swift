@@ -278,7 +278,7 @@ private struct PlacementSection: View {
                 if c.offset != .zero {
                     ui.button("Put Back") { store.place { $0.offset = .zero } }.padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
                 }
-                ui.note("Drag a selected part to move it, scroll over it to scale; arrow keys nudge (⇧: 10 pt).")
+                ui.note("Drag a part to move it — it snaps to a grid, the panel's edges and centre, or back home; the tag shows the snap. Scroll to scale; arrow keys nudge (⇧: 10 pt).")
             }
         }
     }

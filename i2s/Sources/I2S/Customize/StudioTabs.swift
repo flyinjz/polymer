@@ -330,6 +330,10 @@ struct WindowTab: View {
             }
 
             ui.section("grid", id: "tokens-grid", reset: ui.when(t != DesignTokens()) { store.setTokens { $0 = DesignTokens() } })
+            ui.row("snapping") {
+                ui.toggleRow("Snap moved parts to grids, panel edges and centres (text 2 pt · controls 4 pt · covers 8 pt; panels snap on the layout grid)",
+                             store.engine.snapEnabled, id: "snap-enabled") { on in store.engine.snapEnabled = on }
+            }
             ui.row("accent override") { ColorField(ui: ui, id: "accent", value: t.accent, none: "theme") { c in store.setTokens { $0.accent = c } } }
             ui.row("gap") {
                 ui.slider(t.gap, DesignTokens.gapRange, step: 1, text: "\(Int(t.gap)) pt", id: "gap",

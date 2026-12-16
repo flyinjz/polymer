@@ -156,6 +156,9 @@ public let designComponentChecks: [Check] = [
         state.endGesture()
         state.undo()
         c.expectClose(state.customization(for: "header").scale, 1, tolerance: 1e-9, "one undo reverts the whole scroll gesture")
+        // Free pixel drag (snapping off); snapping itself is checked in design.customize.snap.
+        state.defaultSnapGrid = 1
+        state.snapDistance = 0
         if let p = tree.point(ofID: "header") {
             tree.pointerDown(at: p)
             tree.pointerMoved(to: Point(x: p.x + 10, y: p.y))
@@ -165,6 +168,8 @@ public let designComponentChecks: [Check] = [
         c.expectEqual(state.customization(for: "header").offset, Point(x: 20, y: 4), "dragging moves the target")
         state.undo()
         c.expectEqual(state.customization(for: "header").offset, .zero, "one undo reverts the whole drag")
+        state.defaultSnapGrid = 4
+        state.snapDistance = 6
 
         // Hidden is not drawn; every Polymer control is customizable by kind.
         state.isCustomizing = false
@@ -234,6 +239,58 @@ public let designComponentChecks: [Check] = [
         let v1 = CustomizeState()
         v1.importJSON(try JSON.parse("{\"#hero\": {\"isHidden\": true}}"))
         c.expect(v1.customization(for: "hero").isHidden, "the first (bare map) format still imports")
+    },
+
+    Check("design.customize.snap") { c in
+        let container = Rect(x: 100, y: 50, width: 400, height: 300)
+        let start = Rect(x: 120, y: 80, width: 80, height: 20)
+        // Text grid (2 pt): (13, 7) moved -> raw origin (133, 87) -> grid (134, 88), offset (14, 8).
+        let text = CustomizeSnap.result(baseOffset: Point.zero, startFrame: start, translation: Size(width: 13, height: 7),
+                                        container: container, grid: 2, distance: 6)
+        c.expectEqual(text.offset, Point(x: 14, y: 8), "2 pt text grid snap offset")
+        c.expectEqual(text.origin, Point(x: 134, y: 88), "2 pt text grid snap origin")
+        c.expectEqual(text.label, "grid 2 pt", "2 pt grid label")
+        c.expectEqual(text.guides, [], "grid snap shows no guides")
+        // Images use a coarser 8 pt grid: same drag -> (132, 90), offset (12, 10).
+        let image = CustomizeSnap.result(baseOffset: Point.zero, startFrame: start, translation: Size(width: 13, height: 7),
+                                         container: container, grid: 8, distance: 6)
+        c.expectEqual(image.offset, Point(x: 12, y: 10), "8 pt image grid snap")
+        c.expectEqual(image.label, "grid 8 pt", "8 pt grid label")
+        // Container edge: 18 pt left lands within 6 pt of the container's left edge (100).
+        let edge = CustomizeSnap.result(baseOffset: Point.zero, startFrame: start, translation: Size(width: -18, height: 0),
+                                        container: container, grid: 2, distance: 6)
+        c.expectEqual(edge.origin, Point(x: 100, y: 80), "snaps to the container's left edge")
+        c.expectEqual(edge.guides, [SnapGuide(axis: .x, position: 100)], "edge guide line")
+        c.expectEqual(edge.label, "left edge", "edge label")
+        c.expect(edge.snapped, "an aligned element counts as snapped")
+        // Centre: target centre = 100 + 200 - 40 = 260; a 140 pt drag lands exactly there.
+        let centred = CustomizeSnap.result(baseOffset: Point.zero, startFrame: start, translation: Size(width: 140, height: 0),
+                                           container: container, grid: 2, distance: 6)
+        c.expectEqual(centred.origin.x, 260, "centred origin")
+        c.expectEqual(centred.guides, [SnapGuide(axis: .x, position: 300)], "centre guide at the container's midX")
+        c.expectEqual(centred.label, "centered", "centre label")
+        // Home: a small (3, 2) drag returns to the natural position (offset zero).
+        let home = CustomizeSnap.result(baseOffset: Point.zero, startFrame: start, translation: Size(width: 3, height: 2),
+                                        container: container, grid: 2, distance: 6)
+        c.expectEqual(home.offset, Point.zero, "home snap offset")
+        c.expectEqual(home.label, "home", "home label")
+        c.expectEqual(home.guides, [], "home snap shows no guide")
+        // A purely horizontal drag must not jump the other axis onto the grid.
+        let horizontal = CustomizeSnap.result(baseOffset: Point(x: 10, y: 5), startFrame: Rect(x: 130, y: 85, width: 80, height: 20),
+                                              translation: Size(width: 20, height: 0), container: container, grid: 2, distance: 6)
+        c.expectClose(horizontal.offset.y, 5, tolerance: 0.001, "a horizontal drag leaves y untouched")
+        // Per-element snap steps and live state.
+        let state = CustomizeState()
+        state.snapGrid["title"] = 2
+        c.expectEqual(state.snapStep(for: "#title"), 2, "per-key snap grid")
+        c.expectEqual(state.snapStep(for: "other"), 4, "default snap grid")
+        state.snapGuides = [SnapGuide(axis: .x, position: 300)]
+        state.dragInfo = CustomizeState.DragInfo(key: "title", offset: Point(x: 12, y: 4),
+                                                 position: Point(x: 144, y: 88), label: "grid 2 pt")
+        state.isCustomizing = true
+        state.isCustomizing = false
+        c.expectEqual(state.snapGuides, [], "guides clear when Customize ends")
+        c.expect(state.dragInfo == nil, "drag info clears when Customize ends")
     },
 ]
 

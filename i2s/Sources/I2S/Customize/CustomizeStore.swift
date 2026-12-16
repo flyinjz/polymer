@@ -48,7 +48,29 @@ final class CustomizeStore {
     init(folder: String? = nil, files: any FileSystem = Platform.files) {
         file = folder.map { Path.join($0, Self.fileName) }
         self.files = files
+        configureSnapGrids()
         load()
+    }
+
+    /// Snap grids for moved elements: text on a 2 pt type grid, controls on 4 pt, covers (images)
+    /// on 8 pt. Panels snap on the window's layout grid instead (pane drag).
+    private func configureSnapGrids() {
+        for e in CustomElement.allCases {
+            let step: Double
+            switch e {
+            case .nowPlayingCover, .miniCover:
+                step = 8
+            default:
+                switch e.kind {
+                case .text: step = 2
+                case .controls: step = 4
+                case .panel: continue
+                }
+            }
+            engine.snapGrid[e.key] = step
+        }
+        engine.defaultSnapGrid = 4
+        engine.snapDistance = 6
     }
 
     // MARK: Reading
