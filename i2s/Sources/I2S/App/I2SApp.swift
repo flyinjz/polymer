@@ -116,6 +116,12 @@ struct I2S: PolymerApplication {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
         }
+        for (k, preset) in AppTheme.presets.enumerated() {
+            screens.register(name: "main-preset-\(k)", description: "As main-playing in the \(preset.name) theme", defaultSize: size) {
+                let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+                return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: preset)
+            }
+        }
         screens.register(name: "main-artbackdrop", description: "As main-playing: the art backdrop, cover accent", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))

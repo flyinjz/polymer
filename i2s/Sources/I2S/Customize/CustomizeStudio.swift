@@ -17,9 +17,9 @@ struct SearchResults: View {
                 .padding(EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 0))
             ForEach(found, id: \.self) { e in
                 HStack(spacing: 6) {
-                    Text(e.label).font(ui.field).foregroundStyle(ui.theme.colors.textPrimary).lineLimit(1)
+                    Text(e.label.capitalizedFirst).font(ui.field).foregroundStyle(ui.theme.colors.textPrimary).lineLimit(1)
                     Spacer()
-                    Text(e.group).font(ui.label).foregroundStyle(ui.theme.colors.textMuted).lineLimit(1)
+                    Text(e.group.capitalizedFirst).font(ui.label).foregroundStyle(ui.theme.colors.textMuted).lineLimit(1)
                 }
                 .frame(height: 26)
                 .contentShape(Rectangle())
@@ -50,10 +50,11 @@ extension InspectorTab {
 
 extension InspectorUI {
     /// A section's title with, when it holds changes, a Reset for just that section.
-    func section(_ title: String, id: String, reset: (@MainActor () -> Void)? = nil) -> some View {
+    func section(_ title: String, id: String, help: String? = nil, reset: (@MainActor () -> Void)? = nil) -> some View {
         HStack(spacing: 6) {
-            Text(title).font(bold).foregroundStyle(theme.colors.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(title.capitalizedFirst).font(bold).foregroundStyle(theme.colors.textPrimary)
+            if let help { helpMark(help) }
+            Spacer()
             if let reset {
                 Text("Reset").font(label).foregroundStyle(theme.colors.accent)
                     .onTapGesture { reset() }
@@ -64,16 +65,10 @@ extension InspectorUI {
         .overlay(theme.colors.border.frame(height: 1).frame(maxHeight: .infinity, alignment: .top).padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0)))
     }
 
-    /// A line of explanation under a control.
-    func note(_ text: String) -> some View {
-        Text(text).font(label).foregroundStyle(theme.colors.textMuted).lineLimit(3)
-            .padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
-    }
-
     /// A switch with its description on the left.
     func toggleRow(_ text: String, _ on: Bool, id: String, _ set: @escaping @MainActor (Bool) -> Void) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(text).font(body).foregroundStyle(theme.colors.textSecondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text.capitalizedFirst).font(self.text).foregroundStyle(theme.colors.textSecondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             toggle(on, id: id, set)
         }
     }

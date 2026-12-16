@@ -14,13 +14,12 @@ struct ElementsList: View {
             ui.section("panes", id: "layout", reset: ui.when(layout != .standard) { store.setLayout(nil) })
             ForEach(0..<layout.columns.count) { k in
                 let column = layout.columns[k]
-                Text("column \(k + 1) · \(layout.isFlexible(k) ? "stretches" : column.width.map { "\(Int($0)) pt" } ?? "default width")")
+                Text("Column \(k + 1) · \(layout.isFlexible(k) ? "Stretches" : column.width.map { "\(Int($0)) pt" } ?? "Default width")")
                     .font(ui.label).foregroundStyle(ui.theme.colors.textMuted).frame(height: 22)
                 ForEach(column.panes, id: \.self) { p in
                     ElementRow(store: store, ui: ui, e: p.element, indent: 12, hidden: layout.hidden.contains(p))
                 }
             }
-            ui.note("Drag a pane by its grip onto the grid to move it; drag its edge to resize.")
             ForEach(CustomElement.groups, id: \.self) { g in
                 ui.section(g, id: "group-\(g)")
                 ForEach(CustomElement.allCases.filter { $0.group == g && !CustomElement.panes.contains($0) }, id: \.self) { e in
@@ -46,7 +45,7 @@ private struct ElementRow: View {
         let isHidden = hidden ?? c.isHidden
         let customized = !store.style(e).isEmpty || !c.isDefault
         HStack(spacing: 6) {
-            Text(e.label).font(ui.field).foregroundStyle(isHidden ? ui.theme.colors.textMuted : ui.theme.colors.textPrimary).lineLimit(1)
+            Text(e.label.capitalizedFirst).font(ui.field).foregroundStyle(isHidden ? ui.theme.colors.textMuted : ui.theme.colors.textPrimary).lineLimit(1)
             if customized { ui.theme.colors.accent.frame(width: 5, height: 5) }
             Spacer()
             Text(isHidden ? "\u{F0209}" : "\u{F0208}").font(ui.fonts.iconSmall)
@@ -158,16 +157,15 @@ private struct ThemeSection: View, Equatable {
     }
 
     @ViewBuilder private var accentRows: some View {
-        ui.section("accent", id: "theme-accent")
+        ui.section("accent", id: "theme-accent", help: t.accentMode == .cover
+                   ? "From the cover: the accent, surfaces, lines and text tones follow the playing cover. Cover tint sets how strongly."
+                   : "A fixed theme keeps its own colours; cover tint adds the accent to the glass.")
         ui.row("source") {
             ui.segments([(AppTheme.AccentMode.cover, "from the cover"), (.fixed, "fixed")], selected: t.accentMode) { m in themes.edit { $0.accentMode = m } }
         }
         ui.row(t.accentMode == .cover ? "accent until a cover plays" : "accent") { color(\.colors.accent, "accent") }
         ui.row("text on accent") { color(\.colors.accentText, "accent-text") }
         ui.row("cover tint") { slider(\.glass.coverTint, 0...1, "tint", step: 0.05, text: ui.percent(t.glass.coverTint)) }
-        ui.note(t.accentMode == .cover
-                ? "From the cover: the accent, surfaces, lines and text tones all derive from the cover's main colour; the tint sets how strongly they colour the window."
-                : "A fixed theme uses its own colours; the tint adds the accent to the glass.")
     }
 
     @ViewBuilder private var backdropRows: some View {
@@ -258,7 +256,7 @@ private struct ThemeLibraryCard: View {
                         .accessibilityIdentifier("theme-name")
                 } else {
                     ui.menu(t.name, note: isSaved ? (themes.saved.first { $0.name == t.name } == t ? "saved" : "edited")
-                            : AppTheme.presets.contains(t) ? "preset" : "unsaved",
+                            : AppTheme.presets.contains(t) ? "Preset" : "Unsaved",
                             id: "themes", entries)
                 }
             }
@@ -306,7 +304,7 @@ private struct CoverPaletteRow: View, Equatable {
                         palette.line, palette.textSecondary, palette.textPrimary, palette.accent]
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text("from the cover").font(ui.label).foregroundStyle(ui.theme.colors.textMuted)
+                Text("From the cover").font(ui.label).foregroundStyle(ui.theme.colors.textMuted)
                 Spacer()
                 Text("#" + Format.hex(UInt64(palette.dominantHex), width: 6))
                     .font(ui.label).foregroundStyle(ui.theme.colors.textMuted)
@@ -325,54 +323,6 @@ private struct CoverPaletteRow: View, Equatable {
 // MARK: Window
 
 /// The window's type and spacing. Buttons, window buttons, icons and the track table live in
-/// Settings (one home each); a link opens them there.
-struct WindowTab: View {
-    let store: CustomizeStore
-    let ui: InspectorUI
-    @Environment(\.appUI) private var app
-
-    var body: some View {
-        let t = store.tokens
-        PopoverColumn(ui: ui) {
-            ui.section("presets", id: "presets")
-            HStack(spacing: 6) {
-                ForEach(TokenPreset.allCases, id: \.self) { p in
-                    ui.button(p.title, prominent: p.tokens(t) == t) { store.setTokens { $0 = p.tokens($0) } }
-                }
-            }
-            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
-
-            ui.section("type", id: "tokens-type", reset: ui.when(t.textScale != 1 || t.typeface != nil) { store.setTokens { $0.textScale = 1; $0.typeface = nil } })
-            ui.row("typeface") {
-                ui.menu((t.typeface ?? .plexSans).label, note: (t.typeface ?? .plexSans).isMono ? "mono" : "sans", id: "typeface",
-                        ui.fontEntries(t.typeface) { f in store.setTokens { $0.typeface = f } })
-            }
-            ui.row("text scale") {
-                ui.slider(t.textScale, DesignTokens.textScaleRange, text: ui.percent(t.textScale), id: "text-scale",
-                          { v in store.setTokens(coalesce: "text-scale") { $0.textScale = (v * 100).rounded() / 100 } }, ended: { store.engine.endGesture() })
-            }
-        }
-        ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
-        PopoverColumn(ui: ui) {
-            ui.section("panes", id: "tokens-grid", reset: ui.when(t.gap != DesignTokens().gap) { store.setTokens { $0.gap = DesignTokens().gap } })
-            ui.row("gap between panes") {
-                ui.slider(t.gap, DesignTokens.gapRange, step: 1, text: "\(Int(t.gap)) pt", id: "gap",
-                          { v in store.setTokens(coalesce: "gap") { $0.gap = v.rounded() } }, ended: { store.engine.endGesture() })
-            }
-            ui.row("arrangement") {
-                ui.button("Reset Pane Layout", enabled: store.layout != .standard) { store.setLayout(nil) }
-            }
-            ui.note("Drag a pane by its grip to move it; drag its edge to resize. Accent, glass and lines are in Theme.")
-            ui.section("elsewhere", id: "elsewhere")
-            ui.note("Buttons, window buttons and icons are in Settings → Appearance; the track table's density, lines and rows in Settings → Library Table.")
-            HStack(spacing: 6) {
-                ui.button("Appearance…") { app?.openSettings(.appearance) }
-                ui.button("Library Table…") { app?.openSettings(.table) }
-            }
-            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
-        }
-    }
-}
 
 extension ButtonContent {
     var shortLabel: String {
@@ -421,8 +371,7 @@ struct FilesTab: View {
 
     var body: some View {
         PopoverColumn(ui: ui) {
-            ui.section("looks", id: "workspaces")
-            ui.note("A look keeps the pane layout, type, spacing and every part's style. The theme is saved on its own, in Theme.")
+            ui.section("looks", id: "workspaces", help: "A look keeps the pane layout, type, spacing and every part's style. Themes are saved in Theme.")
             HStack(spacing: 8) {
                 PolymerTextField("Name this look", text: $name) { save() }
                     .frame(maxWidth: .infinity)
@@ -443,8 +392,7 @@ struct FilesTab: View {
         }
         ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
         PopoverColumn(ui: ui) {
-            ui.section("styles", id: "style-files")
-            ui.note("Every style, the layout, tokens and workspaces as JSON. i2s and meimei files import.")
+            ui.section("styles", id: "style-files", help: "Every style, the layout and saved looks as JSON. i2s and meimei files import.")
             HStack(spacing: 8) {
                 ui.button("Export…") {
                     Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Styles", suggestedName: "i2s-styles.json")) { path in
@@ -461,8 +409,7 @@ struct FilesTab: View {
             }
             .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
 
-            ui.section("theme", id: "theme-files")
-            ui.note("The active theme as JSON; importing makes it active (a theme.json adds its saved themes).")
+            ui.section("theme", id: "theme-files", help: "The active theme as JSON. Importing makes it active; a theme.json adds its saved themes.")
             HStack(spacing: 8) {
                 ui.button("Export…") {
                     Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Theme", suggestedName: "\(themes.theme.name).json")) { path in
@@ -490,10 +437,9 @@ struct FilesTab: View {
         }
         ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
         PopoverColumn(ui: ui) {
-            ui.section("everything", id: "everything")
+            ui.section("everything", id: "everything", help: "Undo brings it all back. The theme stays.")
             ui.button("Reset All Styles and Layout", enabled: !store.engine.document.isEmpty) { store.resetAll() }
                 .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
-            ui.note("Undo brings them back. The theme stays; pick the i2s preset on the Theme tab for the design's.")
         }
     }
 

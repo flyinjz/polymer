@@ -48,6 +48,8 @@ final class CustomizeStore {
     init(folder: String? = nil, files: any FileSystem = Platform.files) {
         file = folder.map { Path.join($0, Self.fileName) }
         self.files = files
+        // i2s names every part itself: Polymer's table and menus are inside those parts.
+        engine.selectsBuiltIns = false
         load()
     }
 
@@ -388,7 +390,11 @@ extension CustomizeStore {
             Command(id: "customize.redo", title: "Redo Customize Edit", category: "Customize", shortcut: KeyShortcut("z", modifiers: [.command, .shift]),
                     isEnabled: on) { [weak self] in self?.redoAll() },
             Command(id: "customize.done", title: "Done Customizing", category: "Customize", shortcut: KeyShortcut(.escape),
-                    isEnabled: on) { [weak self] in self?.isCustomizing = false },
+                    isEnabled: on) { [weak self] in
+                // The first Escape closes the part's sheet; the next ends Customize.
+                guard let self else { return }
+                if self.engine.selection.isEmpty { self.isCustomizing = false } else { self.engine.clearSelection() }
+            },
         ]
         registry.register(list)
     }

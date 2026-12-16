@@ -1,12 +1,8 @@
 // The Customize hot bar: while customizing it takes the search field's place in the title strip,
-// so the window keeps its size and nothing is covered. Left, what is selected (a click opens
-// Layers, every part of the window); then the few controls that matter for that kind of part
-// (text: family, weight, tone, size, legibility shadow; panels: fill, line, spacing; controls:
-// colour and strength), each opening a glass popover under it, and "Style" with every property;
-// right, Theme, Layout, the ⋯ menu (looks, files, reset), undo, redo and Done. A control that
-// holds a change shows an accent dot; a click on the dot resets just that.
-// Photoshop's contextual task bar and Procreate's "simple surface, depth behind it": the bar is
-// short, the popovers hold the power.
+// so the window keeps its size and nothing is covered. It holds what is global, as icons with
+// tooltips: Layers (every part, with search), Theme, Type, Layout, Buttons, Window buttons,
+// Settings, the ⋯ menu (looks, files, reset), undo, redo, help and Done. Each opens a glass
+// popover under it. What belongs to one part is on that part's own sheet (TweakSheet.swift).
 import Polymer
 
 struct CustomizeHotBar: View {
@@ -15,50 +11,85 @@ struct CustomizeHotBar: View {
     let themes: ThemeManager
     let settings: AppSettings
     @Environment(\.theme) private var theme
+    @Environment(\.appUI) private var app
 
     var body: some View {
         let ui = InspectorUI(fonts: fonts, theme: theme)
         let c = theme.colors
-        HStack(spacing: 4) {
-            SelectionChip(store: store, ui: ui)
-            Divider(ui)
-            if let e = store.primary {
-                ContextControls(store: store, ui: ui, e: e)
-            } else {
-                Text("Click any part of the window to style it")
-                    .font(fonts.search).foregroundStyle(c.textMuted).lineLimit(1)
-                    .padding(horizontal: 6)
+        let t = store.tokens
+        HStack(spacing: 2) {
+            HotButton(ui: ui, glyph: TweakIcon.layers, id: "hot-layers", help: "Layers: every part of the window") {
+                LayersPopover(store: store, ui: ui)
             }
             Divider(ui)
-            HotButton(ui: ui, title: "Theme", id: "hot-theme") {
+            HotButton(ui: ui, glyph: TweakIcon.palette, id: "hot-theme", help: "Theme: colours, backdrop and glass") {
                 ThemePopover(themes: themes, ui: ui)
             }
-            HotButton(ui: ui, title: "Layout", id: "hot-layout",
-                      reset: ui.when(store.layout != .standard || store.tokens != DesignTokens()) {
-                          store.setLayout(nil); store.setTokens { $0 = DesignTokens() }
-                      }) {
-                LayoutPopover(store: store, ui: ui)
+            HotButton(ui: ui, glyph: TweakIcon.font, id: "hot-type", help: "Type: the window's typeface and text size",
+                      reset: ui.when(t.typeface != nil || t.textScale != 1) { store.setTokens { $0.typeface = nil; $0.textScale = 1 } }) {
+                TypePopover(store: store, ui: ui)
             }
-            HotButton(ui: ui, glyph: "\u{F01D8}", id: "hot-more") {
+            HotButton(ui: ui, glyph: TweakIcon.layout, id: "hot-layout", help: "Layout: spacing, density and panes",
+                      reset: ui.when(store.layout != .standard || t.gap != DesignTokens().gap) {
+                          store.setLayout(nil); store.setTokens { $0.gap = DesignTokens().gap }
+                      }) {
+                LayoutPopover(store: store, settings: settings, ui: ui)
+            }
+            HotButton(ui: ui, glyph: TweakIcon.buttons, id: "hot-buttons", help: "Buttons: fill, content and size") {
+                PopoverColumn(ui: ui, width: 340) {
+                    ui.sheetSection("Buttons", id: "buttons")
+                    ButtonSettingsEditor(settings: settings)
+                }
+            }
+            HotButton(ui: ui, glyph: TweakIcon.window, id: "hot-window-buttons", help: "Window buttons",
+                      reset: ui.when(WindowControlSettingsEditor.isCustomized(settings.data)) { WindowControlSettingsEditor.reset(settings) }) {
+                PopoverColumn(ui: ui, width: 440) {
+                    ui.sheetSection("Window buttons", id: "window-buttons")
+                    WindowControlSettingsEditor(settings: settings)
+                }
+            }
+            Divider(ui)
+            HotButton(ui: ui, glyph: TweakIcon.settings, id: "hot-settings", help: "Settings", menu: true) {
+                PolymerMenuPanel([.title("Settings", subtitle: nil)] + SettingsSection.allCases.map { section in
+                    .action(section.label, icon: section.icon) { app?.openSettings(section) }
+                }, width: 220)
+            }
+            HotButton(ui: ui, glyph: TweakIcon.more, id: "hot-more", help: "Looks, files and reset") {
                 HStack(alignment: .top, spacing: 0) { FilesTab(store: store, themes: themes, ui: ui) }
             }
             Divider(ui)
-            ui.square("\u{F054C}", enabled: store.canUndoAll) { store.undoAll() }
-                .help("Undo (⌘Z)").accessibilityIdentifier("customize-undo")
-            ui.square("\u{F044E}", enabled: store.canRedoAll) { store.redoAll() }
-                .help("Redo (⇧⌘Z)").accessibilityIdentifier("customize-redo")
+            square(ui, TweakIcon.undo, "Undo (⌘Z)", enabled: store.canUndoAll, id: "customize-undo") { store.undoAll() }
+            square(ui, TweakIcon.redo, "Redo (⇧⌘Z)", enabled: store.canRedoAll, id: "customize-redo") { store.redoAll() }
+            Divider(ui)
+            ui.helpMark("Click any part of the window to edit it; ⇧-click adds more. Drag a pane's grip to move it, its edge to resize. Scroll over a part to size it.")
+                .padding(horizontal: 4)
             Button { store.isCustomizing = false } label: {
-                Text("Done").font(fonts.search).foregroundStyle(c.accentText)
-                    .padding(horizontal: 10).frame(height: 22).background(c.accent)
+                HStack(spacing: 4) {
+                    Text(TweakIcon.check).font(ui.smallIcon)
+                    Text("Done").font(fonts.search)
+                }
+                .foregroundStyle(c.accentText)
+                .padding(horizontal: 9).frame(height: 22).background(c.accent)
             }
             .help("Finish customizing (esc)")
             .accessibilityIdentifier("customize-done")
         }
-        .padding(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 3))
+        .padding(EdgeInsets(top: 0, leading: 3, bottom: 0, trailing: 3))
         .frame(height: 30)
         .background(c.textPrimary.opacity(0.06))
         .border(c.accent.opacity(0.6))
         .accessibilityIdentifier("customize-hotbar")
+    }
+
+    private func square(_ ui: InspectorUI, _ glyph: String, _ help: String, enabled: Bool, id: String,
+                        _ action: @escaping @MainActor () -> Void) -> some View {
+        Button(action: action) {
+            Text(glyph).font(ui.icon).foregroundStyle(enabled ? theme.colors.textSecondary : theme.colors.textMuted.opacity(0.5))
+                .frame(width: 28, height: 24)
+        }
+        .disabled(!enabled)
+        .help(help)
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -71,239 +102,52 @@ private struct Divider: View, Equatable {
     }
 }
 
-/// What is selected; a click opens Layers.
-private struct SelectionChip: View {
-    let store: CustomizeStore
+/// A bar button: an icon that opens `popover` under it; with `reset`, an accent dot in its corner
+/// that resets what it changed.
+struct HotButton<Popover: View>: View {
     let ui: InspectorUI
-
-    var body: some View {
-        let n = store.engine.selection.count
-        let c = ui.theme.colors
-        let title = n > 1 ? "\(n) parts" : store.primary?.label.capitalizedFirst ?? "Nothing selected"
-        HotButton(ui: ui, id: "hot-layers", help: "Layers: every part of the window") {
-            HStack(spacing: 6) {
-                Circle().foregroundStyle(n > 0 ? c.accent : c.textMuted).frame(width: 6, height: 6)
-                Text(title).font(ui.fonts.search).foregroundStyle(n > 0 ? c.textPrimary : c.textSecondary).lineLimit(1)
-                if n == 1, let kind = store.primary?.kind.name {
-                    Text(kind).font(ui.label).foregroundStyle(c.textMuted)
-                }
-            }
-        } popover: {
-            LayersPopover(store: store, ui: ui)
-        }
-    }
-}
-
-/// The controls for the selected kind of part.
-private struct ContextControls: View {
-    let store: CustomizeStore
-    let ui: InspectorUI
-    let e: CustomElement
-
-    var body: some View {
-        let s = store.style(e)
-        let c = ui.theme.colors
-        HStack(spacing: 4) {
-            switch e.kind {
-            case .text:
-                HotButton(ui: ui, title: (s.font ?? store.tokens.typeface ?? .plexSans).label, id: "hot-font", menu: true,
-                          reset: ui.when(s.font != nil) { store.edit { $0.font = nil } }) {
-                    PolymerMenuPanel(ui.fontEntries(s.font, design: "the window's") { f in store.edit { $0.font = f } }, width: 220)
-                }
-                HotButton(ui: ui, title: (s.weight ?? .regular).rawValue, id: "hot-weight", menu: true,
-                          reset: ui.when(s.weight != nil) { store.edit { $0.weight = nil } }) {
-                    PolymerMenuPanel(TextWeight.allCases.map { w in
-                        .action(w.rawValue.capitalizedFirst, checked: (s.weight ?? .regular) == w) { store.edit { $0.weight = w == .regular ? nil : w } }
-                    }, width: 160)
-                }
-                ToneButton(store: store, ui: ui, tone: s.tone, id: "hot-tone") { t in store.edit { $0.tone = t == .primary ? nil : t } }
-                SizeStepper(store: store, ui: ui, e: e)
-                HotToggle(ui: ui, glyph: "Shadow", on: s.shadow == true, id: "hot-shadow", help: "Legibility shadow") {
-                    store.edit { $0.shadow = $0.shadow == true ? nil : true }
-                }
-            case .panel:
-                HotButton(ui: ui, id: "hot-fill", help: "Fill: a tint under the glass",
-                          reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } }) {
-                    HotTitle(ui: ui, text: "Fill", glyph: nil)
-                        .padding(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 0))
-                        .overlay(ZStack(alignment: .leading) {
-                            Color.clear
-                            (s.fill.map { Color(hex: $0) } ?? Color.clear).frame(width: 12, height: 12).border(c.textPrimary.opacity(0.3))
-                        })
-                } popover: {
-                    PopoverColumn(ui: ui) { PanelSections(store: store, ui: ui, e: e, s: s, only: .fill) }
-                }
-                HotButton(ui: ui, title: "Line", id: "hot-line",
-                          reset: ui.when(s.has(.border)) { store.edit { $0.clear(.border) } }) {
-                    PopoverColumn(ui: ui) { PanelSections(store: store, ui: ui, e: e, s: s, only: .border) }
-                }
-                HotButton(ui: ui, title: "Spacing", id: "hot-spacing",
-                          reset: ui.when(s.has(.spacing)) { store.edit { $0.clear(.spacing) } }) {
-                    PopoverColumn(ui: ui) { PanelSections(store: store, ui: ui, e: e, s: s, only: .spacing) }
-                }
-            case .controls:
-                HotButton(ui: ui, title: s.tone == .accent ? "Accent" : "Theme colour", id: "hot-control-colour", menu: true,
-                          reset: ui.when(s.tone != nil) { store.edit { $0.tone = nil } }) {
-                    PolymerMenuPanel([
-                        .action("Theme colour", checked: s.tone != .accent) { store.edit { $0.tone = nil } },
-                        .action("Accent", checked: s.tone == .accent) { store.edit { $0.tone = .accent } },
-                    ], width: 180)
-                }
-                SizeStepper(store: store, ui: ui, e: e)
-            }
-            HotButton(ui: ui, title: "Style", id: "hot-style", help: "Every property of the selection",
-                      reset: ui.when(!s.isEmpty || !store.customization(e).isDefault) { store.selected.forEach(store.reset) }) {
-                HStack(alignment: .top, spacing: 0) { StyleTab(store: store, ui: ui) }
-            }
-        }
-    }
-}
-
-/// A bar button: a title (or glyph or label view) that opens `popover` under it; with `reset`, an
-/// accent dot in its corner that resets what it changed.
-struct HotButton<Label: View, Popover: View>: View {
-    let ui: InspectorUI
+    let glyph: String
     let id: String
-    var help: String? = nil
+    var help: String
     /// The popover is a menu: it closes after a pick.
     var menu = false
     var reset: (@MainActor () -> Void)? = nil
-    @ViewBuilder let label: () -> Label
     @ViewBuilder let popover: () -> Popover
     @State private var hovered = false
 
-    var body: some View {
-        let c = ui.theme.colors
-        HStack(spacing: 4) {
-            label()
-            Text("\u{F0140}").font(Font(ui.fonts.iconSmall.face, size: 10)).foregroundStyle(c.textMuted)
-        }
-        .padding(horizontal: 7)
-        .frame(height: 24)
-        .background(hovered ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
-        .overlay(ZStack(alignment: .topTrailing) {
-            Color.clear
-            if let reset {
-                // The changed-value dot; a click resets just this control.
-                c.accent.frame(width: 5, height: 5)
-                    .padding(EdgeInsets(top: 2, leading: 6, bottom: 6, trailing: 2))
-                    .contentShape(Rectangle())
-                    .onTapGesture { reset() }
-                    .help("Changed: click to reset")
-                    .accessibilityIdentifier("\(id)-reset")
-            }
-        })
-        .contentShape(Rectangle())
-        .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovered = h } }
-        .studioPopover(menu: menu) { popover() }
-        .help(help ?? "")
-        .accessibilityIdentifier(id)
-        // Titles are never cut: the hint text gives way first.
-        .layoutPriority(1)
-    }
-}
-
-extension HotButton where Label == HotTitle {
-    init(ui: InspectorUI, title: String, id: String, help: String? = nil, menu: Bool = false,
-         reset: (@MainActor () -> Void)? = nil, @ViewBuilder popover: @escaping () -> Popover) {
-        self.init(ui: ui, id: id, help: help, menu: menu, reset: reset, label: { HotTitle(ui: ui, text: title, glyph: nil) }, popover: popover)
-    }
-
-    init(ui: InspectorUI, glyph: String, id: String, help: String? = nil,
+    init(ui: InspectorUI, glyph: String, id: String, help: String, menu: Bool = false, reset: (@MainActor () -> Void)? = nil,
          @ViewBuilder popover: @escaping () -> Popover) {
-        self.init(ui: ui, id: id, help: help, label: { HotTitle(ui: ui, text: nil, glyph: glyph) }, popover: popover)
+        self.ui = ui; self.glyph = glyph; self.id = id; self.help = help; self.menu = menu; self.reset = reset; self.popover = popover
     }
-}
-
-struct HotTitle: View, Equatable {
-    let text: String
-    let font: Font
-    let color: Color
-    init(ui: InspectorUI, text: String?, glyph: String?) {
-        self.text = glyph ?? text ?? ""
-        font = glyph != nil ? ui.fonts.iconSmall : ui.fonts.search
-        color = ui.theme.colors.textSecondary
-    }
-    var body: some View {
-        Text(text).font(font).foregroundStyle(color).lineLimit(1)
-    }
-}
-
-/// An on/off glyph button (the legibility shadow).
-private struct HotToggle: View {
-    let ui: InspectorUI
-    let glyph: String
-    let on: Bool
-    let id: String
-    let help: String
-    let action: @MainActor () -> Void
 
     var body: some View {
         let c = ui.theme.colors
-        Button(action: action) {
-            Text(glyph).font(ui.fonts.search).foregroundStyle(on ? c.accentText : c.textSecondary)
-                .padding(horizontal: 7).frame(height: 22)
-                .background(on ? c.accent : Color(white: 0, opacity: 0.0001))
-        }
-        .help(help + (on ? ": on" : ": off"))
-        .accessibilityIdentifier(id)
-    }
-}
-
-/// The text tone: a swatch of the current one; the popover shows the theme's four.
-private struct ToneButton: View {
-    let store: CustomizeStore
-    let ui: InspectorUI
-    let tone: StyleTone?
-    let id: String
-    let pick: @MainActor (StyleTone) -> Void
-
-    var body: some View {
-        let c = ui.theme.colors
-        HotButton(ui: ui, id: id, help: "Colour, from the theme", menu: true,
-                  reset: ui.when(tone != nil) { pick(.primary) }) {
-            (tone ?? .primary).color(c).frame(width: 12, height: 12).border(c.textPrimary.opacity(0.3))
-        } popover: {
-            PolymerMenuPanel(StyleTone.allCases.map { t in
-                .action(t.label.capitalizedFirst, icon: nil, checked: (tone ?? .primary) == t) { pick(t) }
-            }, width: 160)
-        }
-    }
-}
-
-/// Size: − the scale +, 5 % a step (scrolling over the part does the same).
-private struct SizeStepper: View {
-    let store: CustomizeStore
-    let ui: InspectorUI
-    let e: CustomElement
-
-    var body: some View {
-        let scale = store.customization(e).scale
-        let c = ui.theme.colors
-        HStack(spacing: 0) {
-            step("−", -0.05, scale).accessibilityIdentifier("hot-size-down")
-            Text("\(Int((scale * 100).rounded()))%").font(ui.label).foregroundStyle(scale == 1 ? c.textSecondary : c.accent)
-                .frame(width: 38)
-                .onTapGesture { store.engine.setScale(1, for: e.rawValue) }
-                .help("Size: click for 100%")
-            step("+", 0.05, scale).accessibilityIdentifier("hot-size-up")
-        }
-        .frame(height: 24)
-    }
-
-    private func step(_ label: String, _ by: Double, _ scale: Double) -> some View {
-        Button {
-            let next = min(ElementCustomization.maxScale, max(ElementCustomization.minScale, ((scale + by) * 20).rounded() / 20))
-            for t in store.selected { store.engine.setScale(next, for: t.rawValue) }
-        } label: {
-            Text(label).font(ui.fonts.search).foregroundStyle(ui.theme.colors.textSecondary).frame(width: 18, height: 22)
-        }
+        Text(glyph).font(ui.icon).foregroundStyle(hovered ? c.textPrimary : c.textSecondary)
+            .frame(width: 30, height: 24)
+            .background(hovered ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
+            .overlay(ZStack(alignment: .topTrailing) {
+                Color.clear
+                if let reset {
+                    // The changed-value dot; a click resets just this.
+                    c.accent.frame(width: 5, height: 5)
+                        .padding(EdgeInsets(top: 2, leading: 6, bottom: 6, trailing: 2))
+                        .contentShape(Rectangle())
+                        .onTapGesture { reset() }
+                        .help("Changed: click to reset")
+                        .accessibilityIdentifier("\(id)-reset")
+                }
+            })
+            .contentShape(Rectangle())
+            .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovered = h } }
+            .studioPopover(menu: menu) { popover() }
+            .help(help)
+            .accessibilityIdentifier(id)
     }
 }
 
 /// Every part of the window: the panes' columns and each group, with search; a click selects
 /// (⇧-click adds), the eye hides.
-private struct LayersPopover: View {
+struct LayersPopover: View {
     let store: CustomizeStore
     let ui: InspectorUI
 
@@ -331,16 +175,47 @@ private struct LayersPopover: View {
     }
 }
 
-/// Type and spacing presets, the pane layout, and where the rest lives.
-private struct LayoutPopover: View {
+/// The window's typeface (as tiles, each in its own face) and text size.
+private struct TypePopover: View {
     let store: CustomizeStore
     let ui: InspectorUI
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            WindowTab(store: store, ui: ui)
+        let t = store.tokens
+        PopoverColumn(ui: ui) {
+            ui.sheetSection("Typeface", id: "typeface", reset: ui.when(t.typeface != nil) { store.setTokens { $0.typeface = nil } })
+            FontTiles(ui: ui, current: t.typeface, base: .plexSans, id: "typeface") { f in store.setTokens { $0.typeface = f } }
+            ui.sheetSection("Text size", id: "text-scale", reset: ui.when(t.textScale != 1) { store.setTokens { $0.textScale = 1 } })
+            ui.iconSlider(TweakIcon.size, "Text size", t.textScale, DesignTokens.textScaleRange, text: ui.percent(t.textScale), id: "text-scale",
+                          { v in store.setTokens(coalesce: "text-scale") { $0.textScale = (v * 100).rounded() / 100 } }, ended: { store.engine.endGesture() })
         }
-        .frame(height: 330, alignment: .top)
+    }
+}
+
+/// Presets, density, the gap between panes, and the pane arrangement.
+private struct LayoutPopover: View {
+    let store: CustomizeStore
+    let settings: AppSettings
+    let ui: InspectorUI
+
+    var body: some View {
+        let t = store.tokens
+        PopoverColumn(ui: ui) {
+            ui.sheetSection("Presets", id: "presets")
+            IconSegments(ui: ui, TokenPreset.allCases.map { ($0, $0.title, $0.title) }, selected: TokenPreset.allCases.first { $0.tokens(t) == t },
+                         isText: true, id: "preset") { p in store.setTokens { $0 = p.tokens($0) } }
+            ui.sheetSection("Density", id: "density", help: "Row height, bar height and type size.")
+            IconSegments(ui: ui, LayoutDensity.allCases.map { ($0, $0.label, $0.label) }, selected: settings.data.density, isText: true,
+                         id: "density") { settings.data.density = $0 }
+            ui.sheetSection("Panes", id: "tokens-grid", help: "Drag a pane by its grip to move it; drag its edge to resize.",
+                            reset: ui.when(t.gap != DesignTokens().gap || store.layout != .standard) {
+                                store.setTokens { $0.gap = DesignTokens().gap }; store.setLayout(nil)
+                            })
+            ui.iconSlider(TweakIcon.width, "Gap between panes", t.gap, DesignTokens.gapRange, step: 1, text: "\(Int(t.gap)) pt", id: "gap",
+                          { v in store.setTokens(coalesce: "gap") { $0.gap = v.rounded() } }, ended: { store.engine.endGesture() })
+            ui.button("Reset Pane Layout", enabled: store.layout != .standard) { store.setLayout(nil) }
+                .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+        }
     }
 }
 

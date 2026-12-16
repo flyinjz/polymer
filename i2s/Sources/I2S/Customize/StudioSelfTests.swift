@@ -31,10 +31,10 @@ enum StudioSelfTests {
     }
 
     /// The main window on `store` and a theme manager of its own (the studio edits the newest).
-    @MainActor static func window(_ fonts: UIFonts, _ store: CustomizeStore, themes: ThemeManager) -> ViewTree {
+    @MainActor static func window(_ fonts: UIFonts, _ store: CustomizeStore, themes: ThemeManager, settings: AppSettings = AppSettings()) -> ViewTree {
         let lib = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 2, albumsPerArtist: 2, tracksPerAlbum: 3))
         let tree = ViewTree(MainWindow(player: Player(library: lib, outputEnabled: false), browser: Browser(library: lib), fonts: fonts,
-                                       customize: store, themes: themes), environment: EnvironmentValues())
+                                       customize: store, themes: themes, settings: settings), environment: EnvironmentValues())
         tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
         _ = tree.render(background: Theme.i2s.colors.background)
         return tree
@@ -68,9 +68,11 @@ enum StudioSelfTests {
         store.edit([.playerTitle]) { $0.tracking = 1.1 }
         store.isCustomizing = true
         store.engine.select(CustomElement.playerTitle.rawValue)
+        tree.update()
         // Parts keep their layout place: the arrows are not taken and move nothing.
         p.expect(!key("down") && store.customization(.playerTitle).offset == .zero,
                  "the arrows moved the selection: \(store.customization(.playerTitle).offset)")
+        p.expect(key("escape") && store.isCustomizing && store.engine.selection.isEmpty, "the first Escape does not just close the part's sheet")
         p.expect(key("escape") && !store.isCustomizing, "Escape did not leave customize mode")
         p.expect(!key("cmd+z") && store.style(.playerTitle).tracking == 1.1, "⌘Z outside customize changed styles")
         return p.list
@@ -112,10 +114,10 @@ enum StudioSelfTests {
         let keys = [CustomElement.playerTitle, .statusText, .libraryTitle, .nowPlayingTitle]
         let select = bodies(tree, 8, top: &top) { i in store.engine.select(keys[i % keys.count].rawValue) }
         log("select", select)
-        p.expect(select <= 70, "selecting a part re-evaluated \(select) view bodies (limit 70: the two outlines and the Style tab): \(top)")
+        p.expect(select <= 260, "selecting a part re-evaluated \(select) view bodies (limit 260: the two outlines and the sheet, rebuilt for the new part's options): \(top)")
         let drag = bodies(tree, 10, top: &top) { i in store.edit(coalesce: "tracking") { $0.tracking = Double(i + 1) * 0.1 } }
         log("studio slider", drag)
-        p.expect(drag <= 45, "a studio slider step re-evaluated \(drag) view bodies (limit 45: the part and the Style tab): \(top)")
+        p.expect(drag <= 55, "a studio slider step re-evaluated \(drag) view bodies (limit 55: the part and the sheet's changed controls): \(top)")
         let scale = bodies(tree, 10, top: &top) { i in store.place([.statusText], coalesce: "scale") { $0.scale = 1 + Double(i + 1) * 0.02 } }
         log("scale", scale)
         p.expect(scale <= 36, "scaling one part re-evaluated \(scale) view bodies (limit 36: the part and the hot bar's size readout): \(top)")
@@ -132,7 +134,8 @@ enum StudioSelfTests {
     @MainActor static func studio(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
         let store = CustomizeStore()
-        let tree = window(fonts, store, themes: ThemeManager(theme: AppTheme()))
+        let settings = AppSettings()
+        let tree = window(fonts, store, themes: ThemeManager(theme: AppTheme()), settings: settings)
         let plain = CustomizeSelfTests.render(tree)
 
         // Section reset clears only its section.
@@ -140,11 +143,19 @@ enum StudioSelfTests {
         store.edit { $0.fill = 0x2FB5A8; $0.fillOpacity = 0.5; $0.border = .accent; $0.padding = 4 }
         let styled = CustomizeSelfTests.render(tree)
         p.expect(styled != plain, "fill, border and padding change nothing on screen")
-        p.expect(tree.click(id: "hot-fill-reset"), "no changed-value dot on the hot bar's Fill")
+        store.isCustomizing = true
+        tree.update()
+        p.expect(tree.click(id: "reset-fill"), "no reset on the sheet's Fill")
         let s = store.style(.statusBar)
         p.expect(s.fill == nil && s.fillOpacity == nil && s.border == .accent && s.padding == 4, "fill reset left \(s)")
         store.undo()
         p.expect(store.style(.statusBar).fill == 0x2FB5A8, "a section reset is not one undo step")
+        p.expect(tree.click(id: "side-top") && store.style(.statusBar).borderSides == [.trailing, .bottom, .leading], "the Top side does not toggle (\(String(describing: store.style(.statusBar).borderSides)))")
+        store.undo()
+        p.expect(tree.click(id: "toggle-scan-progress") && !settings.data.statusBarShowScanProgress, "the status bar's sheet does not edit its setting")
+        settings.data.statusBarShowScanProgress = true
+        store.isCustomizing = false
+        tree.update()
 
         // A fill only tints the glass: even asked for full strength it stays at most half.
         store.edit { $0.fill = 0xFF2020; $0.fillOpacity = 1 }
@@ -199,12 +210,13 @@ enum StudioSelfTests {
         tree.dismissAllContextMenus()
 
         // Every popover draws with its parts and closes on a click outside.
-        for (button, id) in [("hot-style", "slider-scale"), ("hot-layers", "layer-playerBar"), ("hot-theme", "theme-swatches"),
-                             ("hot-layout", "slider-gap"), ("hot-more", "workspace-name")] {
+        for (button, id) in [("hot-type", "typeface-inter"), ("hot-layers", "layer-playerBar"), ("hot-theme", "theme-swatches"),
+                             ("hot-layout", "slider-gap"), ("hot-buttons", "hot-buttons"), ("hot-window-buttons", "hot-window-buttons"),
+                             ("hot-more", "workspace-name")] {
             p.expect(tree.click(id: button), "no \(button) on the hot bar")
             tree.update()
             p.expect(tree.point(ofID: id) != nil, "the \(button) popover lacks \(id)")
-            _ = tree.click(at: Point(x: 600, y: 760))
+            _ = tree.click(at: Point(x: 1150, y: 760))
             p.expect(!tree.hasOpenContextMenu, "the \(button) popover stays after a click outside")
         }
         return p.list

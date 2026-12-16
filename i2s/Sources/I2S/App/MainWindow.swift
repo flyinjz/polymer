@@ -1,6 +1,6 @@
 import Polymer
 
-struct UIFonts {
+struct UIFonts: Equatable {
     let ui: Font, small: Font, mono: Font, icon: Font
     /// Player bar title, search field, player times, status bar.
     let title: Font, search: Font, time: Font, status: Font
@@ -67,6 +67,11 @@ struct MainWindow: View {
             .environment(\.appUI, ui)
             if customize.isCustomizing {
                 CustomizeSnapGuides(state: customize.engine)
+                if !customize.engine.selection.isEmpty {
+                    TweakLayer(store: customize, settings: settings, fonts: fonts)
+                        .environment(\.appUI, ui)
+                        .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.14)))
+                }
             }
             if ui.paletteOpen {
                 CommandPaletteView(player: player, browser: browser, ui: ui, fonts: fonts) { run($0) }

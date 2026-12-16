@@ -813,13 +813,16 @@ public final class ViewTree {
 
     /// The middle of the first element with `.accessibilityIdentifier(id)`, in screen points.
     public func point(ofID id: String) -> Point? {
+        frame(ofID: id).map { f in Point(x: f.midX, y: f.midY) }
+    }
+
+    /// The window frame of the first element with `.accessibilityIdentifier(id)` (open menus first).
+    public func frame(ofID id: String) -> Rect? {
         update()
         let node = contextMenuRoot?.first(where: { $0.accessibilityID == id })
             ?? menuParents.reversed().lazy.compactMap { $0.root.first(where: { $0.accessibilityID == id }) }.first
             ?? root?.first(where: { $0.accessibilityID == id })
-        guard let node else { return nil }
-        let f = node.screenFrame
-        return Point(x: f.midX, y: f.midY)
+        return node?.screenFrame
     }
 
     /// The deterministic structural path of the first element with `.accessibilityIdentifier(id)`.

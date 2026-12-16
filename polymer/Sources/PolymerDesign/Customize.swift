@@ -196,6 +196,26 @@ public final class CustomizeState: Equatable {
     /// Targets whose position is part of the app's layout: they cannot be dragged, nudged, or
     /// carry a pixel offset (the album cover, lyrics block, table and list rows, shared labels).
     public var pinnedTargets: Set<String> = []
+    /// False: Polymer's own parts (`polymer.table`, `polymer.menu`) are not parts of their own; a
+    /// click on a table in an app's part selects that part. Apps that name every part turn it off.
+    public var selectsBuiltIns: Bool = true
+    /// Where each element is on screen, read when needed (`frame(of:)`); not observed.
+    @ObservationIgnored private var anchors: [String: [FrameAnchor]] = [:]
+
+    func register(_ key: String, _ anchor: FrameAnchor) {
+        var list = anchors[key] ?? []
+        guard !list.contains(where: { $0 === anchor }) else { return }
+        if list.count >= 8 { list.removeAll { $0.frame == nil } }
+        list.append(anchor)
+        anchors[key] = list
+    }
+
+    /// The element's frame in the window (points from the top-left): the first place it is
+    /// drawn, nil when it is not on screen. Read it when needed; it follows scrolling.
+    public func frame(of key: String) -> Rect? {
+        let k = key.hasPrefix("#") ? String(key.dropFirst()) : key
+        return anchors[k]?.lazy.compactMap(\.frame).first { $0.width > 0 && $0.height > 0 }
+    }
     /// Live guides while an element is dragged (window coordinates); read by `CustomizeSnapGuides`.
     public var snapGuides: [SnapGuide] = []
     /// The element being dragged right now: its snapped offset/position, for the selection tag.
@@ -702,7 +722,7 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
 
     // One view (not a wrapper around a second one): every customizable element costs one body.
     var body: some View {
-        if let state {
+        if let state, marksElement || state.selectsBuiltIns {
             customized(state)
         } else if marksElement {
             content.accessibilityIdentifier(id)
@@ -747,6 +767,7 @@ struct CustomizableView<Content: View>: View, HiddenFromElementTree {
                     state.scaleSelection(by: wheel.dy < 0 ? 1.05 : 1 / 1.05)
                     return true
                 }
+            let _ = state.register(id, dragAnchor)
             let styled = withDrag(base, state: state)
                 .frameAnchor(dragAnchor)
                 .allowsHitTesting(editing)

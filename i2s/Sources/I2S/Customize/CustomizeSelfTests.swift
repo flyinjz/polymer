@@ -38,6 +38,7 @@ enum CustomizeSelfTests {
             AppSelfTest("customize-snap", description: "Dragging a pane previews its snapped grid slot and lands on the grid; panels never free-move") { snap(fonts) },
             AppSelfTest("customize-element-fixed", description: "Text, controls and covers keep their layout place: no free drags, nudges or saved offsets") { fixedElements(fonts) },
             AppSelfTest("customize-mode", description: "The brush toggles Customize; click, ⇧-click, right-click menu, Done") { mode(fonts) },
+            AppSelfTest("customize-sheet", description: "The part's sheet sits beside it, slides off a covered part the pointer rests on, stays when the pointer heads into it, pins and drags") { sheet(fonts) },
         ] + StudioSelfTests.all(fonts: fonts)
     }
 
@@ -333,6 +334,13 @@ enum CustomizeSelfTests {
         tree.update()
         p.expect(tree.point(ofID: "customize-hotbar") != nil, "no hot bar while customizing")
         p.expect(tree.click(id: "nowPlayingTitle") && store.primary == .nowPlayingTitle, "click selected \(String(describing: store.primary))")
+        tree.update()
+        // The part's sheet opens beside it, never over it.
+        if let sheet = tree.frame(ofID: "tweak-sheet"), let part = tree.frame(ofID: "nowPlayingTitle") {
+            p.expect(TweakPlacement.overlap(sheet, part) == 0, "the sheet \(sheet) covers its part \(part)")
+        } else {
+            p.expect(false, "no sheet for the selected part")
+        }
         p.expect(tree.hasActiveAnimations, "the selected element's marching-ants outline does not animate")
         let antsBefore = CustomizeSelfTests.render(tree)
         _ = tree.tick(0.25)
@@ -341,15 +349,20 @@ enum CustomizeSelfTests {
         p.expect(tree.click(id: "statusText", modifiers: .shift) && store.selected == [.nowPlayingTitle, .statusText],
                  "⇧-click gave \(store.selected)")
         tree.update()
-        p.expect(tree.click(id: "hot-weight") && tree.hasOpenContextMenu, "the hot bar's weight does not open its menu (primary \(String(describing: store.primary)))")
-        p.expect(tree.click(text: "Bold"), "no Bold in the weight menu")
-        p.expect(store.style(.nowPlayingTitle).weight == .bold && store.style(.statusText).weight == .bold, "the weight menu missed the selection: \(store.style(.nowPlayingTitle).weight.map(\.rawValue) ?? "nil"), \(store.style(.statusText).weight.map(\.rawValue) ?? "nil")")
+        p.expect(tree.elementTree.contains("2 parts"), "the sheet does not name the two parts")
+        p.expect(tree.click(id: "weight-bold"), "no Bold on the sheet")
+        p.expect(store.style(.nowPlayingTitle).weight == .bold && store.style(.statusText).weight == .bold, "the sheet's weight missed the selection: \(store.style(.nowPlayingTitle).weight.map(\.rawValue) ?? "nil"), \(store.style(.statusText).weight.map(\.rawValue) ?? "nil")")
         p.expect(tree.click(id: "customize-undo") && store.style(.statusText).weight == nil, "undo button")
         p.expect(tree.rightClick(id: "playerTitle") && tree.elementTree.contains("Copy Style") && tree.elementTree.contains("Hide"),
                  "right-click menu lacks Hide / Copy Style")
         p.expect(tree.elementTree.contains("Select All Text") && tree.elementTree.contains("Edit Style"), "right-click menu lacks Select All Text / Edit Style")
         tree.dismissContextMenu()
-        p.expect(tree.click(id: "hot-layers") && tree.hasOpenContextMenu, "the selection chip does not open Layers")
+        // The library table is a part like any other; its sheet has the table's rows and columns.
+        p.expect(tree.click(id: "tableText") && store.primary == .tableText, "a click on the track table selects \(store.engine.selection)")
+        tree.update()
+        p.expect(tree.point(ofID: "column-genre") != nil && tree.point(ofID: "density-compact") != nil, "the table's sheet lacks columns or density")
+        p.expect(tree.click(id: "tweak-close") && store.engine.selection.isEmpty && tree.point(ofID: "tweak-sheet") == nil, "the sheet's close leaves it open")
+        p.expect(tree.click(id: "hot-layers") && tree.hasOpenContextMenu, "no Layers on the hot bar")
         p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "a Layers row does not select")
         p.expect(tree.hasOpenContextMenu, "Layers closed on a pick")
         store.search = "library ti"
@@ -357,9 +370,88 @@ enum CustomizeSelfTests {
         p.expect(tree.click(id: "result-libraryTitle") && store.primary == .libraryTitle && store.search.isEmpty,
                  "a search result does not select (\(String(describing: store.primary)))")
         p.expect(tree.click(at: Point(x: 600, y: 700)) && !tree.hasOpenContextMenu, "a click outside does not close Layers")
+        p.expect(tree.click(id: "hot-settings") && tree.elementTree.contains("Library Table"), "the hot bar's Settings menu lacks its sections")
+        tree.dismissAllContextMenus()
         p.expect(tree.click(id: "customize-done") && !store.isCustomizing, "Done does not end Customize")
         tree.update()
         p.expect(tree.point(ofID: "customize-hotbar") == nil, "hot bar left open")
+        return p.list
+    }
+
+    @MainActor static func sheet(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        // Placement: beside the part, inside the window, off what to avoid.
+        let b = Rect(origin: Point(x: 6, y: 50), size: Size(width: 1228, height: 724))
+        let size = Size(width: 304, height: 400)
+        func r(_ o: Point) -> Rect { Rect(origin: o, size: size) }
+        let right = Rect(origin: Point(x: 1100, y: 60), size: Size(width: 120, height: 30))
+        let atRight = TweakPlacement.place(size: size, target: right, in: b)
+        p.expect(TweakPlacement.overlap(r(atRight), right) == 0 && atRight.x + size.width <= b.maxX && atRight.y >= b.minY,
+                 "a part at the right edge gets the sheet at \(atRight)")
+        let wide = Rect(origin: Point(x: 6, y: 50), size: Size(width: 1228, height: 300))
+        let below = TweakPlacement.place(size: size, target: wide, in: b)
+        p.expect(TweakPlacement.overlap(r(below), wide) == 0, "a wide part gets the sheet over it at \(below)")
+        let avoid = Rect(origin: Point(x: 240, y: 100), size: Size(width: 200, height: 100))
+        let off = TweakPlacement.place(size: size, target: Rect(origin: Point(x: 20, y: 100), size: Size(width: 100, height: 20)), avoid: avoid, in: b,
+                                       keep: Point(x: 130, y: 100))
+        p.expect(TweakPlacement.overlap(r(off), avoid) == 0, "the sheet kept over what to avoid at \(off)")
+
+        // In the window: the sheet opens beside the selection.
+        var now = 100.0
+        let clock = TweakPlacement.now
+        TweakPlacement.now = { now }
+        defer { TweakPlacement.now = clock }
+        let store = CustomizeStore()
+        let tree = window(fonts, store)
+        store.isCustomizing = true
+        tree.update()
+        store.engine.select(CustomElement.nowPlayingTitle.rawValue)
+        tree.update(); _ = tree.tick(0.5); tree.update()
+        guard let first = tree.frame(ofID: "tweak-sheet"), let title = tree.frame(ofID: "nowPlayingTitle"),
+              let covered = tree.frame(ofID: "libraryTitle") else {
+            p.expect(false, "no sheet, title or library title")
+            return p.list
+        }
+        p.expect(TweakPlacement.overlap(first, title) == 0, "the sheet \(first) covers its part \(title)")
+        p.expect(TweakPlacement.overlap(first, covered) > 0, "the case needs the sheet over the library title: \(first) / \(covered)")
+        // The pointer crosses the library title on its way into the sheet: the sheet stays.
+        store.engine.hoveredTarget = CustomElement.libraryTitle.rawValue
+        tree.update()
+        now += 0.2
+        store.engine.hoveredTarget = nil
+        tree.update(); _ = tree.tick(0.8); tree.update()
+        p.expect(tree.frame(ofID: "tweak-sheet") == first, "the sheet moved when the pointer only crossed a part: \(String(describing: tree.frame(ofID: "tweak-sheet")))")
+        // The pointer rests on it: the sheet slides off it, still clear of the selection.
+        store.engine.hoveredTarget = CustomElement.libraryTitle.rawValue
+        tree.update(); _ = tree.tick(1.2); tree.update()
+        now += 1
+        if let moved = tree.frame(ofID: "tweak-sheet") {
+            p.expect(TweakPlacement.overlap(moved, covered) == 0 && TweakPlacement.overlap(moved, title) == 0,
+                     "the sheet did not slide off the rested-on part: \(moved)")
+            // Leaving the part afterwards does not bring the sheet back over it.
+            store.engine.hoveredTarget = nil
+            tree.update(); _ = tree.tick(0.5); tree.update()
+            p.expect(tree.frame(ofID: "tweak-sheet") == moved, "the sheet jumped back after the hover ended")
+        }
+        // Pinned, it stays put across selections.
+        p.expect(tree.click(id: "tweak-pin"), "no pin")
+        let pinned = tree.frame(ofID: "tweak-sheet")?.origin
+        store.engine.select(CustomElement.statusBar.rawValue)
+        tree.update(); _ = tree.tick(0.6); tree.update()
+        p.expect(tree.frame(ofID: "tweak-sheet")?.origin == pinned, "a pinned sheet moved")
+        p.expect(tree.click(id: "tweak-pin"), "no pin")
+        // The grip moves it.
+        if let grip = tree.point(ofID: "tweak-grip"), let before = tree.frame(ofID: "tweak-sheet") {
+            _ = tree.pointerDown(at: grip)
+            for k in 1...4 { _ = tree.pointerMoved(to: Point(x: grip.x - 20 * Double(k), y: grip.y + 10 * Double(k))) }
+            _ = tree.pointerUp(at: Point(x: grip.x - 80, y: grip.y + 40))
+            tree.update()
+            let after = tree.frame(ofID: "tweak-sheet")
+            p.expect(after.map { abs($0.minX - before.minX + 80) < 2 && abs($0.minY - before.minY - 40) < 2 } ?? false,
+                     "dragging the grip moved the sheet from \(before) to \(String(describing: after))")
+        } else {
+            p.expect(false, "no grip")
+        }
         return p.list
     }
 }

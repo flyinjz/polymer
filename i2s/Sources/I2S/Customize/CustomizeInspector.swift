@@ -4,9 +4,11 @@ import Polymer
 
 /// Fonts, colours and the small controls every tab uses.
 @MainActor
-struct InspectorUI {
+struct InspectorUI: Equatable {
     let fonts: UIFonts
     let theme: Theme
+
+    nonisolated static func == (a: InspectorUI, b: InspectorUI) -> Bool { a.theme == b.theme && a.fonts == b.fonts }
     var body: Font { Font(fonts.mono.face, size: 11) }
     var bold: Font { Font(Fonts.face("IBMPlexSans-Bold.otf"), size: 12, fallbacks: Fonts.fallbacks) }
     var label: Font { Font(fonts.mono.face, size: 10) }
@@ -17,7 +19,7 @@ struct InspectorUI {
     /// A property: its name above its control.
     func row<C: View>(_ name: String, @ViewBuilder _ control: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(name).font(label).foregroundStyle(theme.colors.textMuted)
+            Text(name.capitalizedFirst).font(text).foregroundStyle(theme.colors.textSecondary)
             control()
         }
         .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
@@ -28,7 +30,7 @@ struct InspectorUI {
         HStack(spacing: 0) {
             ForEach(0..<options.count) { i in
                 let o = options[i]
-                SegmentChip(title: o.1, on: o.0 == selected, font: font ?? body, theme: theme) { pick(o.0) }
+                SegmentChip(title: o.1, on: o.0 == selected, font: font ?? text, theme: theme) { pick(o.0) }
             }
         }
         .padding(2)
@@ -121,8 +123,10 @@ struct ColorField: View {
     let id: String
     let value: UInt32?
     let none: String
+    var startOpen = false
     let set: @MainActor (UInt32?) -> Void
-    @State private var open = false
+    @State private var opened: Bool? = nil
+    private var open: Bool { opened ?? startOpen }
     @State private var hex = ""
 
     static let palette: [UInt32] = [0xFFFFFF, 0xEBEBEB, 0xB0B0B0, 0x939393, 0x606060, 0x2A2A2A, 0x121212, 0x000000,
@@ -132,7 +136,7 @@ struct ColorField: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 swatch(value).frame(width: 18, height: 18)
-                Text(value.map(Self.hexString) ?? none).font(ui.body).foregroundStyle(ui.theme.colors.textSecondary)
+                Text(value.map(Self.hexString) ?? none.capitalizedFirst).font(ui.body).foregroundStyle(ui.theme.colors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(open ? "\u{F0143}" : "\u{F0140}").font(ui.fonts.iconSmall).foregroundStyle(ui.theme.colors.textMuted)
             }
@@ -141,7 +145,7 @@ struct ColorField: View {
             .background(InspectorUI.fieldFill)
             .border(ui.theme.colors.border)
             .contentShape(Rectangle())
-            .onTapGesture { open.toggle(); hex = value.map(Self.hexString) ?? "" }
+            .onTapGesture { opened = !open; hex = value.map(Self.hexString) ?? "" }
             .accessibilityIdentifier("color-\(id)")
             if open {
                 VStack(alignment: .leading, spacing: 4) {
@@ -210,7 +214,7 @@ private struct SegmentChip: View, Equatable {
     var body: some View {
         let fill = on ? Color(hex: 0x2A2A2A) : (hovered ? Color(white: 1, opacity: 0.06) : Color(white: 0, opacity: 0.0001))
         let fg = on ? theme.colors.textPrimary : (hovered ? theme.colors.textPrimary : theme.colors.textSecondary)
-        Text(title).font(font).foregroundStyle(fg)
+        Text(title.capitalizedFirst).font(font).foregroundStyle(fg)
             .animation(.easeOut(duration: 0.10), value: on)
             .animation(.easeOut(duration: 0.10), value: hovered)
             .lineLimit(1)

@@ -387,3 +387,28 @@ face may already have been made; add one line-pair per new decision.
   each gets its largest. Equal shares cut a wide child that was less flexible than a narrow one.
 - Customize's own popovers are not parts of the window: inside them the customize state is off, so
   their controls take clicks while customizing.
+
+## 2026-12-16: Customize is a global hot bar plus a point-and-tweak sheet
+
+The hot bar keeps only what is global, as icons with tooltips: Layers, Theme, Type (typeface
+tiles, text size), Layout (presets, density, gap, pane reset), Buttons, Window buttons, a Settings
+menu (every section, with its icon), the ⋯ menu (looks, files, reset all), undo, redo, help, Done.
+What belongs to one part lives on that part's sheet: a glass panel beside the selection with its
+font tiles, weight, colour, letter spacing, alignment, lines, legibility shadow, fill and strength,
+outline and its sides, padding, height, size, and the preferences that are about that part (the
+player bar's buttons and sizes, the table's rows, columns and grouping, the status bar's readouts,
+the filter field, window buttons, lyric timing, cover size), with a link to its Settings section.
+Settings stays the home of those values; the sheet edits the same ones.
+
+Placement is pure geometry (`TweakPlacement`, checked in `customize-sheet`): right of the part,
+then left, below, above, then the window's corners; never over the part, inside the window,
+below the title strip. When the pointer rests 0.45 s on another part the sheet covers, it slides
+off it; if the pointer leaves that part sooner (heading into the sheet), it stays. A part wholly
+under the sheet is reached through Layers. The grip drags it by hand, the pin keeps it across
+selections, Escape closes it before it ends Customize.
+
+Text is sentence case everywhere in Customize; explanations are "?" marks with tooltips, not
+notes. Polymer's own parts (the table, menus) are no longer selectable in i2s
+(`CustomizeState.selectsBuiltIns = false`): a click on the track table selects i2s's track list
+part instead of an inert built-in one. `CustomizeState.frame(of:)` gives a part's window frame;
+`ViewTree.frame(ofID:)` gives an element's for tests.
