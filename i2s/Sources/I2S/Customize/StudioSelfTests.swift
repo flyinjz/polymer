@@ -52,27 +52,27 @@ enum StudioSelfTests {
         @discardableResult func key(_ k: String) -> Bool { commands.handleKeyPress(KeyPress(k)!) }
         store.isCustomizing = true
         tree.update()
-        store.edit([.playerTitle]) { $0.sizeScale = 1.2 }
+        store.edit([.playerTitle]) { $0.tracking = 1.2 }
         themes.edit { $0.radius = 7 }
         store.edit([.statusBar]) { $0.fillOpacity = 0.5 }
-        func state() -> String { "title \(store.style(.playerTitle).sizeScale ?? 1), radius \(themes.theme.radius), status \(store.style(.statusBar).fillOpacity ?? 0)" }
+        func state() -> String { "title \(store.style(.playerTitle).tracking ?? 0), radius \(themes.theme.radius), status \(store.style(.statusBar).fillOpacity ?? 0)" }
         key("cmd+z")
         p.expect(store.style(.statusBar).isEmpty && themes.theme.radius == 7, "first ⌘Z: \(state())")
         key("cmd+z")
-        p.expect(themes.theme.radius == AppTheme().radius && store.style(.playerTitle).sizeScale == 1.2, "second ⌘Z undoes the theme: \(state())")
+        p.expect(themes.theme.radius == AppTheme().radius && store.style(.playerTitle).tracking == 1.2, "second ⌘Z undoes the theme: \(state())")
         key("cmd+shift+z")
         p.expect(themes.theme.radius == 7 && store.style(.statusBar).isEmpty, "⇧⌘Z redoes the theme: \(state())")
         key("cmd+z"); key("cmd+z")
         p.expect(store.style(.playerTitle).isEmpty && !store.canUndoAll, "everything undone: \(state())")
         // Not customizing, ⌘Z is left alone.
-        store.edit([.playerTitle]) { $0.sizeScale = 1.1 }
+        store.edit([.playerTitle]) { $0.tracking = 1.1 }
         store.isCustomizing = true
         store.engine.select(CustomElement.playerTitle.rawValue)
         // Parts keep their layout place: the arrows are not taken and move nothing.
         p.expect(!key("down") && store.customization(.playerTitle).offset == .zero,
                  "the arrows moved the selection: \(store.customization(.playerTitle).offset)")
         p.expect(key("escape") && !store.isCustomizing, "Escape did not leave customize mode")
-        p.expect(!key("cmd+z") && store.style(.playerTitle).sizeScale == 1.1, "⌘Z outside customize changed styles")
+        p.expect(!key("cmd+z") && store.style(.playerTitle).tracking == 1.1, "⌘Z outside customize changed styles")
         return p.list
     }
 
@@ -86,7 +86,7 @@ enum StudioSelfTests {
         var top = ""
         func log(_ label: String, _ n: Int) { Platform.process.writeStandardError("perf \(label): \(n) bodies: \(top)\n") }
         // Not customizing: an edit re-evaluates the edited element (and the table, which reads its columns).
-        let style = bodies(tree, 10, top: &top) { i in store.edit([.nowPlayingTitle], coalesce: "size") { $0.sizeScale = 1 + Double(i + 1) * 0.02 } }
+        let style = bodies(tree, 10, top: &top) { i in store.edit([.nowPlayingTitle], coalesce: "tracking") { $0.tracking = Double(i + 1) * 0.2 } }
         log("style edit", style)
         p.expect(style <= 12, "a text style edit re-evaluated \(style) view bodies (limit 12): \(top)")
         let panel = bodies(tree, 10, top: &top) { i in store.edit([.statusBar], coalesce: "fill") { $0.fill = 0x7961DE; $0.fillOpacity = 0.2 + Double(i) * 0.05 } }
@@ -137,52 +137,41 @@ enum StudioSelfTests {
 
         // Section reset clears only its section.
         store.reveal(.statusBar)
-        store.edit { $0.fill = 0x2FB5A8; $0.radius = 8; $0.border = 0xFFFFFF; $0.depth = 2 }
-        store.edit { $0.setGradient(0xE0475B) }
-        p.expect(store.style(.statusBar).fill == nil && store.style(.statusBar).gradientFrom == 0x2FB5A8, "a gradient does not take over the fill")
+        store.edit { $0.fill = 0x2FB5A8; $0.fillOpacity = 0.5; $0.border = .accent; $0.padding = 4 }
         let styled = CustomizeSelfTests.render(tree)
-        p.expect(styled != plain, "fill, gradient, radius, border and depth change nothing on screen")
+        p.expect(styled != plain, "fill, border and padding change nothing on screen")
         p.expect(tree.click(id: "reset-fill"), "no Reset on the fill section")
         let s = store.style(.statusBar)
-        p.expect(s.fill == nil && s.gradient == nil && s.radius == nil && s.border == 0xFFFFFF && s.depth == 2, "fill reset left \(s)")
+        p.expect(s.fill == nil && s.fillOpacity == nil && s.border == .accent && s.padding == 4, "fill reset left \(s)")
         store.undo()
-        p.expect(store.style(.statusBar).gradient == 0xE0475B, "a section reset is not one undo step")
+        p.expect(store.style(.statusBar).fill == 0x2FB5A8, "a section reset is not one undo step")
 
-        // Gradient and radius each reach the screen.
-        store.edit { $0.setGradient(nil) }
-        p.expect(store.style(.statusBar).fill == 0x2FB5A8 && store.style(.statusBar).gradientFrom == nil, "removing the gradient loses the fill")
-        let noGradient = CustomizeSelfTests.render(tree)
-        store.edit { $0.setGradient(0xE0475B) }
-        p.expect(CustomizeSelfTests.render(tree) != noGradient, "the gradient changes nothing on screen")
-        // A glass panel's gradient lies over the glass at its own strength (it was dimmed under it).
-        store.edit { $0.setGradient(nil); $0.fill = 0xFF2020; $0.fillOpacity = 1; $0.setGradient(0xFF2020) }
+        // A fill only tints the glass: even asked for full strength it stays at most half.
+        store.edit { $0.fill = 0xFF2020; $0.fillOpacity = 1 }
         if let c = tree.point(ofID: "statusBar") {
             let image = CustomizeSelfTests.render(tree), k = Double(image.width) / 1240
             let px = image[Int(c.x * k) - 300, Int(c.y * k)]
-            p.expect(px.r > 240 && px.g < 50, "the status bar's opaque red gradient shows as \(px.r),\(px.g),\(px.b) (dimmed by the glass)")
+            p.expect(px.r > 60 && px.r < 230 && px.g < 60, "the status bar's red fill shows as \(px.r),\(px.g),\(px.b) (it should tint, not cover, the glass)")
         } else {
             p.expect(false, "no status bar")
         }
-        // A controls element's tint colours its icons at rest.
-        func reddest(_ id: String) -> Int {
-            guard let c = tree.point(ofID: id) else { return -1 }
-            let image = CustomizeSelfTests.render(tree), k = Double(image.width) / 1240
+        // A controls element set to the accent colours its icons at rest.
+        let red = ThemeManager(theme: { var t = AppTheme(); t.accentMode = .fixed; t.colors.accent.hex = 0xFF2020; return t }())
+        let redTree = window(fonts, store, themes: red)
+        func reddestIn(_ t: ViewTree, _ id: String) -> Int {
+            guard let c = t.point(ofID: id) else { return -1 }
+            let image = CustomizeSelfTests.render(t), k = Double(image.width) / 1240
             var best = 0
             for y in Int((c.y - 10) * k)...Int((c.y + 10) * k) { for x in Int((c.x - 10) * k)...Int((c.x + 10) * k) {
                 let px = image[x, y]; best = max(best, Int(px.r) - Int(px.g))
             } }
             return best
         }
-        let untinted = reddest("next")
-        store.edit([.transportButtons]) { $0.color = 0xFF2020 }
-        let tinted = reddest("next")
-        p.expect(untinted < 30 && tinted > 150, "the transport tint does not reach the Next icon (\(untinted) -> \(tinted))")
-        store.edit([.transportButtons]) { $0.color = nil }
-        store.reveal(.statusBar)
-        store.edit { $0.radius = nil }
-        let square = CustomizeSelfTests.render(tree)
-        store.edit { $0.radius = 12 }
-        p.expect(CustomizeSelfTests.render(tree) != square, "the corner radius changes nothing on screen")
+        let untinted = reddestIn(redTree, "next")
+        store.edit([.transportButtons]) { $0.tone = .accent }
+        let tinted = reddestIn(redTree, "next")
+        p.expect(tinted > untinted + 100, "the transport accent does not reach the Next icon (\(untinted) -> \(tinted))")
+        store.edit([.transportButtons]) { $0.tone = nil }
 
         // Letter spacing and the legibility shadow on a text.
         store.reveal(.libraryTitle)
@@ -332,13 +321,13 @@ extension CustomizeScreens {
             return s
         }
         screens.register(name: "studio-style-text", description: "Studio, Style tab: the track title in Inter bold, spaced, with the legibility shadow", defaultSize: size) {
-            window(store(.style, [.nowPlayingTitle]) { $0.edit { s in s.font = .inter; s.weight = .bold; s.tracking = 1.5; s.shadow = true; s.sizeScale = 1.3 } })
+            window(store(.style, [.nowPlayingTitle]) { $0.edit { s in s.font = .inter; s.weight = .bold; s.tracking = 1.5; s.shadow = true } })
         }
-        screens.register(name: "studio-style-panel", description: "Studio, Style tab: the status bar with a gradient, radius and a top border", defaultSize: size) {
-            window(store(.style, [.statusBar]) { $0.edit { s in s.gradientFrom = 0x2C1737; s.gradient = 0x7961DE; s.gradientAxis = .horizontal; s.fillOpacity = 0.8; s.radius = 6; s.border = 0x7961DE; s.borderSides = [.top] } })
+        screens.register(name: "studio-style-panel", description: "Studio, Style tab: the status bar with a tinted fill and a top accent line", defaultSize: size) {
+            window(store(.style, [.statusBar]) { $0.edit { s in s.fill = 0x7961DE; s.fillOpacity = 0.3; s.border = .accent; s.borderSides = [.top] } })
         }
         screens.register(name: "studio-multi", description: "Studio: three parts selected, one edit reaching all", defaultSize: size) {
-            window(store(.style, [.playerTitle, .libraryTitle, .statusText]) { $0.edit { s in s.color = 0xE3B341 } })
+            window(store(.style, [.playerTitle, .libraryTitle, .statusText]) { $0.edit { s in s.tone = .accent } })
         }
         screens.register(name: "studio-elements", description: "Studio, Elements tab: columns and parts, the status text hidden", defaultSize: size) {
             window(store(.elements, [.libraryTitle]) { $0.hide(.statusText) })

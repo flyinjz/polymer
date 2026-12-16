@@ -73,6 +73,8 @@ final class CustomizeStore {
 
     /// The window's tokens and pane layout, set only when they change (views reading them stay put otherwise).
     private(set) var tokens = DesignTokens()
+    /// Tokens read from the file with values the theme now holds, until `link(themes:)` moves them.
+    @ObservationIgnored private var legacyTokens: DesignTokens?
     private(set) var layout = PaneLayout.standard
 
     var selected: [CustomElement] { engine.selection.compactMap(CustomElement.from(key:)) }
@@ -117,7 +119,7 @@ final class CustomizeStore {
 
     /// "Customize <element>…": the last entry of every right-click menu outside Customize mode.
     func menuEntry(_ e: CustomElement) -> MenuEntry {
-        .action("Customize \(e.label.capitalizedFirst)…") { [self] in
+        .action("Customize \(e.label.capitalizedFirst)…", icon: "paintbrush.pointed") { [self] in
             isCustomizing = true
             engine.select(e.rawValue)
             tab = .element
@@ -183,8 +185,28 @@ final class CustomizeStore {
     func link(themes: ThemeManager) {
         guard self.themes !== themes else { return }
         self.themes = themes
+        migrateTokens(into: themes)
         themes.onUndoStep = { [weak self] in self?.recordStep(.theme) }
         engine.onUndoStep = { [weak self] in self?.recordStep(.style) }
+    }
+
+    /// The accent override, panel strength and border width once lived in the tokens as well as
+    /// the theme; the theme is now their one home, so values found on load move there.
+    private func migrateTokens(into themes: ThemeManager) {
+        guard let t = legacyTokens else { return }
+        legacyTokens = nil
+        let d = DesignTokens()
+        var theme = themes.theme
+        if let hex = t.accent {
+            theme.accentMode = .fixed
+            theme.colors.accent = ThemeColor(hex)
+        }
+        if t.panelOpacity != d.panelOpacity {
+            theme.glass.contentOpacity = min(1, max(0, theme.glass.contentOpacity + t.panelOpacity - theme.glass.panelOpacity))
+            theme.glass.panelOpacity = t.panelOpacity
+        }
+        if t.borderWidth == 0 { theme.lineWidth = 0 }
+        themes.theme = theme    // not an undo step: the look is the same as before
     }
 
     private func recordStep(_ kind: UndoKind) {
@@ -299,6 +321,11 @@ final class CustomizeStore {
         // Through an in-memory store so loading starts a fresh undo history.
         let known = CustomizeState()
         skipped = known.importJSON(Self.fromMeimei(json) ?? json, knownIDs: Self.knownIDs)
+        if let t = known.layout(DesignTokens.self, named: "tokens"), t.hasLegacy {
+            legacyTokens = t
+            let clean = t.withoutLegacy
+            known.setLayout(clean == DesignTokens() ? nil : clean, named: "tokens")
+        }
         let settings = SettingsStore()
         settings.set(known.exportJSON(), forKey: "customize")
         engine.load(from: settings, key: "customize")

@@ -1,10 +1,13 @@
-// Menus (G2): the pgr menu panel (dark glass, 1px lines, 25pt rows, a check
-// square, a shortcuts column, submenus to the right), keyboard navigation and
-// type-select, opened from a button (`PolymerMenu`) or a right-click
+// Menus (G2): the pgr menu panel (meimei's AppMenu: frosted glass over a blur of
+// what is behind, a white hairline and top highlight, a header naming what the
+// menu acts on, 25pt rows with a leading icon, a check square, a shortcuts
+// column, groups set apart by space and a small lower-case label, never a rule,
+// submenus to the right), keyboard navigation and type-select, opened from a button (`PolymerMenu`) or a right-click
 // (`.polymerContextMenu`). Both ride the tree's menu layer, so a click outside
 // or Escape closes them and an item closes them after it runs.
 import PolymerApp
 import PolymerBase
+import PolymerText
 import PolymerUI
 
 /// One row of a menu.
@@ -15,6 +18,8 @@ public struct MenuItem {
     public var isChecked: Bool
     public var isEnabled: Bool
     public var isDestructive: Bool
+    /// A symbol name drawn in the leading column through the environment's `menuLook`.
+    public var icon: String?
     /// Entries of the submenu this row opens; nil for an action row.
     public var submenu: [MenuEntry]?
     /// Optional custom font for this row's title (e.g. font pickers previewing each typeface).
@@ -22,29 +27,35 @@ public struct MenuItem {
     public var action: (@MainActor () -> Void)?
 
     public init(_ title: String, shortcut: String? = nil, isChecked: Bool = false, isEnabled: Bool = true,
-                isDestructive: Bool = false, submenu: [MenuEntry]? = nil, font: Font? = nil,
+                isDestructive: Bool = false, icon: String? = nil, submenu: [MenuEntry]? = nil, font: Font? = nil,
                 action: (@MainActor () -> Void)? = nil) {
         self.title = title; self.shortcut = shortcut; self.isChecked = isChecked; self.isEnabled = isEnabled
-        self.isDestructive = isDestructive; self.submenu = submenu; self.font = font; self.action = action
+        self.isDestructive = isDestructive; self.icon = icon; self.submenu = submenu; self.font = font; self.action = action
     }
 }
 
-/// What a menu lists: rows, 1px dividers and small section headers.
+/// What a menu lists: rows, group breaks (space), small group labels and a title block.
 public enum MenuEntry {
     case item(MenuItem)
+    /// Sets the next group apart by space.
     case divider
+    /// A small lower-case label over the group below it.
     case header(String)
+    /// What the menu acts on: a title over an optional subtitle, full width on a faint band
+    /// (first in the list).
+    case title(String, subtitle: String?)
 
     /// An action row.
-    public static func action(_ title: String, shortcut: String? = nil, checked: Bool = false, enabled: Bool = true,
+    public static func action(_ title: String, icon: String? = nil, shortcut: String? = nil, checked: Bool = false, enabled: Bool = true,
                               destructive: Bool = false, font: Font? = nil,
                               _ action: @escaping @MainActor () -> Void) -> MenuEntry {
-        .item(MenuItem(title, shortcut: shortcut, isChecked: checked, isEnabled: enabled, isDestructive: destructive, font: font, action: action))
+        .item(MenuItem(title, shortcut: shortcut, isChecked: checked, isEnabled: enabled, isDestructive: destructive, icon: icon,
+                       font: font, action: action))
     }
 
     /// A row that opens `entries` to its right.
-    public static func submenu(_ title: String, enabled: Bool = true, _ entries: [MenuEntry]) -> MenuEntry {
-        .item(MenuItem(title, isEnabled: enabled, submenu: entries))
+    public static func submenu(_ title: String, icon: String? = nil, enabled: Bool = true, _ entries: [MenuEntry]) -> MenuEntry {
+        .item(MenuItem(title, isEnabled: enabled, icon: icon, submenu: entries))
     }
 
     /// A row for a command: its title, shortcut, enabled and checked state, and action.
@@ -67,26 +78,83 @@ public enum MenuEntry {
     var isSelectable: Bool { item?.isEnabled ?? false }
 }
 
+/// How an app dresses its menus: the symbol font and lookup for row icons, and the bold
+/// face of the title block (nil: the row font). Equal when the fonts and faces are (the glyph
+/// lookup is the app's one function), so setting it each frame invalidates nothing.
+public struct MenuLook: Equatable {
+    public var iconFont: Font?
+    public var glyph: @MainActor (String) -> String?
+    /// The text face of rows and labels (nil: the environment font's).
+    public var textFace: FontFace?
+    public var boldFace: FontFace?
+
+    public init(iconFont: Font? = nil, textFace: FontFace? = nil, boldFace: FontFace? = nil,
+                glyph: @escaping @MainActor (String) -> String? = { _ in nil }) {
+        self.iconFont = iconFont; self.textFace = textFace; self.boldFace = boldFace; self.glyph = glyph
+    }
+
+    public static func == (a: MenuLook, b: MenuLook) -> Bool {
+        a.iconFont == b.iconFont && a.textFace === b.textFace && a.boldFace === b.boldFace
+    }
+}
+
+extension Optional where Wrapped == Font {
+    /// The menu's text at `size`: the look's face, else this font's.
+    func menu(_ look: MenuLook?, _ size: Double, bold: Bool = false) -> Font? {
+        guard let f = self else {
+            if let face = (bold ? look?.boldFace : nil) ?? look?.textFace { return Font(face, size: size) }
+            return nil
+        }
+        let face = (bold ? look?.boldFace : nil) ?? look?.textFace ?? f.face
+        return Font(face, size: size, fallbacks: f.fallbacks)
+    }
+}
+
+private enum MenuLookKey: EnvironmentKey { static var defaultValue: MenuLook? { nil } }
+
+extension EnvironmentValues {
+    /// Icons and the title face of menus opened below (`MenuLook`).
+    public var menuLook: MenuLook? {
+        get { self[MenuLookKey.self] }
+        set { self[MenuLookKey.self] = newValue }
+    }
+}
+
 /// Row metrics shared by the panel and submenu placement.
 enum MenuMetrics {
     static let rowHeight = 25.0
-    static let dividerHeight = 7.0
-    static let headerHeight = 20.0
+    static let groupGap = 6.0
+    static let labelHeight = 16.0
     static let inset = 4.0
+    static let titleHeight = 30.0
+    static let titleWithSubtitle = 44.0
 
-    static func height(_ e: MenuEntry) -> Double {
+    /// The title block sits above the inset rows.
+    static func titleBlock(_ entries: [MenuEntry]) -> Double {
+        guard case .title(_, let sub)? = entries.first else { return 0 }
+        return sub == nil ? titleHeight : titleWithSubtitle
+    }
+
+    static func height(_ e: MenuEntry, first: Bool) -> Double {
         switch e {
         case .item: rowHeight
-        case .divider: dividerHeight
-        case .header: headerHeight
+        case .divider: groupGap
+        case .header: labelHeight + (first ? 4 : 10)
+        case .title: 0
         }
     }
 
     /// Top of row `index`, from the panel's top edge.
     static func top(of index: Int, in entries: [MenuEntry]) -> Double {
-        var y = inset
-        for i in 0..<min(index, entries.count) { y += height(entries[i]) }
+        var y = titleBlock(entries) + inset
+        for i in 0..<min(index, entries.count) { y += height(entries[i], first: i == firstRow(entries)) }
         return y
+    }
+
+    /// The first entry after the title block.
+    static func firstRow(_ entries: [MenuEntry]) -> Int {
+        if case .title? = entries.first { return 1 }
+        return 0
     }
 }
 
@@ -200,15 +268,25 @@ private struct MenuLevel: View {
     }
 
     private func panel(highlighted: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<entries.count) { i in
-                row(i, highlighted: highlighted == i)
+        let start = MenuMetrics.firstRow(entries)
+        return VStack(alignment: .leading, spacing: 0) {
+            if case .title(let title, let subtitle)? = entries.first {
+                MenuTitle(title: title, subtitle: subtitle)
             }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(start..<entries.count) { i in
+                    row(i, highlighted: highlighted == i, first: i == start)
+                }
+            }
+            .padding(MenuMetrics.inset)
         }
-        .padding(MenuMetrics.inset)
         .frame(width: width, alignment: .topLeading)
         .background(surface)
-        .border(theme.colors.border, width: theme.borders.borderWidth)
+        // A 1px top highlight inside the hairline, as on meimei's frosted panes.
+        .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
+        .border(Color(white: 1, opacity: 0.16), width: 1)
+        .shadow(color: Color(white: 0, opacity: 0.5), radius: 16, y: 8)
     }
 
     @ViewBuilder
@@ -219,23 +297,31 @@ private struct MenuLevel: View {
                 ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: 0)
             }
         } else {
-            ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: 0)
+            ZStack {
+                Color.black
+                ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: 0)
+            }
         }
     }
 
+    @Environment(\.font) private var font
+    @Environment(\.menuLook) private var look
+
     @ViewBuilder
-    private func row(_ i: Int, highlighted: Bool) -> some View {
+    private func row(_ i: Int, highlighted: Bool, first: Bool) -> some View {
         switch entries[i] {
+        case .title:
+            EmptyView()
         case .divider:
-            HairlineDivider()
-                .padding(vertical: (MenuMetrics.dividerHeight - 1) / 2)
+            Color.clear.frame(height: MenuMetrics.groupGap)
         case .header(let title):
-            Text(title)
+            let label = Text(title.lowercased())
+            (font.menu(look, 9.5).map { label.font($0) } ?? label)
                 .foregroundStyle(theme.colors.textMuted)
                 .lineLimit(1)
-                .padding(horizontal: 8)
-                .frame(maxWidth: .infinity, minHeight: MenuMetrics.headerHeight, maxHeight: MenuMetrics.headerHeight,
-                       alignment: .bottomLeading)
+                .padding(EdgeInsets(top: 0, leading: 10, bottom: 3, trailing: 10))
+                .frame(maxWidth: .infinity, minHeight: MenuMetrics.height(entries[i], first: first),
+                       maxHeight: MenuMetrics.height(entries[i], first: first), alignment: .bottomLeading)
         case .item(let item):
             MenuRow(item: item, highlighted: highlighted)
                 .onHover { inside in
@@ -259,9 +345,39 @@ private struct MenuLevel: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                 MenuLevel(entries: sub, level: level + 1, width: width, path: $path)
-                    .offset(x: width - 1, y: MenuMetrics.top(of: h, in: entries) - MenuMetrics.inset)
+                    .offset(x: width - 1, y: MenuMetrics.top(of: h, in: entries) - MenuMetrics.inset - MenuMetrics.titleBlock(sub))
             }
         }
+    }
+}
+
+/// The title block: what the menu acts on, on a faint band (meimei's menu header).
+private struct MenuTitle: View {
+    let title: String
+    let subtitle: String?
+
+    @Environment(\.theme) private var theme
+    @Environment(\.font) private var font
+    @Environment(\.menuLook) private var look
+
+    var body: some View {
+        let c = theme.colors
+        VStack(alignment: .leading, spacing: 2) {
+            let t = Text(title)
+            (font.menu(look, 11.5, bold: true).map { t.font($0) } ?? t)
+                .foregroundStyle(c.textPrimary)
+                .lineLimit(1)
+            if let subtitle {
+                let s = Text(subtitle)
+                (font.menu(look, 10).map { s.font($0) } ?? s)
+                    .foregroundStyle(c.textMuted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(EdgeInsets(top: 10, leading: 14, bottom: 9, trailing: 14))
+        .frame(maxWidth: .infinity, minHeight: subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle,
+               maxHeight: subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle, alignment: .topLeading)
+        .background(c.textPrimary.opacity(0.04))
     }
 }
 
@@ -270,37 +386,48 @@ private struct MenuRow: View {
     let highlighted: Bool
 
     @Environment(\.theme) private var theme
+    @Environment(\.font) private var font
+    @Environment(\.menuLook) private var look
 
     var body: some View {
         let c = theme.colors
-        let text = item.isDestructive ? c.danger : c.textPrimary
+        let text = item.isDestructive ? (highlighted ? c.accent : c.accent.opacity(0.85))
+            : (highlighted ? c.textPrimary : c.textSecondary)
+        let iconColor = item.isChecked ? c.accent : item.isDestructive ? c.accent.opacity(0.85) : (highlighted ? c.textPrimary : c.textMuted)
         HStack(spacing: 9) {
             ZStack {
                 if item.isChecked {
                     Rectangle().foregroundStyle(c.accent).frame(width: 6, height: 6)
+                } else if let name = item.icon, let look, let iconFont = look.iconFont, let g = look.glyph(name) {
+                    Text(g).font(Font(iconFont.face, size: 11, fallbacks: iconFont.fallbacks)).foregroundStyle(iconColor)
                 }
             }
             .frame(width: 14, height: 14)
             let titleText = Text(item.title)
-            (item.font.map { titleText.font($0) } ?? titleText)
+            (item.font.map { titleText.font($0) } ?? font.menu(look, 11.5).map { titleText.font($0) } ?? titleText)
                 .foregroundStyle(text)
                 .lineLimit(1)
                 .layoutPriority(1)
             Spacer(minLength: 18)
             if let shortcut = item.shortcut {
-                Text(shortcut)
+                let d = Text(shortcut)
+                (font.menu(look, 10).map { d.font($0) } ?? d)
                     .foregroundStyle(c.textMuted)
                     .lineLimit(1)
                     .layoutPriority(1)
             }
             if item.submenu != nil {
-                Text("›")
-                    .foregroundStyle(highlighted ? c.textPrimary : c.textMuted)
+                if let look, let iconFont = look.iconFont, let g = look.glyph("chevron.right") {
+                    Text(g).font(Font(iconFont.face, size: 8, fallbacks: iconFont.fallbacks))
+                        .foregroundStyle(highlighted ? c.textPrimary : c.textMuted)
+                } else {
+                    Text("›").foregroundStyle(highlighted ? c.textPrimary : c.textMuted)
+                }
             }
         }
         .padding(horizontal: 8)
         .frame(maxWidth: .infinity, minHeight: MenuMetrics.rowHeight, maxHeight: MenuMetrics.rowHeight, alignment: .leading)
-        .background(ThemedSurfaceFill(color: highlighted && item.isEnabled ? c.hover : .clear, cornerRadius: 0))
+        .background(ThemedSurfaceFill(color: highlighted && item.isEnabled ? c.textPrimary.opacity(0.09) : .clear, cornerRadius: 0))
         .contentShape(Rectangle())
         .opacity(item.isEnabled ? 1 : 0.35)
         .animation(.easeOut(duration: 0.08), value: highlighted)

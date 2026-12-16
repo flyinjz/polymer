@@ -62,8 +62,8 @@ struct I2S: PolymerApplication {
 
     /// Equalizer (the player bar's EQ icon), Mini Player (its right-click menu) and Settings (⌘,).
     var windows: [Window] {
-        [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize),
-         AppWindows.miniWindow(player, fonts: fonts, customize: customize),
+        [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize, themes: themes),
+         AppWindows.miniWindow(player, fonts: fonts, customize: customize, themes: themes),
          AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
                                                   player: player, ui: ui), fonts: fonts),
          AppWindows.libraryWindow(manager, settings: settings, themes: themes, fonts: fonts, customize: customize),

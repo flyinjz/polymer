@@ -67,7 +67,7 @@ private struct PageSection<Content: View>: View {
     @Environment(\.customizeStore) private var store
 
     var body: some View {
-        let scale = (store?.style(element).sizeScale ?? 1) * (store?.customization(element).scale ?? 1)
+        let scale = store?.customization(element).scale ?? 1
         content.environment(\.pageScale, scale).element(element).accessibilityIdentifier("section-" + element.rawValue)
     }
 }
@@ -86,6 +86,7 @@ struct PageText: View {
     @Environment(\.customizeStore) private var store
     @Environment(\.textLook) private var look
     @Environment(\.pageScale) private var scale
+    @Environment(\.theme) private var appTheme
 
     init(_ text: String, _ role: CustomElement, size: Double, bold: Bool = false, color: Color) {
         self.text = text; self.role = role; self.size = size; self.bold = bold; self.color = color
@@ -95,7 +96,7 @@ struct PageText: View {
 
     var body: some View {
         let l = TextLook(style: store?.style(role) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface)
-        Text(text).font(l.font(Font(bold ? Self.heavy : Self.regular, size: size), scale: scale)).foregroundStyle(l.color(color))
+        Text(text).font(l.font(Font(bold ? Self.heavy : Self.regular, size: size), scale: scale)).foregroundStyle(l.color(color, appTheme.colors))
     }
 }
 

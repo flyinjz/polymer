@@ -154,11 +154,9 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             accent = coverAccent
             onAccent = AlbumColorExtractor.textOnAccent(coverAccent)
         }
-        if let hex = tokens.accent {      // meimei SkinRules: an override picks readable text
-            accent = Color(hex: hex)
-            onAccent = AlbumColorExtractor.textOnAccent(accent)
-        }
-        let panel = tokens.panelOpacity != DesignTokens().panelOpacity ? tokens.panelOpacity : glass.panelOpacity
+        // The theme holds the one accent and the one panel strength (the tokens' old copies move
+        // here on load: `CustomizeStore.link(themes:)`).
+        let panel = glass.panelOpacity
         let k = min(1, max(0, glass.coverTint))
         // Base: the theme's own colours. With a cover palette, every surface/tone is mixed toward
         // the cover-derived palette (hue of the cover's dominant colour, never pure black).
@@ -184,6 +182,11 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             textDisabled = Self.colorMix(textDisabled, p.textDisabled, k)
             glassTint = Self.colorMix(c.background.color, p.glass, k)
         }
+        // Text stays readable whatever was picked: the primary ink keeps a clear distance from
+        // the background (over the cover, which is dimmed to at most 55 %, it stays light).
+        textPrimary = Self.legible(textPrimary, over: backdrop == .art ? .black : bgVoid, distance: backdrop == .art ? 0.75 : 0.5)
+        textSecondary = Self.legible(textSecondary, over: bgVoid, distance: 0.32)
+        textMuted = Self.legible(textMuted, over: bgVoid, distance: 0.2)
         if backdrop == .art {
             // Over the cover the glass can be any brightness: opaque greys tuned for black vanish
             // on a bright cover, so the quieter tones become the primary ink at partial strength
@@ -202,9 +205,22 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             lcdOn: textPrimary, lcdOff: Color(white: 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: 0.3),
             selection: Self.selectionTint(accent: accent, base: bgPanel, strength: c.selectionOpacity), hover: hover,
             backdrop: backdrop, panelOpacity: panel, contentOpacity: glass.contentOpacity + (panel - glass.panelOpacity),
-            topHighlight: glass.topHighlight, borderWidth: tokens.borderWidth * lineWidth, radius: radius,
-            showTicks: tokens.cornerTicks, tickLength: tokens.tickLength, glassTint: glassTint
+            topHighlight: 0, borderWidth: lineWidth > 0 ? 1 : 0, radius: radius,
+            showTicks: false, tickLength: 0, glassTint: glassTint
         )
+    }
+
+    /// `c`, moved toward white or black (away from `base`) until its brightness is at least
+    /// `distance` from the base's.
+    static func legible(_ c: Color, over base: Color, distance: Double) -> Color {
+        func luma(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
+        let b = luma(base), l = luma(c)
+        guard abs(l - b) < distance else { return c }
+        let up = b + distance <= 1
+        let target = up ? b + distance : max(0, b - distance)
+        let end: Double = up ? 1 : 0
+        let t = abs(end - l) < 0.001 ? 1 : min(1, max(0, (target - l) / (end - l)))
+        return Color(red: c.red + (end - c.red) * t, green: c.green + (end - c.green) * t, blue: c.blue + (end - c.blue) * t, opacity: c.opacity)
     }
 
     /// `tone` as `ink` at the strength that gives the same brightness over `base`, at least `floor`.

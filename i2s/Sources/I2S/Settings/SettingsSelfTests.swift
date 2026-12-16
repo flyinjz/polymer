@@ -15,6 +15,13 @@ enum SettingsScreens {
                 return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
             }
         }
+        screens.register(name: "settings-appearance-cover", description: "Settings on Appearance over the playing cover (subwindows share the main window's glass)",
+                         defaultSize: SettingsView.size) {
+            let m = models()
+            m.ui.settingsSection = .appearance
+            m.themes.ingestNow(key: ScratchLibrary.musicLibrary(ScratchLibrary.library()).ambientCoverKey)
+            return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
+        }
         screens.register(name: "palette-overlay", description: "Library of 72 songs, the command palette open (13 commands)",
                          defaultSize: Size(width: 930, height: 585)) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))

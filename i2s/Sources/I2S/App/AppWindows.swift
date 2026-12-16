@@ -36,17 +36,17 @@ enum AppWindows {
         }
     }
 
-    static func equalizerWindow(_ eq: Equalizer, fonts: UIFonts, customize: CustomizeStore) -> Window {
+    static func equalizerWindow(_ eq: Equalizer, fonts: UIFonts, customize: CustomizeStore, themes: ThemeManager? = nil) -> Window {
         Window("Equalizer", id: equalizer, defaultSize: EqualizerView.size, minSize: Size(width: 760, height: 520),
                titleBarHidden: true, windowButtonsHidden: true, cornerStyle: .square) {
-            WindowRoot(customize: customize, fonts: fonts) { EqualizerView(eq: eq, fonts: fonts) }
+            WindowRoot(customize: customize, fonts: fonts, themes: themes) { EqualizerView(eq: eq, fonts: fonts) }
         }
     }
 
-    static func miniWindow(_ player: Player, fonts: UIFonts, customize: CustomizeStore) -> Window {
+    static func miniWindow(_ player: Player, fonts: UIFonts, customize: CustomizeStore, themes: ThemeManager? = nil) -> Window {
         Window("Mini Player", id: mini, defaultSize: MiniPlayerView.size, resizable: false, floating: true,
                titleBarHidden: true, windowButtonsHidden: true, cornerStyle: .square) {
-            WindowRoot(customize: customize, fonts: fonts) { MiniPlayerView(player: player, fonts: fonts) }
+            WindowRoot(customize: customize, fonts: fonts, themes: themes, backdrop: false) { MiniPlayerView(player: player, fonts: fonts) }
         }
     }
 
@@ -65,12 +65,14 @@ struct WindowRoot<Content: View>: View {
     let customize: CustomizeStore
     let fonts: UIFonts
     var themes: ThemeManager? = nil
+    /// Draw the main window's cover backdrop behind the content (the Mini Player has its own).
+    var backdrop = true
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let t = customize.tokens
         let skin = themes?.skin(tokens: t)
-        let theme = skin.map { Theme.i2s($0) } ?? t.accent.map { Theme.i2s.withAccent(Color(hex: $0)) } ?? Theme.i2s
+        let theme = skin.map { Theme.i2s($0) } ?? Theme.i2s
         ZStack(alignment: .topLeading) {
             content()
             if customize.isCustomizing {
@@ -78,15 +80,58 @@ struct WindowRoot<Content: View>: View {
             }
         }
             .environment(\.skin, skin ?? .stock)
-            .background(skin.map { $0.bgVoid } ?? Color.clear)
+            .background(SubwindowBackdrop(skin: skin, themes: backdrop ? themes : nil))
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
             .customizeState(customize.engine)
             .environment(\.customizeStore, customize)
             .font(Font(fonts.mono.face, size: 12))
+            .environment(\.menuLook, Self.menuLook(t.typeface ?? .plexSans))
             .foregroundStyle(theme.colors.textPrimary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .theme(theme)
     }
+}
+
+/// Behind a subwindow: the main window's blurred cover and veil when the theme draws the art
+/// backdrop (meimei `GlassWindow`: every window is the same glass over the same colour), else the
+/// skin's background. The main window keeps the cover current; this only reads it.
+struct SubwindowBackdrop: View {
+    let skin: Skin?
+    let themes: ThemeManager?
+
+    var body: some View {
+        ZStack {
+            if let skin { skin.bgVoid }
+            if let skin, let themes, skin.backdrop == .art, let artwork = themes.artworkImage {
+                Image(artwork)
+                    .resizable()
+                    .interpolation(.bilinear)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Color(white: 0, opacity: themes.theme.glass.backdropVeil)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .allowsHitTesting(false)
+    }
+}
+
+extension WindowRoot {
+    /// Menus in the window's typeface with the icon pack's glyphs (meimei `AppMenu`).
+    static func menuLook(_ family: AppFontFamily) -> MenuLook {
+        if let cached = MenuLooks.cache[family] { return cached }
+        let look = MenuLook(iconFont: Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 11),
+                            textFace: Fonts.face(family, .regular), boldFace: Fonts.face(family, .bold)) { role in
+            IconTheme.shared.code(for: role)?.glyphString
+        }
+        MenuLooks.cache[family] = look
+        return look
+    }
+}
+
+@MainActor private enum MenuLooks {
+    static var cache: [AppFontFamily: MenuLook] = [:]
 }
 
 /// The app's own window buttons (meimei `WindowControls`): close, minimise and (optionally) zoom,

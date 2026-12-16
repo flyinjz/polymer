@@ -63,13 +63,13 @@ enum CustomizeSelfTests {
         let store = CustomizeStore()
         let tree = window(fonts, store)
         let before = render(tree)
-        store.edit([.nowPlayingTitle]) { $0.sizeScale = 1.5; $0.weight = .bold; $0.color = 0xE0475B }
+        store.edit([.nowPlayingTitle]) { $0.weight = .bold; $0.tone = .accent }
         let look = TextLook(style: store.style(.nowPlayingTitle))
         let f = StyledText<EmptyView>.font(Font(Fonts.face("GeistMono-Regular.otf"), size: 13), look)
-        p.expect(f.size == 19.5 && f.face === Fonts.face(.geistMono, .bold), "text style gives \(f.size) pt, bold \(f.face === Fonts.face(.geistMono, .bold))")
+        p.expect(f.size == 13 && f.face === Fonts.face(.geistMono, .bold), "text style gives \(f.size) pt, bold \(f.face === Fonts.face(.geistMono, .bold))")
         let styled = render(tree)
         p.expect(styled != before, "a text style changes nothing on screen")
-        store.edit([.statusBar]) { $0.fill = 0x7961DE; $0.fillOpacity = 1; $0.border = 0xFFFFFF; $0.borderSides = [.top] }
+        store.edit([.statusBar]) { $0.fill = 0x7961DE; $0.fillOpacity = 0.5; $0.border = .accent; $0.borderSides = [.top] }
         p.expect(render(tree) != styled, "a panel fill and border change nothing on screen")
         let gapBefore = tree.point(ofID: "playerTitle")
         store.setTokens { $0.gap = 14 }
@@ -86,19 +86,19 @@ enum CustomizeSelfTests {
         let store = CustomizeStore()
         store.engine.select(CustomElement.playerTitle.rawValue)
         store.edit { $0.weight = .light }
-        for v in [1.1, 1.2, 1.3] { store.edit(coalesce: "size") { $0.sizeScale = v } }
+        for v in [1.0, 2.0, 3.0] { store.edit(coalesce: "tracking") { $0.tracking = v } }
         store.engine.endGesture()
-        p.expect(store.style(.playerTitle).sizeScale == 1.3, "slider value \(String(describing: store.style(.playerTitle).sizeScale))")
+        p.expect(store.style(.playerTitle).tracking == 3, "slider value \(String(describing: store.style(.playerTitle).tracking))")
         store.undo()
-        p.expect(store.style(.playerTitle).sizeScale == nil && store.style(.playerTitle).weight == .light,
+        p.expect(store.style(.playerTitle).tracking == nil && store.style(.playerTitle).weight == .light,
                  "one undo after a drag gives \(store.style(.playerTitle))")
         store.undo()
         p.expect(store.style(.playerTitle).isEmpty && !store.engine.canUndo, "second undo leaves \(store.style(.playerTitle))")
         store.redo(); store.redo()
-        p.expect(store.style(.playerTitle).sizeScale == 1.3, "redo gives \(store.style(.playerTitle))")
+        p.expect(store.style(.playerTitle).tracking == 3, "redo gives \(store.style(.playerTitle))")
         store.engine.select(CustomElement.statusText.rawValue, modifiers: .shift)
         store.edit { $0.lines = 2 }
-        p.expect(store.style(.playerTitle).sizeScale == 1.3 && store.style(.playerTitle).lines == 2 && store.style(.statusText).lines == 2,
+        p.expect(store.style(.playerTitle).tracking == 3 && store.style(.playerTitle).lines == 2 && store.style(.statusText).lines == 2,
                  "a multi-selection edit keeps each element's own fields")
         store.undo()
         p.expect(store.style(.playerTitle).lines == nil && store.style(.statusText).lines == nil, "a multi-selection edit is one undo step")
@@ -155,9 +155,9 @@ enum CustomizeSelfTests {
         let skipped = store.importJSON(json)
         p.expect(skipped.contains("#bogusThing"), "unknown element not reported: \(skipped)")
         let s = store.style(.nowPlayingTitle)
-        p.expect(s.sizeScale == 1.25 && s.tracking == 0.5 && s.weight == nil, "bad field not dropped alone: \(s)")
+        p.expect(s.tracking == 0.5 && s.weight == nil, "bad field not dropped alone: \(s)")
         let bar = store.style(.statusBar)
-        p.expect(bar.fill == 0x123456 && bar.borderSides == [.top, .bottom] && bar.ticks == false, "panel style \(bar)")
+        p.expect(bar.fill == 0x123456 && bar.borderSides == [.top, .bottom], "panel style \(bar)")
         let t = store.tokens
         p.expect(t.gap == 8 && t.tone == .neutral && !t.cornerTicks && t.textScale == 1.1, "tokens \(t)")
         let l = store.layout

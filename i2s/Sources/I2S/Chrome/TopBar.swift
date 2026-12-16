@@ -10,6 +10,7 @@ struct TopBar: View {
     @Environment(\.theme) private var theme
     @Environment(\.appUI) private var ui
     @Environment(\.openWindow) private var openWindow
+    @State private var searchHover = false
 
     var body: some View {
         ZStack {
@@ -85,33 +86,34 @@ struct TopBar: View {
         }
         .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 2))
         .frame(height: 28)
-        .background(Color(white: 0, opacity: 0.85))
+        .background(theme.colors.textPrimary.opacity(0.06))
         .border(theme.colors.accent.opacity(0.7))
     }
 
+    /// meimei `SearchPill`: a glass capsule (the backdrop shows through a faint primary-ink
+    /// fill), a hairline that turns the accent on hover; it opens the command palette.
     private var search: some View {
-        HStack(spacing: 0) {
-            Text(Glyph.search).font(fonts.iconSmall).foregroundStyle(theme.colors.textMuted)
-                .frame(width: 20)
-            // meimei `TitleStrip.onSearch`: the field opens the command palette.
+        let c = theme.colors, hot = searchHover
+        return HStack(spacing: 8) {
+            Text(Glyph.search).font(fonts.iconSmall).foregroundStyle(hot ? c.accent : c.textMuted)
             Text("Search songs, albums, artists, commands")
                 .font(fonts.search)
-                .foregroundStyle(theme.colors.textMuted)
+                .foregroundStyle(hot ? c.textSecondary : c.textMuted)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
             HStack(spacing: 0) {
                 Text("[").font(fonts.search)
                 Text(Glyph.command).font(fonts.iconSmall)
                 Text("K]").font(fonts.search)
             }
-            .foregroundStyle(theme.colors.textMuted)
+            .foregroundStyle(c.textMuted)
         }
-        .padding(EdgeInsets(top: 0, leading: 7, bottom: 0, trailing: 11))
-        .frame(width: 380, height: 26)
-        .background(theme.colors.surfaceElevated)
-        .border(theme.colors.border)
+        .padding(horizontal: 10)
+        .frame(width: 380, height: 28)
+        .background(c.textPrimary.opacity(hot ? 0.08 : 0.045))
+        .border(hot ? c.accent.opacity(0.7) : c.textPrimary.opacity(0.16))
         .contentShape(Rectangle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { searchHover = h } }
         .onTapGesture { ui?.paletteOpen = true }
         .accessibilityIdentifier("search")
         .help("Command Palette (⌘K)")

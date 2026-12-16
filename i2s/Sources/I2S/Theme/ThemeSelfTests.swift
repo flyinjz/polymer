@@ -90,12 +90,16 @@ enum ThemeSelfTests {
         if theme.resolved(coverAccent: nil, tokens: DesignTokens()).accent.toHex() != 0x7961DE { p.append("no cover: the theme accent") }
         theme.accentMode = .fixed
         if theme.resolved(coverAccent: coverAccent, tokens: DesignTokens()).accent.toHex() != 0x7961DE { p.append("fixed mode ignores the cover") }
-        var light = DesignTokens(); light.accent = 0xF0F0A0
-        var dark = DesignTokens(); dark.accent = 0x202060
-        let l = theme.resolved(coverAccent: nil, tokens: light), d = theme.resolved(coverAccent: nil, tokens: dark)
-        if l.textOnAccent != Color.black.opacity(0.85) || d.textOnAccent != .white || l.accentDim.opacity != 0.45 {
-            p.append("an accent override picks readable text")
-        }
+        // The theme's accent is the one accent: legacy token overrides are not drawn from.
+        var light = theme; light.colors.accent = ThemeColor(0xF0F0A0); light.colors.accentText = ThemeColor(0x000000)
+        var legacy = DesignTokens(); legacy.accent = 0x202060
+        let l = light.resolved(coverAccent: nil, tokens: legacy)
+        if l.accent.toHex() != 0xF0F0A0 || l.accentDim.opacity != 0.45 { p.append("a legacy token accent overrides the theme's") }
+        // Unreadable picks are pulled apart from the background.
+        var murky = theme; murky.backdrop = .solid; murky.colors.textPrimary = murky.colors.background
+        let m = murky.resolved(coverAccent: nil, tokens: DesignTokens())
+        func lumaOf(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
+        if abs(lumaOf(m.textPrimary) - lumaOf(m.bgVoid)) < 0.49 { p.append("primary text the colour of the background stays unreadable") }
         // Selected rows stay a dark accent tint even for a near-white accent from a bright or
         // monochrome cover, so light text remains readable; the tint is still visibly the accent.
         func luma(_ c: Color) -> Double { 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue }
@@ -159,7 +163,7 @@ enum ThemeSelfTests {
         m.saveNow()
         if ThemeManager(folder: "/d", files: fs).theme.backdrop != .solid { p.append("theme.json does not read back") }
         // meimei sharedData: Customize payloads round-trip.
-        var style = ElementStyle(); style.sizeScale = 1.2; style.borderSides = [.top, .leading]
+        var style = ElementStyle(); style.tone = .muted; style.borderSides = [.top, .leading]
         let styles: [String: ElementStyle] = [CustomElement.allCases[0].rawValue: style]
         if (try? JSONEncoder().encode(styles)).flatMap({ try? JSONDecoder().decode([String: ElementStyle].self, from: $0) }) != styles {
             p.append("element styles round-trip through JSON")

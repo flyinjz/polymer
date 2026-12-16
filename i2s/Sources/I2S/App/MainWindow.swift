@@ -50,6 +50,12 @@ struct MainWindow: View {
             let d = settings.data
             VStack(spacing: t.gap) {
                 TopBar(fonts: fonts, sidebarVisible: $sidebarVisible, customize: customize)
+                if customize.isCustomizing {
+                    // The studio takes a band of the window; everything below moves down for it.
+                    CustomizeStudio(store: customize, fonts: fonts, themes: themes, settings: settings)
+                        .transition(AnyTransition.move(edge: .top).combined(with: .opacity)
+                            .animation(.spring(response: 0.3, dampingFraction: 0.9)))
+                }
                 if d.playerBarPosition == .top { PlayerBar(player: player, fonts: fonts) }
                 PaneArea(player: player, browser: browser, fonts: fonts, customize: customize, settings: settings,
                          sidebarVisible: sidebarVisible)
@@ -75,16 +81,9 @@ struct MainWindow: View {
                     // meimei: the palette fades in and out over 0.15 s.
                     .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15)))
             }
-            if customize.isCustomizing {
-                CustomizeInspector(store: customize, fonts: fonts, themes: themes, settings: settings)
-                    .frame(width: 340)
-                    .padding(EdgeInsets(top: 48, leading: 0, bottom: 12, trailing: 12))
-                    .transition(AnyTransition.move(edge: .trailing)
-                        .combined(with: .opacity)
-                        .animation(.spring(response: 0.28, dampingFraction: 0.88)))
-            }
         }
         .font(Font(fonts.mono.face, size: 12))
+        .environment(\.menuLook, WindowRoot<EmptyView>.menuLook(t.typeface ?? .plexSans))
         .foregroundStyle(theme.colors.textPrimary)
         .background(WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey))
         .frame(maxWidth: .infinity, maxHeight: .infinity)

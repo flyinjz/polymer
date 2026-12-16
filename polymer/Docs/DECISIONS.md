@@ -345,3 +345,23 @@ face may already have been made; add one line-pair per new decision.
 - i2s, cover backdrop: the blurred cover is darkened to a mean brightness of at most 0.55 before the veil, and on the art backdrop the secondary, muted and disabled text tones become the primary ink at partial strength (at least 68 %, 46 % and 34 %, meimei's glass skin). Opaque greys tuned for black vanished over bright covers.
 - i2s, window buttons: drawn as meimei's `WindowControls` (style, shape, colouring, hover, glyphs on hover, close last from Settings), no longer fixed dark squares.
 - i2s Customize (owner, 2026-12-16): parts never take free pixel offsets. Freedom stays in style, scale, hiding, pane arrangement, section order and alignment, so a layout cannot overlap or leave its pane. Offsets saved by older versions are ignored; arrow-key nudges, the position controls and the snapping toggle are gone.
+
+## 2026-12-16: Customize trimmed to the design rules; meimei menus, search and glass everywhere
+
+- Element styles keep only what holds the look: text family, weight, theme tone (primary, secondary,
+  muted, accent; no free hex), letter spacing, alignment, lines, legibility shadow; panel fill (a tint
+  of at most 50 % under the glass), a 1px border in a theme tone on chosen sides, padding, bar height;
+  controls take the accent or the theme's colour at 40–100 %. Gone: gradients, panel shadows, per-part
+  corner radius, 2px borders, corner ticks, text opacity, the separate text size (size is the part's
+  scale). Old files still load; the dropped fields are ignored.
+- One home per setting. The theme holds the accent, panel strength and lines (the tokens' copies move
+  into the theme on load); buttons, window buttons, icons and the track table live in Settings, which
+  Customize links to. Removed: the top-highlight slider and corner-tick colour (they drew nothing),
+  the Flat preset. Theme lines are 1 px or none; corner radius 0–6 pt. Primary text keeps a clear
+  distance from the background whatever is picked.
+- Menus are meimei's AppMenu: frosted glass in the window's cover-derived tint, a white hairline and
+  top highlight, a title band naming what the menu acts on, an icon per row, ↩/⌫ glyphs, groups set
+  apart by space and a lower-case label (no rules), destructive rows in the accent.
+- The search pill and command palette are meimei's glass; subwindows draw the main window's blurred
+  cover and skin, so every window shares one colour.
+- Headless renders with input steps run animations to their end before drawing.

@@ -26,19 +26,20 @@ struct AppActions: Equatable {
     @MainActor var playerMenu: [MenuEntry] {
         let player = player, browser = browser, library = library
         var out: [MenuEntry] = [
-            .action(player.isPlaying ? "Pause" : "Play", shortcut: "Space") { player.toggle() },
-            .action("Next") { player.next() },
-            .action("Previous") { player.previous() },
+            .action(player.isPlaying ? "Pause" : "Play", icon: player.isPlaying ? "pause.fill" : "play.fill", shortcut: "space") { player.toggle() },
+            .action("Next Track", icon: "forward.fill") { player.next() },
+            .action("Previous Track", icon: "backward.fill") { player.previous() },
             .divider,
-            .action("Shuffle", checked: player.shuffle) { player.toggleShuffle() },
-            .action(player.repeatMode == .one ? "Repeat One" : "Repeat", checked: player.repeatMode != .off) { player.cycleRepeat() },
-            .action("Up Next…", enabled: player.current != nil) { player.showsUpNext = true },
+            .action("Shuffle", icon: "shuffle", checked: player.shuffle) { player.toggleShuffle() },
+            .action(player.repeatMode == .one ? "Repeat One" : "Repeat", icon: "repeat", checked: player.repeatMode != .off) { player.cycleRepeat() },
+            .action("Up Next…", icon: "list.number", enabled: player.current != nil) { player.showsUpNext = true },
         ]
         if let t = player.current {
+            out.insert(.title(t.title, subtitle: [t.artist, t.album].filter { !$0.isEmpty }.joined(separator: " · ")), at: 0)
             out += [
                 .divider,
-                .action(t.liked ? "Unlike" : "Like") { library.setLiked([t.id], !t.liked) },
-                .action("Show Album") { browser.open(.album(t.albumKey)) },
+                .action(t.liked ? "Unlike" : "Like", icon: t.liked ? "heart.fill" : "heart") { library.setLiked([t.id], !t.liked) },
+                .action("Show Album", icon: "opticaldisc") { browser.open(.album(t.albumKey)) },
                 Self.reveal([t]),
             ]
         }
@@ -59,37 +60,35 @@ struct AppActions: Equatable {
         let artists = Set(targets.map(\.artist))
         let likeAll = targets.contains { !(library.track(id: $0.id)?.liked ?? $0.liked) }
         let manual = library.playlists.filter { !$0.isSmart }
-        var playlists: [MenuEntry] = [.action("New Playlist from Selection…") { browser.newPlaylist(with: list) }]
+        var playlists: [MenuEntry] = [.action("New Playlist from Selection…", icon: "plus") { browser.newPlaylist(with: list) }]
         if !manual.isEmpty {
             playlists += [.divider, .header("playlists")]
             playlists += manual.map { p in .action(p.name) { library.add(list, toPlaylist: p.id) } }
         }
         let subtitle = many ? (artists.count == 1 ? first.artist : "\(artists.count) artists")
             : [first.artist, first.album].filter { !$0.isEmpty }.joined(separator: " · ")
-        var out: [MenuEntry] = [.header(many ? "\(targets.count) tracks" : first.title)]
-        if !subtitle.isEmpty { out.append(.header(subtitle)) }
+        var out: [MenuEntry] = [.title(many ? "\(targets.count) tracks" : first.title, subtitle: subtitle.isEmpty ? nil : subtitle)]
         out += [
-            .action("Play", shortcut: "Return") { if many { player.play(first, in: targets) } else { player.play(first, in: shown) } },
-            .action("Play Next") { player.playNext(targets) },
-            .action("Add to Queue") { player.addToQueue(targets) },
-            .action("Find Cover Online") {
-                if let first = targets.first { OnlineLookup.searchCover(for: first, in: browser.library) }
-            },
+            .action("Play", icon: "play.fill", shortcut: "↩") { if many { player.play(first, in: targets) } else { player.play(first, in: shown) } },
+            .action("Play Next", icon: "arrow.uturn.forward") { player.playNext(targets) },
+            .action("Add to Queue", icon: "list.number") { player.addToQueue(targets) },
             .divider,
-            .action(likeAll ? "Like" : "Unlike") { library.setLiked(Set(list), likeAll) },
-            .submenu("Add to Playlist", playlists),
+            .action(likeAll ? "Like" : "Unlike", icon: likeAll ? "heart" : "heart.fill") { library.setLiked(Set(list), likeAll) },
+            .submenu("Add to Playlist", icon: "plus.square.on.square", playlists),
         ]
         if !many {
             out += [
-                .action("Show Album") { browser.open(.album(first.albumKey)) },
-                .action("Get Info…", enabled: LibraryManager.shared != nil) { LibraryManager.shared?.showInfo(first.id) },
+                .action("Show Album", icon: "opticaldisc") { browser.open(.album(first.albumKey)) },
+                .action("Get Info…", icon: "info.circle", enabled: LibraryManager.shared != nil) { LibraryManager.shared?.showInfo(first.id) },
             ]
         }
-        out += [.divider, .header("file"), Self.reveal(targets), .divider]
+        out += [.divider, .header("file"), Self.reveal(targets),
+                .action("Find Cover Online", icon: "magnifyingglass") { OnlineLookup.searchCover(for: first, in: browser.library) },
+                .divider]
         if let id = browser.manualPlaylist {
-            out.append(.action("Remove from Playlist") { library.remove(list, fromPlaylist: id) })
+            out.append(.action("Remove from Playlist", icon: "trash") { library.remove(list, fromPlaylist: id) })
         }
-        out.append(.action(many ? "Remove \(targets.count) Tracks from Library…" : "Remove from Library…", shortcut: "⌫", destructive: true) {
+        out.append(.action(many ? "Remove \(targets.count) Tracks from Library…" : "Remove from Library…", icon: "trash", shortcut: "⌫", destructive: true) {
             browser.removeFromLibrary(Set(list))
         })
         return out
@@ -112,40 +111,37 @@ struct AppActions: Equatable {
         let ids = tracks.map(\.id)
         let likeAll = tracks.contains { !$0.liked }
         let manual = library.playlists.filter { !$0.isSmart }
-        var playlists: [MenuEntry] = [.action("New Playlist…") { browser.newPlaylist(with: ids) }]
+        var playlists: [MenuEntry] = [.action("New Playlist…", icon: "plus") { browser.newPlaylist(with: ids) }]
         if !manual.isEmpty {
             playlists += [.divider, .header("playlists")]
             playlists += manual.map { p in .action(p.name) { library.add(ids, toPlaylist: p.id) } }
         }
         return [
-            .action("Play", enabled: !tracks.isEmpty) { if let f = tracks.first { player.play(f, in: tracks) } },
-            .action("Shuffle", enabled: !tracks.isEmpty) {
+            .action("Play", icon: "play.fill", enabled: !tracks.isEmpty) { if let f = tracks.first { player.play(f, in: tracks) } },
+            .action("Shuffle", icon: "shuffle", enabled: !tracks.isEmpty) {
                 let shuffled = tracks.shuffled()
                 if let f = shuffled.first { player.play(f, in: shuffled) }
             },
-            .action("Play Next") { player.playNext(tracks) },
-            .action("Add to Queue") { player.addToQueue(tracks) },
+            .action("Play Next", icon: "arrow.uturn.forward") { player.playNext(tracks) },
+            .action("Add to Queue", icon: "list.number") { player.addToQueue(tracks) },
             .divider,
-            .action(likeAll ? "Like All" : "Unlike All") { library.setLiked(Set(ids), likeAll) },
-            .submenu("Add to Playlist", playlists),
+            .action(likeAll ? "Like All" : "Unlike All", icon: likeAll ? "heart" : "heart.fill") { library.setLiked(Set(ids), likeAll) },
+            .submenu("Add to Playlist", icon: "plus.square.on.square", playlists),
         ]
     }
 
-    /// An album anywhere on the library pages: its cover, card, row or title. Edit Album Info and
-    /// Find Cover wait for the library manager.
+    /// An album anywhere on the library pages: its cover, card, row or title.
     @MainActor func albumMenu(_ key: String) -> [MenuEntry] {
         let browser = browser
         guard let album = library.albums.first(where: { $0.key == key }) else { return [] }
         let tracks = library.tracks(inAlbum: key)
-        return [.header(album.title), .header([album.artist, album.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))]
+        return [.title(album.title, subtitle: [album.artist, album.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))]
             + playbackMenu(tracks) + [
                 .divider,
-                .action("Open Album") { browser.open(.album(key)) },
-                .action("Show Artist") { browser.open(.artist(album.artist)) },
+                .action("Open Album", icon: "opticaldisc") { browser.open(.album(key)) },
+                .action("Show Artist", icon: "music.note.list") { browser.open(.artist(album.artist)) },
                 .divider,
-                .header("metadata"),
-                .action("Edit Album Info…", enabled: false) {},
-                .action("Find Cover…", enabled: false) {},
+                .header("file"),
                 Self.reveal(tracks),
             ]
     }
@@ -155,8 +151,8 @@ struct AppActions: Equatable {
         let browser = browser
         let all = library.tracks.filter { $0.displayArtist == name }
         let albums = Set(all.map(\.albumKey)).count
-        return [.header(name), .header("\(albums) album\(albums == 1 ? "" : "s") · \(all.count) track\(all.count == 1 ? "" : "s")")]
-            + playbackMenu(all) + [.divider, .action("Show Artist") { browser.open(.artist(name)) }]
+        return [.title(name, subtitle: "\(albums) album\(albums == 1 ? "" : "s") · \(all.count) track\(all.count == 1 ? "" : "s")")]
+            + playbackMenu(all) + [.divider, .action("Show Artist", icon: "music.note.list") { browser.open(.artist(name)) }]
     }
 
     /// "Show in Finder" (Explorer, the file manager) for the first track.
@@ -167,7 +163,7 @@ struct AppActions: Equatable {
         default: "Show in Folder"
         }
         let path = tracks.first?.path
-        return .action(title, enabled: path != nil) { if let path { Platform.workspace.reveal(path) } }
+        return .action(title, icon: "arrow.up.forward", enabled: path != nil) { if let path { Platform.workspace.reveal(path) } }
     }
 
     // MARK: Browse list and playlists
@@ -181,9 +177,9 @@ struct AppActions: Equatable {
             return b.rows
         }
         var out: [MenuEntry] = [
-            .action("Open") { browser.open(section) },
-            .action("Play") { let r = rows(); if let f = r.first { player.play(f, in: r) } },
-            .action("Shuffle") {
+            .action("Open", icon: "arrow.up.forward") { browser.open(section) },
+            .action("Play", icon: "play.fill") { let r = rows(); if let f = r.first { player.play(f, in: r) } },
+            .action("Shuffle", icon: "shuffle") {
                 let r = rows()
                 guard let pick = r.randomElement() else { return }
                 if !player.shuffle { player.toggleShuffle() }
@@ -194,7 +190,7 @@ struct AppActions: Equatable {
             out += [
                 .action(p.isSmart ? "Edit Rules…" : "Rename…") { browser.editPlaylist(id) },
                 .divider,
-                .action("Delete Playlist…", destructive: true) { browser.sheet = .deletePlaylist(id) },
+                .action("Delete Playlist…", icon: "trash", destructive: true) { browser.sheet = .deletePlaylist(id) },
             ]
         }
         return out

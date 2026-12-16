@@ -85,12 +85,12 @@ private struct MiniTimeline: View {
     var body: some View {
         let position = seeking ?? player.position, duration = player.duration
         HStack(spacing: 6) {
-            Text(Format.clock(Int(position))).foregroundStyle(look.color(theme.colors.textPrimary))
+            Text(Format.clock(Int(position))).foregroundStyle(look.color(theme.colors.textPrimary, theme.colors))
             BarSlider(value: position, range: 0...max(duration, 0.001), width: 110, editing: { seeking = $0 ? player.position : nil }) { v in
                 if seeking != nil { seeking = v } else { player.seek(v) }
             } commit: { player.seek($0) }
             .accessibilityIdentifier("mini-seek")
-            Text(Format.clock(Int(duration))).foregroundStyle(look.color(theme.colors.textMuted))
+            Text(Format.clock(Int(duration))).foregroundStyle(look.color(theme.colors.textMuted, theme.colors))
         }
         .font(look.font(font))
     }

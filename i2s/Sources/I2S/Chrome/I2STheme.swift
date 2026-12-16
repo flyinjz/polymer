@@ -30,6 +30,9 @@ extension Theme {
         t.colors.hover = skin.hover
         t.colors.stripe = skin.bgRowAlt
         t.colors.focusRing = skin.accent
+        // Menus, the palette and popovers: frosted glass in the window's (cover-derived) tint over
+        // a blur of what is behind them (meimei `MenuSurface`).
+        t.glass = ThemeGlass(enabled: true, blurRadius: 18, tint: skin.glassTint.opacity(min(0.85, skin.panelOpacity + 0.1)), saturation: 1.1)
         return t
     }
 }

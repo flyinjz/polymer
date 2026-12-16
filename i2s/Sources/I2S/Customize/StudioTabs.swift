@@ -10,7 +10,7 @@ struct ElementsTab: View {
 
     var body: some View {
         let layout = store.layout
-        VStack(alignment: .leading, spacing: 0) {
+        StudioColumn(ui: ui) {
             ui.section("columns", id: "layout", reset: ui.when(layout != .standard) { store.setLayout(nil) })
             ForEach(0..<layout.columns.count) { k in
                 let column = layout.columns[k]
@@ -21,7 +21,9 @@ struct ElementsTab: View {
                 }
             }
             ui.note("Drag a pane onto the grid — its edges snap to new columns or stacks; drag a pane edge to resize.")
-            ForEach(CustomElement.groups, id: \.self) { g in
+        }
+        ForEach(CustomElement.groups, id: \.self) { g in
+            StudioColumn(ui: ui, width: 220) {
                 ui.section(g, id: "group-\(g)")
                 ForEach(CustomElement.allCases.filter { $0.group == g && !CustomElement.panes.contains($0) }, id: \.self) { e in
                     ElementRow(store: store, ui: ui, e: e, indent: 0, hidden: nil)
@@ -78,7 +80,8 @@ struct ThemeTab: View {
 
     var body: some View {
         let t = themes.theme
-        VStack(alignment: .leading, spacing: 0) {
+        let accent = ui.theme.colors.accent
+        StudioColumn(ui: ui) {
             ThemeLibraryCard(themes: themes, ui: ui)
             ThemeSwatches(theme: t)
                 .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
@@ -86,9 +89,18 @@ struct ThemeTab: View {
                 CoverPaletteRow(palette: palette, ui: ui)
                     .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
             }
-            ForEach(ThemeSection.Part.allCases, id: \.self) { part in
-                ThemeSection(part: part, t: t, accent: ui.theme.colors.accent, themes: themes, ui: ui)
-            }
+        }
+        StudioColumn(ui: ui) {
+            ThemeSection(part: .accent, t: t, accent: accent, themes: themes, ui: ui)
+            ThemeSection(part: .backdrop, t: t, accent: accent, themes: themes, ui: ui)
+        }
+        StudioColumn(ui: ui) {
+            ThemeSection(part: .glass, t: t, accent: accent, themes: themes, ui: ui)
+            ThemeSection(part: .surfaces, t: t, accent: accent, themes: themes, ui: ui)
+        }
+        StudioColumn(ui: ui) {
+            ThemeSection(part: .text, t: t, accent: accent, themes: themes, ui: ui)
+            ThemeSection(part: .shape, t: t, accent: accent, themes: themes, ui: ui)
         }
     }
 }
@@ -168,15 +180,13 @@ private struct ThemeSection: View, Equatable {
         ui.section("glass", id: "theme-glass")
         ui.row("panels") { slider(\.glass.panelOpacity, 0...1, "panel-opacity", text: ui.percent(t.glass.panelOpacity)) }
         ui.row("library") { slider(\.glass.contentOpacity, 0...1, "content-opacity", text: ui.percent(t.glass.contentOpacity)) }
-        ui.row("top highlight") { slider(\.glass.topHighlight, 0...0.3, "highlight", text: ui.percent(t.glass.topHighlight)) }
     }
 
     @ViewBuilder private var surfaceRows: some View {
         ui.section("surfaces", id: "theme-surfaces")
-        ui.row("fields and chips") { color(\.colors.surface, "surface") }
-        ui.row("raised cards") { color(\.colors.surfaceElevated, "raised") }
+        ui.row("fields and buttons") { color(\.colors.surface, "surface") }
+        ui.row("menus and popovers") { color(\.colors.surfaceElevated, "raised") }
         ui.row("lines") { color(\.colors.line, "line") }
-        ui.row("corner ticks") { color(\.colors.tick, "tick") }
         ui.row("alternate rows") { color(\.colors.rowAlt, "row-alt") }
         ui.row("hover") { color(\.colors.hover, "hover") }
         ui.row("selection strength") { slider(\.colors.selectionOpacity, 0...0.5, "selection", text: ui.percent(t.colors.selectionOpacity)) }
@@ -192,8 +202,10 @@ private struct ThemeSection: View, Equatable {
 
     @ViewBuilder private var shapeRows: some View {
         ui.section("shape", id: "theme-shape")
-        ui.row("line width") { slider(\.lineWidth, 0...3, "line-width", step: 0.5, text: "\(Format.decimal(t.lineWidth, places: 1)) px") }
-        ui.row("corner radius") { slider(\.radius, 0...12, "radius", step: 1, text: "\(Int(t.radius)) pt") }
+        ui.row("panel lines") {
+            ui.segments([(true, "1 px"), (false, "none")], selected: t.lineWidth > 0) { on in themes.edit { $0.lineWidth = on ? 1 : 0 } }
+        }
+        ui.row("corner radius") { slider(\.radius, 0...6, "radius", step: 1, text: "\(Int(t.radius)) pt") }
     }
 
     private func color(_ path: WritableKeyPath<AppTheme, ThemeColor>, _ id: String) -> some View {
@@ -301,16 +313,17 @@ private struct CoverPaletteRow: View, Equatable {
 
 // MARK: Window
 
-/// The window's tokens and the looks Settings also holds (icons, buttons, window buttons, the table).
+/// The window's type and spacing. Buttons, window buttons, icons and the track table live in
+/// Settings (one home each); a link opens them there.
 struct WindowTab: View {
     let store: CustomizeStore
     let settings: AppSettings
     let ui: InspectorUI
+    @Environment(\.appUI) private var app
 
     var body: some View {
         let t = store.tokens
-        let d = settings.data
-        VStack(alignment: .leading, spacing: 0) {
+        StudioColumn(ui: ui) {
             ui.section("presets", id: "presets")
             HStack(spacing: 6) {
                 ForEach(TokenPreset.allCases, id: \.self) { p in
@@ -328,65 +341,23 @@ struct WindowTab: View {
                 ui.slider(t.textScale, DesignTokens.textScaleRange, text: ui.percent(t.textScale), id: "text-scale",
                           { v in store.setTokens(coalesce: "text-scale") { $0.textScale = (v * 100).rounded() / 100 } }, ended: { store.engine.endGesture() })
             }
-
-            ui.section("grid", id: "tokens-grid", reset: ui.when(t != DesignTokens()) { store.setTokens { $0 = DesignTokens() } })
-            ui.row("accent override") { ColorField(ui: ui, id: "accent", value: t.accent, none: "theme") { c in store.setTokens { $0.accent = c } } }
-            ui.row("gap") {
+        }
+        StudioColumn(ui: ui) {
+            ui.section("grid", id: "tokens-grid", reset: ui.when(t.gap != DesignTokens().gap) { store.setTokens { $0.gap = DesignTokens().gap } })
+            ui.row("gap between panes") {
                 ui.slider(t.gap, DesignTokens.gapRange, step: 1, text: "\(Int(t.gap)) pt", id: "gap",
                           { v in store.setTokens(coalesce: "gap") { $0.gap = v.rounded() } }, ended: { store.engine.endGesture() })
             }
-            ui.row("panel opacity") {
-                ui.slider(t.panelOpacity, 0...1, text: ui.percent(t.panelOpacity), id: "panel-opacity",
-                          { v in store.setTokens(coalesce: "panel-opacity") { $0.panelOpacity = (v * 100).rounded() / 100 } }, ended: { store.engine.endGesture() })
+            ui.note("Accent, glass strength and lines are on the Theme tab.")
+        }
+        StudioColumn(ui: ui) {
+            ui.section("elsewhere", id: "elsewhere")
+            ui.note("Buttons, window buttons and icons are in Settings → Appearance; the track table's density, lines and rows in Settings → Library Table.")
+            HStack(spacing: 6) {
+                ui.button("Appearance…") { app?.openSettings(.appearance) }
+                ui.button("Library Table…") { app?.openSettings(.table) }
             }
-            ui.row("borders") {
-                ui.segments([(0.0, "none"), (1.0, "1 px"), (2.0, "2 px")], selected: t.borderWidth) { w in store.setTokens { $0.borderWidth = w } }
-            }
-            ui.row("corner ticks") {
-                VStack(alignment: .leading, spacing: 8) {
-                    ui.toggleRow("Registration marks on panel corners", t.cornerTicks, id: "corner-ticks") { on in store.setTokens { $0.cornerTicks = on } }
-                    ui.slider(t.tickLength, 2...16, step: 1, text: "\(Int(t.tickLength)) pt", id: "tick-length",
-                              { v in store.setTokens(coalesce: "tick") { $0.tickLength = v.rounded() } }, ended: { store.engine.endGesture() })
-                }
-            }
-
-            ui.section("icons and buttons", id: "buttons")
-            ui.row("icon size") {
-                ui.slider(d.iconScale, 0.75...1.5, text: ui.percent(d.iconScale), id: "icon-scale",
-                          { v in settings.data.iconScale = (v * 100).rounded() / 100 }, ended: {})
-            }
-            ui.row("button fill") { ui.segments(ButtonFill.allCases.map { ($0, $0.rawValue) }, selected: d.buttonFill) { settings.data.buttonFill = $0 } }
-            ui.row("button content") { ui.segments(ButtonContent.allCases.map { ($0, $0.shortLabel) }, selected: d.buttonContent) { settings.data.buttonContent = $0 } }
-            ui.row("button size") { ui.segments(ButtonSize.allCases.map { ($0, $0.label) }, selected: d.buttonSize) { settings.data.buttonSize = $0 } }
-            ui.row("primary buttons") {
-                ui.toggleRow("Play, Save and other primary actions in the accent", d.buttonAccentPrimary, id: "accent-primary") { settings.data.buttonAccentPrimary = $0 }
-            }
-
-            ui.section("window buttons", id: "window-buttons")
-            ui.row("window shape") {
-                ui.segments([(false, "Square"), (true, "System OS")], selected: d.systemWindowFrame) { settings.data.systemWindowFrame = $0 }
-            }
-            ui.row("style") { ui.menu(d.windowControlStyle.label, id: "wc-style", WindowControlStyle.allCases.map { s in .action(s.label, checked: s == d.windowControlStyle) { settings.data.windowControlStyle = s } }) }
-            ui.row("shape") { ui.segments(WindowControlShape.allCases.map { ($0, $0.label) }, selected: d.windowControlShape) { settings.data.windowControlShape = $0 } }
-            ui.row("colours") { ui.menu(d.windowControlColoring.label, id: "wc-coloring", WindowControlColoring.allCases.map { s in .action(s.label, checked: s == d.windowControlColoring) { settings.data.windowControlColoring = s } }) }
-            ui.row("size") {
-                ui.slider(d.windowControlSide, 9...20, step: 1, text: "\(Int(d.windowControlSide)) pt", id: "wc-side",
-                          { v in settings.data.windowControlSide = v.rounded() }, ended: {})
-            }
-            ui.row("spacing") {
-                ui.slider(d.windowControlSpacing, 2...14, step: 1, text: "\(Int(d.windowControlSpacing)) pt", id: "wc-spacing",
-                          { v in settings.data.windowControlSpacing = v.rounded() }, ended: {})
-            }
-            ui.row("strength at rest") {
-                ui.slider(d.windowControlRestOpacity, 0.2...1, text: ui.percent(d.windowControlRestOpacity), id: "wc-rest",
-                          { v in settings.data.windowControlRestOpacity = (v * 100).rounded() / 100 }, ended: {})
-            }
-
-            ui.section("track table", id: "table")
-            ui.row("density") { ui.segments(LayoutDensity.allCases.map { ($0, $0.label) }, selected: d.density) { settings.data.density = $0 } }
-            ui.row("grid lines") { ui.toggleRow("Lines between the columns", d.tableShowGridLines, id: "grid-lines") { settings.data.tableShowGridLines = $0 } }
-            ui.row("alternate rows") { ui.toggleRow("Every other row a shade lighter", d.tableAlternatingRows, id: "alt-rows") { settings.data.tableAlternatingRows = $0 } }
-            ui.note("Columns: drag a header to move it, its edge to resize; right-click the header to show or hide columns.")
+            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
         }
     }
 }
@@ -402,14 +373,13 @@ extension ButtonContent {
 
 /// Starting points for the window's tokens.
 enum TokenPreset: CaseIterable, Sendable {
-    case standard, compact, large, flat
+    case standard, compact, large
 
     var title: String {
         switch self {
         case .standard: "Standard"
         case .compact: "Compact"
         case .large: "Large"
-        case .flat: "Flat"
         }
     }
 
@@ -420,9 +390,8 @@ enum TokenPreset: CaseIterable, Sendable {
         n.typeface = t.typeface
         switch self {
         case .standard: break
-        case .compact: n.gap = 2; n.textScale = 0.9; n.tickLength = 4
-        case .large: n.gap = 10; n.textScale = 1.2; n.tickLength = 8
-        case .flat: n.cornerTicks = false; n.borderWidth = 0; n.gap = 4
+        case .compact: n.gap = 2; n.textScale = 0.9
+        case .large: n.gap = 10; n.textScale = 1.2
         }
         return n
     }
@@ -439,7 +408,7 @@ struct FilesTab: View {
     @State private var message: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        StudioColumn(ui: ui) {
             ui.section("workspaces", id: "workspaces")
             ui.note("A workspace keeps the layout, the window's tokens and every style.")
             HStack(spacing: 8) {
@@ -459,7 +428,8 @@ struct FilesTab: View {
                 .frame(height: 30)
                 .accessibilityIdentifier("workspace-\(n)")
             }
-
+        }
+        StudioColumn(ui: ui) {
             ui.section("styles", id: "style-files")
             ui.note("Every style, the layout, tokens and workspaces as JSON. i2s and meimei files import.")
             HStack(spacing: 8) {
@@ -504,7 +474,8 @@ struct FilesTab: View {
                 Text(message).font(ui.label).foregroundStyle(ui.theme.colors.textSecondary)
                     .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
             }
-
+        }
+        StudioColumn(ui: ui) {
             ui.section("everything", id: "everything")
             ui.button("Reset All Styles and Layout", enabled: !store.engine.document.isEmpty) { store.resetAll() }
                 .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))

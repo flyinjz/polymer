@@ -138,7 +138,7 @@ private struct PlayerTimeline: View {
             Text("−" + Format.clock(Int(max(duration - position, 0)))).frame(width: 30, alignment: .leading)
         }
         .font(look.font(font, scale: scale))
-        .foregroundStyle(look.color(theme.colors.textMuted))
+        .foregroundStyle(look.color(theme.colors.textMuted, theme.colors))
     }
 }
 

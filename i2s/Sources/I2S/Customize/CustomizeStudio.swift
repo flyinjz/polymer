@@ -1,15 +1,17 @@
-// The Customize studio, docked on the right while customizing (the brush, or "Customize…" at the
-// end of any right-click menu). Header: what is selected, undo and redo (theme edits on the Theme
-// tab, styles elsewhere), and a search over every element. Five tabs:
-//   Style     every property of the selection (type, fill and gradient, radius, border, depth,
-//             spacing, placement), each section with its own reset; edits reach all selected parts.
+// The Customize studio: a band across the top of the window while customizing (the brush, or
+// "Customize…" at the end of any right-click menu), between the title strip and the player bar.
+// The window below it gets shorter, so the studio never covers a part of it. On the left: what is
+// selected, undo and redo (theme edits on the Theme tab, styles elsewhere), a search over every
+// element and the tabs; on the right the tab, in columns side by side that scroll on their own.
+// Five tabs:
+//   Style     every property of the selection (type, fill, 1px border, spacing, size), each
+//             section with its own reset; edits reach all selected parts.
 //   Elements  every part of every window, grouped; click selects (⇧-click adds), the eye hides;
 //             the pane columns and their reset.
 //   Theme     the theme creator on `AppTheme`: presets and named themes (save, duplicate, rename,
 //             delete), accent and cover tint, backdrop blur, brightness and saturation, glass,
 //             surfaces, text colours, lines and radius; the real window is the live preview.
-//   Window    the window's tokens (accent override, text scale, typeface, gap, panel opacity,
-//             borders, ticks), icons, buttons, window buttons and the track table.
+//   Window    the window's type and gap; links to where buttons, icons and the table live.
 //   Files     workspaces, style and theme JSON import and export, reset everything.
 // The studio sits outside the customized tree, so its own controls stay live. Each tab is its
 // own view reading only what it shows, so an edit re-evaluates the tab and the edited parts.
@@ -24,24 +26,31 @@ struct CustomizeStudio: View {
     let themes: ThemeManager
     let settings: AppSettings
     @Environment(\.theme) private var theme
-    @State private var copiedStyle: ElementStyle?
+
+    @Environment(\.skin) private var skin
+
+    /// The band's height; the window below gives it up.
+    static let height = 288.0
+    static let railWidth = 280.0
 
     var body: some View {
         let ui = InspectorUI(fonts: fonts, theme: theme)
-        VStack(alignment: .leading, spacing: 0) {
-            StudioHeader(store: store, themes: themes, ui: ui)
-            Color(white: 1, opacity: 0.08).frame(height: 1)
-            StudioSearchField(store: store, ui: ui)
-            StudioTabs(store: store, ui: ui)
-            Color(white: 1, opacity: 0.08).frame(height: 1)
-            if store.tab == .style, let primary = store.primary {
-                StudioQuickBar(store: store, primary: primary, copiedStyle: $copiedStyle, ui: ui)
-                Color(white: 1, opacity: 0.06).frame(height: 1)
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                StudioHeader(store: store, themes: themes, ui: ui)
+                Color(white: 1, opacity: 0.08).frame(height: 1)
+                StudioSearchField(store: store, ui: ui)
+                StudioTabs(store: store, ui: ui)
+                Spacer(minLength: 0)
             }
+            .frame(width: Self.railWidth)
+            .frame(maxHeight: .infinity)
+            skin.hairline.frame(width: 1)
             StudioBody(store: store, themes: themes, settings: settings, ui: ui)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(theme.colors.surface)
-        .border(Color(white: 1, opacity: 0.13), width: 1)
+        .frame(height: Self.height)
+        .glassSurface(skin)
         .accessibilityIdentifier("inspector")
     }
 }
@@ -157,59 +166,6 @@ private struct StudioTabButton: View, Equatable {
     }
 }
 
-/// Quick one-click style actions (Copy, Paste, Reset) for the currently selected element(s).
-private struct StudioQuickBar: View {
-    let store: CustomizeStore
-    let primary: CustomElement
-    @Binding var copiedStyle: ElementStyle?
-    let ui: InspectorUI
-
-    var body: some View {
-        let hasOverrides = store.style(primary) != ElementStyle()
-        HStack(spacing: 6) {
-            QuickActionPill(title: "Copy Style", enabled: true, ui: ui) {
-                copiedStyle = store.style(primary)
-            }
-            QuickActionPill(title: "Paste", enabled: copiedStyle != nil, ui: ui) {
-                if let copied = copiedStyle {
-                    store.edit { $0 = copied }
-                }
-            }
-            Spacer()
-            QuickActionPill(title: "Reset", enabled: hasOverrides, destructive: true, ui: ui) {
-                for el in store.selected { store.reset(el) }
-            }
-        }
-        .padding(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
-        .background(Color(white: 1, opacity: 0.02))
-    }
-}
-
-private struct QuickActionPill: View, Equatable {
-    let title: String
-    let enabled: Bool
-    var destructive = false
-    let ui: InspectorUI
-    let action: @MainActor () -> Void
-    @State private var hovered = false
-
-    nonisolated static func == (a: QuickActionPill, b: QuickActionPill) -> Bool {
-        a.title == b.title && a.enabled == b.enabled && a.destructive == b.destructive && a.ui.theme == b.ui.theme
-    }
-
-    var body: some View {
-        let fg: Color = !enabled ? ui.theme.colors.textDisabled : (destructive && hovered ? Color(hex: 0xE05555) : (hovered ? ui.theme.colors.textPrimary : ui.theme.colors.textSecondary))
-        let bg = enabled && hovered ? Color(white: 1, opacity: 0.08) : Color(white: 1, opacity: 0.03)
-        Button { if enabled { action() } } label: {
-            Text(title).font(ui.label).foregroundStyle(fg)
-                .padding(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-                .background(bg.animation(.easeOut(duration: 0.10), value: hovered))
-                .border(Color(white: 1, opacity: enabled ? 0.10 : 0.04), width: 1)
-        }
-        .disabled(!enabled)
-        .onHover { hovered = $0 }
-    }
-}
 private struct StudioBody: View {
     let store: CustomizeStore
     let themes: ThemeManager
@@ -217,10 +173,10 @@ private struct StudioBody: View {
     let ui: InspectorUI
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 0) {
                 if !store.search.trimmingSpaces.isEmpty {
-                    SearchResults(store: store, ui: ui)
+                    StudioColumn(ui: ui) { SearchResults(store: store, ui: ui) }
                 } else {
                     switch store.tab {
                     case .style: StyleTab(store: store, ui: ui)
@@ -231,9 +187,30 @@ private struct StudioBody: View {
                     }
                 }
             }
-            .padding(EdgeInsets(top: 4, leading: 12, bottom: 14, trailing: 12))
+            .frame(maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxHeight: .infinity)
+    }
+}
+
+/// One column of a tab in the studio band: the inspector's width, scrolling on its own, a hairline
+/// on its right.
+struct StudioColumn<Content: View>: View {
+    let ui: InspectorUI
+    var width = InspectorUI.width
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) { content() }
+                    .padding(EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16))
+                    .frame(width: width + 32, alignment: .topLeading)
+            }
+            .frame(width: width + 32)
+            .frame(maxHeight: .infinity)
+            Color(white: 1, opacity: 0.06).frame(width: 1)
+        }
     }
 }
 

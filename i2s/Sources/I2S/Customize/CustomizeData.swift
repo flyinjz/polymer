@@ -195,10 +195,23 @@ enum CustomElement: String, CaseIterable, Sendable {
         .tableText, .statusText, .lyricsText, .pageHeadings, .pageTitles, .pageArtists, .pageDetails, .pageTracks, .pageFigures]
 }
 
-enum GradientAxis: String, Codable, CaseIterable, Sendable { case vertical, horizontal }
-
 enum TextWeight: String, Codable, CaseIterable, Sendable { case light, regular, bold }
 enum TextAlign: String, Codable, CaseIterable, Sendable { case leading, center, trailing }
+
+/// A colour from the theme, never a free hex: it follows the theme and the cover, so text and
+/// lines stay readable whatever is behind them.
+enum StyleTone: String, Codable, CaseIterable, Sendable {
+    case primary, secondary, muted, accent
+    var label: String { rawValue }
+    func color(_ c: ThemeColors) -> Color {
+        switch self {
+        case .primary: c.textPrimary
+        case .secondary: c.textSecondary
+        case .muted: c.textMuted
+        case .accent: c.accent
+        }
+    }
+}
 
 /// Which sides of a panel get the custom border (meimei's OptionSet, stored as its Int).
 struct BorderSides: OptionSet, Codable, Hashable, Sendable {
@@ -208,72 +221,60 @@ struct BorderSides: OptionSet, Codable, Hashable, Sendable {
     static let all: BorderSides = [.top, .bottom, .leading, .trailing]
 }
 
-/// One element's style; nil fields keep the design. Text fields apply to text elements, the rest to panels.
+/// One element's style; nil fields keep the design. Only what keeps the pgr look: no gradients,
+/// shadows under panels, free radii or thick lines; colours come from the theme (`StyleTone`)
+/// except a panel's fill, which stays under its glass. An element's size is its Customize scale.
 struct ElementStyle: Codable, Equatable, Sendable {
+    // Text
     var font: AppFontFamily?
-    var sizeScale: Double?
     var weight: TextWeight?
-    var color: UInt32?
-    var opacity: Double?
+    var tone: StyleTone?
     var tracking: Double?
     var align: TextAlign?
     var lines: Int?
     var shadow: Bool?
+    // Panels
     var fill: UInt32?
     var fillOpacity: Double?
-    var border: UInt32?
-    var borderWidth: Double?
+    /// A 1px line in a theme tone on the chosen sides.
+    var border: StyleTone?
     var borderSides: BorderSides?
-    var ticks: Bool?
     var padding: Double?
-    var depth: Int?
     var height: Double?
-    /// Studio additions (i2s only): a second fill colour the fill fades into, its direction,
-    /// and the corner radius of the element.
-    var gradient: UInt32?
-    /// Where the gradient starts (a gradient replaces the flat `fill`, which the panel draws over it).
-    var gradientFrom: UInt32?
-    var gradientAxis: GradientAxis?
-    var radius: Double?
+    // Controls (tone: accent or the theme's)
+    var opacity: Double?
 
     var isEmpty: Bool { self == ElementStyle() }
 
-    /// Lenient: a field that does not decode is dropped, not the whole style.
+    /// Lenient: a field that does not decode is dropped, not the whole style (so styles saved
+    /// with fields that are gone, or a hex where a tone now goes, load as the design).
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         font = try? c.decodeIfPresent(AppFontFamily.self, forKey: .font)
-        sizeScale = try? c.decodeIfPresent(Double.self, forKey: .sizeScale)
         weight = try? c.decodeIfPresent(TextWeight.self, forKey: .weight)
-        color = try? c.decodeIfPresent(UInt32.self, forKey: .color)
-        opacity = try? c.decodeIfPresent(Double.self, forKey: .opacity)
+        tone = try? c.decodeIfPresent(StyleTone.self, forKey: .tone)
         tracking = try? c.decodeIfPresent(Double.self, forKey: .tracking)
         align = try? c.decodeIfPresent(TextAlign.self, forKey: .align)
         lines = try? c.decodeIfPresent(Int.self, forKey: .lines)
         shadow = try? c.decodeIfPresent(Bool.self, forKey: .shadow)
         fill = try? c.decodeIfPresent(UInt32.self, forKey: .fill)
         fillOpacity = try? c.decodeIfPresent(Double.self, forKey: .fillOpacity)
-        border = try? c.decodeIfPresent(UInt32.self, forKey: .border)
-        borderWidth = try? c.decodeIfPresent(Double.self, forKey: .borderWidth)
+        border = try? c.decodeIfPresent(StyleTone.self, forKey: .border)
         borderSides = try? c.decodeIfPresent(BorderSides.self, forKey: .borderSides)
-        ticks = try? c.decodeIfPresent(Bool.self, forKey: .ticks)
         padding = try? c.decodeIfPresent(Double.self, forKey: .padding)
-        depth = try? c.decodeIfPresent(Int.self, forKey: .depth)
         height = try? c.decodeIfPresent(Double.self, forKey: .height)
-        gradient = try? c.decodeIfPresent(UInt32.self, forKey: .gradient)
-        gradientFrom = try? c.decodeIfPresent(UInt32.self, forKey: .gradientFrom)
-        gradientAxis = try? c.decodeIfPresent(GradientAxis.self, forKey: .gradientAxis)
-        radius = try? c.decodeIfPresent(Double.self, forKey: .radius)
+        opacity = try? c.decodeIfPresent(Double.self, forKey: .opacity)
     }
 
     /// The fields of a studio section, for its reset.
     enum Section: CaseIterable, Sendable {
-        case type, fill, border, depth
+        case type, fill, border, spacing
         var title: String {
             switch self {
             case .type: "Type"
             case .fill: "Fill"
             case .border: "Border"
-            case .depth: "Depth and Spacing"
+            case .spacing: "Spacing"
             }
         }
     }
@@ -284,23 +285,12 @@ struct ElementStyle: Codable, Equatable, Sendable {
         return cleared != self
     }
 
-    /// Fades the fill into `to` (nil: back to a flat fill of the start colour).
-    mutating func setGradient(_ to: UInt32?) {
-        if let to {
-            if gradient == nil { gradientFrom = fill ?? 0x000000; fill = nil }
-            gradient = to
-        } else {
-            fill = fill ?? gradientFrom
-            gradient = nil; gradientFrom = nil; gradientAxis = nil
-        }
-    }
-
     mutating func clear(_ section: Section) {
         switch section {
-        case .type: font = nil; sizeScale = nil; weight = nil; color = nil; opacity = nil; tracking = nil; align = nil; lines = nil; shadow = nil
-        case .fill: fill = nil; fillOpacity = nil; gradient = nil; gradientFrom = nil; gradientAxis = nil; radius = nil
-        case .border: border = nil; borderWidth = nil; borderSides = nil; ticks = nil
-        case .depth: depth = nil; padding = nil; height = nil
+        case .type: font = nil; weight = nil; tone = nil; tracking = nil; align = nil; lines = nil; shadow = nil
+        case .fill: fill = nil; fillOpacity = nil
+        case .border: border = nil; borderSides = nil
+        case .spacing: padding = nil; height = nil
         }
     }
 
@@ -352,17 +342,34 @@ enum GrayTone: String, Codable, CaseIterable, Sendable { case neutral, warm, coo
 
 /// Window-wide settings of the Global tab.
 struct DesignTokens: Codable, Equatable, Sendable {
-    var accent: UInt32?
     var tone: GrayTone = .neutral
     var textScale: Double = 1
     var gap: Double = 6
+    /// Legacy copies of theme values (accent, panel strength, lines) and the corner ticks, which
+    /// are gone: read so older files load, moved into the theme on load, never drawn from.
+    var accent: UInt32?
     var borderWidth: Double = 1
-    /// Panel fill: black at this opacity (i2s's measured design is 0.55).
     var panelOpacity: Double = 0.55
     var cornerTicks = true
     var tickLength: Double = 6
     /// The family text uses unless an element picks another (nil: the design's).
     var typeface: AppFontFamily?
+
+    /// Holds a value of a legacy field.
+    var hasLegacy: Bool {
+        let d = DesignTokens()
+        return accent != nil || borderWidth != d.borderWidth || panelOpacity != d.panelOpacity
+            || cornerTicks != d.cornerTicks || tickLength != d.tickLength
+    }
+
+    /// These tokens with the legacy fields back at their defaults.
+    var withoutLegacy: DesignTokens {
+        var n = self
+        let d = DesignTokens()
+        n.accent = nil; n.borderWidth = d.borderWidth; n.panelOpacity = d.panelOpacity
+        n.cornerTicks = d.cornerTicks; n.tickLength = d.tickLength
+        return n
+    }
 
     static let gapRange: ClosedRange<Double> = 0...18
     static let textScaleRange: ClosedRange<Double> = 0.8...1.4

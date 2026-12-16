@@ -430,7 +430,7 @@ private struct AppearancePage: View {
                                   set: { themes.theme.backdrop = $0 }), label: { $0 == .art ? "Album Art" : "Solid" },
                                   id: "backdrop", reset: { themes.theme.backdrop = AppTheme().backdrop })
                 SettingsNote(text: "Album Art blurs the playing cover behind everything; Solid is plain.", top: 4)
-                SettingsNote(text: "A theme creator comes to Customize.", top: 8)
+                SettingsNote(text: "Every theme colour, the glass and the backdrop are in Customize → Theme.", top: 8)
             }
             SettingsCard(title: "Window") {
                 r.toggle("Use the system window frame", "Rounded corners and the system's window buttons.", \.systemWindowFrame)

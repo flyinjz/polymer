@@ -189,11 +189,13 @@ struct CommandPaletteView: View {
             }
             .frame(width: Self.width)
             .clipped()
-            .background(skin.bgVoid.opacity(0.96))
+            // meimei `PaletteSurface`: frosted glass over the window (a blur under the window's
+            // tint at 42 %), so the cover's colour carries into it.
+            .background(ZStack { BackdropBlur(radius: 18); skin.glassTint.opacity(0.42) }.allowsHitTesting(false))
             .overlay(Color(white: 1, opacity: 0.07).frame(height: 1).padding(horizontal: 1).frame(maxHeight: .infinity, alignment: .top)
                 .allowsHitTesting(false))
             .border(Color(white: 1, opacity: 0.14), width: 1)
-            .fuiCorners(skin)
+            .shadow(color: Color(white: 0, opacity: 0.6), radius: 40, y: 18)
             .element(.commandPalette)
             .padding(EdgeInsets(top: 72, leading: 0, bottom: 0, trailing: 0))
         }

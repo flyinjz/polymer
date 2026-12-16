@@ -1,7 +1,8 @@
 // The studio's Style tab: every property of the selected parts, in sections that reset on their
-// own. Text: family, size, weight, letter spacing, colour, opacity, alignment, lines, legibility
-// shadow. Panels: fill, gradient, radius; border colour, width, sides, corner ticks; depth,
-// padding, height. Controls: opacity and radius. Every kind: shown, scale and position.
+// own. Text: family, weight, tone, letter spacing, alignment, lines, legibility shadow. Panels:
+// fill under the glass; a 1px border in a theme tone on chosen sides; padding, height. Controls:
+// accent or theme, strength. Every kind: shown and size. Colours come from the theme so a part
+// stays readable over any cover.
 import Polymer
 
 struct StyleTab: View {
@@ -11,13 +12,15 @@ struct StyleTab: View {
     var body: some View {
         if let e = store.primary {
             let s = store.style(e)
-            VStack(alignment: .leading, spacing: 0) {
+            StudioColumn(ui: ui) {
                 summary(e)
                 switch e.kind {
                 case .text: TypeSection(store: store, ui: ui, s: s)
                 case .panel: PanelSections(store: store, ui: ui, e: e, s: s)
                 case .controls: ControlSection(store: store, ui: ui, s: s)
                 }
+            }
+            StudioColumn(ui: ui) {
                 PlacementSection(store: store, ui: ui, e: e)
                 HStack(spacing: 8) {
                     ui.button("Copy Style") { store.copyStyle(e) }
@@ -28,7 +31,7 @@ struct StyleTab: View {
                 .padding(EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0))
             }
         } else {
-            NothingSelected(store: store, ui: ui)
+            StudioColumn(ui: ui, width: 420) { NothingSelected(store: store, ui: ui) }
         }
     }
 
@@ -88,11 +91,6 @@ private struct TypeSection: View {
                 ui.menu(family.label, note: family.isMono ? "mono" : "sans", id: "font",
                         ui.fontEntries(s.font, design: "typeface") { f in store.edit { $0.font = f } })
             }
-            ui.row("size") {
-                ui.slider(s.sizeScale ?? 1, 0.6...2.5, text: ui.percent(s.sizeScale ?? 1), id: "size",
-                          { v in store.edit(coalesce: "size") { $0.sizeScale = abs(v - 1) < 0.005 ? nil : (v * 100).rounded() / 100 } },
-                          ended: { store.engine.endGesture() })
-            }
             ui.row("weight") {
                 ui.segments(TextWeight.allCases.map { ($0, $0.rawValue) }, selected: s.weight ?? .regular) { w in store.edit { $0.weight = w == .regular ? nil : w } }
             }
@@ -101,11 +99,8 @@ private struct TypeSection: View {
                           { v in store.edit(coalesce: "tracking") { $0.tracking = abs(v) < 0.05 ? nil : (v * 10).rounded() / 10 } },
                           ended: { store.engine.endGesture() })
             }
-            ui.row("colour") { ColorField(ui: ui, id: "text", value: s.color, none: "theme") { c in store.edit { $0.color = c } } }
-            ui.row("opacity") {
-                ui.slider(s.opacity ?? 1, 0.1...1, text: ui.percent(s.opacity ?? 1), id: "opacity",
-                          { v in store.edit(coalesce: "opacity") { $0.opacity = v > 0.995 ? nil : (v * 100).rounded() / 100 } },
-                          ended: { store.engine.endGesture() })
+            ui.row("tone") {
+                ui.segments(StyleTone.allCases.map { ($0, $0.label) }, selected: s.tone ?? .primary) { t in store.edit { $0.tone = t == .primary ? nil : t } }
             }
             ui.row("alignment") {
                 ui.segments(TextAlign.allCases.map { ($0, $0.rawValue) }, selected: s.align ?? .leading) { a in store.edit { $0.align = a == .leading ? nil : a } }
@@ -131,38 +126,23 @@ private struct PanelSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ui.section("fill", id: "fill", reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } })
-            if s.gradient == nil {
-                ui.row("colour") { ColorField(ui: ui, id: "fill", value: s.fill, none: "glass") { c in store.edit { $0.fill = c } } }
-            } else {
-                ui.row("from") { ColorField(ui: ui, id: "gradient-from", value: s.gradientFrom, none: "black") { c in store.edit { $0.gradientFrom = c } } }
-            }
-            if s.fill != nil || s.gradient != nil {
-                ui.row("fill opacity") {
-                    ui.slider(s.fillOpacity ?? 0.5, 0...1, text: ui.percent(s.fillOpacity ?? 0.5), id: "fill-opacity",
+            ui.row("colour") { ColorField(ui: ui, id: "fill", value: s.fill, none: "glass") { c in store.edit { $0.fill = c } } }
+            if s.fill != nil {
+                ui.row("strength") {
+                    ui.slider(s.fillOpacity ?? 0.3, 0.05...0.5, text: ui.percent(s.fillOpacity ?? 0.3), id: "fill-opacity",
                               { v in store.edit(coalesce: "fill-opacity") { $0.fillOpacity = (v * 100).rounded() / 100 } },
                               ended: { store.engine.endGesture() })
                 }
-            }
-            ui.row(s.gradient == nil ? "fade to" : "to") { ColorField(ui: ui, id: "gradient", value: s.gradient, none: "none") { c in store.edit { $0.setGradient(c) } } }
-            if s.gradient != nil {
-                ui.note("A gradient lies under the panel's glass: lower the glass on the Theme tab to show it stronger.")
-                ui.row("direction") {
-                    ui.segments(GradientAxis.allCases.map { ($0, $0 == .vertical ? "top to bottom" : "left to right") },
-                                selected: s.gradientAxis ?? .vertical) { a in store.edit { $0.gradientAxis = a == .vertical ? nil : a } }
-                }
-            }
-            ui.row("corner radius") {
-                ui.slider(s.radius ?? 0, 0...24, step: 1, text: "\(Int(s.radius ?? 0)) pt", id: "radius",
-                          { v in store.edit(coalesce: "radius") { $0.radius = v < 0.5 ? nil : v.rounded() } },
-                          ended: { store.engine.endGesture() })
+                ui.note("A fill tints the panel's glass and never hides it.")
             }
 
             ui.section("border", id: "border", reset: ui.when(s.has(.border)) { store.edit { $0.clear(.border) } })
-            ui.row("colour") { ColorField(ui: ui, id: "border", value: s.border, none: "theme") { c in store.edit { $0.border = c } } }
-            if s.border != nil {
-                ui.row("width") {
-                    ui.segments([1.0, 2.0, 3.0, 4.0].map { ($0, "\(Int($0)) px") }, selected: s.borderWidth ?? 1) { w in store.edit { $0.borderWidth = w == 1 ? nil : w } }
+            ui.row("line") {
+                ui.segments([(StyleTone?.none, "theme")] + [StyleTone.primary, .accent].map { (Optional($0), $0.label) }, selected: s.border) { t in
+                    store.edit { $0.border = t; if t == nil { $0.borderSides = nil } }
                 }
+            }
+            if s.border != nil {
                 ui.row("sides") {
                     let sides = s.borderSides ?? .all
                     HStack(spacing: 4) {
@@ -178,24 +158,16 @@ private struct PanelSections: View {
                     }
                 }
             }
-            ui.row("corner ticks") {
-                ui.toggleRow("Registration marks on this panel's corners", s.ticks ?? store.tokens.cornerTicks, id: "ticks") { on in
-                    store.edit { $0.ticks = on == store.tokens.cornerTicks ? nil : on }
-                }
-            }
 
-            ui.section("depth and spacing", id: "depth", reset: ui.when(s.has(.depth)) { store.edit { $0.clear(.depth) } })
-            ui.row("shadow depth") {
-                ui.segments([0, 1, 2, 3].map { ($0, $0 == 0 ? "flat" : "\($0)") }, selected: s.depth ?? 0) { d in store.edit { $0.depth = d == 0 ? nil : d } }
-            }
+            ui.section("spacing", id: "spacing", reset: ui.when(s.has(.spacing)) { store.edit { $0.clear(.spacing) } })
             ui.row("padding") {
-                ui.slider(s.padding ?? 0, 0...32, step: 1, text: "\(Int(s.padding ?? 0)) pt", id: "padding",
-                          { v in store.edit(coalesce: "padding") { $0.padding = v < 0.5 ? nil : v.rounded() } },
+                ui.slider(s.padding ?? 0, 0...24, step: 2, text: "\(Int(s.padding ?? 0)) pt", id: "padding",
+                          { v in store.edit(coalesce: "padding") { $0.padding = v < 1 ? nil : v.rounded() } },
                           ended: { store.engine.endGesture() })
             }
             if let base = Self.baseHeight(e) {
                 ui.row("height") {
-                    ui.slider(s.height ?? base, 20...140, step: 1, text: "\(Int(s.height ?? base)) pt", id: "height",
+                    ui.slider(s.height ?? base, base * 0.8...base * 1.6, step: 1, text: "\(Int(s.height ?? base)) pt", id: "height",
                               { v in store.edit(coalesce: "height") { $0.height = v.rounded() == base ? nil : v.rounded() } },
                               ended: { store.engine.endGesture() })
                 }
@@ -213,7 +185,7 @@ private struct PanelSections: View {
     }
 }
 
-/// Buttons, fields and other control groups: their opacity and corner radius.
+/// Buttons, fields and other control groups: the accent or the theme's colour, and strength.
 private struct ControlSection: View {
     let store: CustomizeStore
     let ui: InspectorUI
@@ -221,26 +193,23 @@ private struct ControlSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ui.section("look", id: "look", reset: ui.when(s.opacity != nil || s.radius != nil || s.color != nil) {
-                store.edit { $0.opacity = nil; $0.radius = nil; $0.color = nil }
+            ui.section("look", id: "look", reset: ui.when(s.opacity != nil || s.tone != nil) {
+                store.edit { $0.opacity = nil; $0.tone = nil }
             })
-            ui.row("tint") { ColorField(ui: ui, id: "control-tint", value: s.color, none: "theme") { c in store.edit { $0.color = c } } }
-            ui.row("opacity") {
-                ui.slider(s.opacity ?? 1, 0.1...1, text: ui.percent(s.opacity ?? 1), id: "control-opacity",
+            ui.row("colour") {
+                ui.segments([(false, "theme"), (true, "accent")], selected: s.tone == .accent) { on in store.edit { $0.tone = on ? .accent : nil } }
+            }
+            ui.row("strength") {
+                ui.slider(s.opacity ?? 1, 0.4...1, text: ui.percent(s.opacity ?? 1), id: "control-opacity",
                           { v in store.edit(coalesce: "opacity") { $0.opacity = v > 0.995 ? nil : (v * 100).rounded() / 100 } },
                           ended: { store.engine.endGesture() })
             }
-            ui.row("corner radius") {
-                ui.slider(s.radius ?? 0, 0...24, step: 1, text: "\(Int(s.radius ?? 0)) pt", id: "control-radius",
-                          { v in store.edit(coalesce: "radius") { $0.radius = v < 0.5 ? nil : v.rounded() } },
-                          ended: { store.engine.endGesture() })
-            }
-            ui.note("Icon packs, icon size, button and window-button looks are on the Window tab.")
+            ui.note("Buttons, window buttons and icons are in Settings → Appearance.")
         }
     }
 }
 
-/// Shown, scale and position: the parts of a style the pointer also edits (drag, scroll).
+/// Shown and size: what the pointer also edits (scroll).
 private struct PlacementSection: View {
     let store: CustomizeStore
     let ui: InspectorUI
@@ -257,7 +226,7 @@ private struct PlacementSection: View {
                     for e in store.selected { if on { store.unhide(e) } else { store.hide(e) } }
                 }
             }
-            ui.row("scale") {
+            ui.row("size") {
                 ui.slider(c.scale, ElementCustomization.minScale...ElementCustomization.maxScale, text: ui.percent(c.scale), id: "scale",
                           { v in store.place(coalesce: "scale") { $0.scale = (v * 100).rounded() / 100 } },
                           ended: { store.engine.endGesture() })
@@ -265,7 +234,7 @@ private struct PlacementSection: View {
             if pane != nil {
                 ui.note("Panels snap to the layout grid. Drag a pane to swap columns or stack it above/below another; drag its edge to resize.")
             } else {
-                ui.note("Parts keep their place in the layout, so nothing can overlap or leave its pane. Arrange the window by dragging panes; set text alignment above. Scroll to scale.")
+                ui.note("Parts keep their place in the layout, so nothing can overlap or leave its pane. Arrange the window by dragging panes. Scroll over a part to size it.")
             }
         }
     }

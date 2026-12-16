@@ -28,12 +28,13 @@ struct PanelType {
 
 /// A panel's box: the theme's glass (Theme/Glass.swift: dark fill, 1px line, top highlight,
 /// corner ticks). With an `element` it is customizable and takes that element's style (padding,
-/// fill, borders per side, ticks, depth, height); the window's tokens arrive through the skin.
+/// fill, 1px borders per side, height); the window's tokens arrive through the skin.
 struct PanelBox<Content: View>: View {
     let element: CustomElement?
     let height: Double?
     let content: Content
     @Environment(\.skin) private var skin
+    @Environment(\.theme) private var theme
     @Environment(\.customizeStore) private var store
     @Environment(\.panelSeams) private var seams
 
@@ -45,12 +46,8 @@ struct PanelBox<Content: View>: View {
 
     var body: some View {
         let s = element.flatMap { store?.style($0) } ?? ElementStyle()
-        let depth = Double(s.depth ?? 0)
-        // A gradient is drawn over the glass (not behind it, where the glass dimmed it); it starts
-        // from the fill, so the plain fill is left out under it.
-        let gradient = s.gradient.map { GradientFill(from: s.gradientFrom ?? s.fill ?? 0x000000, to: $0, axis: s.gradientAxis ?? .vertical,
-                                                     opacity: s.fillOpacity ?? 0.5) }
-        let fill = gradient != nil ? nil : s.fill.map { Color(hex: $0, opacity: s.fillOpacity ?? 0.5) }
+        // A fill tints the glass; it never covers it (at most half strength).
+        let fill = s.fill.map { Color(hex: $0, opacity: min(0.5, s.fillOpacity ?? 0.3)) }
         let inner = content
             .padding(s.padding ?? 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -58,17 +55,16 @@ struct PanelBox<Content: View>: View {
         // The library and the EQ graph are the content layer (meimei `contentSurface`); the rest glass.
         let box = Group {
             if element == .libraryPanel || element == .eqGraph {
-                inner.contentSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient, border: !seams)
+                inner.contentSurface(skin, fill: fill, border: !seams)
             } else {
-                inner.glassSurface(skin, fill: fill, ticks: s.ticks, gradient: gradient, border: !seams)
+                inner.glassSurface(skin, fill: fill, border: !seams)
             }
         }
         .overlay(ZStack {
             if let border = s.border {
-                EdgeBorder(sides: s.borderSides ?? .all, width: s.borderWidth ?? 1, color: Color(hex: border))
+                EdgeBorder(sides: s.borderSides ?? .all, width: 1, color: border.color(theme.colors))
             }
         }.allowsHitTesting(false))
-        .background(depth > 0 ? Color(white: 0, opacity: 0.35 + depth * 0.1).offset(y: depth * 3).padding(-depth * 2) : nil)
         .frame(height: s.height ?? height)
         if let element { box.element(element) } else { box }
     }

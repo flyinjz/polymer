@@ -224,7 +224,8 @@ enum PlayerScreens {
             p.lyrics.apply(koreanLyrics, label: "korean.lrc")
             p.lyrics.sync(position: 0.5)
             let store = CustomizeStore()
-            store.edit([.lyricsText]) { $0.font = .spaceGrotesk; $0.weight = .light; $0.sizeScale = 1.14 }
+            store.edit([.lyricsText]) { $0.font = .spaceGrotesk; $0.weight = .light }
+            store.engine.setScale(1.14, for: CustomElement.lyricsText.rawValue)
             return WindowRoot(customize: store, fonts: fonts) { LyricsPanel(player: p) }.background(Theme.i2s.colors.background)
         }
         screens.register(name: "pane-lyrics-empty", description: "Lyrics pane, a track without lyrics", defaultSize: Size(width: 280, height: 600)) {

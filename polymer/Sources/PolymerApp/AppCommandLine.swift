@@ -290,6 +290,12 @@ extension PolymerApplication {
             }
         }
         host.tree.update()
+        // A frame shows the settled state: animations started by the steps (a menu fading in,
+        // a hover) run to their end first.
+        if !cl.steps.isEmpty {
+            for _ in 0..<60 where host.tree.tick(1.0 / 30) {}
+            host.tree.update()
+        }
         var out = ""
         if let path = cl.renderPath {
             do { try Platform.files.write(PNG.encode(host.tree.render(background: host.backgroundColor)), to: path) } catch {

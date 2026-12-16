@@ -1,7 +1,7 @@
 // How a style reaches the screen: `.element(_:)` makes a part customizable (Polymer's
 // `.customizable`: select, ⇧-click, drag to move, scroll to scale, hide) and adds the right-click
-// menu and, while selected, the name tag; text inside it draws through `.styledFont(_:)`, which
-// applies the element's family, weight, size, colour, opacity, lines and alignment. Panels apply
+// menu; text inside it draws through `.styledFont(_:)`, which applies the element's family,
+// weight, size, theme tone, lines and alignment. Panels apply
 // their style in `PanelBox`.
 import Polymer
 
@@ -18,7 +18,7 @@ struct TextLook: Equatable {
     /// For views drawing many texts (table rows, the timeline): the font and colour without a
     /// wrapper view per text, so a row costs one body.
     @MainActor func font(_ base: Font, scale: Double = 1) -> Font { StyledText<EmptyView>.font(base, self, scale: scale) }
-    func color(_ base: Color) -> Color { (style.color.map { Color(hex: $0) } ?? base).opacity(style.opacity ?? 1) }
+    func color(_ base: Color, _ colors: ThemeColors) -> Color { style.tone?.color(colors) ?? base }
 }
 
 extension EnvironmentValues {
@@ -52,14 +52,13 @@ struct StyledText<Content: View>: View {
     let content: Content
     @Environment(\.textLook) private var look
     @Environment(\.customizeScale) private var scale
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let s = look.style
         let styled = content.font(Self.font(base, look, scale: scale))
-        if let c = s.color {
-            lined(styled.foregroundStyle(Color(hex: c)).opacity(s.opacity ?? 1), s)
-        } else if let o = s.opacity {
-            lined(styled.opacity(o), s)
+        if let tone = s.tone {
+            lined(styled.foregroundStyle(tone.color(theme.colors)), s)
         } else {
             lined(styled, s)
         }
@@ -71,7 +70,7 @@ struct StyledText<Content: View>: View {
         if s.font != nil || s.weight != nil || look.typeface != nil, let (family, weight) = Fonts.style(of: base.face) {
             face = Fonts.face(s.font ?? look.typeface ?? family, s.weight ?? weight)
         }
-        let size = base.size * (s.sizeScale ?? 1) * look.textScale * scale
+        let size = base.size * look.textScale * scale
         return face === base.face && size == base.size ? base : Font(face, size: size, fallbacks: base.fallbacks)
     }
 
@@ -113,16 +112,11 @@ struct ElementView<Content: View>: View {
 
     var body: some View {
         if let store {
-            let editing = store.isCustomizing
-            let selected = editing && store.engine.isSelected(element.rawValue)
-            let drag = selected ? store.engine.dragInfo : nil
-            let dragInfo = drag?.key == element.rawValue ? drag : nil
             looked(store)
                 // Every part keeps its layout place: panes move on the layout grid (the window's
                 // pane drag), sections reorder and text aligns, but nothing takes a free pixel
                 // offset that could push it over another part or out of its pane.
                 .customizable(element.rawValue, freeMove: false)
-                .overlay(tag(selected, drag: dragInfo))
                 .polymerContextMenu { menu(store) }
         } else {
             content
@@ -135,44 +129,9 @@ struct ElementView<Content: View>: View {
             content.environment(\.textLook, TextLook(style: store.style(element), textScale: look.textScale, typeface: look.typeface))
         } else {
             let s = store.style(element)
-            let tint = element.kind == .controls ? s.color.map { Color(hex: $0) } : nil
-            if s.gradient == nil && s.radius == nil && s.opacity == nil {
-                if let tint { content.environment(\.controlTint, tint) } else { content }
-            } else {
-                shaped(s).environment(\.controlTint, tint)
-            }
-        }
-    }
-
-    /// Panels and controls: the gradient behind (glass panels draw theirs over the glass, in
-    /// `PanelBox`), the corner radius, the opacity.
-    private func shaped(_ s: ElementStyle) -> some View {
-        content
-            .background(GradientFill(from: s.gradientFrom ?? s.fill ?? 0x000000, to: element.isGlassBox ? nil : s.gradient,
-                                     axis: s.gradientAxis ?? .vertical, opacity: s.fillOpacity ?? 0.5))
-            .clipShape(RoundedRectangle(cornerRadius: s.radius ?? 0))
-            .opacity(s.opacity ?? 1)
-    }
-
-    /// The selected element's name and size above its top-left corner; while dragging, its
-    /// snapped position and what it snapped to (grid, edge, centre, home).
-    @ViewBuilder
-    private func tag(_ shown: Bool, drag: CustomizeState.DragInfo?) -> some View {
-        if shown {
-        GeometryReader { proxy in
-        Text(drag.map { "\(element.label)  x \(Int($0.position.x.rounded()))  y \(Int($0.position.y.rounded()))" + ($0.label.isEmpty ? "" : "  ·  \($0.label)") }
-             ?? "\(element.label)  \(Int(proxy.size.width.rounded()))×\(Int(proxy.size.height.rounded()))")
-            .font(Font(Fonts.face("IBMPlexSans-Regular.otf"), size: 10, fallbacks: Fonts.fallbacks))
-            .foregroundStyle(theme.colors.accentText)
-            .padding(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-            .lineLimit(1)
-            .background(theme.colors.accent)
-            .frame(width: 240, height: 15, alignment: .leading)
-            .offset(x: 120 - proxy.size.width / 2, y: -15)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .allowsHitTesting(false)
-        .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.10)))
+            let tint = element.kind == .controls && s.tone == .accent ? theme.colors.accent : nil
+            if let o = s.opacity { content.environment(\.controlTint, tint).opacity(max(0.4, o)) }
+            else if let tint { content.environment(\.controlTint, tint) } else { content }
         }
     }
 
@@ -205,33 +164,6 @@ struct ElementView<Content: View>: View {
             .divider,
             .action("Done") { store.isCustomizing = false },
         ]
-    }
-}
-
-/// A two-colour fade in bands (Polymer's Canvas fills flat colours; 48 bands read as smooth).
-struct GradientFill: View, Equatable {
-    let from: UInt32
-    let to: UInt32?
-    let axis: GradientAxis
-    let opacity: Double
-
-    var body: some View {
-        if let to {
-            Canvas { ctx, size in
-                let n = 48
-                let a = Color(hex: from), b = Color(hex: to)
-                for i in 0..<n {
-                    let t = Double(i) / Double(n - 1)
-                    let c = Color(red: a.red + (b.red - a.red) * t, green: a.green + (b.green - a.green) * t,
-                                  blue: a.blue + (b.blue - a.blue) * t, opacity: opacity)
-                    let r = axis == .vertical
-                        ? Rect(x: 0, y: (size.height * Double(i) / Double(n)).rounded(.down), width: size.width, height: (size.height / Double(n)).rounded(.up) + 1)
-                        : Rect(x: (size.width * Double(i) / Double(n)).rounded(.down), y: 0, width: (size.width / Double(n)).rounded(.up) + 1, height: size.height)
-                    ctx.fill(Path(rect: r), with: .color(c))
-                }
-            }
-            .allowsHitTesting(false)
-        }
     }
 }
 
