@@ -360,7 +360,7 @@ enum CustomizeSelfTests {
         // The library table is a part like any other; its sheet has the table's rows and columns.
         p.expect(tree.click(id: "tableText") && store.primary == .tableText, "a click on the track table selects \(store.engine.selection)")
         tree.update()
-        p.expect(tree.point(ofID: "column-genre") != nil && tree.point(ofID: "density-compact") != nil, "the table's sheet lacks columns or density")
+        p.expect(tree.point(ofID: "column-genre") != nil && tree.point(ofID: "density-menu") != nil, "the table's sheet lacks columns or density")
         p.expect(tree.click(id: "tweak-close") && store.engine.selection.isEmpty && tree.point(ofID: "tweak-sheet") == nil, "the sheet's close leaves it open")
         p.expect(tree.click(id: "hot-layers") && tree.hasOpenContextMenu, "no Layers on the hot bar")
         p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "a Layers row does not select")
@@ -407,22 +407,27 @@ enum CustomizeSelfTests {
         tree.update()
         store.engine.select(CustomElement.nowPlayingTitle.rawValue)
         tree.update(); _ = tree.tick(0.5); tree.update()
-        guard let first = tree.frame(ofID: "tweak-sheet"), let title = tree.frame(ofID: "nowPlayingTitle"),
-              let covered = tree.frame(ofID: "libraryTitle") else {
-            p.expect(false, "no sheet, title or library title")
+        // The smallest part the sheet covers (not the selection): the one the pointer will rest on.
+        let selection = CustomElement.nowPlayingTitle
+        let sheetNow = tree.frame(ofID: "tweak-sheet")
+        let under = CustomElement.allCases.filter { $0 != selection && !CustomElement.panes.contains($0) }.compactMap { e -> (CustomElement, Rect)? in
+            guard let f = store.engine.frame(of: e.rawValue), let s = sheetNow, TweakPlacement.overlap(f, s) > 0 else { return nil }
+            return (e, f)
+        }.min { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
+        guard let first = sheetNow, let title = tree.frame(ofID: "nowPlayingTitle"), let (coveredPart, covered) = under else {
+            p.expect(false, "no sheet, title or part under the sheet")
             return p.list
         }
         p.expect(TweakPlacement.overlap(first, title) == 0, "the sheet \(first) covers its part \(title)")
-        p.expect(TweakPlacement.overlap(first, covered) > 0, "the case needs the sheet over the library title: \(first) / \(covered)")
         // The pointer crosses the library title on its way into the sheet: the sheet stays.
-        store.engine.hoveredTarget = CustomElement.libraryTitle.rawValue
+        store.engine.hoveredTarget = coveredPart.rawValue
         tree.update()
         now += 0.2
         store.engine.hoveredTarget = nil
         tree.update(); _ = tree.tick(0.8); tree.update()
         p.expect(tree.frame(ofID: "tweak-sheet") == first, "the sheet moved when the pointer only crossed a part: \(String(describing: tree.frame(ofID: "tweak-sheet")))")
         // The pointer rests on it: the sheet slides off it, still clear of the selection.
-        store.engine.hoveredTarget = CustomElement.libraryTitle.rawValue
+        store.engine.hoveredTarget = coveredPart.rawValue
         tree.update(); _ = tree.tick(1.2); tree.update()
         now += 1
         if let moved = tree.frame(ofID: "tweak-sheet") {

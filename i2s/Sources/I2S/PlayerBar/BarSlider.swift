@@ -1,13 +1,16 @@
 import Polymer
 
-/// The app's horizontal slider (meimei `MinimalSlider`, line style): a thin line that thickens
-/// by a point under the pointer or while dragged, when a small square knob shows at the value.
+/// The player's scrubber and volume: a thin rounded line that thickens by a point under the
+/// pointer or while dragged, when a round knob shows at the value. Settings and Customize use
+/// Polymer's `PolymerSlider`, which always shows its thumb.
 /// Press or drag anywhere on it to set the value; Left and Right step it by a twentieth.
 /// `editing` reports a drag's start and end; `commit` gets the value the drag ended on.
 struct BarSlider: View, Equatable {
     let value: Double
     let range: ClosedRange<Double>
     let width: Double
+    /// The played part's colour; nil draws it in white.
+    var tint: Color? = nil
     var editing: (@MainActor (Bool) -> Void)? = nil
     let set: @MainActor (Double) -> Void
     var commit: (@MainActor (Double) -> Void)? = nil
@@ -17,7 +20,7 @@ struct BarSlider: View, Equatable {
     @State private var last = 0.0
 
     /// Compared without its actions (each slider's actions are fixed).
-    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width }
+    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width && a.tint == b.tint }
 
     private var fraction: Double {
         let span = range.upperBound - range.lowerBound
@@ -28,12 +31,12 @@ struct BarSlider: View, Equatable {
         let active = hovering || dragging
         let thickness = active ? 4.0 : 3.0, x = width * fraction
         ZStack(alignment: .leading) {
-            Color(white: 1, opacity: 0.14).frame(width: width, height: thickness)
-            Color(white: 1, opacity: active ? 0.9 : 0.62).frame(width: max(thickness, x), height: thickness)
+            Capsule().foregroundStyle(Color(white: 1, opacity: 0.16)).frame(width: width, height: thickness)
+            Capsule().foregroundStyle(tint ?? Color(white: 1, opacity: active ? 0.92 : 0.66)).frame(width: max(thickness, x), height: thickness)
             if active {
-                Color(white: 1).frame(width: 11, height: 11)
-                    .shadow(color: Color(white: 0, opacity: 0.3), radius: 1.5, x: 0, y: 0.5)
-                    .offset(x: x - 5.5)
+                Circle().foregroundStyle(Color(white: 1)).frame(width: 12, height: 12)
+                    .shadow(color: Color(white: 0, opacity: 0.35), radius: 2, x: 0, y: 1)
+                    .offset(x: min(max(x - 6, -2), width - 10))
                     .transition(.opacity)
             }
         }

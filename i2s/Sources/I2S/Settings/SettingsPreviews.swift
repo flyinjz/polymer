@@ -209,7 +209,7 @@ struct SignalPathView: View {
         HStack(spacing: 0) {
             node("File", title: fileFormat ?? "File", subtitle: formatLine, lit: fileFormat != nil)
             wire
-            node("Player", title: "Player", subtitle: isPlaying ? "running" : "idle", lit: isPlaying)
+            node("Player", title: "Player", subtitle: isPlaying ? "Running" : "Idle", lit: isPlaying)
             wire
             node("EQ", title: "EQ", subtitle: equalizerEnabled ? Self.signedDB(preamp) : "bypass", lit: equalizerEnabled)
             wire

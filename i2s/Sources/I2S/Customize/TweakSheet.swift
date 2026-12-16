@@ -179,34 +179,37 @@ struct TweakSheet: View, Equatable {
     @Environment(\.theme) private var theme
     @Environment(\.appUI) private var app
 
-    static let width = 304.0
+    static let width = 280.0
+    /// The slider beside a label and a value: the width minus the insets, label column and value.
+    static let sliderWidth = width - 2 * InspectorUI.inset - InspectorUI.labelWidth - 8 - 8 - InspectorUI.valueWidth
+    static let headerHeight = 36.0
 
     var body: some View {
         let ui = InspectorUI(fonts: fonts, theme: theme)
         VStack(alignment: .leading, spacing: 0) {
             if let e = store.primary {
                 header(ui, e)
-                theme.colors.textPrimary.opacity(0.1).frame(height: 1)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         TweakContent(store: store, settings: settings, ui: ui, e: e)
                         if let section = TweakOptions.settingsSection(e) {
+                            ui.hairline.frame(height: 1).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
                             HStack(spacing: 6) {
-                                Text(TweakIcon.settings).font(ui.smallIcon)
                                 Text("More in Settings").font(ui.text)
+                                Spacer()
+                                Text(TweakIcon.settings).font(ui.smallIcon)
                             }
                             .foregroundStyle(theme.colors.textSecondary)
-                            .frame(height: 30)
+                            .frame(height: 32)
                             .contentShape(Rectangle())
                             .onTapGesture { app?.openSettings(section) }
                             .accessibilityIdentifier("tweak-settings")
-                            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
                         }
                     }
-                    .padding(EdgeInsets(top: 0, leading: 14, bottom: 12, trailing: 14))
+                    .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 8, trailing: InspectorUI.inset))
                     .onSizeChange { s in if abs(s.height - contentHeight) > 0.5 { contentHeight = s.height } }
                 }
-                .frame(height: min(contentHeight, max(120, maxHeight - 44)))
+                .frame(height: min(contentHeight, max(120, maxHeight - Self.headerHeight)))
             }
         }
         .frame(width: Self.width)
@@ -214,10 +217,8 @@ struct TweakSheet: View, Equatable {
             BackdropBlur(radius: theme.glass.blurRadius)
             theme.glass.tint
         })
-        .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: 1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
-        .border(Color(white: 1, opacity: 0.16), width: 1)
-        .shadow(color: Color(white: 0, opacity: 0.5), radius: 16, y: 8)
+        .border(Color(white: 1, opacity: 0.14), width: 1)
+        .shadow(color: Color(white: 0, opacity: 0.45), radius: 14, y: 6)
         .contentShape(Rectangle())
         // The sheet is Customize's tool, not a part of the window: its controls take clicks.
         .environment(\.customizeState, nil)
@@ -229,40 +230,45 @@ struct TweakSheet: View, Equatable {
         let pane = PaneID.allCases.first { $0.element == e }
         let hidden = pane.map { store.layout.hidden.contains($0) } ?? store.customization(e).isHidden
         let changed = !store.style(e).isEmpty || !store.customization(e).isDefault
-        return HStack(spacing: 2) {
-            Text(TweakIcon.grip).font(ui.icon).foregroundStyle(c.textMuted)
-                .frame(width: 18, height: 34)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                // The title is the handle: drag it to move the sheet.
+                HStack(spacing: 7) {
+                    Text(TweakIcon.kind(e.kind)).font(ui.smallIcon).foregroundStyle(c.textMuted)
+                    Text(n > 1 ? "\(n) parts" : e.label.capitalizedFirst).font(ui.caption).foregroundStyle(c.textPrimary).lineLimit(1)
+                        .help(n > 1 ? store.selected.map { $0.label.capitalizedFirst }.joined(separator: ", ") : "")
+                        .accessibilityIdentifier("tweak-title")
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1)
                     .onChanged { v in onDrag(v.translation) }
                     .onEnded { _ in onDragEnd() })
-                .help("Drag to move")
                 .accessibilityIdentifier("tweak-grip")
-            Text(TweakIcon.kind(e.kind)).font(ui.smallIcon).foregroundStyle(c.accent).frame(width: 18)
-            Text(n > 1 ? "\(n) parts" : e.label.capitalizedFirst).font(ui.bold).foregroundStyle(c.textPrimary).lineLimit(1)
-                .help(n > 1 ? store.selected.map { $0.label.capitalizedFirst }.joined(separator: ", ") : "")
-                .accessibilityIdentifier("tweak-title")
                 .layoutPriority(1)
-            Spacer(minLength: 4)
-            action(ui, TweakIcon.copy, "Copy style", id: "copy") { store.copyStyle(e) }
-            action(ui, TweakIcon.paste, "Paste style", id: "paste", enabled: store.clipboard != nil) { store.pasteStyle(to: store.selected) }
-            action(ui, hidden ? TweakIcon.eyeOff : TweakIcon.eye, hidden ? "Show" : "Hide", id: "hide") {
-                for x in store.selected { if hidden { store.unhide(x) } else { store.hide(x) } }
+                action(ui, TweakIcon.copy, "Copy style", id: "copy") { store.copyStyle(e) }
+                action(ui, TweakIcon.paste, "Paste style", id: "paste", enabled: store.clipboard != nil) { store.pasteStyle(to: store.selected) }
+                action(ui, hidden ? TweakIcon.eyeOff : TweakIcon.eye, hidden ? "Show" : "Hide", id: "hide") {
+                    for x in store.selected { if hidden { store.unhide(x) } else { store.hide(x) } }
+                }
+                action(ui, TweakIcon.reset, "Reset all", id: "reset", enabled: changed) { store.selected.forEach(store.reset) }
+                action(ui, TweakIcon.pin, pinned ? "Unpin" : "Pin", id: "pin", lit: pinned) { onPin() }
+                action(ui, TweakIcon.close, "Close", id: "close") { store.engine.clearSelection() }
             }
-            action(ui, TweakIcon.reset, "Reset everything on this part", id: "reset", enabled: changed) { store.selected.forEach(store.reset) }
-            action(ui, TweakIcon.pin, pinned ? "Unpin: follow the selection" : "Pin here", id: "pin", lit: pinned) { onPin() }
-            action(ui, TweakIcon.close, "Close", id: "close") { store.engine.clearSelection() }
+            .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 0, trailing: 6))
+            .frame(height: Self.headerHeight - 1)
+            ui.hairline.frame(height: 1)
         }
-        .padding(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
-        .frame(height: 38)
     }
 
     private func action(_ ui: InspectorUI, _ glyph: String, _ name: String, id: String, enabled: Bool = true, lit: Bool = false,
                         _ run: @escaping @MainActor () -> Void) -> some View {
         let c = theme.colors
         return Text(glyph).font(ui.smallIcon)
-            .foregroundStyle(lit ? c.accent : enabled ? c.textSecondary : c.textMuted.opacity(0.5))
-            .frame(width: 24, height: 26)
+            .foregroundStyle(lit ? c.accent : enabled ? c.textSecondary : c.textMuted.opacity(0.45))
+            .frame(width: 24, height: 24)
             .contentShape(Rectangle())
             .onTapGesture { if enabled { run() } }
             .help(name)
@@ -281,111 +287,14 @@ private struct TweakContent: View {
         let s = store.style(e)
         VStack(alignment: .leading, spacing: 0) {
             switch e.kind {
-            case .text: TextTweaks(store: store, ui: ui, s: s)
+            case .text: TextTweaks(store: store, ui: ui, e: e, s: s)
             case .panel: PanelTweaks(store: store, ui: ui, e: e, s: s)
-            case .controls: ControlTweaks(store: store, ui: ui, s: s)
+            case .controls: ControlTweaks(store: store, ui: ui, e: e, s: s)
             }
-            SizeTweak(store: store, ui: ui, e: e)
             TweakOptions(settings: settings, store: store, ui: ui, e: e)
         }
     }
-}
 
-private struct TextTweaks: View, Equatable {
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.s == b.s && a.ui == b.ui }
-
-    let store: CustomizeStore
-    let ui: InspectorUI
-    let s: ElementStyle
-
-    var body: some View {
-        let base = store.tokens.typeface ?? .plexSans
-        VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Font", id: "type", reset: ui.when(s.font != nil || s.weight != nil) { store.edit { $0.font = nil; $0.weight = nil } })
-            FontTiles(ui: ui, current: s.font, base: base, weight: s.weight ?? .regular) { f in store.edit { $0.font = f } }
-            IconSegments(ui: ui, TextWeight.allCases.map { ($0, $0.rawValue.capitalizedFirst, $0.rawValue.capitalizedFirst) },
-                         selected: s.weight ?? .regular, isText: true, id: "weight") { w in store.edit { $0.weight = w == .regular ? nil : w } }
-                .padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
-
-            ui.sheetSection("Colour", id: "tone", help: "Text takes its colour from the theme, so it stays readable on any cover.",
-                            reset: ui.when(s.tone != nil) { store.edit { $0.tone = nil } })
-            ToneDots(ui: ui, selected: s.tone ?? .primary) { t in store.edit { $0.tone = t == .primary ? nil : t } }
-
-            ui.sheetSection("Layout", id: "text-layout", reset: ui.when(s.tracking != nil || s.align != nil || s.lines != nil) {
-                store.edit { $0.tracking = nil; $0.align = nil; $0.lines = nil }
-            })
-            ui.iconSlider(TweakIcon.tracking, "Letter spacing", s.tracking ?? 0, -1...4, text: "\(Format.decimal(s.tracking ?? 0, places: 1)) pt",
-                          id: "tracking", { v in store.edit(coalesce: "tracking") { $0.tracking = abs(v) < 0.05 ? nil : (v * 10).rounded() / 10 } },
-                          ended: { store.engine.endGesture() })
-            ui.line(TweakIcon.alignLeft, "Alignment") {
-                IconSegments(ui: ui, [(TextAlign.leading, TweakIcon.alignLeft, "Left"), (.center, TweakIcon.alignCenter, "Centre"),
-                                      (.trailing, TweakIcon.alignRight, "Right")],
-                             selected: s.align ?? .leading, id: "align") { a in store.edit { $0.align = a == .leading ? nil : a } }
-            }
-            ui.line(TweakIcon.lines, "Lines") {
-                IconSegments(ui: ui, [1, 2, 3, 4].map { ($0, "\($0)", "\($0) line\($0 == 1 ? "" : "s")") }, selected: s.lines ?? 1, isText: true,
-                             id: "lines") { n in store.edit { $0.lines = n == 1 ? nil : n } }
-            }
-            ui.switchLine(TweakIcon.shadow, "Legibility shadow", s.shadow == true, id: "shadow",
-                          help: "A soft shadow that keeps text readable over a busy cover.") { on in store.edit { $0.shadow = on ? true : nil } }
-        }
-    }
-}
-
-private struct PanelTweaks: View, Equatable {
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.e == b.e && a.s == b.s && a.ui == b.ui }
-
-    let store: CustomizeStore
-    let ui: InspectorUI
-    let e: CustomElement
-    let s: ElementStyle
-
-    var body: some View {
-        let sides = s.borderSides ?? .all
-        VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Fill", id: "fill", help: "A tint under the glass. It never hides what's behind it.",
-                            reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } })
-            ColorDots(ui: ui, value: s.fill, none: "glass only") { c in store.edit { $0.fill = c } }
-            if s.fill != nil {
-                ui.iconSlider(TweakIcon.opacity, "Strength", s.fillOpacity ?? 0.3, 0.05...0.5, text: ui.percent(s.fillOpacity ?? 0.3), id: "fill-opacity",
-                              { v in store.edit(coalesce: "fill-opacity") { $0.fillOpacity = (v * 100).rounded() / 100 } },
-                              ended: { store.engine.endGesture() })
-                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
-            }
-
-            ui.sheetSection("Outline", id: "border", reset: ui.when(s.has(.border)) { store.edit { $0.clear(.border) } })
-            IconSegments(ui: ui, [(StyleTone?.none, "Theme", "Theme lines"), (Optional(StyleTone.primary), "Bright", "Bright line"),
-                                  (Optional(StyleTone.accent), "Accent", "Accent line")],
-                         selected: s.border, isText: true, id: "border") { t in store.edit { $0.border = t; if t == nil { $0.borderSides = nil } } }
-            if s.border != nil {
-                ui.line(TweakIcon.borderAll, "Sides") {
-                    IconSegments(ui: ui, [(BorderSides.top, TweakIcon.borderTop, "Top"), (.trailing, TweakIcon.borderRight, "Right"),
-                                          (.bottom, TweakIcon.borderBottom, "Bottom"), (.leading, TweakIcon.borderLeft, "Left")],
-                                 many: Set([BorderSides.top, .trailing, .bottom, .leading].filter { sides.contains($0) }), id: "side") { side in
-                        store.edit { st in
-                            var v = st.borderSides ?? .all
-                            if v.contains(side) { v.remove(side) } else { v.insert(side) }
-                            st.borderSides = v == .all ? nil : v
-                        }
-                    }
-                }
-                .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
-            }
-
-            ui.sheetSection("Spacing", id: "spacing", reset: ui.when(s.has(.spacing)) { store.edit { $0.clear(.spacing) } })
-            ui.iconSlider(TweakIcon.padding, "Padding", s.padding ?? 0, 0...24, step: 2, text: "\(Int(s.padding ?? 0)) pt", id: "padding",
-                          { v in store.edit(coalesce: "padding") { $0.padding = v < 1 ? nil : v.rounded() } },
-                          ended: { store.engine.endGesture() })
-            if let base = TweakContent.baseHeight(e) {
-                ui.iconSlider(TweakIcon.height, "Height", s.height ?? base, base * 0.8...base * 1.6, step: 1, text: "\(Int(s.height ?? base)) pt",
-                              id: "height", { v in store.edit(coalesce: "height") { $0.height = v.rounded() == base ? nil : v.rounded() } },
-                              ended: { store.engine.endGesture() })
-            }
-        }
-    }
-}
-
-extension TweakContent {
     /// The bars whose height can change, and their design height.
     static func baseHeight(_ e: CustomElement) -> Double? {
         switch e {
@@ -396,42 +305,155 @@ extension TweakContent {
     }
 }
 
-private struct ControlTweaks: View, Equatable {
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.s == b.s && a.ui == b.ui }
+extension InspectorUI {
+    /// The part's size (scrolling over it does the same).
+    @MainActor func sizeRow(_ store: CustomizeStore, _ e: CustomElement) -> some View {
+        let scale = store.customization(e).scale
+        return propSlider("Size", scale, ElementCustomization.minScale...ElementCustomization.maxScale, text: percent(scale), id: "scale",
+                          { v in store.place(coalesce: "scale") { $0.scale = (v * 100).rounded() / 100 } },
+                          ended: { store.engine.endGesture() })
+    }
 
+    /// A section with a hairline above it.
+    func group<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .padding(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+    }
+}
+
+private struct TextTweaks: View {
     let store: CustomizeStore
     let ui: InspectorUI
+    let e: CustomElement
     let s: ElementStyle
 
     var body: some View {
+        let base = store.tokens.typeface ?? .plexSans
+        let scale = store.customization(e).scale
+        let weight = s.weight ?? .regular
         VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Colour", id: "look", reset: ui.when(s.opacity != nil || s.tone != nil) { store.edit { $0.opacity = nil; $0.tone = nil } })
-            IconSegments(ui: ui, [(false, "Theme", "Theme colour"), (true, "Accent", "Accent colour")], selected: s.tone == .accent, isText: true,
-                         id: "control-colour") { on in store.edit { $0.tone = on ? .accent : nil } }
-            ui.iconSlider(TweakIcon.opacity, "Strength", s.opacity ?? 1, 0.4...1, text: ui.percent(s.opacity ?? 1), id: "control-opacity",
-                          { v in store.edit(coalesce: "opacity") { $0.opacity = v > 0.995 ? nil : (v * 100).rounded() / 100 } },
+            ui.sheetSection("Text", id: "type", reset: ui.when(s.font != nil || s.weight != nil || s.tone != nil || scale != 1) {
+                store.edit { $0.font = nil; $0.weight = nil; $0.tone = nil }
+                store.place(coalesce: "scale") { $0.scale = 1 }
+            })
+            ui.prop("Font") {
+                MenuField(ui: ui, id: "font-menu") {
+                    Text(s.font?.label ?? "Default").font(Font(Fonts.face(s.font ?? base, weight), size: 12, fallbacks: Fonts.fallbacks))
+                        .foregroundStyle(ui.theme.colors.textPrimary)
+                } menu: {
+                    FontList(ui: ui, current: s.font, base: base, weight: weight) { f in store.edit { $0.font = f } }
+                        .frame(width: 220).padding(4)
+                }
+            }
+            ui.prop("Weight") {
+                IconSegments(ui: ui, TextWeight.allCases.map { ($0, $0.rawValue.capitalizedFirst, $0.rawValue.capitalizedFirst) },
+                             selected: weight, isText: true, id: "weight") { w in store.edit { $0.weight = w == .regular ? nil : w } }
+            }
+            ui.sizeRow(store, e)
+            ui.prop("Colour", help: "Text colours come from the theme, so text stays readable on any cover.") {
+                ToneDots(ui: ui, selected: s.tone ?? .primary) { t in store.edit { $0.tone = t == .primary ? nil : t } }
+            }
+
+            ui.sheetSection("Paragraph", id: "text-layout", reset: ui.when(s.tracking != nil || s.align != nil || s.lines != nil || s.shadow != nil) {
+                store.edit { $0.tracking = nil; $0.align = nil; $0.lines = nil; $0.shadow = nil }
+            })
+            ui.propSlider("Spacing", s.tracking ?? 0, -1...4, text: "\(Format.decimal(s.tracking ?? 0, places: 1)) pt", id: "tracking",
+                          { v in store.edit(coalesce: "tracking") { $0.tracking = abs(v) < 0.05 ? nil : (v * 10).rounded() / 10 } },
                           ended: { store.engine.endGesture() })
-                .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+            ui.prop("Align") {
+                IconSegments(ui: ui, [(TextAlign.leading, TweakIcon.alignLeft, "Left"), (.center, TweakIcon.alignCenter, "Centre"),
+                                      (.trailing, TweakIcon.alignRight, "Right")],
+                             selected: s.align ?? .leading, id: "align") { a in store.edit { $0.align = a == .leading ? nil : a } }
+            }
+            ui.prop("Lines") {
+                IconSegments(ui: ui, [1, 2, 3, 4].map { ($0, "\($0)", "\($0) line\($0 == 1 ? "" : "s")") }, selected: s.lines ?? 1, isText: true,
+                             id: "lines") { n in store.edit { $0.lines = n == 1 ? nil : n } }
+            }
+            ui.propSwitch("Legibility shadow", s.shadow == true, id: "shadow",
+                          help: "Keeps text readable over a busy cover.") { on in store.edit { $0.shadow = on ? true : nil } }
         }
     }
 }
 
-/// The part's size (scrolling over it does the same).
-private struct SizeTweak: View, Equatable {
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.e == b.e && a.ui == b.ui }
-
+private struct PanelTweaks: View {
     let store: CustomizeStore
     let ui: InspectorUI
     let e: CustomElement
+    let s: ElementStyle
 
     var body: some View {
-        let c = store.customization(e)
+        let sides = s.borderSides ?? .all
+        let scale = store.customization(e).scale
         VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Size", id: "size", help: "Scroll over a part to size it too.",
-                            reset: ui.when(c.scale != 1) { store.place(coalesce: "scale") { $0.scale = 1 } })
-            ui.iconSlider(TweakIcon.size, "Size", c.scale, ElementCustomization.minScale...ElementCustomization.maxScale, text: ui.percent(c.scale),
-                          id: "scale", { v in store.place(coalesce: "scale") { $0.scale = (v * 100).rounded() / 100 } },
+            ui.sheetSection("Fill", id: "fill", help: "A tint under the glass.", reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } })
+            ColorDots(ui: ui, value: s.fill, none: "None") { c in store.edit { $0.fill = c } }
+                .frame(height: InspectorUI.rowHeight)
+            if s.fill != nil {
+                ui.propSlider("Strength", s.fillOpacity ?? 0.3, 0.05...0.5, text: ui.percent(s.fillOpacity ?? 0.3), id: "fill-opacity",
+                              { v in store.edit(coalesce: "fill-opacity") { $0.fillOpacity = (v * 100).rounded() / 100 } },
+                              ended: { store.engine.endGesture() })
+            }
+
+            ui.sheetSection("Outline", id: "border", reset: ui.when(s.has(.border)) { store.edit { $0.clear(.border) } })
+            ui.prop("Colour") {
+                IconSegments(ui: ui, [(StyleTone?.none, "Theme", "Theme"), (Optional(StyleTone.primary), "Bright", "Bright"),
+                                      (Optional(StyleTone.accent), "Accent", "Accent")],
+                             selected: s.border, isText: true, id: "border") { t in store.edit { $0.border = t; if t == nil { $0.borderSides = nil } } }
+            }
+            if s.border != nil {
+                ui.prop("Sides") {
+                    IconSegments(ui: ui, [(BorderSides.top, TweakIcon.borderTop, "Top"), (.trailing, TweakIcon.borderRight, "Right"),
+                                          (.bottom, TweakIcon.borderBottom, "Bottom"), (.leading, TweakIcon.borderLeft, "Left")],
+                                 many: Set([BorderSides.top, .trailing, .bottom, .leading].filter { sides.contains($0) }), fit: true, id: "side") { side in
+                        store.edit { st in
+                            var v = st.borderSides ?? .all
+                            if v.contains(side) { v.remove(side) } else { v.insert(side) }
+                            st.borderSides = v == .all ? nil : v
+                        }
+                    }
+                }
+            }
+
+            ui.sheetSection("Layout", id: "spacing", reset: ui.when(s.has(.spacing) || scale != 1) {
+                store.edit { $0.clear(.spacing) }
+                store.place(coalesce: "scale") { $0.scale = 1 }
+            })
+            ui.propSlider("Padding", s.padding ?? 0, 0...24, step: 2, text: "\(Int(s.padding ?? 0)) pt", id: "padding",
+                          { v in store.edit(coalesce: "padding") { $0.padding = v < 1 ? nil : v.rounded() } },
                           ended: { store.engine.endGesture() })
+            if let base = TweakContent.baseHeight(e) {
+                ui.propSlider("Height", s.height ?? base, base * 0.8...base * 1.6, step: 1, text: "\(Int(s.height ?? base)) pt", id: "height",
+                              { v in store.edit(coalesce: "height") { $0.height = v.rounded() == base ? nil : v.rounded() } },
+                              ended: { store.engine.endGesture() })
+            }
+            ui.sizeRow(store, e)
+        }
+    }
+}
+
+private struct ControlTweaks: View {
+    let store: CustomizeStore
+    let ui: InspectorUI
+    let e: CustomElement
+    let s: ElementStyle
+
+    var body: some View {
+        let scale = store.customization(e).scale
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Appearance", id: "look", reset: ui.when(s.opacity != nil || s.tone != nil || scale != 1) {
+                store.edit { $0.opacity = nil; $0.tone = nil }
+                store.place(coalesce: "scale") { $0.scale = 1 }
+            })
+            ui.prop("Colour") {
+                IconSegments(ui: ui, [(false, "Theme", "Theme"), (true, "Accent", "Accent")], selected: s.tone == .accent, isText: true,
+                             id: "control-colour") { on in store.edit { $0.tone = on ? .accent : nil } }
+            }
+            ui.propSlider("Strength", s.opacity ?? 1, 0.4...1, text: ui.percent(s.opacity ?? 1), id: "control-opacity",
+                          { v in store.edit(coalesce: "opacity") { $0.opacity = v > 0.995 ? nil : (v * 100).rounded() / 100 } },
+                          ended: { store.engine.endGesture() })
+            ui.sizeRow(store, e)
         }
     }
 }
@@ -471,75 +493,71 @@ struct TweakOptions: View, Equatable {
         }
     }
 
+    private func segments<T: Hashable>(_ name: String, _ all: [T], _ label: (T) -> String, _ selected: T, id: String,
+                                       _ set: @escaping @MainActor (T) -> Void) -> some View {
+        ui.prop(name) {
+            IconSegments(ui: ui, all.map { ($0, label($0), label($0)) }, selected: selected, isText: true, id: id, set)
+        }
+    }
+
     var body: some View {
         let d = settings.data
         VStack(alignment: .leading, spacing: 0) {
             switch Self.group(e) {
             case .player?:
                 ui.sheetSection("Player bar", id: "options-player")
-                IconSegments(ui: ui, PlayerBarPosition.allCases.map { ($0, $0.label, "\($0.label) of the window") }, selected: d.playerBarPosition,
-                             isText: true, id: "player-position") { settings.data.playerBarPosition = $0 }
-                IconSegments(ui: ui, PlayerBarStyle.allCases.map { ($0, $0.label, $0.label) }, selected: d.playerBarStyle, isText: true,
-                             id: "player-style") { settings.data.playerBarStyle = $0 }
-                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
-                ui.line(Glyph.play, "Buttons") {
+                segments("Position", PlayerBarPosition.allCases, \.label, d.playerBarPosition, id: "player-position") { settings.data.playerBarPosition = $0 }
+                segments("Style", PlayerBarStyle.allCases, \.label, d.playerBarStyle, id: "player-style") { settings.data.playerBarStyle = $0 }
+                ui.prop("Buttons") {
                     IconSegments(ui: ui, [(\AppSettingsData.showShuffleRepeat, Glyph.shuffle, "Shuffle and repeat"),
                                           (\AppSettingsData.showLyricsButton, Glyph.lyrics, "Lyrics"),
                                           (\AppSettingsData.showQueueButton, Glyph.queue, "Up next"),
                                           (\AppSettingsData.showEQToggle, Glyph.equalizer, "Equalizer"),
                                           (\AppSettingsData.showMiniPlayerButton, TweakIcon.window, "Mini player")],
                                  many: Set([\AppSettingsData.showShuffleRepeat, \.showLyricsButton, \.showQueueButton, \.showEQToggle,
-                                            \.showMiniPlayerButton].filter { d[keyPath: $0] }), id: "player-button") { k in settings.data[keyPath: k].toggle() }
+                                            \.showMiniPlayerButton].filter { d[keyPath: $0] }), fit: true, id: "player-button") { k in settings.data[keyPath: k].toggle() }
                 }
-                .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
-                ui.iconSlider(TweakIcon.size, "Control size", d.transportButtonScale, 0.85...1.3, text: Format.decimal(d.transportButtonScale, places: 2) + "×",
-                              id: "control-size", { settings.data.transportButtonScale = ($0 * 100).rounded() / 100 }, ended: {})
-                ui.iconSlider(Glyph.volume, "Volume width", d.volumeSliderWidth, 50...160, text: "\(Int(d.volumeSliderWidth)) pt", id: "volume-width",
+                ui.propSlider("Controls", d.transportButtonScale, 0.85...1.3, text: ui.percent(d.transportButtonScale), id: "control-size",
+                              { settings.data.transportButtonScale = ($0 * 100).rounded() / 100 }, ended: {})
+                ui.propSlider("Volume", d.volumeSliderWidth, 50...160, text: "\(Int(d.volumeSliderWidth)) pt", id: "volume-width",
                               { settings.data.volumeSliderWidth = $0.rounded() }, ended: {})
-                ui.switchLine(nil, "Accent progress", d.accentProgress, id: "accent-progress") { settings.data.accentProgress = $0 }
+                ui.propSwitch("Accent progress", d.accentProgress, id: "accent-progress") { settings.data.accentProgress = $0 }
             case .nowPlaying?:
                 ui.sheetSection("Now playing", id: "options-now-playing")
-                ui.switchLine(nil, "Format and quality", d.showFormatStrip, id: "format-strip") { settings.data.showFormatStrip = $0 }
-                ui.switchLine(nil, "Album and year", d.showNowPlayingSubtitle, id: "now-playing-subtitle") { settings.data.showNowPlayingSubtitle = $0 }
+                ui.propSwitch("Format and quality", d.showFormatStrip, id: "format-strip") { settings.data.showFormatStrip = $0 }
+                ui.propSwitch("Album and year", d.showNowPlayingSubtitle, id: "now-playing-subtitle") { settings.data.showNowPlayingSubtitle = $0 }
             case .table?:
                 ui.sheetSection("Rows", id: "options-rows")
-                IconSegments(ui: ui, LayoutDensity.allCases.map { ($0, $0.label, $0.label) }, selected: d.density, isText: true, id: "density") {
-                    settings.data.density = $0
-                }
-                ui.switchLine(nil, "Alternating rows", d.tableAlternatingRows, id: "stripes") { settings.data.tableAlternatingRows = $0 }
-                ui.switchLine(nil, "Column lines", d.tableShowGridLines, id: "grid-lines") { settings.data.tableShowGridLines = $0 }
-                ui.switchLine(nil, "Hi-Res badge", d.showHiResBadge, id: "hires-badge",
-                              help: "Icons in the Format column for lossless and hi-res files.") { settings.data.showHiResBadge = $0 }
-                ui.sheetSection("Columns", id: "options-columns", help: "Drag a column header to move it; drag its edge to resize.")
+                ui.propMenu("Density", LayoutDensity.allCases.map { ($0, $0.label) }, selected: d.density, id: "density") { settings.data.density = $0 }
+                ui.propMenu("Group by", TableGroupMode.allCases.map { ($0, $0.label) }, selected: d.groupBy, id: "group") { settings.data.groupBy = $0 }
+                ui.propSwitch("Alternating rows", d.tableAlternatingRows, id: "stripes") { settings.data.tableAlternatingRows = $0 }
+                ui.propSwitch("Column lines", d.tableShowGridLines, id: "grid-lines") { settings.data.tableShowGridLines = $0 }
+                ui.propSwitch("Hi-Res badge", d.showHiResBadge, id: "hires-badge") { settings.data.showHiResBadge = $0 }
+                ui.sheetSection("Columns", id: "options-columns", help: "Drag a header to move a column; drag its edge to resize it.")
                 ColumnChips(ui: ui, settings: settings)
-                ui.sheetSection("Group by", id: "options-group")
-                ColumnFlow(ui: ui, items: TableGroupMode.allCases.map { ($0, $0.label) }, lit: [d.groupBy], id: "group") { settings.data.groupBy = $0 }
             case .status?:
-                ui.sheetSection("Shows", id: "options-status")
-                ui.switchLine(nil, "Selection count", d.statusBarShowSelectionCount, id: "selection-count") { settings.data.statusBarShowSelectionCount = $0 }
-                ui.switchLine(nil, "Scan progress", d.statusBarShowScanProgress, id: "scan-progress") { settings.data.statusBarShowScanProgress = $0 }
+                ui.sheetSection("Status bar", id: "options-status")
+                ui.propSwitch("Selection count", d.statusBarShowSelectionCount, id: "selection-count") { settings.data.statusBarShowSelectionCount = $0 }
+                ui.propSwitch("Scan progress", d.statusBarShowScanProgress, id: "scan-progress") { settings.data.statusBarShowScanProgress = $0 }
             case .toolbar?:
                 ui.sheetSection("Filter field", id: "options-filter")
-                ui.switchLine(nil, "Show", d.showSearchField, id: "filter-field") { settings.data.showSearchField = $0 }
+                ui.propSwitch("Show", d.showSearchField, id: "filter-field") { settings.data.showSearchField = $0 }
                 if d.showSearchField {
-                    ui.iconSlider(TweakIcon.width, "Width", d.searchFieldWidth, 140...320, text: "\(Int(d.searchFieldWidth)) pt", id: "filter-width",
+                    ui.propSlider("Width", d.searchFieldWidth, 140...320, text: "\(Int(d.searchFieldWidth)) pt", id: "filter-width",
                                   { settings.data.searchFieldWidth = $0.rounded() }, ended: {})
                 }
             case .windowButtons?:
                 ui.sheetSection("Window buttons", id: "options-window")
-                IconSegments(ui: ui, WindowControlStyle.allCases.map { ($0, $0.label, $0.label) }, selected: d.windowControlStyle, isText: true,
-                             id: "window-style") { settings.data.windowControlStyle = $0 }
-                IconSegments(ui: ui, WindowControlShape.allCases.map { ($0, $0.label, $0.label) }, selected: d.windowControlShape, isText: true,
-                             id: "window-shape") { settings.data.windowControlShape = $0 }
-                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+                segments("Style", WindowControlStyle.allCases, \.label, d.windowControlStyle, id: "window-style") { settings.data.windowControlStyle = $0 }
+                segments("Shape", WindowControlShape.allCases, \.label, d.windowControlShape, id: "window-shape") { settings.data.windowControlShape = $0 }
             case .lyrics?:
-                ui.sheetSection("Lyrics", id: "options-lyrics", help: "Moves synced lyrics earlier or later.")
-                ui.iconSlider(TweakIcon.lines, "Timing offset", d.lyricsOffset, -5...5, step: 0.1,
+                ui.sheetSection("Lyrics", id: "options-lyrics")
+                ui.propSlider("Offset", d.lyricsOffset, -5...5, step: 0.1,
                               text: (d.lyricsOffset < 0 ? "−" : "+") + Format.decimal(abs(d.lyricsOffset), places: 1) + " s", id: "lyrics-offset",
                               { settings.data.lyricsOffset = ($0 * 10).rounded() / 10 }, ended: {})
             case .grid?:
                 ui.sheetSection("Covers", id: "options-grid")
-                ui.iconSlider(TweakIcon.size, "Cover size", d.albumGridTileSize, 110...240, text: "\(Int(d.albumGridTileSize)) pt", id: "cover-size",
+                ui.propSlider("Size", d.albumGridTileSize, 110...240, text: "\(Int(d.albumGridTileSize)) pt", id: "cover-size",
                               { settings.data.albumGridTileSize = $0.rounded() }, ended: {})
             case nil:
                 EmptyView()
@@ -548,7 +566,7 @@ struct TweakOptions: View, Equatable {
     }
 }
 
-/// The table's columns as chips; Title is always shown.
+/// The table's columns as chips.
 private struct ColumnChips: View {
     let ui: InspectorUI
     let settings: AppSettings
@@ -578,11 +596,11 @@ private struct ColumnFlow<T: Hashable>: View, Equatable {
                 HStack(spacing: 4) {
                     ForEach(0..<rows[r].count) { k in
                         let (value, title) = rows[r][k]
-                        let lit = self.lit.contains(value)
-                        Text(title).font(ui.text).foregroundStyle(lit ? c.textPrimary : c.textMuted).lineLimit(1)
-                            .frame(maxWidth: .infinity).frame(height: 26)
-                            .background(lit ? c.textPrimary.opacity(0.14) : c.textPrimary.opacity(0.04))
-                            .border(lit ? c.textPrimary.opacity(0.3) : c.textPrimary.opacity(0.08))
+                        let on = lit.contains(value)
+                        Text(title).font(ui.value).foregroundStyle(on ? c.textPrimary : c.textMuted).lineLimit(1)
+                            .frame(maxWidth: .infinity).frame(height: InspectorUI.controlHeight)
+                            .background(on ? c.textPrimary.opacity(0.14) : c.textPrimary.opacity(0.04))
+                            .border(c.textPrimary.opacity(on ? 0.2 : 0.08))
                             .contentShape(Rectangle())
                             .onTapGesture { pick(value) }
                             .accessibilityIdentifier("\(id)-\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
@@ -591,5 +609,6 @@ private struct ColumnFlow<T: Hashable>: View, Equatable {
                 }
             }
         }
+        .padding(EdgeInsets(top: 2, leading: 0, bottom: 4, trailing: 0))
     }
 }

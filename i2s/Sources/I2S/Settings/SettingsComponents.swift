@@ -73,20 +73,21 @@ struct SettingsToggleSwitch: View {
 
     var body: some View {
         Button { withAnimation(.easeOut(duration: 0.15)) { isOn.toggle() } } label: {
-            ZStack(alignment: isOn ? .trailing : .leading) {
-                (isOn ? skin.accent : Color.clear)
-                    .border(isOn ? skin.accent : skin.textPrimary.opacity(0.3), width: 1)
-                (isOn ? skin.textOnAccent : skin.textSecondary)
+            // The app's switch (as in Customize): a pill track, a round thumb.
+            ZStack(alignment: .leading) {
+                Capsule().foregroundStyle(isOn ? skin.accent : skin.textPrimary.opacity(0.16))
+                    .frame(width: 28, height: 16)
+                Circle().foregroundStyle(isOn ? Color.white : Color(hex: 0xB8B8BE))
                     .frame(width: 12, height: 12)
-                    .padding(3)
+                    .offset(x: isOn ? 14 : 2, y: 0)
             }
-            .frame(width: 34, height: 18)
+            .frame(width: 28, height: 16)
             .contentShape(Rectangle())
         }
     }
 }
 
-/// Title, optional subtitle, and a switch.
+/// Title, a "?" with the explanation when there is one, and a switch.
 struct SettingsToggleRow: View {
     var title: String
     var subtitle: String? = nil
@@ -97,17 +98,14 @@ struct SettingsToggleRow: View {
     @Environment(\.textLook) private var look
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
-                if let subtitle {
-                    SettingsType.keys(subtitle, look.font(SettingsType.font(10.5))).foregroundStyle(skin.textTertiary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 6) {
+            Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1).layoutPriority(1)
+            if let subtitle { HelpMark(subtitle) }
+            Spacer(minLength: 10)
             SettingsToggleSwitch(isOn: $isOn).accessibilityIdentifier("settings-" + (id ?? settingsSlug(title)))
         }
-        .padding(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+        .frame(minHeight: 30)
+        .padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
         .contentShape(Rectangle())
         .settingsMenu(reset)
     }
@@ -115,6 +113,8 @@ struct SettingsToggleRow: View {
 
 /// Title, current value, and the app's own slider.
 struct SettingsSliderRow: View {
+    /// The slider and its value: the column every editor row's control takes.
+    static let controlWidth = 168.0 + 12 + 46
     var title: String
     @Binding var value: Double
     var range: ClosedRange<Double>
@@ -124,18 +124,16 @@ struct SettingsSliderRow: View {
     @Environment(\.skin) private var skin
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
-                Spacer()
-                Text(format(value)).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textSecondary)
-            }
-            GeometryReader { proxy in
-                BarSlider(value: value, range: range, width: max(proxy.size.width, 1)) { value = $0 }
-            }
-            .frame(height: 16)
+        // One line: the title, the slider, the value (right-aligned, so values line up).
+        HStack(spacing: 12) {
+            Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            PolymerSlider(value: $value, in: range, width: 168)
+            Text(format(value)).styledFont(SettingsType.font(11)).foregroundStyle(skin.textSecondary).lineLimit(1)
+                .frame(width: 46, alignment: .trailing)
         }
-        .padding(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+        .frame(minHeight: 30)
+        .padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
         .contentShape(Rectangle())
         .settingsRow(id ?? settingsSlug(title), reset: reset)
     }
@@ -190,7 +188,7 @@ struct SettingsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let title {
-                Text(title.lowercased()).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
+                Text(title.capitalizedFirst).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
             }
             VStack(alignment: .leading, spacing: 2) { content }
                 .padding(12)
@@ -243,10 +241,7 @@ struct SettingsPageHeader: View {
                 .frame(width: 38, height: 38)
                 .background(skin.accentDim.opacity(0.28))
                 .border(skin.accent.opacity(0.35), width: 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).styledFont(SettingsType.font(15, bold: true)).foregroundStyle(skin.textPrimary)
-                Text(subtitle).styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
-            }
+            Text(title).styledFont(SettingsType.font(15, bold: true)).foregroundStyle(skin.textPrimary)
             Spacer()
         }
     }

@@ -122,6 +122,7 @@ private struct PlayerTimeline: View {
     let font: Font
     @State private var seeking: Double?
     @Environment(\.theme) private var theme
+    @Environment(\.appSettings) private var settings
     @Environment(\.textLook) private var look
     @Environment(\.customizeScale) private var scale
 
@@ -130,6 +131,7 @@ private struct PlayerTimeline: View {
         HStack(spacing: 8) {
             Text(Format.clock(Int(position))).frame(width: 30, alignment: .trailing)
             BarSlider(value: position, range: 0...max(duration, 0.001), width: 335,
+                      tint: settings?.data.accentProgress == true ? theme.colors.accent : nil,
                       editing: { seeking = $0 ? player.position : nil }) { v in
                 if seeking != nil { seeking = v } else { player.seek(v) }
             } commit: { player.seek($0) }

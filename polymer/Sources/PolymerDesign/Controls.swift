@@ -247,30 +247,43 @@ public struct PolymerToggle: View {
 
 // MARK: PolymerSlider
 
-/// Theme-aware continuous or stepped slider supporting keyboard arrows and pointer track clicks.
+/// The slider: a 4 pt rounded track, filled in the accent up to the value, and a round white
+/// thumb (with a hairline ring and a soft shadow, so it reads on light and dark glass alike).
+/// A press anywhere sets the value under the pointer and a drag follows it; arrows step it,
+/// Home and End go to the ends. `onEditingChanged` reports a drag's start and end.
 public struct PolymerSlider: View {
     @Binding public var value: Double
     public let range: ClosedRange<Double>
     public let step: Double?
     public let trackWidth: Double
+    public let onEditingChanged: (@MainActor (Bool) -> Void)?
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.customizeScale) private var customizeScale
     @FocusState private var isFocused: Bool
     @State private var isHovered = false
-    @State private var dragStartValue: Double? = nil
+    @State private var isDragging = false
+    @State private var anchor = FrameAnchor()
+
+    /// The thumb's diameter and the track's thickness, at scale 1.
+    public static let thumbSize = 14.0
+    public static let trackHeight = 4.0
+    /// The control's height (the thumb and room for its shadow).
+    public static let height = 18.0
 
     public init(
         value: Binding<Double>,
         in range: ClosedRange<Double> = 0...1,
         step: Double? = nil,
-        width: Double = 180
+        width: Double = 180,
+        onEditingChanged: (@MainActor (Bool) -> Void)? = nil
     ) {
         self._value = value
         self.range = range
         self.step = step
         self.trackWidth = max(40, width)
+        self.onEditingChanged = onEditingChanged
     }
 
     private var span: Double { max(1e-9, range.upperBound - range.lowerBound) }
@@ -284,91 +297,60 @@ public struct PolymerSlider: View {
         return span / 20.0
     }
 
-    private var segmentCount: Int {
-        if let step, step > 0 {
-            let steps = Int((span / step).rounded())
-            if steps >= 1 && steps <= 40 { return steps + 1 }
-        }
-        return 21
-    }
-
     private func setClamped(_ raw: Double) {
         var next = min(max(raw, range.lowerBound), range.upperBound)
         if let step, step > 0 {
             let k = ((next - range.lowerBound) / step).rounded()
             next = min(max(range.lowerBound + k * step, range.lowerBound), range.upperBound)
         }
-        value = next
+        if next != value { value = next }
     }
 
     public var body: some View { controlBody.polymerCustomizable("polymer.slider") }
 
     @ViewBuilder private var controlBody: some View {
-        let width = trackWidth * customizeScale
-        let trackH = 4.0 * customizeScale
-        let thumbSize = 12.0 * customizeScale
-        let controlH = max(18.0 * customizeScale, thumbSize + 4)
-        let trackRadius = theme.radii.pill > 0 ? trackH / 2 : 0
-        let thumbRadius = theme.radii.pill > 0 ? thumbSize / 2 : 0
-        let fillW = width * normalized
-        let thumbX = normalized * max(0, width - thumbSize)
-        let segments = segmentCount
-        let segW = width / Double(segments)
-
-        let activeFill = isEnabled ? theme.colors.accent : theme.colors.textDisabled
-        let thumbColor = isEnabled
-            ? (isHovered ? theme.colors.accent : theme.colors.textPrimary)
-            : theme.colors.textDisabled
+        let k = customizeScale
+        let width = trackWidth * k
+        let thumb = Self.thumbSize * k
+        let trackH = Self.trackHeight * k
+        let controlH = Self.height * k
+        // The thumb's centre runs from one end of the track to the other, inset by its radius.
+        let travel = max(0, width - thumb)
+        let center = thumb / 2 + normalized * travel
+        let c = theme.colors
+        let fill = isEnabled ? c.accent : c.textDisabled
+        let rest = c.textPrimary.opacity(isHovered || isDragging ? 0.2 : 0.14)
+        let thumbColor = isEnabled ? Color(white: 0.97) : Color(white: 0.55)
 
         ZStack(alignment: .leading) {
-            ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: trackRadius)
+            Capsule().foregroundStyle(rest)
                 .frame(width: width, height: trackH)
-            if fillW > 0 {
-                ThemedSurfaceFill(color: activeFill, cornerRadius: trackRadius)
-                    .frame(width: fillW, height: trackH)
+            Capsule().foregroundStyle(fill)
+                .frame(width: max(trackH, center), height: trackH)
+            ZStack {
+                Circle().foregroundStyle(Color(white: 0, opacity: 0.28))
+                    .frame(width: thumb + 1, height: thumb + 1)
+                Circle().foregroundStyle(thumbColor)
+                    .frame(width: thumb, height: thumb)
             }
-            let bw = theme.borders.borderWidth
-            if thumbRadius > 0 {
-                ZStack {
-                    ThemedSurfaceFill(color: theme.colors.border, cornerRadius: thumbRadius)
-                        .frame(width: thumbSize, height: thumbSize)
-                    ThemedSurfaceFill(color: thumbColor, cornerRadius: max(0, thumbRadius - bw))
-                        .frame(width: max(0, thumbSize - 2 * bw), height: max(0, thumbSize - 2 * bw))
-                }
-                .offset(x: thumbX, y: 0)
-            } else {
-                ThemedSurfaceFill(color: thumbColor, cornerRadius: 0)
-                    .frame(width: thumbSize, height: thumbSize)
-                    .border(theme.colors.border, width: bw)
-                    .offset(x: thumbX, y: 0)
-            }
-
-            if isEnabled {
-                HStack(spacing: 0) {
-                    ForEach(0..<segments) { idx in
-                        Color(white: 0, opacity: 0.0001)
-                            .frame(width: segW, height: controlH)
-                            .onTapGesture {
-                                let frac = segments > 1 ? Double(idx) / Double(segments - 1) : 0
-                                setClamped(range.lowerBound + frac * span)
-                            }
-                    }
-                }
-                .frame(width: width, height: controlH)
-            }
+            .shadow(color: Color(white: 0, opacity: 0.35), radius: 2 * k, x: 0, y: 1 * k)
+            .offset(x: center - (thumb + 1) / 2, y: 0)
         }
         .frame(width: width, height: controlH, alignment: .leading)
+        .background(Color(white: 0, opacity: 0.0001))
+        .frameAnchor(anchor)
         .gesture(
-            DragGesture(minimumDistance: 2)
+            DragGesture(minimumDistance: 0)
                 .onChanged { drag in
-                    guard isEnabled else { return }
-                    let base = dragStartValue ?? value
-                    if dragStartValue == nil { dragStartValue = base }
-                    let delta = (drag.translation.width / max(1, width)) * span
-                    setClamped(base + delta)
+                    guard isEnabled, let f = anchor.frame, f.width > 0 else { return }
+                    if !isDragging { isDragging = true; onEditingChanged?(true) }
+                    let t = min(max((drag.location.x - f.minX - thumb / 2) / max(1, f.width - thumb), 0), 1)
+                    setClamped(range.lowerBound + t * span)
                 }
                 .onEnded { _ in
-                    dragStartValue = nil
+                    guard isDragging else { return }
+                    isDragging = false
+                    onEditingChanged?(false)
                 }
         )
         .focusable()

@@ -70,7 +70,7 @@ struct LibraryManagerView: View {
             WindowDragArea {
                 HStack(spacing: 12) {
                     if settings?.data.systemWindowFrame != true { WindowSquares(closeOnly: true, prefix: "library") }
-                    Text("library").styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
+                    Text("Library").styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
                     Spacer()
                 }
                 .padding(EdgeInsets(top: 0, leading: TitleBand.controlsLeading, bottom: 0, trailing: 0))
@@ -151,7 +151,7 @@ private struct StatusBlock: View {
     var body: some View {
         let busy = folders.isScanning || folders.refreshing != nil
         VStack(alignment: .leading, spacing: 8) {
-            Text("status").styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
+            Text("Status").styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
             Text(statusText).styledFont(SettingsType.font(11)).foregroundStyle(busy ? skin.textPrimary : skin.textSecondary).lineLimit(2)
                 .accessibilityIdentifier("library-status")
             if busy { ManagerProgress(fraction: folders.refreshing.map { $0.total > 0 ? Double($0.done) / Double($0.total) : 0 }) }

@@ -236,7 +236,7 @@ struct CustomColorPickerPanel: View {
     private func savedGrid(_ saved: [UInt32]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text("saved")
+                Text("Saved")
                 Spacer()
                 Text("\(saved.count)/\(SavedColors.capacity)")
             }

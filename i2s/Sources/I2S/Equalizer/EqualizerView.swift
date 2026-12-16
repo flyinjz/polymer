@@ -71,13 +71,13 @@ private struct EqualizerToolbar: View {
                 .accessibilityIdentifier("eq-spectrum")
                 .help("Analyzer")
             PolymerMenu("…", width: 200, entries: [
-                .header("bands"),
+                .header("Bands"),
                 .action("Invert Gains") { eq.invertGains() },
                 .action("Halve Gains") { eq.scaleGains(by: 0.5) },
                 .action("Copy \(eq.slot.rawValue) to \(eq.slot == .a ? "B" : "A")") { eq.copyToOtherSlot() },
                 .action("Clear Solo", enabled: eq.soloBand != nil) { eq.toggleSolo(nil) },
                 .divider,
-                .header("equalizer apo"),
+                .header("Equalizer APO"),
                 .action("Import APO…") {
                     Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Equalizer APO", filters: [FileTypeFilter("Equalizer APO", extensions: ["txt"])])) { paths in
                         if let path = paths.first, let text = try? Platform.files.readText(path) { _ = eq.importAPO(text) }
@@ -98,10 +98,10 @@ private struct EqualizerToolbar: View {
 
     private var presetEntries: [MenuEntry] {
         let active = eq.activeProfileID
-        var entries: [MenuEntry] = [.header("built-in")]
+        var entries: [MenuEntry] = [.header("Built-in")]
         entries += EQProfile.builtIns.map { p in .action(p.name, checked: p.id == active) { eq.apply(p.id) } }
         if !eq.userProfiles.isEmpty {
-            entries += [.divider, .header("yours")]
+            entries += [.divider, .header("Yours")]
             entries += eq.userProfiles.map { p in .action(p.name, checked: p.id == active) { eq.apply(p.id) } }
             entries += [.submenu("Delete", eq.userProfiles.map { p in .action(p.name) { eq.deleteProfile(p.id) } })]
         }
@@ -186,7 +186,7 @@ private struct EqualizerGraph: View {
                 SpectrumLayer(analyzer: eq.analyzer, paused: !analyzing, color: c.textMuted.opacity(0.35))
             }
             Canvas { g, size in Self.drawCurve(&g, size, gains: gains, preamp: preamp, on: on, c) }
-            Text("response").styledFont(Font(fonts.mono.face, size: 11)).foregroundStyle(c.textMuted).element(.eqLabels)
+            Text("Response").styledFont(Font(fonts.mono.face, size: 11)).foregroundStyle(c.textMuted).element(.eqLabels)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(EdgeInsets(top: 8, leading: 26, bottom: 0, trailing: 0))
                 .allowsHitTesting(false)
@@ -290,7 +290,7 @@ private struct PreampColumn: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("preamp").styledFont(fonts.mono).foregroundStyle(theme.colors.textSecondary).element(.eqLabels)
+            Text("Preamp").styledFont(fonts.mono).foregroundStyle(theme.colors.textSecondary).element(.eqLabels)
             GainBar(value: eq.preamp, active: eq.enabled, id: "eq-preamp") { eq.setPreamp($0) }
                 .frame(maxHeight: .infinity)
             Text(Self.db(eq.preamp)).font(fonts.mono).foregroundStyle(theme.colors.textPrimary)

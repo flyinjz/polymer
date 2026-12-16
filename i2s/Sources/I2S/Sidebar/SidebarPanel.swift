@@ -40,7 +40,7 @@ struct LibraryList: View {
     }
 
     private func section(_ title: String) -> some View {
-        Text(title).styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
+        Text(title.capitalizedFirst).styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
             .frame(height: 22, alignment: .leading)
             .element(.sectionLabels)
             .padding(EdgeInsets(top: 0, leading: 10, bottom: 1, trailing: 0))

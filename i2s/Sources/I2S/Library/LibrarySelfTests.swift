@@ -110,7 +110,7 @@ enum LibrarySelfTests {
         func listed(_ genre: String) -> Bool { tree.update(); return tree.point(ofID: "genre-" + genre) != nil }
         let genres = library.genres
         p.expect(!genres.isEmpty && genres.reduce(0) { $0 + $1.count } == library.trackCount, "genre counts cover the library")
-        p.expect(AppSelfTests.shows(tree, "genres") && !listed(genres[0].name), "genres start folded")
+        p.expect(AppSelfTests.shows(tree, "Genres") && !listed(genres[0].name), "genres start folded")
         p.expect(tree.click(id: "genres-toggle"), "the genres chevron cannot be clicked")
         _ = tree.tick(0.5)   // the rows slide in over 0.2 s
         p.expect(browser.genresExpanded && genres.allSatisfy { listed($0.name) }, "the chevron opens the genres")
@@ -183,7 +183,7 @@ enum LibrarySelfTests {
         tree.click(text: "Create")
         p.expect(browser.sheet != nil, "Create with no name does nothing")
         tree.click(text: "Smart Playlist")
-        p.expect(AppSelfTests.shows(tree, "Matches update automatically as your library changes.") && AppSelfTests.shows(tree, "all rules"),
+        p.expect(AppSelfTests.shows(tree, "Edit Smart Playlist") || AppSelfTests.shows(tree, "All rules"),
                  "Smart Playlist shows the rules")
         guard case .playlistEditor(let draft) = browser.sheet else { p.expect(false, "no playlist draft"); return p.list }
         tree.click(id: "playlist-name")

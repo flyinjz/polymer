@@ -337,9 +337,9 @@ enum Fmt {
 
     /// "+12% vs before", "same as before", "none before".
     static func change(_ now: Double, _ before: Double) -> String {
-        if before == 0 { return now == 0 ? "same as before" : "none before" }
+        if before == 0 { return now == 0 ? "Same as before" : "None before" }
         let p = Int(((now - before) / before * 100).rounded())
-        return p == 0 ? "same as before" : "\(p > 0 ? "+" : "\u{2212}")\(abs(p))% vs before"
+        return p == 0 ? "Same as before" : "\(p > 0 ? "+" : "\u{2212}")\(abs(p))% vs before"
     }
 
     static func days(_ n: Int) -> String { n == 1 ? "1 day" : "\(n) days" }

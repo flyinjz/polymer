@@ -238,7 +238,7 @@ struct ManagerStatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(value).styledFont(SettingsType.font(17, bold: true)).foregroundStyle(accent ? skin.accent : skin.textPrimary).lineLimit(1)
-            Text(label).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
+            Text(label.capitalizedFirst).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)

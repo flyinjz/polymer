@@ -767,7 +767,7 @@ struct CleanupRulesEditor: View {
             Text("Featured artists").styledFont(SettingsType.font(12)).padding(EdgeInsets(top: 6, leading: 0, bottom: 2, trailing: 0))
             SettingsSegmented(options: FeatStyle.allCases, selection: $rules.feat, label: \.label, id: "library-cleanup-feat")
             SettingsRowDivider()
-            SettingsToggleRow(title: "Tidy spacing", subtitle: "Trims and collapses spaces.", isOn: $rules.tidySpaces, id: "library-cleanup-tidy")
+            SettingsToggleRow(title: "Tidy spacing", subtitle: nil, isOn: $rules.tidySpaces, id: "library-cleanup-tidy")
             SettingsToggleRow(title: "Straight quotes", subtitle: "’ “ ” → ' \"", isOn: $rules.straightQuotes, id: "library-cleanup-quotes")
             SettingsToggleRow(title: "Remove edition tags", subtitle: "(Remastered 2011), [Explicit], (Deluxe Edition)…", isOn: $rules.removeEditionTags,
                               id: "library-cleanup-editions")
@@ -875,7 +875,7 @@ private struct LyricsMode: View {
                     SettingsSegmented(options: LyricsSaveMode.allCases, selection: settings.binding(\.lyricsSaveMode), label: \.label,
                                       id: "library-lyrics-save-mode", reset: { settings.reset(\.lyricsSaveMode) })
                     SettingsRowDivider()
-                    SettingsToggleRow(title: "Synced lyrics only", subtitle: "Plain lyrics are skipped.", isOn: settings.binding(\.lyricsSyncedOnly),
+                    SettingsToggleRow(title: "Synced lyrics only", subtitle: nil, isOn: settings.binding(\.lyricsSyncedOnly),
                                       id: "library-lyrics-synced-only", reset: { settings.reset(\.lyricsSyncedOnly) })
                     SettingsToggleRow(title: "Replace lyrics tracks already have", isOn: settings.binding(\.lyricsReplaceExisting),
                                       id: "library-lyrics-replace", reset: { settings.reset(\.lyricsReplaceExisting) })

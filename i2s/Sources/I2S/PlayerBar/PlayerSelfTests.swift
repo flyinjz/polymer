@@ -67,8 +67,7 @@ enum PlayerSelfTests {
         p.expect(tree.click(text: "b"), "line b cannot be clicked")  // only the text itself takes clicks (meimei)
         p.expect(abs(player.position - 1) < 0.01 && store.current == 1, "click on line b: at \(player.position) s, line \(String(describing: store.current))")
         player.next()
-        p.expect(store.lines.isEmpty && store.hasTrack && AppSelfTests.shows(tree, "No lyrics for this track")
-                 && AppSelfTests.shows(tree, "Or put a matching .lrc next to the audio file."), "track without lyrics: \(store.lines.count) lines")
+        p.expect(store.lines.isEmpty && store.hasTrack && AppSelfTests.shows(tree, "No lyrics for this track"), "track without lyrics: \(store.lines.count) lines")
         player.stop()
         p.expect(!store.hasTrack && AppSelfTests.shows(tree, "Nothing playing"), "stopped: still has a track")
         return p.list

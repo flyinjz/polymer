@@ -315,7 +315,8 @@ private struct MenuLevel: View {
         case .divider:
             Color.clear.frame(height: MenuMetrics.groupGap)
         case .header(let title):
-            let label = Text(title.lowercased())
+            // Headers are sentence case, as given (first letter capitalised).
+            let label = Text(title.prefix(1).uppercased() + title.dropFirst())
             (font.menu(look, 9.5).map { label.font($0) } ?? label)
                 .foregroundStyle(theme.colors.textMuted)
                 .lineLimit(1)

@@ -246,9 +246,10 @@ struct ProfilePage: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Your stats start with your first listen").font(type.mono(15)).foregroundStyle(skin.textPrimary)
-            Text("A track counts once you've heard half of it, or four minutes of it. Muted playback doesn't count.")
-                .font(type.mono(12)).foregroundStyle(skin.textSecondary)
+            HStack(spacing: 6) {
+                Text("No listens yet").font(type.mono(15)).foregroundStyle(skin.textPrimary)
+                HelpMark("A track counts once you've heard half of it, or four minutes of it. Muted playback doesn't count.", size: 12)
+            }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -279,7 +280,7 @@ struct ProfilePage: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 PageText(cell.0, .pageDetails, size: 11, color: skin.textTertiary).lineLimit(1)
                                 PageText(cell.1, .pageFigures, size: 22, color: skin.textPrimary).lineLimit(1)
-                                PageText(cell.2 ?? (cell.0 == "Per day" ? "listens on average" : " "), .pageDetails, size: 10.5, color: skin.textTertiary)
+                                PageText(cell.2 ?? (cell.0 == "Per day" ? "Listens on average" : " "), .pageDetails, size: 10.5, color: skin.textTertiary)
                                     .lineLimit(1)
                             }
                             .padding(EdgeInsets(top: 13 * k, leading: 16 * k, bottom: 13 * k, trailing: 16 * k))
@@ -498,7 +499,7 @@ struct ProfilePage: View {
             VStack(alignment: .leading, spacing: 8 * k) {
                 HStack(alignment: .bottom, spacing: 8 * k) {
                     PageText(title, .pageHeadings, size: 15, color: skin.textPrimary).lineLimit(1)
-                    if let detail { PageText(detail, .pageDetails, size: 11, color: skin.textTertiary).lineLimit(1) }
+                    if let detail { PageText(detail.capitalizedFirst, .pageDetails, size: 11, color: skin.textTertiary).lineLimit(1) }
                     Spacer(minLength: 0)
                 }
                 content(k)

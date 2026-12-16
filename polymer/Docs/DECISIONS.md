@@ -412,3 +412,22 @@ notes. Polymer's own parts (the table, menus) are no longer selectable in i2s
 (`CustomizeState.selectsBuiltIns = false`): a click on the track table selects i2s's track list
 part instead of an inert built-in one. `CustomizeState.frame(of:)` gives a part's window frame;
 `ViewTree.frame(ofID:)` gives an element's for tests.
+
+## 2026-12-16: One slider, one inspector scale, sentence case, no explanatory lines
+
+`PolymerSlider` is the slider everywhere outside the player bar: a 4 pt rounded track filled in
+the accent, a 14 pt round white thumb with a hairline ring and a soft shadow; a press sets the
+value under the pointer exactly and a drag follows it (no 21-step tap grid); arrows, Home, End.
+The player's scrubber and volume keep a thin line whose round knob shows on hover (media
+convention), with "accent-coloured progress" now actually applied. The unused "slider style"
+setting is gone from Settings.
+
+The Customize inspector (sheet and popovers) is one grid: 280 pt wide, 12 pt insets, 28 pt rows,
+a 78 pt label column, 24 pt controls, 11.5 pt text, 13 pt icons, 1 pt lines. Choices with long
+names or many options are dropdowns (font, density, group by, preset), short ones segments.
+Settings editors use the same idea: the label on the left, the control in the slider row's column.
+One switch (a pill) in both.
+
+Every label is sentence case, menu headers included. Explanations are a "?" with a tooltip
+(`HelpMark`), never a grey line under a control; descriptions that only restated the label are
+gone.

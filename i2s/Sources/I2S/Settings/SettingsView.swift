@@ -92,7 +92,7 @@ struct SettingsView: View {
             WindowDragArea {
                 HStack(spacing: 12) {
                     if !models.settings.data.systemWindowFrame { WindowSquares(closeOnly: true, prefix: "settings") }
-                    Text("settings").styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
+                    Text("Settings").styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
                     Spacer()
                 }
                 .padding(EdgeInsets(top: 0, leading: TitleBand.controlsLeading, bottom: 0, trailing: 0))
@@ -197,7 +197,6 @@ private struct LayoutPage: View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsCard(title: "Density") {
                 r.segments("density", \.density, \.label)
-                SettingsNote(text: "Row height, bar height, and type size.", top: 8)
             }
             SettingsCard(title: "Preview") { DensityPreview(density: d.density) }
             SettingsCard(title: "Album & Artist Grids") {
@@ -272,8 +271,8 @@ private struct PanelsPage: View {
                     r.slider("Fixed width", \.sidebarFixedWidth, 220...480) { "\(Int($0))px" }
                 }
                 SettingsRowDivider()
-                r.toggle("Show format/technical info strip", nil, \.showFormatStrip)
-                r.toggle("Show album / year subtitle", nil, \.showNowPlayingSubtitle)
+                r.toggle("Format and quality strip", nil, \.showFormatStrip)
+                r.toggle("Album and year", nil, \.showNowPlayingSubtitle)
             }
         case .lyrics:
             VStack(alignment: .leading, spacing: 2) {
@@ -286,7 +285,7 @@ private struct PanelsPage: View {
             }
         case .albumGrid:
             VStack(alignment: .leading, spacing: 2) {
-                r.toggle("Show this panel", "Your playlists and account, on the right.", \.showAlbumGrid)
+                r.toggle("Show this panel", nil, \.showAlbumGrid)
             }
         case .statusBar:
             VStack(alignment: .leading, spacing: 2) {
@@ -315,21 +314,20 @@ private struct PanelsPage: View {
                 SettingsRowDivider()
                 SettingsLabel(text: "Style").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 r.segments("player-bar-style", \.playerBarStyle, \.label)
-                SettingsNote(text: "Comfy shows the artist and both times; Compact fits everything on one line.", top: 4)
                 SettingsRowDivider()
                 r.toggle("Shuffle and repeat", nil, \.showShuffleRepeat)
                 r.toggle("Lyrics button", nil, \.showLyricsButton)
                 r.toggle("Up Next button", nil, \.showQueueButton)
                 r.toggle("Equalizer button", nil, \.showEQToggle)
                 r.toggle("Mini player button", nil, \.showMiniPlayerButton)
-                r.toggle("Accent-colored progress", "Otherwise the progress line uses the text color.", \.accentProgress)
+                r.toggle("Accent-coloured progress", nil, \.accentProgress)
                 SettingsRowDivider()
                 r.slider("Control size", \.transportButtonScale, 0.85...1.3) { Format.decimal($0, places: 2) + "×" }
                 r.slider("Volume slider width", \.volumeSliderWidth, 50...160, pt)
             }
         case .eqToggle:
             VStack(alignment: .leading, spacing: 2) {
-                r.toggle("Show equalizer button in transport bar", "Opens the quick EQ rack; it lights up while the EQ is on.", \.showEQToggle)
+                r.toggle("Show equalizer button in transport bar", nil, \.showEQToggle)
             }
         }
     }
@@ -346,10 +344,8 @@ private struct TablePage: View {
             SettingsCard(title: "Preview") { TableColumnsPreview(settings: d) }
             SettingsCard(title: "Grouping") {
                 r.segments("group-by", \.groupBy, \.label)
-                SettingsNote(text: "Groups are sorted by name; tracks keep the list's order inside each group.", top: 8)
             }
             SettingsCard(title: "Visible Columns") {
-                SettingsNote(text: "Title is always shown.").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 let cols = TrackColumnKind.allCases
                 ForEach(0..<cols.count) { index in
                     let column = cols[index]
@@ -394,7 +390,6 @@ private struct EqualizerPage: View {
             SettingsCard(title: "\(equalizer?.activeName ?? "Flat") · \(Equalizer.bandCount) bands") {
                 EQCurvePreview(settings: s, height: 96)
                 HStack {
-                    SettingsNote(text: "Ten bands with a preamp, presets, and live response.")
                     Spacer(minLength: 12)
                     PillButton(title: "Open Equalizer", prominent: true) { openWindow(id: AppWindows.equalizer) }
                 }
@@ -411,33 +406,24 @@ private struct AppearancePage: View {
 
     var body: some View {
         let settings = models.settings, themes = models.themes, r = SettingsRows(settings: settings)
-        let theme = themes.theme, fromCover = theme.accentMode == .cover
         VStack(alignment: .leading, spacing: 16) {
             SettingsCard(title: "Preview") { AppearancePreviewCard() }
             SettingsCard(title: "Theme") {
                 SettingsLabel(text: "Accent").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 SettingsSegmented(options: [AppTheme.AccentMode.cover, .fixed], selection: Binding(get: { themes.theme.accentMode },
-                                  set: { themes.theme.accentMode = $0 }), label: { $0 == .cover ? "From Cover" : "Fixed" },
+                                  set: { themes.theme.accentMode = $0 }), label: { $0 == .cover ? "From cover" : "Fixed" },
                                   id: "accent-mode", reset: { themes.theme.accentMode = AppTheme().accentMode })
-                SettingsNote(text: fromCover ? "The playing cover's most vivid color; the color below until one plays."
-                                             : "Always the color below.", top: 4)
-                ColorFieldRow(label: "Accent color", hex: Binding(get: { themes.theme.colors.accent.hex }, set: { themes.theme.colors.accent.hex = $0 }),
+                ColorFieldRow(label: "Accent colour", hex: Binding(get: { themes.theme.colors.accent.hex }, set: { themes.theme.colors.accent.hex = $0 }),
                               id: "accent-color")
                     .polymerContextMenu { [.action("Reset to Default") { themes.theme.colors.accent = AppTheme().colors.accent }] }
                 SettingsRowDivider()
                 SettingsLabel(text: "Backdrop").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 SettingsSegmented(options: [AppTheme.BackdropMode.art, .solid], selection: Binding(get: { themes.theme.backdrop },
-                                  set: { themes.theme.backdrop = $0 }), label: { $0 == .art ? "Album Art" : "Solid" },
+                                  set: { themes.theme.backdrop = $0 }), label: { $0 == .art ? "Album art" : "Solid" },
                                   id: "backdrop", reset: { themes.theme.backdrop = AppTheme().backdrop })
-                SettingsNote(text: "Album Art blurs the playing cover behind everything; Solid is plain.", top: 4)
-                SettingsNote(text: "Every theme colour, the glass and the backdrop are in Customize → Theme.", top: 8)
             }
             SettingsCard(title: "Window") {
-                r.toggle("Use the system window frame", "Rounded corners and the system's window buttons.", \.systemWindowFrame)
-            }
-            SettingsCard(title: "Controls & Type") {
-                SettingsLabel(text: "Slider style").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                r.segments("slider-style", \.sliderStyle, \.label)
+                r.toggle("Use the system window frame", nil, \.systemWindowFrame)
             }
             SettingsCard(title: "Buttons") { ButtonSettingsEditor(settings: settings) }
             SettingsCard(title: "Window Controls") { WindowControlSettingsEditor(settings: settings) }
@@ -463,10 +449,9 @@ private struct BehaviorPage: View {
         let r = SettingsRows(settings: settings)
         VStack(alignment: .leading, spacing: 16) {
             SettingsCard(title: "Playback") {
-                r.toggle("Play on single click", "Instead of double click", \.playOnSingleClick)
+                r.toggle("Play on single click", nil, \.playOnSingleClick)
                 SettingsRowDivider()
                 r.slider("Crossfade", \.crossfadeSeconds, 0...8) { $0 < 0.1 ? "Off (gapless)" : Format.decimal($0, places: 1) + " s" }
-                SettingsNote(text: "Overlaps the end of each track with the next. Off: gapless.", top: 4)
             }
             SettingsCard(title: "Library") {
                 r.toggle("Confirm before removing tracks from library", nil, \.confirmBeforeRemovingFromLibrary)
@@ -474,14 +459,6 @@ private struct BehaviorPage: View {
                 r.toggle("Reopen the last list you were viewing", nil, \.rememberLastView)
                 SettingsRowDivider()
                 r.toggle("Resume where you left off", "Restores the queue and position at launch, paused.", \.resumeLastSession)
-            }
-            SettingsCard(title: "Metadata & artwork") {
-                HStack(spacing: 10) {
-                    Text("Metadata, covers, lyrics, and online sources are in Library → Metadata.")
-                        .styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textSecondary)
-                    Spacer()
-                    PillButton(title: "Open", compact: true, enabled: false, id: "open-library") {}
-                }
             }
         }
     }
@@ -502,7 +479,7 @@ struct SourcesSettingsPage: View {
         return VStack(alignment: .leading, spacing: 16) {
             if !enabled { offNotice }
             SettingsCard(title: "Soulseek") {
-                SettingsToggleRow(title: "Soulseek", subtitle: "Search and download from the Soulseek peer-to-peer network.",
+                SettingsToggleRow(title: "Soulseek", subtitle: nil,
                                   isOn: Binding(get: { enabled }, set: { on in
                                       if on { enable() } else { store?.turnOff() }
                                   }))
@@ -542,8 +519,7 @@ struct SourcesSettingsPage: View {
         return HStack(alignment: .center, spacing: 14) {
             Text(Glyph.role("downloads")).font(SettingsType.icon(16)).foregroundStyle(prompted ? skin.accent : skin.textTertiary)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Soulseek is disabled").styledFont(SettingsType.font(13, bold: true)).foregroundStyle(skin.textPrimary)
-                Text("Enable Soulseek to search and download from the network.").styledFont(SettingsType.font(11)).foregroundStyle(skin.textSecondary)
+                Text("Soulseek is off").styledFont(SettingsType.font(13, bold: true)).foregroundStyle(skin.textPrimary)
             }
             Spacer(minLength: 12)
             PillButton(title: "Enable Soulseek", prominent: true) { enable() }
@@ -563,7 +539,7 @@ struct ButtonSettingsEditor: View {
 
     var body: some View {
         let r = SettingsRows(settings: settings)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 PillButton(title: "Play", glyph: "play.fill", prominent: true, id: "button-sample-play") {}
                 PillButton(title: "Shuffle", glyph: "shuffle", id: "button-sample-shuffle") {}
@@ -573,7 +549,7 @@ struct ButtonSettingsEditor: View {
             labeled("Fill") { r.segments("button-fill", \.buttonFill, \.label) }
             labeled("Shows") { r.segments("button-content", \.buttonContent, \.label) }
             labeled("Size") { r.segments("button-size", \.buttonSize, \.label) }
-            r.toggle("Primary actions in the accent", "Play and Save use the accent color.", \.buttonAccentPrimary)
+            r.toggle("Primary actions in the accent colour", nil, \.buttonAccentPrimary)
         }
     }
 }
@@ -615,7 +591,7 @@ struct WindowControlSettingsEditor: View {
 
     var body: some View {
         let d = settings.data, r = SettingsRows(settings: settings)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 18) {
                 WindowSquares(zoom: true, prefix: "settings-preview")
                 WindowSquares(closeOnly: true, prefix: "settings-preview-single")
@@ -646,18 +622,21 @@ struct WindowControlSettingsEditor: View {
                 }
             }
             labeled("Under the pointer") { r.segments("window-control-hover", \.windowControlHover, \.label) }
-            r.toggle("Close last", "Close at the far end instead of first.", \.windowControlCloseLast)
+            r.toggle("Close button last", nil, \.windowControlCloseLast)
             PillButton(title: "Reset Window Buttons", compact: true, enabled: Self.isCustomized(d)) { Self.reset(settings) }
             if d.systemWindowFrame { SettingsNote(text: "Hidden while the system window frame is on.") }
         }
     }
 }
 
-/// A small label over a control (meimei's `row(_:)` in the editors).
+/// A label and its control on one line, the control in the same column as a slider row's
+/// slider and value, so an editor's rows line up.
 @MainActor
 private func labeled<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-        SettingsLabel(text: title, size: 11, secondary: true)
-        content()
+    HStack(spacing: 12) {
+        Text(title).styledFont(SettingsType.font(12)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        content().frame(width: SettingsSliderRow.controlWidth)
     }
+    .frame(minHeight: 30)
+    .padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
 }

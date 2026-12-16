@@ -62,7 +62,7 @@ struct AppActions: Equatable {
         let manual = library.playlists.filter { !$0.isSmart }
         var playlists: [MenuEntry] = [.action("New Playlist from Selection…", icon: "plus") { browser.newPlaylist(with: list) }]
         if !manual.isEmpty {
-            playlists += [.divider, .header("playlists")]
+            playlists += [.divider, .header("Playlists")]
             playlists += manual.map { p in .action(p.name) { library.add(list, toPlaylist: p.id) } }
         }
         let subtitle = many ? (artists.count == 1 ? first.artist : "\(artists.count) artists")
@@ -82,7 +82,7 @@ struct AppActions: Equatable {
                 .action("Get Info…", icon: "info.circle", enabled: LibraryManager.shared != nil) { LibraryManager.shared?.showInfo(first.id) },
             ]
         }
-        out += [.divider, .header("file"), Self.reveal(targets),
+        out += [.divider, .header("File"), Self.reveal(targets),
                 .action("Find Cover Online", icon: "magnifyingglass") { OnlineLookup.searchCover(for: first, in: browser.library) },
                 .divider]
         if let id = browser.manualPlaylist {
@@ -113,7 +113,7 @@ struct AppActions: Equatable {
         let manual = library.playlists.filter { !$0.isSmart }
         var playlists: [MenuEntry] = [.action("New Playlist…", icon: "plus") { browser.newPlaylist(with: ids) }]
         if !manual.isEmpty {
-            playlists += [.divider, .header("playlists")]
+            playlists += [.divider, .header("Playlists")]
             playlists += manual.map { p in .action(p.name) { library.add(ids, toPlaylist: p.id) } }
         }
         return [
@@ -141,7 +141,7 @@ struct AppActions: Equatable {
                 .action("Open Album", icon: "opticaldisc") { browser.open(.album(key)) },
                 .action("Show Artist", icon: "music.note.list") { browser.open(.artist(album.artist)) },
                 .divider,
-                .header("file"),
+                .header("File"),
                 Self.reveal(tracks),
             ]
     }

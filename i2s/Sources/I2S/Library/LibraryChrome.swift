@@ -9,18 +9,23 @@ import Polymer
 /// A Library page's title: plain text on the grid, no icon tile.
 struct LibraryHeader<Trailing: View>: View {
     var title: String
+    /// A status line (counts, state), not an explanation: that goes in `help`.
     var subtitle: String? = nil
+    var help: String? = nil
     var trailing: Trailing
     @Environment(\.skin) private var skin
 
-    init(title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title; self.subtitle = subtitle; self.trailing = trailing()
+    init(title: String, subtitle: String? = nil, help: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title; self.subtitle = subtitle; self.help = help; self.trailing = trailing()
     }
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).styledFont(DialogType.font(17, bold: true)).foregroundStyle(skin.textPrimary)
+                HStack(spacing: 6) {
+                    Text(title).styledFont(DialogType.font(17, bold: true)).foregroundStyle(skin.textPrimary)
+                    if let help { HelpMark(help, size: 12) }
+                }
                 if let subtitle {
                     Text(subtitle).styledFont(DialogType.font(11)).foregroundStyle(skin.textTertiary)
                 }
@@ -33,8 +38,8 @@ struct LibraryHeader<Trailing: View>: View {
 }
 
 extension LibraryHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String? = nil) {
-        self.init(title: title, subtitle: subtitle) { EmptyView() }
+    init(title: String, subtitle: String? = nil, help: String? = nil) {
+        self.init(title: title, subtitle: subtitle, help: help) { EmptyView() }
     }
 }
 
@@ -54,7 +59,7 @@ struct LibraryGroupBox<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let title {
-                Text(title.lowercased()).styledFont(DialogType.font(10.5)).foregroundStyle(skin.textTertiary)
+                Text(title.capitalizedFirst).styledFont(DialogType.font(10.5)).foregroundStyle(skin.textTertiary)
             }
             VStack(alignment: .leading, spacing: 2) { content }
                 .padding(12)
@@ -73,7 +78,9 @@ struct LibraryTag: View {
     @Environment(\.skin) private var skin
 
     var body: some View {
-        Text("[\(text)]").styledFont(DialogType.font(10)).foregroundStyle(accent ? skin.accent : skin.textTertiary).lineLimit(1)
+        Text(text.capitalizedFirst).styledFont(DialogType.font(10)).foregroundStyle(accent ? skin.accent : skin.textTertiary).lineLimit(1)
+            .padding(horizontal: 5).frame(height: 16)
+            .border(accent ? skin.accent.opacity(0.6) : skin.textPrimary.opacity(0.16), width: 1)
     }
 }
 

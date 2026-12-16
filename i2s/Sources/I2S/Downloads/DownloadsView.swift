@@ -127,13 +127,13 @@ struct DownloadsView: View {
                            trailingIsOn: store.unreadMessages > 0, id: "dl-nav-messages") { section = .messages }
                 .polymerContextMenu { [.action("Show Messages") { section = .messages }] }
             SettingsNavRow(icon: "folder.badge.plus", title: "Sharing", isSelected: section == .shares,
-                           trailingText: store.settings.sharesNothing ? "none" : DLTime.count(store.sharedFiles),
+                           trailingText: store.settings.sharesNothing ? "None" : DLTime.count(store.sharedFiles),
                            trailingIsOn: store.settings.sharesNothing, id: "dl-nav-sharing") { section = .shares }
                 .polymerContextMenu { [.action("Show Sharing") { section = .shares }] }
             SettingsNavRow(icon: "network", title: "Network", isSelected: section == .network, id: "dl-nav-network") { section = .network }
                 .polymerContextMenu { [.action("Show Network") { section = .network }] }
             if !browsedUsers.isEmpty {
-                Text("browsing").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
+                Text("Browsing").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
                     .padding(EdgeInsets(top: 12, leading: 8, bottom: 2, trailing: 0))
                 ForEach(browsedUsers, id: \.self) { user in
                     SettingsNavRow(icon: "person.fill", title: user, isSelected: section == .browse(user), id: "dl-nav-browse-\(user)") {
@@ -143,7 +143,7 @@ struct DownloadsView: View {
                 }
             }
             if !store.settings.starredUsers.isEmpty {
-                Text("starred").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
+                Text("Starred").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
                     .padding(EdgeInsets(top: 12, leading: 8, bottom: 2, trailing: 0))
                 ForEach(Array(store.settings.starredUsers.prefix(12)), id: \.self) { user in
                     SettingsNavRow(icon: "star.fill", title: user, isSelected: section == .browse(user), id: "dl-nav-starred-\(user)") {
@@ -500,9 +500,9 @@ private struct TransferGroupView: View {
     private func statusColor(_ g: TransferGroup) -> Color { g.allFinished && !g.failed.isEmpty ? skin.accent.opacity(0.9) : skin.textSecondary }
 
     private func status(_ g: TransferGroup) -> String {
-        if g.moving { return upload ? "sending" : "\(Int(g.progress * 100))%" }
+        if g.moving { return upload ? "Sending" : "\(Int(g.progress * 100))%" }
         if g.allDone { return "done" }
-        if g.allFinished { return g.failed.count == g.transfers.count ? "failed" : "\(g.failed.count) failed" }
+        if g.allFinished { return g.failed.count == g.transfers.count ? "Failed" : "\(g.failed.count) failed" }
         let places = g.unfinished.compactMap { t -> Int? in if case .remoteQueued(let p) = t.state { return p } else { return nil } }
         if let first = places.filter({ $0 > 0 }).min() { return "their queue #\(first)" }
         if !places.isEmpty { return "their queue" }
@@ -891,7 +891,7 @@ struct SharingPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             LibraryHeader(title: "Sharing", subtitle: subtitle) {
-                if store.indexingShares { Text("indexing").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary) }
+                if store.indexingShares { Text("Indexing").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary) }
             }
             if store.settings.sharesNothing {
                 LibraryGroupBox(title: "not sharing") {
@@ -902,9 +902,9 @@ struct SharingPage: View {
                 }
             }
             LibraryGroupBox(title: "shared folders") {
-                SettingsToggleRow(title: "Download folder", subtitle: "Completed downloads.", isOn: store.binding(\.shareDownloads),
+                SettingsToggleRow(title: "Download folder", subtitle: nil, isOn: store.binding(\.shareDownloads),
                                   id: "dl-share-download-folder")
-                SettingsToggleRow(title: "Library folders", subtitle: "All folders in the i2s library.", isOn: store.binding(\.shareLibrary),
+                SettingsToggleRow(title: "Library folders", subtitle: nil, isOn: store.binding(\.shareLibrary),
                                   id: "dl-share-library")
                 ForEach(store.settings.extraShares, id: \.self) { path in
                     HStack {

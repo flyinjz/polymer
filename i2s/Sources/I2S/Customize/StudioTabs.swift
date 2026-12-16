@@ -1,4 +1,4 @@
-// The studio's Elements, Theme, Window and Files tabs (Style is StudioStyleTab.swift).
+// The hot bar's Layers list, Theme popover and the ⋯ popover's looks and files.
 import Polymer
 
 // MARK: Elements
@@ -15,7 +15,7 @@ struct ElementsList: View {
             ForEach(0..<layout.columns.count) { k in
                 let column = layout.columns[k]
                 Text("Column \(k + 1) · \(layout.isFlexible(k) ? "Stretches" : column.width.map { "\(Int($0)) pt" } ?? "Default width")")
-                    .font(ui.label).foregroundStyle(ui.theme.colors.textMuted).frame(height: 22)
+                    .font(ui.value).foregroundStyle(ui.theme.colors.textMuted).frame(height: 24)
                 ForEach(column.panes, id: \.self) { p in
                     ElementRow(store: store, ui: ui, e: p.element, indent: 12, hidden: layout.hidden.contains(p))
                 }
@@ -45,7 +45,7 @@ private struct ElementRow: View {
         let isHidden = hidden ?? c.isHidden
         let customized = !store.style(e).isEmpty || !c.isDefault
         HStack(spacing: 6) {
-            Text(e.label.capitalizedFirst).font(ui.field).foregroundStyle(isHidden ? ui.theme.colors.textMuted : ui.theme.colors.textPrimary).lineLimit(1)
+            Text(e.label.capitalizedFirst).font(ui.text).foregroundStyle(isHidden ? ui.theme.colors.textMuted : ui.theme.colors.textPrimary).lineLimit(1)
             if customized { ui.theme.colors.accent.frame(width: 5, height: 5) }
             Spacer()
             Text(isHidden ? "\u{F0209}" : "\u{F0208}").font(ui.fonts.iconSmall)
@@ -56,7 +56,7 @@ private struct ElementRow: View {
                 .help(isHidden ? "Show" : "Hide")
                 .accessibilityIdentifier("show-\(e.rawValue)")
         }
-        .padding(EdgeInsets(top: 0, leading: indent + 8, bottom: 0, trailing: 2))
+        .padding(EdgeInsets(top: 0, leading: indent + 6, bottom: 0, trailing: 2))
         .frame(height: 26)
         .background(selected ? ui.theme.colors.accent.opacity(0.16) : Color(white: 0, opacity: 0.0001))
         .overlay(HStack(spacing: 0) { (selected ? ui.theme.colors.accent : .clear).frame(width: 2); Spacer() })
@@ -78,40 +78,35 @@ struct ThemePopover: View {
     let ui: InspectorUI
     @State private var everything = false
 
+    @State private var height = 400.0
+
     var body: some View {
         let t = themes.theme
         let accent = ui.theme.colors.accent
-        ScrollView { columns(t, accent) }.frame(height: 560)
-    }
-
-    @ViewBuilder private func columns(_ t: AppTheme, _ accent: Color) -> some View {
-        HStack(alignment: .top, spacing: 0) {
+        // One column, the sheet's width; long, it scrolls.
+        ScrollView {
             PopoverColumn(ui: ui) {
                 ThemeLibraryCard(themes: themes, ui: ui)
                 ThemeSwatches(theme: t)
-                    .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+                    .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
                 if let palette = themes.coverPalette {
                     CoverPaletteRow(palette: palette, ui: ui)
-                        .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+                        .padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
                 }
-                ui.button(everything ? "Fewer Colours" : "All Colours…") { withAnimation(.easeOut(duration: 0.15)) { everything.toggle() } }
-                    .padding(EdgeInsets(top: 16, leading: 0, bottom: 0, trailing: 0))
-            }
-            ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
-            PopoverColumn(ui: ui) {
                 ThemeSection(part: .accent, t: t, accent: accent, themes: themes, ui: ui)
                 ThemeSection(part: .backdrop, t: t, accent: accent, themes: themes, ui: ui)
                 ThemeSection(part: .glass, t: t, accent: accent, themes: themes, ui: ui)
-            }
-            if everything {
-                ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
-                PopoverColumn(ui: ui) {
+                if everything {
                     ThemeSection(part: .surfaces, t: t, accent: accent, themes: themes, ui: ui)
                     ThemeSection(part: .text, t: t, accent: accent, themes: themes, ui: ui)
                     ThemeSection(part: .shape, t: t, accent: accent, themes: themes, ui: ui)
                 }
+                ui.button(everything ? "Fewer Colours" : "All Colours") { everything.toggle() }
+                    .padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
             }
+            .onSizeChange { s in if abs(s.height - height) > 0.5 { height = s.height } }
         }
+        .frame(width: TweakSheet.width, height: min(height + 8, 600))
     }
 }
 
@@ -163,14 +158,14 @@ private struct ThemeSection: View, Equatable {
         ui.row("source") {
             ui.segments([(AppTheme.AccentMode.cover, "from the cover"), (.fixed, "fixed")], selected: t.accentMode) { m in themes.edit { $0.accentMode = m } }
         }
-        ui.row(t.accentMode == .cover ? "accent until a cover plays" : "accent") { color(\.colors.accent, "accent") }
+        ui.row("accent") { color(\.colors.accent, "accent") }
         ui.row("text on accent") { color(\.colors.accentText, "accent-text") }
         ui.row("cover tint") { slider(\.glass.coverTint, 0...1, "tint", step: 0.05, text: ui.percent(t.glass.coverTint)) }
     }
 
     @ViewBuilder private var backdropRows: some View {
         ui.section("backdrop", id: "theme-backdrop")
-        ui.row("behind the panes") {
+        ui.row("style") {
             ui.segments([(AppTheme.BackdropMode.art, "cover art"), (.solid, "solid")], selected: t.backdrop) { m in themes.edit { $0.backdrop = m } }
         }
         ui.row("background") { color(\.colors.background, "background") }
@@ -244,28 +239,28 @@ private struct ThemeLibraryCard: View {
     var body: some View {
         let t = themes.theme
         let isSaved = themes.saved.contains { $0.name == t.name }
-        let entries: [MenuEntry] = [.header("presets")]
+        let entries: [MenuEntry] = [.header("Presets")]
             + AppTheme.presets.map { p in .action(p.name, checked: p == t) { themes.apply(p) } }
-            + (themes.saved.isEmpty ? [] : [.divider, .header("your themes")]
+            + (themes.saved.isEmpty ? [] : [.divider, .header("Your themes")]
                 + themes.saved.map { s in .action(s.name, checked: s == t) { themes.apply(s) } })
+            + (isSaved ? [.divider, .action("Delete “\(t.name)”") { themes.deleteSaved(t.name) }] : [])
         VStack(alignment: .leading, spacing: 0) {
-            ui.row("theme") {
+            ui.sheetSection("Theme", id: "theme-library")
+            Group {
                 if editing {
                     PolymerTextField("Theme name", text: $name) { themes.renameCurrent(name); editing = false }
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("theme-name")
                 } else {
-                    ui.menu(t.name, note: isSaved ? (themes.saved.first { $0.name == t.name } == t ? "saved" : "edited")
+                    ui.menu(t.name, note: isSaved ? (themes.saved.first { $0.name == t.name } == t ? "Saved" : "Edited")
                             : AppTheme.presets.contains(t) ? "Preset" : "Unsaved",
                             id: "themes", entries)
                 }
             }
-            HStack(spacing: 6) {
-                ui.button("Save", prominent: !isSaved || themes.saved.first { $0.name == t.name } != t) { themes.saveCurrent() }
-                ui.button("Duplicate") { themes.duplicateCurrent() }
-                ui.button(editing ? "Cancel" : "Rename") { name = t.name; editing.toggle() }
-                ui.button("Reset", enabled: t != AppTheme()) { themes.apply(AppTheme()) }
-                ui.button("Delete", enabled: isSaved) { themes.deleteSaved(t.name) }
+            HStack(spacing: 4) {
+                ui.button("Save", prominent: !isSaved || themes.saved.first { $0.name == t.name } != t, stretch: true) { themes.saveCurrent() }
+                ui.button("Duplicate", stretch: true) { themes.duplicateCurrent() }
+                ui.button(editing ? "Cancel" : "Rename", stretch: true) { name = t.name; editing.toggle() }
             }
             .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
         }
@@ -371,75 +366,70 @@ struct FilesTab: View {
 
     var body: some View {
         PopoverColumn(ui: ui) {
-            ui.section("looks", id: "workspaces", help: "A look keeps the pane layout, type, spacing and every part's style. Themes are saved in Theme.")
-            HStack(spacing: 8) {
+            ui.sheetSection("Looks", id: "workspaces", help: "A look keeps the pane layout, type, spacing and every part's style.")
+            HStack(spacing: 6) {
                 PolymerTextField("Name this look", text: $name) { save() }
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("workspace-name")
                 ui.button("Save", enabled: !name.trimmingSpaces.isEmpty, prominent: true) { save() }
             }
-            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
             ForEach(store.engine.workspaceNames, id: \.self) { n in
-                HStack(spacing: 8) {
-                    Text(n).font(ui.field).foregroundStyle(store.engine.activeWorkspace == n ? ui.theme.colors.accent : ui.theme.colors.textPrimary)
+                HStack(spacing: 6) {
+                    Text(n).font(ui.text).foregroundStyle(store.engine.activeWorkspace == n ? ui.theme.colors.accent : ui.theme.colors.textPrimary)
                         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     ui.button("Apply") { store.applyWorkspace(n) }
                     ui.button("Delete") { store.deleteWorkspace(n) }
                 }
-                .frame(height: 30)
+                .frame(height: InspectorUI.rowHeight)
                 .accessibilityIdentifier("workspace-\(n)")
             }
-        }
-        ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
-        PopoverColumn(ui: ui) {
-            ui.section("styles", id: "style-files", help: "Every style, the layout and saved looks as JSON. i2s and meimei files import.")
-            HStack(spacing: 8) {
-                ui.button("Export…") {
-                    Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Styles", suggestedName: "i2s-styles.json")) { path in
-                        guard let path else { return }
-                        message = store.exportFile(path) ? "Styles exported." : "Could not write \(Path.fileName(path))."
-                    }
-                }
-                ui.button("Import…") {
-                    Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Styles", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
-                        guard let path = paths.first else { return }
-                        message = store.importFile(path) ?? "Styles imported."
-                    }
-                }
-            }
-            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
 
-            ui.section("theme", id: "theme-files", help: "The active theme as JSON. Importing makes it active; a theme.json adds its saved themes.")
-            HStack(spacing: 8) {
-                ui.button("Export…") {
-                    Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Theme", suggestedName: "\(themes.theme.name).json")) { path in
-                        guard let path else { return }
-                        message = (try? Platform.files.writeAtomically(Array(themes.exportJSON().pretty.utf8), to: path)) != nil
-                            ? "Theme exported." : "Could not write \(Path.fileName(path))."
-                    }
-                }
-                ui.button("Import…") {
-                    Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Theme", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
-                        guard let path = paths.first else { return }
-                        guard let bytes = try? Platform.files.read(path), let json = try? JSON.parse(bytes) else {
-                            message = "\(Path.fileName(path)) is not JSON."
-                            return
+            ui.sheetSection("Files", id: "style-files", help: "Styles and themes as JSON. i2s and meimei files import.")
+            ui.prop("Styles") {
+                HStack(spacing: 4) {
+                    ui.button("Export…", stretch: true) {
+                        Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Styles", suggestedName: "i2s-styles.json")) { path in
+                            guard let path else { return }
+                            message = store.exportFile(path) ? "Styles exported." : "Could not write \(Path.fileName(path))."
                         }
-                        message = themes.importJSON(json) ?? "Theme imported."
+                    }
+                    ui.button("Import…", stretch: true) {
+                        Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Styles", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
+                            guard let path = paths.first else { return }
+                            message = store.importFile(path) ?? "Styles imported."
+                        }
                     }
                 }
             }
-            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
-            if let message {
-                Text(message).font(ui.label).foregroundStyle(ui.theme.colors.textSecondary)
-                    .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+            ui.prop("Theme") {
+                HStack(spacing: 4) {
+                    ui.button("Export…", stretch: true) {
+                        Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Theme", suggestedName: "\(themes.theme.name).json")) { path in
+                            guard let path else { return }
+                            message = (try? Platform.files.writeAtomically(Array(themes.exportJSON().pretty.utf8), to: path)) != nil
+                                ? "Theme exported." : "Could not write \(Path.fileName(path))."
+                        }
+                    }
+                    ui.button("Import…", stretch: true) {
+                        Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Theme", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
+                            guard let path = paths.first else { return }
+                            guard let bytes = try? Platform.files.read(path), let json = try? JSON.parse(bytes) else {
+                                message = "\(Path.fileName(path)) is not JSON."
+                                return
+                            }
+                            message = themes.importJSON(json) ?? "Theme imported."
+                        }
+                    }
+                }
             }
-        }
-        ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
-        PopoverColumn(ui: ui) {
-            ui.section("everything", id: "everything", help: "Undo brings it all back. The theme stays.")
-            ui.button("Reset All Styles and Layout", enabled: !store.engine.document.isEmpty) { store.resetAll() }
-                .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+            if let message {
+                Text(message).font(ui.value).foregroundStyle(ui.theme.colors.textSecondary)
+                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+            }
+
+            ui.hairline.frame(height: 1).padding(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
+            ui.button("Reset All Styles and Layout", enabled: !store.engine.document.isEmpty, stretch: true) { store.resetAll() }
+                .help("Undo brings it all back. The theme stays.")
         }
     }
 

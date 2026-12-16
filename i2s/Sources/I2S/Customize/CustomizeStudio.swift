@@ -51,26 +51,12 @@ extension InspectorTab {
 extension InspectorUI {
     /// A section's title with, when it holds changes, a Reset for just that section.
     func section(_ title: String, id: String, help: String? = nil, reset: (@MainActor () -> Void)? = nil) -> some View {
-        HStack(spacing: 6) {
-            Text(title.capitalizedFirst).font(bold).foregroundStyle(theme.colors.textPrimary)
-            if let help { helpMark(help) }
-            Spacer()
-            if let reset {
-                Text("Reset").font(label).foregroundStyle(theme.colors.accent)
-                    .onTapGesture { reset() }
-                    .accessibilityIdentifier("reset-\(id)")
-            }
-        }
-        .padding(EdgeInsets(top: 18, leading: 0, bottom: 2, trailing: 0))
-        .overlay(theme.colors.border.frame(height: 1).frame(maxHeight: .infinity, alignment: .top).padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0)))
+        sheetSection(title.capitalizedFirst, id: id, help: help, reset: reset)
     }
 
     /// A switch with its description on the left.
     func toggleRow(_ text: String, _ on: Bool, id: String, _ set: @escaping @MainActor (Bool) -> Void) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(text.capitalizedFirst).font(self.text).foregroundStyle(theme.colors.textSecondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            toggle(on, id: id, set)
-        }
+        propSwitch(text.capitalizedFirst, on, id: id, set)
     }
 
     /// `action` when `on`, else nil (a section's Reset shows only when it has something to reset).

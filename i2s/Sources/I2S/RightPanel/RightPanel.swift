@@ -38,7 +38,7 @@ struct RightPanel: View {
                 }
                 .padding(EdgeInsets(top: 10, leading: 11.5, bottom: 0, trailing: 17))
                 HStack(spacing: 0) {
-                    Text("playlists").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
+                    Text("Playlists").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
                         .element(.sectionLabels)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(PanelGlyph.plus).font(type.icon(15)).foregroundStyle(theme.colors.textMuted)

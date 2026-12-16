@@ -173,7 +173,7 @@ struct SpecRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(label).styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary).frame(width: 110, alignment: .leading)
+            Text(label.capitalizedFirst).styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary).frame(width: 110, alignment: .leading)
             Text(value).styledFont(TypeScale.body).foregroundStyle(skin.textSecondary)
             Spacer(minLength: 8)
             if let tag { LibraryTag(text: tag, accent: tagAccent) }

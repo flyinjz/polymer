@@ -74,7 +74,7 @@ struct SoulseekSetupView: View {
 
     private var rail: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("setup")
+            Text("Setup")
                 .styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
                 .padding(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 0))
             ForEach(Step.allCases, id: \.self) { s in
@@ -176,15 +176,14 @@ struct SoulseekSetupView: View {
 
     private var network: some View {
         Group {
-            LibraryHeader(title: "Network",
-                          subtitle: "How Raven reaches Soulseek. Set this before signing in; no connection is made until the account step.")
+            LibraryHeader(title: "Network", help: "How i2s reaches Soulseek. No connection is made until the account step.")
             NetworkForm(store: store)
         }
     }
 
     private var account: some View {
         Group {
-            LibraryHeader(title: "Account", subtitle: "Register a new account or sign in with an existing one.")
+            LibraryHeader(title: "Account")
             if !isSignedIn {
                 ChoiceChips(options: [("Register", nil), ("Sign In", nil)], selected: registering ? 0 : 1, id: "dl-setup-mode") {
                     if !working { registering = $0 == 0; error = nil }
@@ -248,7 +247,7 @@ struct SoulseekSetupView: View {
 
     private var location: some View {
         Group {
-            LibraryHeader(title: "Location", subtitle: "Completed downloads are saved to this folder.")
+            LibraryHeader(title: "Download folder")
             LibraryGroupBox(title: "download folder") {
                 HStack(spacing: 12) {
                     DLGlyph("downloads", size: 13).foregroundStyle(skin.textSecondary)
@@ -275,8 +274,7 @@ struct SoulseekSetupView: View {
 
     private var sharingStep: some View {
         Group {
-            LibraryHeader(title: "Sharing",
-                          subtitle: "Many users upload only to peers who share files. Sharing the download folder is the common configuration.")
+            LibraryHeader(title: "Sharing", help: "Many users upload only to peers who share files.")
             VStack(spacing: 6) {
                 option(.downloads, "Download folder", "Completed downloads are shared.", tag: "recommended", id: "downloads")
                 option(.downloadsAndLibrary, "Download folder and library", "Includes every folder in the i2s library.", tag: nil, id: "library")
@@ -317,7 +315,7 @@ struct SoulseekSetupView: View {
 
     private var review: some View {
         Group {
-            LibraryHeader(title: "Review", subtitle: "These settings can be changed later under Account and Sharing.")
+            LibraryHeader(title: "Review")
             LibraryGroupBox(title: "configuration") {
                 SpecRow(label: "account", value: store.settings.username, tag: store.status.label, tagAccent: store.status == .online)
                 SpecRow(label: "location", value: DLTime.tilde(store.settings.downloadFolder))

@@ -36,14 +36,14 @@ struct CustomizeHotBar: View {
                 LayoutPopover(store: store, settings: settings, ui: ui)
             }
             HotButton(ui: ui, glyph: TweakIcon.buttons, id: "hot-buttons", help: "Buttons: fill, content and size") {
-                PopoverColumn(ui: ui, width: 340) {
+                PopoverColumn(ui: ui, width: 360) {
                     ui.sheetSection("Buttons", id: "buttons")
                     ButtonSettingsEditor(settings: settings)
                 }
             }
             HotButton(ui: ui, glyph: TweakIcon.window, id: "hot-window-buttons", help: "Window buttons",
                       reset: ui.when(WindowControlSettingsEditor.isCustomized(settings.data)) { WindowControlSettingsEditor.reset(settings) }) {
-                PopoverColumn(ui: ui, width: 440) {
+                PopoverColumn(ui: ui, width: 380) {
                     ui.sheetSection("Window buttons", id: "window-buttons")
                     WindowControlSettingsEditor(settings: settings)
                 }
@@ -55,7 +55,7 @@ struct CustomizeHotBar: View {
                 }, width: 220)
             }
             HotButton(ui: ui, glyph: TweakIcon.more, id: "hot-more", help: "Looks, files and reset") {
-                HStack(alignment: .top, spacing: 0) { FilesTab(store: store, themes: themes, ui: ui) }
+                FilesTab(store: store, themes: themes, ui: ui)
             }
             Divider(ui)
             square(ui, TweakIcon.undo, "Undo (⌘Z)", enabled: store.canUndoAll, id: "customize-undo") { store.undoAll() }
@@ -157,7 +157,7 @@ struct LayersPopover: View {
                 if let first = CustomElement.search(store.search).first { store.reveal(first) }
             }
             .frame(maxWidth: .infinity)
-            .padding(EdgeInsets(top: 12, leading: 16, bottom: 4, trailing: 16))
+            .padding(EdgeInsets(top: 12, leading: InspectorUI.inset, bottom: 2, trailing: InspectorUI.inset))
             .accessibilityIdentifier("studio-search")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -167,15 +167,15 @@ struct LayersPopover: View {
                         SearchResults(store: store, ui: ui)
                     }
                 }
-                .padding(EdgeInsets(top: 0, leading: 16, bottom: 14, trailing: 16))
+                .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 10, trailing: InspectorUI.inset))
             }
             .frame(height: 440)
         }
-        .frame(width: InspectorUI.width + 32)
+        .frame(width: TweakSheet.width)
     }
 }
 
-/// The window's typeface (as tiles, each in its own face) and text size.
+/// The window's typeface (each family in its own face) and text size.
 private struct TypePopover: View {
     let store: CustomizeStore
     let ui: InspectorUI
@@ -183,11 +183,15 @@ private struct TypePopover: View {
     var body: some View {
         let t = store.tokens
         PopoverColumn(ui: ui) {
-            ui.sheetSection("Typeface", id: "typeface", reset: ui.when(t.typeface != nil) { store.setTokens { $0.typeface = nil } })
-            FontTiles(ui: ui, current: t.typeface, base: .plexSans, id: "typeface") { f in store.setTokens { $0.typeface = f } }
-            ui.sheetSection("Text size", id: "text-scale", reset: ui.when(t.textScale != 1) { store.setTokens { $0.textScale = 1 } })
-            ui.iconSlider(TweakIcon.size, "Text size", t.textScale, DesignTokens.textScaleRange, text: ui.percent(t.textScale), id: "text-scale",
+            ui.sheetSection("Typeface", id: "typeface", reset: ui.when(t.typeface != nil || t.textScale != 1) {
+                store.setTokens { $0.typeface = nil; $0.textScale = 1 }
+            })
+            FontList(ui: ui, current: t.typeface, base: .plexSans, id: "typeface") { f in store.setTokens { $0.typeface = f } }
+                .padding(EdgeInsets(top: 0, leading: -6, bottom: 4, trailing: -6))
+            ui.hairline.frame(height: 1)
+            ui.propSlider("Text size", t.textScale, DesignTokens.textScaleRange, text: ui.percent(t.textScale), id: "text-scale",
                           { v in store.setTokens(coalesce: "text-scale") { $0.textScale = (v * 100).rounded() / 100 } }, ended: { store.engine.endGesture() })
+                .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
         }
     }
 }
@@ -201,20 +205,21 @@ private struct LayoutPopover: View {
     var body: some View {
         let t = store.tokens
         PopoverColumn(ui: ui) {
-            ui.sheetSection("Presets", id: "presets")
-            IconSegments(ui: ui, TokenPreset.allCases.map { ($0, $0.title, $0.title) }, selected: TokenPreset.allCases.first { $0.tokens(t) == t },
-                         isText: true, id: "preset") { p in store.setTokens { $0 = p.tokens($0) } }
-            ui.sheetSection("Density", id: "density", help: "Row height, bar height and type size.")
-            IconSegments(ui: ui, LayoutDensity.allCases.map { ($0, $0.label, $0.label) }, selected: settings.data.density, isText: true,
-                         id: "density") { settings.data.density = $0 }
-            ui.sheetSection("Panes", id: "tokens-grid", help: "Drag a pane by its grip to move it; drag its edge to resize.",
-                            reset: ui.when(t.gap != DesignTokens().gap || store.layout != .standard) {
-                                store.setTokens { $0.gap = DesignTokens().gap }; store.setLayout(nil)
-                            })
-            ui.iconSlider(TweakIcon.width, "Gap between panes", t.gap, DesignTokens.gapRange, step: 1, text: "\(Int(t.gap)) pt", id: "gap",
+            ui.sheetSection("Layout", id: "tokens-grid", reset: ui.when(t.gap != DesignTokens().gap || store.layout != .standard) {
+                store.setTokens { $0.gap = DesignTokens().gap }; store.setLayout(nil)
+            })
+            ui.propMenu("Preset", [(TokenPreset?.none, "Custom")] + TokenPreset.allCases.map { (Optional($0), $0.title) },
+                        selected: TokenPreset.allCases.first { $0.tokens(t) == t }, id: "preset") { p in
+                if let p { store.setTokens { $0 = p.tokens($0) } }
+            }
+            ui.propMenu("Density", LayoutDensity.allCases.map { ($0, $0.label) }, selected: settings.data.density, id: "density") {
+                settings.data.density = $0
+            }
+            ui.propSlider("Gap", t.gap, DesignTokens.gapRange, step: 1, text: "\(Int(t.gap)) pt", id: "gap",
                           { v in store.setTokens(coalesce: "gap") { $0.gap = v.rounded() } }, ended: { store.engine.endGesture() })
-            ui.button("Reset Pane Layout", enabled: store.layout != .standard) { store.setLayout(nil) }
-                .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+            ui.prop("Panes", help: "Drag a pane by its grip to move it; drag its edge to resize it.") {
+                ui.button("Reset Pane Layout", enabled: store.layout != .standard) { store.setLayout(nil) }
+            }
         }
     }
 }
@@ -222,13 +227,14 @@ private struct LayoutPopover: View {
 /// A popover column: the inspector's width, its own padding.
 struct PopoverColumn<Content: View>: View {
     let ui: InspectorUI
-    var width = InspectorUI.width
+    /// The popover's whole width (the sheet's, unless it needs more).
+    var width = TweakSheet.width
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16))
-            .frame(width: width + 32, alignment: .topLeading)
+            .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 10, trailing: InspectorUI.inset))
+            .frame(width: width, alignment: .topLeading)
     }
 }
 
@@ -259,7 +265,7 @@ struct GlassPopover<Content: View>: View {
 extension View {
     /// Opens `content` under the view on a click, in glass. A popover stays while its controls are
     /// used (`menu`: it closes after a pick, as a menu does).
-    func studioPopover<C: View>(menu: Bool = false, @ViewBuilder _ content: @escaping () -> C) -> some View {
+    func studioPopover<C: View>(menu: Bool = false, closesOnTap: Bool? = nil, @ViewBuilder _ content: @escaping () -> C) -> some View {
         popupMenu {
             // The popover is Customize's own tool, not a part of the window to style: its
             // controls take clicks while customizing.
@@ -269,6 +275,6 @@ extension View {
             .environment(\.customizeState, nil)
         }
         .environment(\.drawsMenuSurface, false)
-        .environment(\.menuClosesOnTap, menu)
+        .environment(\.menuClosesOnTap, closesOnTap ?? menu)
     }
 }

@@ -219,7 +219,7 @@ enum ProfileSelfTests {
         p.expect(all.topAlbums.first.map { r in albums.contains { $0.key == r.target && $0.coverKey == r.cover } } == true,
                  "profile: a ranked album opens the library's album and shows its cover")
         p.expect(all.milestones.map(\.number) == [1, 100, 1_000] && all.nextMilestone == 10_000, "profile: milestones (\(all.milestones.map(\.number)))")
-        p.expect(Fmt.change(110, 100) == "+10% vs before" && Fmt.change(90, 100) == "\u{2212}10% vs before" && Fmt.change(0, 0) == "same as before"
+        p.expect(Fmt.change(110, 100) == "+10% vs before" && Fmt.change(90, 100) == "\u{2212}10% vs before" && Fmt.change(0, 0) == "Same as before"
                  && Fmt.ordinal(1_000) == "1,000th" && Fmt.duration(3_700) == "1 h 1 min" && Fmt.hour(0) == "12 AM" && Fmt.hour(18) == "6 PM",
                  "profile: number and time formats")
         return p.list

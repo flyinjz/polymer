@@ -36,7 +36,7 @@ private struct LyricsContent: View {
     private var header: some View {
         let type = Self.type
         return HStack(spacing: 8) {
-            Text("lyrics").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
+            Text("Lyrics").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
                 .element(.sectionLabels)
             Spacer()
         }
@@ -68,11 +68,8 @@ private struct LyricsEmptyState: View, Equatable {
                     }
                 }
                 .buttonStyle(.polymerSecondary)
-                .help("Search LRCLIB and lyrics.ovh for lyrics")
+                .help("Searches LRCLIB and lyrics.ovh. A matching .lrc next to the audio file also works.")
                 .accessibilityIdentifier("lyrics-search")
-                Text("Or put a matching .lrc next to the audio file.").styledFont(type.mono(10.5))
-                    .foregroundStyle(theme.colors.textMuted).multilineTextAlignment(.center)
-                    .padding(horizontal: 20)
             }
         }
         .element(.lyricsText)
@@ -207,10 +204,10 @@ private struct SyncedLine: View, Equatable {
 enum LyricsMenu {
     static func entries(player: Player, store: LyricsStore, line: LyricLine, count: Int, offset: Double, play: @escaping @MainActor () -> Void,
                         customize: CustomizeStore?) -> [MenuEntry] {
-        let timing = offset == 0 ? "in sync with the file" : signed(offset)
+        let timing = offset == 0 ? "In sync with the file" : signed(offset)
         var out: [MenuEntry] = [
             .header(line.text.isEmpty ? "♪" : line.text),
-            .header("line \(line.id + 1) of \(count)"),
+            .header("Line \(line.id + 1) of \(count)"),
             .action("Play from Here", shortcut: Lyrics.time(line.time), play),
             .action("Copy Line") { copy(line.text) },
             .divider,

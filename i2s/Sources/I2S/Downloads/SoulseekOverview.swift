@@ -172,7 +172,7 @@ struct SoulseekLegalView: View {
                 WindowDragArea {
                     HStack(spacing: 12) {
                         if settings?.data.systemWindowFrame != true { WindowSquares(closeOnly: true, prefix: "legal") }
-                        Text("legal and compliance").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
+                        Text("Legal and compliance").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
                         Spacer()
                     }
                     .padding(EdgeInsets(top: 0, leading: TitleBand.controlsLeading, bottom: 0, trailing: 0))
@@ -300,7 +300,7 @@ struct NetworkForm: View {
                     } else {
                         SpecRow(label: "endpoint", value: store.settings.tunnelEndpoint)
                         SpecRow(label: "address", value: store.settings.tunnelAddress)
-                        SpecRow(label: "status", value: tunnelStatus, tag: store.tunnelPort == nil ? "down" : "up", tagAccent: store.tunnelPort != nil)
+                        SpecRow(label: "status", value: tunnelStatus, tag: store.tunnelPort == nil ? "Down" : "Up", tagAccent: store.tunnelPort != nil)
                         SpecRow(label: "storage", value: "Configuration and private key in memory for this session")
                     }
                     if let tunnelMessage {

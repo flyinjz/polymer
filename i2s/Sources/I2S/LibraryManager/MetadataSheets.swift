@@ -256,7 +256,7 @@ private struct DuplicateReviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Your library has the same song or album more than once, and every copy's file is still on disk. Tick the copies to keep; the rest leave the library. No files are deleted. Copies whose files are gone are handled in Library → Missing, not here.")
+                Text("Tick the copies to keep. The rest leave the library; no files are deleted.")
                     .styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textSecondary)
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(manager.pendingDuplicates) { group in groupCard(group) }

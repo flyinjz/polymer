@@ -43,10 +43,10 @@ final class PlaylistDraft {
         return existing.isSmart ? "Edit Smart Playlist" : "Rename Playlist"
     }
 
-    var subtitle: String {
-        if isSmart { return "Matches update automatically as your library changes." }
-        if !initialTrackIDs.isEmpty { return initialTrackIDs.count == 1 ? "Starts with 1 track." : "Starts with \(initialTrackIDs.count) tracks." }
-        return "Add tracks by dragging them onto it, or right-click \u{2192} Add to Playlist."
+    /// What the new playlist starts with; nothing otherwise.
+    var subtitle: String? {
+        if isSmart || initialTrackIDs.isEmpty { return nil }
+        return initialTrackIDs.count == 1 ? "Starts with 1 track." : "Starts with \(initialTrackIDs.count) tracks."
     }
 
     var limitValue: Int? { limitEnabled ? Int(limit).flatMap { $0 > 0 ? $0 : nil } : nil }
@@ -110,7 +110,7 @@ struct PlaylistEditorForm: View {
             HStack(spacing: 8) {
                 Text("Match").styledFont(DialogType.font(12)).foregroundStyle(skin.textSecondary)
                 EditorSegmented(options: [true, false], selection: Binding(get: { draft.matchAll }, set: { draft.matchAll = $0 }),
-                                label: { $0 ? "all rules" : "any rule" })
+                                label: { $0 ? "All rules" : "Any rule" })
                     .frame(width: 180)
             }
             VStack(spacing: 6) {
@@ -136,7 +136,7 @@ struct PlaylistEditorForm: View {
                     .frame(width: 52)
                     .disabled(!draft.limitEnabled)
                     .opacity(draft.limitEnabled ? 1 : 0.5)
-                Text("tracks").styledFont(DialogType.font(12)).foregroundStyle(draft.limitEnabled ? skin.textSecondary : skin.textTertiary)
+                Text("Tracks").styledFont(DialogType.font(12)).foregroundStyle(draft.limitEnabled ? skin.textSecondary : skin.textTertiary)
             }
         }
     }

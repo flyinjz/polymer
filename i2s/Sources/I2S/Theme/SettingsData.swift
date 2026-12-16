@@ -38,7 +38,7 @@ enum LayoutDensity: String, CaseIterable, Codable, Identifiable, Sendable {
 enum SidebarWidthMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case proportional, fixed
     var id: String { rawValue }
-    var label: String { self == .proportional ? "Proportional (scales with window)" : "Fixed width" }
+    var label: String { self == .proportional ? "Proportional" : "Fixed width" }
 }
 
 /// Optional library table columns. Title is always shown.
