@@ -1,5 +1,5 @@
 // The studio's small controls (rows, segments, sliders, toggles, buttons, menus, colour fields).
-// The studio itself is CustomizeStudio.swift; `CustomizeInspector` is its old name.
+// The controls inside the Customize hot bar's popovers (HotBar.swift).
 import Polymer
 
 /// Fonts, colours and the small controls every tab uses.

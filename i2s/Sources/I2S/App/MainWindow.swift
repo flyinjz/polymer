@@ -25,7 +25,7 @@ struct UIFonts {
 }
 
 /// The main window: top strip, player bar, the columns of panes and the status bar, a grid gap
-/// apart. Customize mode docks the inspector on the right and shows resize handles on the panes.
+/// apart. Customize mode puts its hot bar in the title strip and shows grips and resize handles on the panes.
 struct MainWindow: View {
     let player: Player
     let browser: Browser
@@ -49,13 +49,7 @@ struct MainWindow: View {
         ZStack(alignment: .topTrailing) {
             let d = settings.data
             VStack(spacing: t.gap) {
-                TopBar(fonts: fonts, sidebarVisible: $sidebarVisible, customize: customize)
-                if customize.isCustomizing {
-                    // The studio takes a band of the window; everything below moves down for it.
-                    CustomizeStudio(store: customize, fonts: fonts, themes: themes, settings: settings)
-                        .transition(AnyTransition.move(edge: .top).combined(with: .opacity)
-                            .animation(.spring(response: 0.3, dampingFraction: 0.9)))
-                }
+                TopBar(fonts: fonts, sidebarVisible: $sidebarVisible, customize: customize, themes: themes, settings: settings)
                 if d.playerBarPosition == .top { PlayerBar(player: player, fonts: fonts) }
                 PaneArea(player: player, browser: browser, fonts: fonts, customize: customize, settings: settings,
                          sidebarVisible: sidebarVisible)

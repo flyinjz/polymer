@@ -72,6 +72,30 @@ struct LazyVGridLibraryScreen: View {
     }
 }
 
+struct PopoverScreen: View {
+    let model: ContextMenuModel
+    let font: Font
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Open").font(font).frame(width: 80, height: 24)
+                .contentShape(Rectangle())
+                .popupMenu {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button { model.log.append("inc") } label: { Text("Inc").font(font) }
+                        Text("Sub").font(font).frame(width: 60, height: 20).contentShape(Rectangle())
+                            .popupMenu { Button { model.log.append("pick") } label: { Text("Pick").font(font) } }
+                            .environment(\.menuClosesOnTap, true)
+                    }
+                    .frame(width: 120, height: 80)
+                    .contentShape(Rectangle())
+                }
+                .environment(\.drawsMenuSurface, false)
+                .environment(\.menuClosesOnTap, false)
+            Color.clear.frame(width: 300, height: 200)
+        }
+    }
+}
+
 @Observable
 final class ContextMenuModel {
     var log: [String] = []
@@ -623,6 +647,49 @@ public let editingAndGridChecks: [Check] = [
         c.expect(cmTree.click(at: Point(x: 230, y: 150)), "outside click consumes event to dismiss")
         c.expect(!cmTree.hasOpenContextMenu, "menu dismissed by outside click")
         c.expectEqual(cmModel.bgTaps, 0, "outside dismiss click did not press background button")
+    },
+
+    Check("ui.popover") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        // A popover stays while its controls are used; a menu opened from it stacks on it and
+        // closes back to it; Escape and a click outside close it.
+        let model = ContextMenuModel()
+        let tree = ViewTree(PopoverScreen(model: model, font: font))
+        tree.update()
+        c.expect(tree.click(text: "Open") && tree.hasOpenContextMenu, "a click opens the popover")
+        c.expect(tree.click(text: "Inc") && model.log == ["inc"], "a button in the popover runs")
+        c.expect(tree.hasOpenContextMenu && tree.point(ofText: "Sub") != nil, "the popover stays after a tap inside it")
+        c.expect(tree.click(text: "Sub") && tree.point(ofText: "Pick") != nil, "a menu opens from inside the popover")
+        c.expect(tree.point(ofText: "Inc") != nil, "the popover is still there under the menu")
+        c.expect(tree.click(text: "Pick") && model.log == ["inc", "pick"], "the stacked menu's item runs")
+        c.expect(tree.hasOpenContextMenu && tree.point(ofText: "Pick") == nil && tree.point(ofText: "Inc") != nil,
+                 "picking closes the menu back to the popover")
+        _ = tree.click(text: "Sub")
+        c.expect(tree.click(text: "Inc") && model.log == ["inc", "pick", "inc"] && tree.point(ofText: "Pick") == nil,
+                 "a click on the popover under a menu closes the menu and reaches the popover")
+        c.expect(tree.key("escape") && !tree.hasOpenContextMenu, "Escape closes the popover")
+        _ = tree.click(text: "Open"); _ = tree.click(text: "Sub")
+        c.expect(tree.click(at: Point(x: 280, y: 200)) && !tree.hasOpenContextMenu, "a click outside closes the menu and the popover")
+
+        // A stack with room for every child's full width gives each its full width, even a wide
+        // child that is less flexible than a narrow one (equal shares used to cut it).
+        let fit = ViewTree(HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Color.white.frame(width: 100, height: 10)
+                    Text("ab").font(font).lineLimit(1).accessibilityIdentifier("short")
+                }
+                Text("Hello there").font(font).lineLimit(1)
+            }
+            Spacer()
+        })
+        fit.proposedSize = ProposedViewSize(Size(width: 400, height: 40))
+        fit.update()
+        let alone = ViewTree(Text("ab").font(font).lineLimit(1).accessibilityIdentifier("short"))
+        alone.update()
+        let full = alone.accessibilityTree().find(id: "short")?.frame.width ?? 0
+        let got = fit.accessibilityTree().find(id: "short")?.frame.width ?? -1
+        c.expect(full > 0 && abs(got - full) < 0.5, "the wide, less flexible child is cut: \(got) of \(full)")
     },
 
     Check("ui.accessibility") { c in

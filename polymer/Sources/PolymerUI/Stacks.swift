@@ -131,11 +131,16 @@ final class StackNode: Node {
         }
         // Flexibility: how much a child can grow between its smallest and largest size.
         let loSizes = items.map { main($0.measure(proposal(main: 0, cross: crossP))) }
-        let flex = items.enumerated().map { idx, c -> Double in
-            let hi = main(c.measure(proposal(main: .infinity, cross: crossP)))
-            return hi - loSizes[idx]
-        }
+        let hiSizes = items.map { main($0.measure(proposal(main: .infinity, cross: crossP))) }
+        let flex = items.indices.map { hiSizes[$0] - loSizes[$0] }
         var remaining = max(0, total - gaps)
+        // Room for every child at its largest, and none takes more when offered all of it (a
+        // field or a filling frame does): each gets its largest. Equal shares would cut a wide
+        // child that happens to be less flexible than a narrow one.
+        if hiSizes.allSatisfy(\.isFinite), hiSizes.reduce(0, +) <= remaining + 0.001 {
+            let all = items.map { $0.measure(proposal(main: remaining, cross: crossP)) }
+            if items.indices.allSatisfy({ abs(main(all[$0]) - hiSizes[$0]) < 0.001 }) { return all }
+        }
         var sizes = [Size](repeating: .zero, count: n)
 
         let hasPriorities = items.contains { $0.layoutPriority != 0 }

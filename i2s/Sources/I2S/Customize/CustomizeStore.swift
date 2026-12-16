@@ -5,7 +5,7 @@
 // shape (`styles` / `tokens` / `layout` / `workspaces`); unknown elements are skipped.
 //
 // STATUS (studio redesign, 2026-12-12):
-// Done: studio (CustomizeStudio.swift: Style/Elements/Theme/Window/Files, search, per-section reset),
+// Done: the hot bar (HotBar.swift: Layers, Style, Theme, Layout, the ⋯ menu; per-control reset),
 // per-element observation (StyleCell here, per-key cells in Polymer's CustomizeState), theme creator +
 // named themes + presets (Theme/ThemeLibrary.swift, theme.json v2 migrates), gradient/radius/tracking/shadow drawn.
 // 2026-12-12 gaps pass: themes/settings passed in, one ⌘Z/⇧⌘Z across style and theme edits (commands,

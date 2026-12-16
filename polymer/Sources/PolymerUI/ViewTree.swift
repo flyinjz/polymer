@@ -30,6 +30,13 @@ public final class ViewTree {
     var contextMenuRoot: Node?
     private var contextMenuAnchor: Point = .zero
     private weak var contextMenuSource: ContextMenuNode?
+    /// Menus under the open one: a menu opened from inside a popover stacks on it.
+    private var menuParents: [MenuLevel] = []
+    private struct MenuLevel {
+        let root: Node
+        let anchor: Point
+        weak var source: ContextMenuNode?
+    }
     /// The last frame: what it drew, its pixels and background.
     private var lastList: DisplayList?
     private var spareList: DisplayList?
@@ -174,19 +181,26 @@ public final class ViewTree {
     }
 
     private func layoutContextMenu() {
+        for m in menuParents { _ = place(m.root, at: m.anchor) }
         guard let menu = contextMenuRoot else { return }
         if let src = contextMenuSource, !src.isMounted {
             dismissContextMenu()
             return
         }
+        // A menu that shows itself elsewhere (PolymerDesign's popup layer) leaves nothing here.
+        if !place(menu, at: contextMenuAnchor) { dismissContextMenu() }
+    }
+
+    /// Places a menu at `anchor`, kept inside the window; false when it has no size.
+    private func place(_ menu: Node, at anchor: Point) -> Bool {
         let scale = environment.displayScale
         var ms = menu.measure(.unspecified)
-        // A menu that shows itself elsewhere (PolymerDesign's popup layer) leaves nothing here.
-        if ms.width <= 0 || ms.height <= 0 { dismissContextMenu(); return }
+        if ms.width <= 0 || ms.height <= 0 { return false }
         ms = Size(width: (ms.width * scale).rounded(.up) / scale, height: (ms.height * scale).rounded(.up) / scale)
-        let mx = max(0, min(contextMenuAnchor.x, max(0, size.width - ms.width)))
-        let my = max(0, min(contextMenuAnchor.y, max(0, size.height - ms.height)))
+        let mx = max(0, min(anchor.x, max(0, size.width - ms.width)))
+        let my = max(0, min(anchor.y, max(0, size.height - ms.height)))
         menu.place(Rect(origin: Point(x: mx, y: my), size: ms))
+        return true
     }
 
     /// Draws the tree into an image of the root's size at the display scale.
@@ -206,6 +220,7 @@ public final class ViewTree {
         list.removeAll()
         root?.draw(&list)
         if !state.leaving.isEmpty || state.drag != nil { state.drawOverlays(&list) }
+        for m in menuParents { m.root.draw(&list) }
         contextMenuRoot?.draw(&list)
         spareList = lastList
         lastList = list
@@ -222,6 +237,7 @@ public final class ViewTree {
         list.removeAll()
         root?.draw(&list)
         if !state.leaving.isEmpty || state.drag != nil { state.drawOverlays(&list) }
+        for m in menuParents { m.root.draw(&list) }
         contextMenuRoot?.draw(&list)
         if var canvas = frameCanvas, canvas.width == w, canvas.height == h, canvas.scale == scale,
            frameBackground == background, let old = lastList {
@@ -285,6 +301,7 @@ public final class ViewTree {
         update()
         var out = ""
         root?.dump(into: &out, depth: 0, focused: state.focused)
+        for m in menuParents { m.root.dump(into: &out, depth: 0, focused: state.focused) }
         contextMenuRoot?.dump(into: &out, depth: 0, focused: state.focused)
         return out
     }
@@ -370,11 +387,23 @@ public final class ViewTree {
         activeDrag = nil
         activeTextNode = nil
 
+        // A press outside the open menu closes it, and the menus it was opened from that the press
+        // is outside of too; a press on one of those goes on to it.
+        while contextMenuRoot != nil, contextMenuRoot?.hitTest(point) == nil, !menuParents.isEmpty,
+              menuParents.contains(where: { $0.root.hitTest(point) != nil }) {
+            dismissContextMenu()
+        }
+        var popoverHit: Node? = nil
         if let menu = contextMenuRoot {
             guard let hit = menu.hitTest(point) else {
-                dismissContextMenu()
+                dismissAllContextMenus()
                 return true
             }
+            // A popover's controls work as in the window: fields focus, sliders drag, menu
+            // buttons open on top of it.
+            if (menu as? ContextMenuContainerNode)?.closesOnTap == false { popoverHit = hit }
+        }
+        if let menu = contextMenuRoot, popoverHit == nil, let hit = menu.hitTest(point) {
             var n: Node? = hit
             pressedNode = nil
             while let node = n {
@@ -386,7 +415,7 @@ public final class ViewTree {
             return false
         }
 
-        let hit = root?.hitTest(point)
+        let hit = popoverHit ?? root?.hitTest(point)
         // A `.popupMenu` around the press (with no tap handler nearer) opens below its view.
         var m = hit
         while let node = m {
@@ -503,6 +532,7 @@ public final class ViewTree {
         let b = node as? TapNode
         if let b, b.isButton { setPressed(b, false) }
         let inMenu = contextMenuRoot.map { isDescendant(node, of: $0) } ?? false
+        let closes = (contextMenuRoot as? ContextMenuContainerNode)?.closesOnTap ?? true
         let hitRoot = inMenu ? contextMenuRoot : root
         // A button counts its whole label area; a tap handler only what it draws.
         let over: Bool
@@ -517,7 +547,7 @@ public final class ViewTree {
         } else {
             action()
         }
-        if inMenu { dismissContextMenu() }
+        if inMenu && closes { dismissContextMenu() }
         return true
     }
 
@@ -536,7 +566,7 @@ public final class ViewTree {
     @discardableResult
     public func secondaryClick(at point: Point) -> Bool {
         update()
-        dismissContextMenu()
+        dismissAllContextMenus()
         let hit = root?.hitTest(point)
         var n = hit
         while let node = n {
@@ -584,7 +614,13 @@ public final class ViewTree {
 
     private func openMenu(_ cm: ContextMenuNode, location: Point, anchor: Point) {
         guard let makeMenu = cm.makeMenu else { return }
-        dismissContextMenu()
+        if let open = contextMenuRoot, isDescendant(cm, of: open) {
+            menuParents.append(MenuLevel(root: open, anchor: contextMenuAnchor, source: contextMenuSource))
+            contextMenuRoot = nil
+            contextMenuSource = nil
+        } else {
+            dismissAllContextMenus()
+        }
         var env = cm.capturedEnvironment
         env.contextMenuLocation = location
         menuGeneration += 1
@@ -616,11 +652,21 @@ public final class ViewTree {
         return secondaryClick(at: p)
     }
 
-    /// Closes any currently open context menu overlay.
+    /// Closes the open context menu or popover; one it was opened from shows again.
     public func dismissContextMenu() {
         contextMenuRoot?.unmount()
         contextMenuRoot = nil
         contextMenuSource = nil
+        if let parent = menuParents.popLast() {
+            contextMenuRoot = parent.root
+            contextMenuAnchor = parent.anchor
+            contextMenuSource = parent.source
+        }
+    }
+
+    /// Closes every open menu and popover.
+    public func dismissAllContextMenus() {
+        while contextMenuRoot != nil { dismissContextMenu() }
     }
 
     private func setPressed(_ b: TapNode, _ down: Bool) {
@@ -769,6 +815,7 @@ public final class ViewTree {
     public func point(ofID id: String) -> Point? {
         update()
         let node = contextMenuRoot?.first(where: { $0.accessibilityID == id })
+            ?? menuParents.reversed().lazy.compactMap { $0.root.first(where: { $0.accessibilityID == id }) }.first
             ?? root?.first(where: { $0.accessibilityID == id })
         guard let node else { return nil }
         let f = node.screenFrame
@@ -793,6 +840,7 @@ public final class ViewTree {
     public func point(ofText text: String) -> Point? {
         update()
         let node = contextMenuRoot?.first(where: { ($0 as? TextNode)?.string == text })
+            ?? menuParents.reversed().lazy.compactMap { $0.root.first(where: { ($0 as? TextNode)?.string == text }) }.first
             ?? root?.first(where: { ($0 as? TextNode)?.string == text })
         guard let node else { return nil }
         let f = node.screenFrame

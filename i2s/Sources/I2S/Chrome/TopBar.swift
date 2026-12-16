@@ -2,11 +2,13 @@ import Polymer
 
 /// The window's top strip: window squares and the sidebar toggle on the left, the search field
 /// centred on the window, and the download / library / Customize icons on the right. While
-/// customizing, the Customize banner takes the search field's place.
+/// customizing, the Customize hot bar takes the search field's place.
 struct TopBar: View {
     let fonts: UIFonts
     @Binding var sidebarVisible: Bool
     let customize: CustomizeStore
+    let themes: ThemeManager
+    let settings: AppSettings
     @Environment(\.theme) private var theme
     @Environment(\.appUI) private var ui
     @Environment(\.openWindow) private var openWindow
@@ -42,7 +44,8 @@ struct TopBar: View {
             }
             .padding(EdgeInsets(top: 0, leading: 14.5, bottom: 0, trailing: 6.5))
             if customize.isCustomizing {
-                banner.transition(AnyTransition.opacity.animation(.easeOut(duration: 0.14)))
+                CustomizeHotBar(store: customize, fonts: fonts, themes: themes, settings: settings)
+                    .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.14)))
             } else {
                 search.element(.searchField)
             }
@@ -60,34 +63,6 @@ struct TopBar: View {
         .frame(width: 11, height: 9)
         .border(c, width: 1)
         .frame(width: 28, height: 28)
-    }
-
-    /// "customize", what the pointer can do, and Done.
-    private var banner: some View {
-        let hint: String = {
-            let n = customize.engine.selection.count
-            if n > 1 { return "\(n) selected · edits apply to all · right-click to copy style" }
-            switch customize.primary?.kind {
-            case .text?: return "scroll to size · ⇧-click adds · right-click for more"
-            case .panel?: return "drag to move · edges resize and snap · ⇧-click adds"
-            case .controls?: return "scroll to size · ⇧-click adds · right-click for more"
-            case nil: return "click to select · ⇧-click adds · drag a grip to move a pane · esc to finish"
-            }
-        }()
-        return HStack(spacing: 10) {
-            Text(Glyph.brush).font(fonts.iconSmall).foregroundStyle(theme.colors.accent)
-            Text("customize").font(fonts.search).foregroundStyle(theme.colors.textPrimary)
-            Text(hint).font(fonts.search).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
-            Button { customize.isCustomizing = false } label: {
-                Text("Done").font(fonts.search).foregroundStyle(theme.colors.accentText)
-                    .padding(horizontal: 8).frame(height: 22).background(theme.colors.accent)
-            }
-            .accessibilityIdentifier("customize-done")
-        }
-        .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 2))
-        .frame(height: 28)
-        .background(theme.colors.textPrimary.opacity(0.06))
-        .border(theme.colors.accent.opacity(0.7))
     }
 
     /// meimei `SearchPill`: a glass capsule (the backdrop shows through a faint primary-ink

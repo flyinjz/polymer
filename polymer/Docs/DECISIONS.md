@@ -365,3 +365,25 @@ face may already have been made; add one line-pair per new decision.
 - The search pill and command palette are meimei's glass; subwindows draw the main window's blurred
   cover and skin, so every window shares one colour.
 - Headless renders with input steps run animations to their end before drawing.
+
+## 2026-12-16: Customize is a hot bar with glass popovers
+
+- Owner, 2026-12-16: the studio band was too much at once. Modelled on Photoshop's contextual task
+  bar, Procreate's simple surface over deep tools, Figma's property panel, Linear's few-input themes
+  and Webflow's changed-value dots: Customize takes the search field's place in the title strip as one
+  slim bar, so the window keeps its size and nothing is covered.
+- The bar: what is selected (a click opens Layers, every part with search and an eye to hide);
+  the few controls for that kind of part (text: family, weight, tone, size, legibility shadow;
+  panels: fill, line, spacing; controls: colour, size) and Style with every property; then Theme,
+  Layout, the ⋯ menu (looks, files, reset all), undo, redo and Done. A control that holds a change
+  shows an accent dot; a click on the dot resets that control alone.
+- Theme opens on presets, saved themes and the swatches beside the accent, backdrop and glass;
+  "All Colours" opens surfaces, text and shape. Layout holds the type and spacing presets; panes are
+  still arranged by dragging them on the window.
+- Polymer: a `.popupMenu` with `menuClosesOnTap` false is a popover. A tap inside runs and it stays;
+  its fields focus and its sliders drag. A menu opened from inside it stacks on it and closes back to
+  it. Escape or a click outside closes it. Check `ui.popover`.
+- Polymer stacks: when every child fits at its largest and none takes more when offered everything,
+  each gets its largest. Equal shares cut a wide child that was less flexible than a narrow one.
+- Customize's own popovers are not parts of the window: inside them the customize state is off, so
+  their controls take clicks while customizing.

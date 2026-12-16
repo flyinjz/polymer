@@ -12,7 +12,7 @@ struct StyleTab: View {
     var body: some View {
         if let e = store.primary {
             let s = store.style(e)
-            StudioColumn(ui: ui) {
+            PopoverColumn(ui: ui) {
                 summary(e)
                 switch e.kind {
                 case .text: TypeSection(store: store, ui: ui, s: s)
@@ -20,7 +20,7 @@ struct StyleTab: View {
                 case .controls: ControlSection(store: store, ui: ui, s: s)
                 }
             }
-            StudioColumn(ui: ui) {
+            PopoverColumn(ui: ui) {
                 PlacementSection(store: store, ui: ui, e: e)
                 HStack(spacing: 8) {
                     ui.button("Copy Style") { store.copyStyle(e) }
@@ -31,7 +31,7 @@ struct StyleTab: View {
                 .padding(EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0))
             }
         } else {
-            StudioColumn(ui: ui, width: 420) { NothingSelected(store: store, ui: ui) }
+            PopoverColumn(ui: ui, width: 420) { NothingSelected(store: store, ui: ui) }
         }
     }
 
@@ -117,14 +117,23 @@ private struct TypeSection: View {
     }
 }
 
-private struct PanelSections: View {
+struct PanelSections: View {
     let store: CustomizeStore
     let ui: InspectorUI
     let e: CustomElement
     let s: ElementStyle
+    /// One section only (the hot bar's Fill, Line and Spacing); nil: all three.
+    var only: ElementStyle.Section? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if only == nil || only == .fill { fill }
+            if only == nil || only == .border { border }
+            if only == nil || only == .spacing { spacing }
+        }
+    }
+
+    @ViewBuilder private var fill: some View {
             ui.section("fill", id: "fill", reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } })
             ui.row("colour") { ColorField(ui: ui, id: "fill", value: s.fill, none: "glass") { c in store.edit { $0.fill = c } } }
             if s.fill != nil {
@@ -135,7 +144,9 @@ private struct PanelSections: View {
                 }
                 ui.note("A fill tints the panel's glass and never hides it.")
             }
+    }
 
+    @ViewBuilder private var border: some View {
             ui.section("border", id: "border", reset: ui.when(s.has(.border)) { store.edit { $0.clear(.border) } })
             ui.row("line") {
                 ui.segments([(StyleTone?.none, "theme")] + [StyleTone.primary, .accent].map { (Optional($0), $0.label) }, selected: s.border) { t in
@@ -158,7 +169,9 @@ private struct PanelSections: View {
                     }
                 }
             }
+    }
 
+    @ViewBuilder private var spacing: some View {
             ui.section("spacing", id: "spacing", reset: ui.when(s.has(.spacing)) { store.edit { $0.clear(.spacing) } })
             ui.row("padding") {
                 ui.slider(s.padding ?? 0, 0...24, step: 2, text: "\(Int(s.padding ?? 0)) pt", id: "padding",
@@ -172,7 +185,6 @@ private struct PanelSections: View {
                               ended: { store.engine.endGesture() })
                 }
             }
-        }
     }
 
     /// The bars whose height can change, and their design height.

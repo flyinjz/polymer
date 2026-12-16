@@ -3,15 +3,15 @@ import Polymer
 
 // MARK: Elements
 
-/// Every part of every window, grouped as `CustomElement.groups`; the pane columns first.
-struct ElementsTab: View {
+/// Every part of every window, grouped as `CustomElement.groups`; the pane columns first (Layers).
+struct ElementsList: View {
     let store: CustomizeStore
     let ui: InspectorUI
 
     var body: some View {
         let layout = store.layout
-        StudioColumn(ui: ui) {
-            ui.section("columns", id: "layout", reset: ui.when(layout != .standard) { store.setLayout(nil) })
+        VStack(alignment: .leading, spacing: 0) {
+            ui.section("panes", id: "layout", reset: ui.when(layout != .standard) { store.setLayout(nil) })
             ForEach(0..<layout.columns.count) { k in
                 let column = layout.columns[k]
                 Text("column \(k + 1) · \(layout.isFlexible(k) ? "stretches" : column.width.map { "\(Int($0)) pt" } ?? "default width")")
@@ -20,10 +20,8 @@ struct ElementsTab: View {
                     ElementRow(store: store, ui: ui, e: p.element, indent: 12, hidden: layout.hidden.contains(p))
                 }
             }
-            ui.note("Drag a pane onto the grid — its edges snap to new columns or stacks; drag a pane edge to resize.")
-        }
-        ForEach(CustomElement.groups, id: \.self) { g in
-            StudioColumn(ui: ui, width: 220) {
+            ui.note("Drag a pane by its grip onto the grid to move it; drag its edge to resize.")
+            ForEach(CustomElement.groups, id: \.self) { g in
                 ui.section(g, id: "group-\(g)")
                 ForEach(CustomElement.allCases.filter { $0.group == g && !CustomElement.panes.contains($0) }, id: \.self) { e in
                     ElementRow(store: store, ui: ui, e: e, indent: 0, hidden: nil)
@@ -74,33 +72,46 @@ private struct ElementRow: View {
 /// The theme creator: edits `AppTheme` live (the window is the preview), one undo step per edit.
 /// Each section is its own view compared on the fields it shows, so a slider step re-evaluates
 /// only its section.
-struct ThemeTab: View {
+/// The Theme popover: presets and saved themes with the swatches; the accent, the backdrop and
+/// the glass (what most looks need); "All colours" opens surfaces, text and shape beside them.
+struct ThemePopover: View {
     let themes: ThemeManager
     let ui: InspectorUI
+    @State private var everything = false
 
     var body: some View {
         let t = themes.theme
         let accent = ui.theme.colors.accent
-        StudioColumn(ui: ui) {
-            ThemeLibraryCard(themes: themes, ui: ui)
-            ThemeSwatches(theme: t)
-                .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
-            if let palette = themes.coverPalette {
-                CoverPaletteRow(palette: palette, ui: ui)
-                    .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+        ScrollView { columns(t, accent) }.frame(height: 560)
+    }
+
+    @ViewBuilder private func columns(_ t: AppTheme, _ accent: Color) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            PopoverColumn(ui: ui) {
+                ThemeLibraryCard(themes: themes, ui: ui)
+                ThemeSwatches(theme: t)
+                    .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+                if let palette = themes.coverPalette {
+                    CoverPaletteRow(palette: palette, ui: ui)
+                        .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+                }
+                ui.button(everything ? "Fewer Colours" : "All Colours…") { withAnimation(.easeOut(duration: 0.15)) { everything.toggle() } }
+                    .padding(EdgeInsets(top: 16, leading: 0, bottom: 0, trailing: 0))
             }
-        }
-        StudioColumn(ui: ui) {
-            ThemeSection(part: .accent, t: t, accent: accent, themes: themes, ui: ui)
-            ThemeSection(part: .backdrop, t: t, accent: accent, themes: themes, ui: ui)
-        }
-        StudioColumn(ui: ui) {
-            ThemeSection(part: .glass, t: t, accent: accent, themes: themes, ui: ui)
-            ThemeSection(part: .surfaces, t: t, accent: accent, themes: themes, ui: ui)
-        }
-        StudioColumn(ui: ui) {
-            ThemeSection(part: .text, t: t, accent: accent, themes: themes, ui: ui)
-            ThemeSection(part: .shape, t: t, accent: accent, themes: themes, ui: ui)
+            ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
+            PopoverColumn(ui: ui) {
+                ThemeSection(part: .accent, t: t, accent: accent, themes: themes, ui: ui)
+                ThemeSection(part: .backdrop, t: t, accent: accent, themes: themes, ui: ui)
+                ThemeSection(part: .glass, t: t, accent: accent, themes: themes, ui: ui)
+            }
+            if everything {
+                ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
+                PopoverColumn(ui: ui) {
+                    ThemeSection(part: .surfaces, t: t, accent: accent, themes: themes, ui: ui)
+                    ThemeSection(part: .text, t: t, accent: accent, themes: themes, ui: ui)
+                    ThemeSection(part: .shape, t: t, accent: accent, themes: themes, ui: ui)
+                }
+            }
         }
     }
 }
@@ -317,13 +328,12 @@ private struct CoverPaletteRow: View, Equatable {
 /// Settings (one home each); a link opens them there.
 struct WindowTab: View {
     let store: CustomizeStore
-    let settings: AppSettings
     let ui: InspectorUI
     @Environment(\.appUI) private var app
 
     var body: some View {
         let t = store.tokens
-        StudioColumn(ui: ui) {
+        PopoverColumn(ui: ui) {
             ui.section("presets", id: "presets")
             HStack(spacing: 6) {
                 ForEach(TokenPreset.allCases, id: \.self) { p in
@@ -342,15 +352,17 @@ struct WindowTab: View {
                           { v in store.setTokens(coalesce: "text-scale") { $0.textScale = (v * 100).rounded() / 100 } }, ended: { store.engine.endGesture() })
             }
         }
-        StudioColumn(ui: ui) {
-            ui.section("grid", id: "tokens-grid", reset: ui.when(t.gap != DesignTokens().gap) { store.setTokens { $0.gap = DesignTokens().gap } })
+        ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
+        PopoverColumn(ui: ui) {
+            ui.section("panes", id: "tokens-grid", reset: ui.when(t.gap != DesignTokens().gap) { store.setTokens { $0.gap = DesignTokens().gap } })
             ui.row("gap between panes") {
                 ui.slider(t.gap, DesignTokens.gapRange, step: 1, text: "\(Int(t.gap)) pt", id: "gap",
                           { v in store.setTokens(coalesce: "gap") { $0.gap = v.rounded() } }, ended: { store.engine.endGesture() })
             }
-            ui.note("Accent, glass strength and lines are on the Theme tab.")
-        }
-        StudioColumn(ui: ui) {
+            ui.row("arrangement") {
+                ui.button("Reset Pane Layout", enabled: store.layout != .standard) { store.setLayout(nil) }
+            }
+            ui.note("Drag a pane by its grip to move it; drag its edge to resize. Accent, glass and lines are in Theme.")
             ui.section("elsewhere", id: "elsewhere")
             ui.note("Buttons, window buttons and icons are in Settings → Appearance; the track table's density, lines and rows in Settings → Library Table.")
             HStack(spacing: 6) {
@@ -408,11 +420,11 @@ struct FilesTab: View {
     @State private var message: String? = nil
 
     var body: some View {
-        StudioColumn(ui: ui) {
-            ui.section("workspaces", id: "workspaces")
-            ui.note("A workspace keeps the layout, the window's tokens and every style.")
+        PopoverColumn(ui: ui) {
+            ui.section("looks", id: "workspaces")
+            ui.note("A look keeps the pane layout, type, spacing and every part's style. The theme is saved on its own, in Theme.")
             HStack(spacing: 8) {
-                PolymerTextField("Workspace name", text: $name) { save() }
+                PolymerTextField("Name this look", text: $name) { save() }
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("workspace-name")
                 ui.button("Save", enabled: !name.trimmingSpaces.isEmpty, prominent: true) { save() }
@@ -429,7 +441,8 @@ struct FilesTab: View {
                 .accessibilityIdentifier("workspace-\(n)")
             }
         }
-        StudioColumn(ui: ui) {
+        ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
+        PopoverColumn(ui: ui) {
             ui.section("styles", id: "style-files")
             ui.note("Every style, the layout, tokens and workspaces as JSON. i2s and meimei files import.")
             HStack(spacing: 8) {
@@ -475,7 +488,8 @@ struct FilesTab: View {
                     .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
             }
         }
-        StudioColumn(ui: ui) {
+        ui.theme.colors.textPrimary.opacity(0.08).frame(width: 1).frame(maxHeight: .infinity)
+        PopoverColumn(ui: ui) {
             ui.section("everything", id: "everything")
             ui.button("Reset All Styles and Layout", enabled: !store.engine.document.isEmpty) { store.resetAll() }
                 .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))

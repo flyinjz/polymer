@@ -118,12 +118,12 @@ enum StudioSelfTests {
         p.expect(drag <= 45, "a studio slider step re-evaluated \(drag) view bodies (limit 45: the part and the Style tab): \(top)")
         let scale = bodies(tree, 10, top: &top) { i in store.place([.statusText], coalesce: "scale") { $0.scale = 1 + Double(i + 1) * 0.02 } }
         log("scale", scale)
-        p.expect(scale <= 30, "scaling one part re-evaluated \(scale) view bodies (limit 30): \(top)")
-        store.tab = .theme
+        p.expect(scale <= 36, "scaling one part re-evaluated \(scale) view bodies (limit 36: the part and the hot bar's size readout): \(top)")
+        _ = tree.click(id: "hot-theme")
         tree.update()
         let theme = bodies(tree, 6, top: &top) { i in themes.edit(coalesce: "veil") { $0.glass.backdropVeil = 0.3 + Double(i) * 0.05 } }
         log("theme backdrop slider", theme)
-        p.expect(theme <= 40, "a backdrop slider step re-evaluated \(theme) view bodies (limit 40: the backdrop and the Theme tab): \(top)")
+        p.expect(theme <= 60, "a backdrop slider step re-evaluated \(theme) view bodies (limit 60: the backdrop, the Theme popover and the hot bar's tones): \(top)")
         return p.list
     }
 
@@ -140,7 +140,7 @@ enum StudioSelfTests {
         store.edit { $0.fill = 0x2FB5A8; $0.fillOpacity = 0.5; $0.border = .accent; $0.padding = 4 }
         let styled = CustomizeSelfTests.render(tree)
         p.expect(styled != plain, "fill, border and padding change nothing on screen")
-        p.expect(tree.click(id: "reset-fill"), "no Reset on the fill section")
+        p.expect(tree.click(id: "hot-fill-reset"), "no changed-value dot on the hot bar's Fill")
         let s = store.style(.statusBar)
         p.expect(s.fill == nil && s.fillOpacity == nil && s.border == .accent && s.padding == 4, "fill reset left \(s)")
         store.undo()
@@ -183,8 +183,7 @@ enum StudioSelfTests {
         p.expect(CustomizeSelfTests.render(tree) != spaced, "the legibility shadow changes nothing on screen")
 
         // The eye hides and shows; panes hide through the layout.
-        store.tab = .elements
-        tree.update()
+        p.expect(tree.click(id: "hot-layers"), "no Layers on the hot bar")
         p.expect(tree.click(id: "show-browsePanel") && store.layout.hidden.contains(.browse), "the eye does not hide the browse pane")
         tree.update()
         p.expect(tree.click(id: "show-browsePanel") && !store.layout.hidden.contains(.browse), "the eye does not show it again")
@@ -197,12 +196,16 @@ enum StudioSelfTests {
         p.expect(tree.elementTree.contains("No element matches"), "no message for a search without results")
         store.search = ""
 
-        // Every tab draws with its parts.
-        for (tab, id) in [(InspectorTab.style, "slider-scale"), (.elements, "layer-playerBar"), (.theme, "theme-swatches"),
-                          (.window, "slider-gap"), (.files, "workspace-name")] {
-            store.tab = tab
+        tree.dismissAllContextMenus()
+
+        // Every popover draws with its parts and closes on a click outside.
+        for (button, id) in [("hot-style", "slider-scale"), ("hot-layers", "layer-playerBar"), ("hot-theme", "theme-swatches"),
+                             ("hot-layout", "slider-gap"), ("hot-more", "workspace-name")] {
+            p.expect(tree.click(id: button), "no \(button) on the hot bar")
             tree.update()
-            p.expect(tree.point(ofID: id) != nil, "the \(tab.title) tab lacks \(id)")
+            p.expect(tree.point(ofID: id) != nil, "the \(button) popover lacks \(id)")
+            _ = tree.click(at: Point(x: 600, y: 760))
+            p.expect(!tree.hasOpenContextMenu, "the \(button) popover stays after a click outside")
         }
         return p.list
     }
@@ -253,13 +256,15 @@ enum StudioSelfTests {
         let tree = window(fonts, store, themes: themes)
         store.isCustomizing = true
         tree.update()
-        p.expect(tree.click(id: "seg-Theme") && store.tab == .theme, "no Theme tab")
+        p.expect(tree.click(id: "hot-theme") && tree.hasOpenContextMenu, "no Theme popover")
         tree.update()
         let art = CustomizeSelfTests.render(tree)
         p.expect(tree.click(id: "seg-solid") && themes.theme.backdrop == .solid, "the backdrop control does not edit the theme")
         p.expect(CustomizeSelfTests.render(tree) != art || themes.artworkImage == nil, "the backdrop edit changes nothing")
-        p.expect(tree.click(id: "customize-undo") && themes.theme.backdrop == .art, "undo on the Theme tab does not undo the theme edit")
+        p.expect(tree.hasOpenContextMenu, "the Theme popover closed on an edit")
         p.expect(tree.click(id: "button-Save") && themes.saved.count == 1, "Save does not add the theme to the library")
+        tree.dismissAllContextMenus()
+        p.expect(tree.click(id: "customize-undo") && themes.theme.backdrop == .art, "the hot bar's undo does not undo the theme edit")
         return p.list
     }
 

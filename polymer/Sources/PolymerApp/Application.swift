@@ -307,7 +307,7 @@ public final class WindowHost {
 
         case .closed:
             isClosed = true
-            tree.dismissContextMenu()
+            tree.dismissAllContextMenus()
             tree.pointerExited()
             onClosed?()
             session = nil

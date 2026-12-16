@@ -117,6 +117,10 @@ private enum MenuSurfaceKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private enum MenuClosesOnTapKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 extension EnvironmentValues {
     /// Closes the menu or sheet the view is in.
     public var dismiss: DismissAction {
@@ -129,6 +133,14 @@ extension EnvironmentValues {
     public var drawsMenuSurface: Bool {
         get { self[MenuSurfaceKey.self] }
         set { self[MenuSurfaceKey.self] = newValue }
+    }
+
+    /// False for a popover (a panel of controls opened like a menu): a tap inside it runs and the
+    /// popover stays; it closes on a click outside, Escape or `dismiss()`. A menu opened from
+    /// inside it opens on top and closes back to it.
+    public var menuClosesOnTap: Bool {
+        get { self[MenuClosesOnTapKey.self] }
+        set { self[MenuClosesOnTapKey.self] = newValue }
     }
 }
 

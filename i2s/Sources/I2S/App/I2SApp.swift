@@ -131,10 +131,10 @@ struct I2S: PolymerApplication {
             theme.backdrop = .solid
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: theme)
         }
-        for (name, tab) in [("main-customize", InspectorTab.element), ("main-customize-element", .element), ("main-customize-layers", .layers),
-                            ("main-customize-global", .global), ("main-customize-spaces", .spaces)] {
-            screens.register(name: name, description: "Customize with the track title selected, inspector on \(tab.rawValue)", defaultSize: size) {
-                window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(tab: tab))
+        for (name, selected, about) in [("main-customize", true, "the track title selected: its type controls on the hot bar"),
+                                        ("main-customize-none", false, "nothing selected: the hot bar offers Theme, Layout and the ⋯ menu")] {
+            screens.register(name: name, description: "Customize with \(about)", defaultSize: size) {
+                window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(selected: selected))
             }
         }
         screens.register(name: "window:equalizer", description: "Equalizer window, Rock preset, on", defaultSize: EqualizerView.size) {

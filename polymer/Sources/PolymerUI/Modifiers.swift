@@ -589,6 +589,7 @@ struct ContextMenuSurface<MenuContent: View>: View, PrimitiveView {
     let menuContent: MenuContent
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ContextMenuContainerNode) ?? ContextMenuContainerNode()
+        n.closesOnTap = c.environment.menuClosesOnTap
         if c.environment.drawsMenuSurface {
             let content = VStack(alignment: .leading, spacing: 2) {
                 menuContent
@@ -605,6 +606,7 @@ struct ContextMenuSurface<MenuContent: View>: View, PrimitiveView {
 }
 
 final class ContextMenuContainerNode: Node {
+    var closesOnTap = true
     override var role: String { "ContextMenu" }
     override var isHitTarget: Bool { true }
     override func sizeThatFits(_ p: ProposedViewSize) -> Size { children[0].measure(p) }

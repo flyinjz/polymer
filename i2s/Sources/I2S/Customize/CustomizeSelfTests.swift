@@ -3,12 +3,11 @@
 import Polymer
 
 enum CustomizeScreens {
-    /// Customizing, the track title (now playing card) selected, the inspector on `tab`.
-    @MainActor static func store(tab: InspectorTab) -> CustomizeStore {
+    /// Customizing, the track title (now playing card) selected or nothing.
+    @MainActor static func store(selected: Bool) -> CustomizeStore {
         let s = CustomizeStore()
         s.isCustomizing = true
-        s.engine.select(CustomElement.nowPlayingTitle.rawValue)
-        s.tab = tab
+        if selected { s.engine.select(CustomElement.nowPlayingTitle.rawValue) }
         return s
     }
 
@@ -332,7 +331,7 @@ enum CustomizeSelfTests {
         let tree = window(fonts, store)
         p.expect(tree.click(id: "customize") && store.isCustomizing, "the brush does not start Customize")
         tree.update()
-        p.expect(tree.point(ofID: "inspector") != nil, "no inspector while customizing")
+        p.expect(tree.point(ofID: "customize-hotbar") != nil, "no hot bar while customizing")
         p.expect(tree.click(id: "nowPlayingTitle") && store.primary == .nowPlayingTitle, "click selected \(String(describing: store.primary))")
         p.expect(tree.hasActiveAnimations, "the selected element's marching-ants outline does not animate")
         let antsBefore = CustomizeSelfTests.render(tree)
@@ -342,23 +341,25 @@ enum CustomizeSelfTests {
         p.expect(tree.click(id: "statusText", modifiers: .shift) && store.selected == [.nowPlayingTitle, .statusText],
                  "⇧-click gave \(store.selected)")
         tree.update()
-        p.expect(tree.click(id: "seg-bold"), "no weight control in the Element tab")
-        p.expect(store.style(.nowPlayingTitle).weight == .bold && store.style(.statusText).weight == .bold, "the inspector edit missed the selection")
+        p.expect(tree.click(id: "hot-weight") && tree.hasOpenContextMenu, "the hot bar's weight does not open its menu (primary \(String(describing: store.primary)))")
+        p.expect(tree.click(text: "Bold"), "no Bold in the weight menu")
+        p.expect(store.style(.nowPlayingTitle).weight == .bold && store.style(.statusText).weight == .bold, "the weight menu missed the selection: \(store.style(.nowPlayingTitle).weight.map(\.rawValue) ?? "nil"), \(store.style(.statusText).weight.map(\.rawValue) ?? "nil")")
         p.expect(tree.click(id: "customize-undo") && store.style(.statusText).weight == nil, "undo button")
         p.expect(tree.rightClick(id: "playerTitle") && tree.elementTree.contains("Copy Style") && tree.elementTree.contains("Hide"),
                  "right-click menu lacks Hide / Copy Style")
         p.expect(tree.elementTree.contains("Select All Text") && tree.elementTree.contains("Edit Style"), "right-click menu lacks Select All Text / Edit Style")
         tree.dismissContextMenu()
-        p.expect(tree.click(id: "seg-Elements") && store.tab == .elements, "Elements tab")
-        tree.update()
-        p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "an Elements row does not select")
+        p.expect(tree.click(id: "hot-layers") && tree.hasOpenContextMenu, "the selection chip does not open Layers")
+        p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "a Layers row does not select")
+        p.expect(tree.hasOpenContextMenu, "Layers closed on a pick")
         store.search = "library ti"
         tree.update()
-        p.expect(tree.click(id: "result-libraryTitle") && store.primary == .libraryTitle && store.tab == .style && store.search.isEmpty,
-                 "a search result does not select and show the style (\(String(describing: store.primary)), \(store.tab))")
+        p.expect(tree.click(id: "result-libraryTitle") && store.primary == .libraryTitle && store.search.isEmpty,
+                 "a search result does not select (\(String(describing: store.primary)))")
+        p.expect(tree.click(at: Point(x: 600, y: 700)) && !tree.hasOpenContextMenu, "a click outside does not close Layers")
         p.expect(tree.click(id: "customize-done") && !store.isCustomizing, "Done does not end Customize")
         tree.update()
-        p.expect(tree.point(ofID: "inspector") == nil, "inspector left open")
+        p.expect(tree.point(ofID: "customize-hotbar") == nil, "hot bar left open")
         return p.list
     }
 }
