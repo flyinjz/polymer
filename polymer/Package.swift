@@ -67,7 +67,7 @@ let package = Package(
         // Picks this OS's backends (`PolymerBackends.installDefault()`). Like a backend,
         // the only other place `#if os(...)` and platform conditions are allowed.
         .target(name: "PolymerBackends", dependencies: [
-            "PolymerPlatform",
+            "PolymerBase", "PolymerPlatform",
             .target(name: "PolymerPlatformWindows", condition: .when(platforms: [.windows])),
             .target(name: "PolymerPlatformMac", condition: .when(platforms: [.macOS])),
             .target(name: "PolymerPlatformLinux", condition: .when(platforms: [.linux])),

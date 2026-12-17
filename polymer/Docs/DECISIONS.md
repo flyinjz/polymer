@@ -471,3 +471,12 @@ playlists pane drew over it.
 
 Settings has no Appearance page: its rail's Appearance row opens Customize. Button and window
 button editors live in Fine-tune only (one home per setting).
+
+## 2026-12-16: Windows input, DPI and the live probe
+
+- Ctrl on Windows reports as `.command` and the Windows key as `.control`, so every `KeyShortcut(_, modifiers: .command)` means the same key on both OSes (Ctrl+K on Windows is Cmd+K on the Mac). AltGr (Ctrl+Alt) types text and never counts as a shortcut. Shortcut labels still read "Cmd+K" on Windows: that is design-visible and waits for the owner.
+- Text reaches the app only through WM_CHAR (layout, Shift, AltGr, dead keys and IME applied). WM_KEYDOWN sends named keys (arrows, tab, F-keys...) and, for printable keys, only shortcut presses; before this, letters and space were typed twice. Printable key names come from `MapVirtualKeyW(_, MAPVK_VK_TO_CHAR)`, so punctuation keys can be shortcuts too.
+- Processes are per-monitor DPI aware (v2); WM_DPICHANGED applies the suggested rect and the new scale, and WM_SIZE no longer re-reads the DPI (it raced the suggested-rect resize). Without this Windows bitmap-stretched the window and text was blurry on scaled displays.
+- Alt or F10 alone no longer enters menu mode (it ate the next key), and Alt+letter no longer plays the error sound (WM_SYSCHAR swallowed; Alt+Space still opens the system menu).
+- `polymer probe` (Windows) opens a real but never-shown window, posts input to it (mouse, typing with an emoji, Ctrl+K, Alt then a key, wheel, resize, a DPI change), presents through GDI into a memory bitmap and checks what the app saw; then it opens the default audio output in shared mode, renders silence, stops and reopens it. It is a separate command, not a `polymer check` case, because it touches the window manager and an audio device, which checks never do. Modifier state is set with SetKeyboardState (this thread only), so the real keyboard is never touched. Mouse capture is only taken by a visible window.
+- Windows keeps presenting through GDI (StretchDIBits of the CPU canvas). The D3D12 offscreen renderer matches the CPU canvas (`gpu` checks), but a live swap chain cannot be proven headless; the Mac presents through Metal. Moving Windows to D3D12 presentation is the next step once it can be watched on screen.

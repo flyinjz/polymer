@@ -21,6 +21,7 @@ let usage = """
       preview <screen> [--scale N] [...]     Open a screen in a live interactive window (Windows/macOS).
       tree <screen> [--a11y] [--click "text"] [--click-id "id"] [--right-click "text"] [--right-click-id "id"] [--scroll N] [--key K] [--hover "text"] [--press "text"]...
                                              Print a screen's element tree (or accessibility tree with --a11y).
+      probe                                  Drive a hidden native window (input, shortcuts, DPI, present) and check it.
       describe [section] [--json]            Self-describing API, modifier, token, and command reference.
       zoom <in> <out> x y w h factor         Crop a PNG and enlarge it, for inspecting pixels.
       diff <a.png> <b.png> [--mask m.png] [--region x,y,w,h] [--ignore-color #RRGGBB] [--heat out.png] [--max-mean N]
@@ -120,6 +121,8 @@ case "preview":
         }
         try previewCommand(screen: screen, scale: scaleOption(), steps: steps)
     } catch { print(error); Platform.process.exit(1) }
+case "probe":
+    do { try probeCommand(); try await audioProbe() } catch { print(error); Platform.process.exit(1) }
 case "tree":
     do {
         guard let screen = positional(1) else {

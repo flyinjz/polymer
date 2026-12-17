@@ -123,7 +123,7 @@ private func dispatchMainQueueHandle() -> HANDLE?
 private func dispatchMainQueueDrain(_ message: UnsafeMutableRawPointer?)
 
 @MainActor
-private final class Win32WindowState: WindowSession {
+final class Win32WindowState: WindowSession {
     let options: WindowOptions
     let onEvent: @MainActor (WindowEvent) -> Void
     let renderFrame: @MainActor () -> FrameBuffer
@@ -427,11 +427,13 @@ private final class Win32WindowState: WindowSession {
 }
 
 @MainActor
-private enum Win32WindowHost {
+enum Win32WindowHost {
     static let className = "PolymerWin32WindowClass"
     static let animationTimerID: UINT_PTR = 1
     static var classRegistered = false
     static var windows: [UInt: Win32WindowState] = [:]
+    /// Set by `WindowsLiveProbe`: windows are created but never shown (headless runs).
+    static var hidden = false
 
     static func key(for hwnd: HWND) -> UInt {
         UInt(bitPattern: hwnd)
@@ -443,6 +445,9 @@ private enum Win32WindowHost {
         let wideClass = Array(className.utf16) + [0]
 
         if !classRegistered {
+            // Per-monitor DPI aware (v2): real pixels at the monitor's scale, never a
+            // bitmap-stretched blurry window. DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is -4.
+            _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT(bitPattern: -4))
             var wc = WNDCLASSEXW()
             wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
             wc.style = UINT(CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS)
@@ -522,8 +527,10 @@ private enum Win32WindowHost {
             }
         }
 
-        _ = ShowWindow(hwnd, SW_SHOWDEFAULT)
-        _ = UpdateWindow(hwnd)
+        if !hidden {
+            _ = ShowWindow(hwnd, SW_SHOWDEFAULT)
+            _ = UpdateWindow(hwnd)
+        }
 
         var client = RECT()
         _ = GetClientRect(hwnd, &client)
@@ -594,12 +601,15 @@ private enum Win32WindowHost {
         return Point(x: Double(rawX) / scale, y: Double(rawY) / scale)
     }
 
-    static func currentModifiers() -> (shift: Bool, control: Bool, option: Bool, command: Bool) {
+    /// Held modifiers in Mac terms: Ctrl is reported as Command (Ctrl+C copies, Ctrl+K opens
+    /// the palette, as Cmd does on the Mac) and the Windows key as Control. AltGr (Ctrl+Alt
+    /// on many layouts) types characters, so `altGr` tells keys not to treat it as a shortcut.
+    static func currentModifiers() -> (shift: Bool, control: Bool, option: Bool, command: Bool, altGr: Bool) {
         let shift = (GetKeyState(Int32(VK_SHIFT)) & Int16(bitPattern: 0x8000)) != 0
-        let control = (GetKeyState(Int32(VK_CONTROL)) & Int16(bitPattern: 0x8000)) != 0
+        let ctrl = (GetKeyState(Int32(VK_CONTROL)) & Int16(bitPattern: 0x8000)) != 0
         let option = (GetKeyState(Int32(VK_MENU)) & Int16(bitPattern: 0x8000)) != 0
-        let command = ((GetKeyState(Int32(VK_LWIN)) | GetKeyState(Int32(VK_RWIN))) & Int16(bitPattern: 0x8000)) != 0
-        return (shift, control, option, command)
+        let win = ((GetKeyState(Int32(VK_LWIN)) | GetKeyState(Int32(VK_RWIN))) & Int16(bitPattern: 0x8000)) != 0
+        return (shift, win, option, ctrl, ctrl && option)
     }
 
     static func mapVirtualKey(_ vk: UInt32) -> (name: String, defaultChar: String)? {
@@ -617,22 +627,23 @@ private enum Win32WindowHost {
         case VK_END: return ("end", "\u{F72B}")
         case VK_PRIOR: return ("pageup", "\u{F72C}")
         case VK_NEXT: return ("pagedown", "\u{F72D}")
-        case VK_SPACE: return ("space", " ")
         default:
-            if vk >= 0x30 && vk <= 0x39 {
-                let s = String(Unicode.Scalar(vk)!)
-                return (s, s)
-            }
-            if vk >= 0x41 && vk <= 0x5A {
-                let lower = String(Unicode.Scalar(vk + 32)!)
-                return (lower, lower)
-            }
             if vk >= 0x70 && vk <= 0x7B { // VK_F1...VK_F12: "f1"..."f12", U+F704...U+F70F as AppKit.
                 let n = vk - 0x6F
                 return ("f\(n)", String(Unicode.Scalar(0xF703 + n)!))
             }
             return nil
         }
+    }
+
+    /// The unshifted character a key types on the current layout ("k", "1", ","), lowercased:
+    /// the key name of a printable key, as `charactersIgnoringModifiers` gives on the Mac.
+    /// Nil for dead keys and keys that type nothing.
+    static func printableKey(_ vk: UInt32) -> String? {
+        let mapped = MapVirtualKeyW(vk, 2) // MAPVK_VK_TO_CHAR; the top bit marks a dead key.
+        guard mapped >= 0x20, mapped & 0x8000_0000 == 0, let scalar = Unicode.Scalar(mapped) else { return nil }
+        let lower = String(scalar).lowercased()
+        return lower.count == 1 ? lower : String(scalar)
     }
 
     static func handleMessage(hwnd: HWND, uMsg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT {
@@ -645,8 +656,6 @@ private enum Win32WindowHost {
             let w = Int(lParam & 0xFFFF)
             let h = Int((lParam >> 16) & 0xFFFF)
             if w > 0 && h > 0 {
-                let dpi = GetDpiForWindow(hwnd)
-                if dpi > 0 { state.scale = Double(dpi) / 96.0 }
                 let size = Size(width: Double(w) / state.scale, height: Double(h) / state.scale)
                 state.onEvent(.resized(size: size, scale: state.scale))
                 state.invalidateAll()
@@ -760,7 +769,7 @@ private enum Win32WindowHost {
 
         case UINT(WM_LBUTTONDOWN), UINT(WM_LBUTTONDBLCLK):
             // CS_DBLCLKS turns the second press of a double-click into WM_LBUTTONDBLCLK.
-            _ = SetCapture(hwnd)
+            if IsWindowVisible(hwnd) { _ = SetCapture(hwnd) }
             state.syncModifiers()
             state.dragTookMouseUp = false
             let clicks = uMsg == UINT(WM_LBUTTONDBLCLK) ? 2 : 1
@@ -833,16 +842,19 @@ private enum Win32WindowHost {
             let isRepeat = isDown && ((lParam & (1 << 30)) != 0)
             state.syncModifiers()
             let mods = currentModifiers()
-            if let mapped = mapVirtualKey(UInt32(truncatingIfNeeded: wParam)) {
-                let chars: String
-                if mapped.defaultChar.count == 1 && mapped.name.count == 1 && mods.shift {
-                    chars = mapped.defaultChar.uppercased()
-                } else {
-                    chars = mapped.defaultChar
-                }
+            let vk = UInt32(truncatingIfNeeded: wParam)
+            var mapped = mapVirtualKey(vk)
+            if mapped == nil, let key = printableKey(vk) {
+                // A press that types text arrives as WM_CHAR (layout, shift, AltGr, IME applied);
+                // only shortcut presses and releases are sent from here, so text is typed once.
+                let shortcut = (mods.command || mods.option || mods.control) && !mods.altGr
+                if isDown && !shortcut { break }
+                mapped = (key == " " ? "space" : key, key)
+            }
+            if let mapped {
                 let ev = WindowKeyEvent(
                     key: mapped.name,
-                    characters: chars,
+                    characters: mapped.defaultChar,
                     shift: mods.shift,
                     control: mods.control,
                     option: mods.option,
@@ -871,13 +883,15 @@ private enum Win32WindowHost {
             if codeUnit >= 0x20 && codeUnit != 0x7F, let scalar = Unicode.Scalar(codeUnit) {
                 let text = String(scalar)
                 let mods = currentModifiers()
+                let lower = text.lowercased()
                 let ev = WindowKeyEvent(
-                    key: text.lowercased(),
+                    key: text == " " ? "space" : (lower.count == 1 ? lower : text),
                     characters: text,
                     shift: mods.shift,
                     control: mods.control,
-                    option: mods.option,
-                    command: mods.command,
+                    // Typed with AltGr (Ctrl+Alt): text, not a Cmd+Option shortcut.
+                    option: mods.option && !mods.altGr,
+                    command: mods.command && !mods.altGr,
                     isRepeat: (lParam & (1 << 30)) != 0,
                     isDown: true
                 )
@@ -886,6 +900,30 @@ private enum Win32WindowHost {
                 state.syncAnimationTimer()
                 return 0
             }
+
+        case UINT(WM_SYSCHAR):
+            // Alt+letter has no menu to open: without this Windows plays the error sound.
+            // Alt+Space still opens the system menu.
+            if wParam != 0x20 { return 0 }
+
+        case UINT(WM_SYSCOMMAND):
+            // SC_KEYMENU with no character: Alt or F10 alone would enter menu mode and eat
+            // the next key presses. There is no menu bar to move to.
+            if Int(truncatingIfNeeded: wParam) & 0xFFF0 == 0xF100 && lParam == 0 { return 0 }
+
+        case 0x02E0: // WM_DPICHANGED: the window moved to a monitor with another scale.
+            state.scale = Double((Int(truncatingIfNeeded: wParam) >> 16) & 0xFFFF) / 96.0
+            if let r = UnsafePointer<RECT>(bitPattern: Int(truncatingIfNeeded: lParam))?.pointee {
+                _ = SetWindowPos(hwnd, nil, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                                 UINT(SWP_NOZORDER | SWP_NOACTIVATE))
+            }
+            var client = RECT()
+            _ = GetClientRect(hwnd, &client)
+            state.onEvent(.resized(size: Size(width: Double(max(1, client.right - client.left)) / state.scale,
+                                              height: Double(max(1, client.bottom - client.top)) / state.scale),
+                                   scale: state.scale))
+            state.invalidateAll()
+            return 0
 
         case UINT(WM_DROPFILES):
             // UNVERIFIED: written without a Windows compiler.
