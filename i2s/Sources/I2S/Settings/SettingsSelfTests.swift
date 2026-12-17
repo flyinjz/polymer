@@ -15,10 +15,10 @@ enum SettingsScreens {
                 return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
             }
         }
-        screens.register(name: "settings-appearance-cover", description: "Settings on Appearance over the playing cover (subwindows share the main window's glass)",
+        screens.register(name: "settings-cover", description: "Settings on Layout over the playing cover (subwindows share the main window's glass)",
                          defaultSize: SettingsView.size) {
             let m = models()
-            m.ui.settingsSection = .appearance
+            m.ui.settingsSection = .layout
             m.themes.ingestNow(key: ScratchLibrary.musicLibrary(ScratchLibrary.library()).ambientCoverKey)
             return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
         }
@@ -35,7 +35,7 @@ enum SettingsScreens {
             let settings = AppSettings()
             return WindowRoot(customize: CustomizeStore(), fonts: fonts) {
                 VStack(alignment: .leading, spacing: 20) {
-                    IconSettingsEditor(settings: settings).frame(width: 560)
+                    IconsEditor(settings: settings, ui: InspectorUI(fonts: fonts, theme: Theme.i2s)).frame(width: LookPanel.width - 2 * InspectorUI.inset)
                     HStack(spacing: 14) {
                         ForEach(["badge.lossless", "badge.hires", "music.note"], id: \.self) { role in
                             VStack {
@@ -91,7 +91,7 @@ enum SettingsSelfTests {
         let tree = tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, SettingsView.size)
         // Each page: a known row is on screen after clicking its rail row.
         let marks: [(SettingsSection, String)] = [(.layout, "settings-cover-size"), (.panels, "settings-panel-diagram"),
-            (.table, "settings-column-artist"), (.equalizer, "settings-signal-path"), (.appearance, "settings-accent-mode"),
+            (.table, "settings-column-artist"), (.equalizer, "settings-signal-path"),
             (.behavior, "settings-crossfade"), (.sources, "settings-soulseek-notice")]
         for (section, id) in marks {
             p.expect(tree.click(id: "settings-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")
@@ -100,6 +100,9 @@ enum SettingsSelfTests {
             p.expect(tree.point(ofID: id) != nil, "\(section.rawValue): \(id) not drawn")
         }
         p.expect(tree.point(ofID: "settings-close") != nil, "no close square")
+        // Appearance is Customize's: the rail row opens it rather than a page.
+        p.expect(tree.click(id: "settings-nav-appearance") && m.customize.isCustomizing, "the Appearance row does not open Customize")
+        m.customize.isCustomizing = false
         // Reset to Defaults puts back a changed value.
         m.settings.data.density = .spacious
         p.expect(tree.click(id: "settings-reset-all"), "Reset to Defaults cannot be clicked")
@@ -127,8 +130,8 @@ enum SettingsSelfTests {
         let m = SettingsScreens.models(settings: settings, customize: customize)
         let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
         let main = tree(MainWindow(player: Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts,
-                                   customize: customize, settings: settings, ui: m.ui), Size(width: 1240, height: 780))
-        // Tall, so every row of the longest page (Appearance) is on screen.
+                                   customize: customize, themes: m.themes, settings: settings, ui: m.ui), Size(width: 1240, height: 1400))
+        // Tall, so every row of the longest page is on screen.
         let window = tree(WindowRoot(customize: customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, Size(width: 900, height: 3600))
 
         // Panels → Status bar: the switch hides the main window's status bar.
@@ -164,12 +167,15 @@ enum SettingsSelfTests {
         window.update()
         p.expect(window.click(id: "settings-column-genre"), "Genre column switch cannot be clicked")
         p.expect(!settings.data.visibleColumns.contains(.genre), "Genre column still visible")
-        // Appearance: the accent mode and the backdrop edit the theme the main window draws.
-        m.ui.settingsSection = .appearance
-        window.update()
-        p.expect(window.click(id: "settings-backdrop-1"), "Solid backdrop cannot be clicked")
-        p.expect(m.themes.theme.backdrop == .solid, "backdrop is \(m.themes.theme.backdrop)")
-        p.expect(window.click(id: "settings-icon-pack-codicons"), "Codicons tile cannot be clicked")
+        // Appearance: Settings' row opens Customize; its Surface dial and Icons edit what the main window draws.
+        p.expect(window.click(id: "settings-nav-appearance") && customize.isCustomizing, "the Appearance row does not open Customize")
+        main.update()
+        p.expect(main.click(id: "surface-solid") && m.themes.theme.backdrop == .solid, "backdrop is \(m.themes.theme.backdrop)")
+        p.expect(main.click(id: "fold-fine"), "no Fine-tune in the Look panel")
+        main.update()
+        p.expect(main.click(id: "fold-fine-icons"), "no Icons in Fine-tune")
+        main.update()
+        p.expect(main.click(id: "icon-pack-menu") && main.click(id: "icon-pack-codicons"), "Codicons cannot be picked")
         p.expect(settings.data.iconPack == .codicons, "icon pack is \(settings.data.iconPack)")
         // Round trip: settings.json holds every change.
         settings.saveNow()

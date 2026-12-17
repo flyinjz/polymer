@@ -4,34 +4,6 @@ import Polymer
 // the current settings, so a change shows at once. Differences: no gradients in the pgr look, so
 // the sample cover is the dim accent; the EQ curve is the ten-band graphic EQ's response.
 
-/// A miniature now-playing card: accent, slider, dividers, type.
-struct AppearancePreviewCard: View {
-    @State private var demoValue = 0.62
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        HStack(spacing: 12) {
-            skin.accentDim.frame(width: 54, height: 54)
-                .overlay(Text(Glyph.role("waveform")).font(SettingsType.icon(16)).foregroundStyle(skin.textTertiary))
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Sample Track Title").styledFont(SettingsType.font(13, bold: true)).foregroundStyle(skin.textPrimary)
-                Text("Artist Name").styledFont(SettingsType.font(11)).foregroundStyle(skin.textSecondary)
-                HStack(spacing: 8) {
-                    Text(Glyph.play).font(SettingsType.icon(9)).foregroundStyle(skin.accent)
-                    GeometryReader { p in BarSlider(value: demoValue, range: 0...1, width: max(p.size.width, 1)) { demoValue = $0 } }
-                        .frame(height: 14)
-                    Text("1:24").styledFont(SettingsType.font(9.5)).foregroundStyle(skin.textTertiary)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(skin.bgPanel)
-        .border(skin.hairline, width: 1)
-        .accessibilityIdentifier("settings-appearance-preview")
-    }
-}
-
 /// A schematic of the window with the selected panel highlighted and hidden panels dimmed.
 struct PanelLayoutDiagram: View {
     var settings: AppSettingsData

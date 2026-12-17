@@ -5,7 +5,8 @@
 // shape (`styles` / `tokens` / `layout` / `workspaces`); unknown elements are skipped.
 //
 // STATUS (studio redesign, 2026-12-12):
-// Done: the hot bar (HotBar.swift: Layers, Style, Theme, Layout, the ⋯ menu; per-control reset),
+// Done: the docked Look panel (LookPanel.swift: looks, dials, layout, Fine-tune; a part's own level)
+// and the quick bar on the selected part (QuickBar.swift),
 // per-element observation (StyleCell here, per-key cells in Polymer's CustomizeState), theme creator +
 // named themes + presets (Theme/ThemeLibrary.swift, theme.json v2 migrates), gradient/radius/tracking/shadow drawn.
 // 2026-12-12 gaps pass: themes/settings passed in, one ⌘Z/⇧⌘Z across style and theme edits (commands,
@@ -72,6 +73,15 @@ final class CustomizeStore {
     }
 
     func customization(_ e: CustomElement) -> ElementCustomization { engine.customization(for: e.key) }
+
+    /// Each text part's weight in the design, noted as it draws (not observed: read by the
+    /// Look panel and the quick bar, which draw after the part).
+    @ObservationIgnored private var designWeights: [CustomElement: TextWeight] = [:]
+    func noteDesignWeight(_ e: CustomElement, _ w: TextWeight) { if designWeights[e] == nil { designWeights[e] = w } }
+    /// The weight the part shows: its own, else the design's.
+    func weight(_ e: CustomElement) -> TextWeight { style(e).weight ?? designWeights[e] ?? .regular }
+    /// The design's weight of a part.
+    func designWeight(_ e: CustomElement) -> TextWeight { designWeights[e] ?? .regular }
 
     /// The window's tokens and pane layout, set only when they change (views reading them stay put otherwise).
     private(set) var tokens = DesignTokens()

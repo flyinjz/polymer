@@ -1,5 +1,5 @@
 // The studio's small controls (rows, segments, sliders, toggles, buttons, menus, colour fields).
-// The controls inside the Customize hot bar's popovers (HotBar.swift).
+// The controls inside the Customize Look panel (LookPanel.swift).
 import Polymer
 
 /// Fonts, colours and the small controls every tab uses.
@@ -38,7 +38,7 @@ struct InspectorUI: Equatable {
     func slider(_ value: Double, _ range: ClosedRange<Double>, step: Double? = nil, text: String, id: String,
                 _ set: @escaping @MainActor (Double) -> Void, ended: @escaping @MainActor () -> Void) -> some View {
         HStack(spacing: 8) {
-            PolymerSlider(value: Binding(get: { value }, set: { set($0) }), in: range, step: step, width: TweakSheet.sliderWidth,
+            PolymerSlider(value: Binding(get: { value }, set: { set($0) }), in: range, step: step, width: LookPanel.sliderWidth,
                           onEditingChanged: { if !$0 { ended() } })
                 .accessibilityIdentifier("slider-\(id)")
             Text(text).font(self.value).foregroundStyle(theme.colors.textSecondary).lineLimit(1)

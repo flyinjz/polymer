@@ -5,60 +5,9 @@ import Polymer
 // glyph of the symbols font by its PostScript name (CoreText); Polymer has no glyph names, so the
 // browser lists the code points of every pack table, named by pack and role ("md play.fill").
 
-/// Icon pack, size and per-icon choices (Settings → Appearance → Icons).
-struct IconSettingsEditor: View {
-    let settings: AppSettings
-    @State private var editing = false
-    @Environment(\.skin) private var skin
-
-    static let previewRoles = ["play.fill", "pause.fill", "backward.fill", "shuffle", "repeat", "heart", "magnifyingglass", "gearshape"]
-
-    var body: some View {
-        let d = settings.data
-        VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(IconPack.allCases, id: \.self) { pack in packTile(pack, selected: d.iconPack == pack) }
-            }
-            SettingsSliderRow(title: "Icon size", value: settings.binding(\.iconScale), range: 0.8...1.25,
-                              reset: { settings.reset(\.iconScale) }) { "\(Int(($0 * 100).rounded()))%" }
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    SettingsLabel(text: "Individual icons")
-                    SettingsNote(text: d.iconOverrides.isEmpty ? "None changed" : "\(d.iconOverrides.count) changed")
-                }
-                Spacer()
-                PillButton(title: "Edit Icons…", compact: true) { editing = true }
-            }
-        }
-        .polymerSheet(isPresented: $editing, title: "Icons", width: 820, buttons: [SheetButton("Done", role: .primary)]) {
-            IconOverridesSheet(settings: settings)
-        }
-    }
-
-    private func packTile(_ pack: IconPack, selected: Bool) -> some View {
-        Button { settings.data.iconPack = pack } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(pack.label).styledFont(SettingsType.font(11.5, bold: selected))
-                    Spacer()
-                    if selected { Text("[in use]").styledFont(SettingsType.font(10)).foregroundStyle(skin.accent) }
-                }
-                HStack(spacing: 9) {
-                    ForEach(Self.previewRoles, id: \.self) { role in
-                        Text((pack.table[role] ?? IconPackTables.material[role] ?? 0x25A1).glyphString).font(SettingsType.icon(14))
-                    }
-                }
-                .foregroundStyle(selected ? skin.textPrimary : skin.textSecondary)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.03))
-            .border(selected ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.12), width: 1)
-            .contentShape(Rectangle())
-        }
-        .accessibilityIdentifier("settings-icon-pack-\(pack.rawValue)")
-        .polymerContextMenu { [.action("Use \(pack.label)", checked: selected) { settings.data.iconPack = pack }] }
-    }
+/// The icons shown in the Look panel's pack preview.
+enum IconPreview {
+    static let roles = ["play.fill", "pause.fill", "backward.fill", "shuffle", "repeat", "heart", "magnifyingglass", "gearshape"]
 }
 
 /// Every icon role, and a browser of the packs' glyphs to change any one of them.

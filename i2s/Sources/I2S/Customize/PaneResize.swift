@@ -27,7 +27,24 @@ enum PaneGeometry {
         if !columns.indices.contains(flexible) { flexible = columns.count - 1 }
         var widths = columns.map { layout.columns[$0.index].width ?? PaneLayout.defaultWidth(of: layout.columns[$0.index]) }
         let fixed = widths.enumerated().reduce(0) { $0 + ($1.offset == flexible ? 0 : $1.element) }
-        widths[flexible] = max(0, size.width - fixed - gap * Double(columns.count - 1))
+        let room = size.width - gap * Double(columns.count - 1)
+        widths[flexible] = max(0, room - fixed)
+        // A narrow window: the fixed columns give up width (down to their minimum, evenly by what
+        // they can spare) before the flexible one goes below its own minimum.
+        let want = min(PaneResize.libraryMinWidth, max(0, room - PaneResize.minWidth * Double(columns.count - 1)))
+        if widths[flexible] < want {
+            let spare = widths.indices.filter { $0 != flexible }.map { max(0, widths[$0] - PaneResize.minWidth) }
+            let total = spare.reduce(0, +)
+            if total > 0 {
+                let take = min(total, want - widths[flexible])
+                var j = 0
+                for i in widths.indices where i != flexible {
+                    widths[i] = (widths[i] - take * spare[j] / total).rounded()
+                    j += 1
+                }
+                widths[flexible] = max(0, room - widths.enumerated().reduce(0) { $0 + ($1.offset == flexible ? 0 : $1.element) })
+            }
+        }
         var out: [PaneID: Rect] = [:]
         var x = 0.0
         for (k, column) in columns.enumerated() {

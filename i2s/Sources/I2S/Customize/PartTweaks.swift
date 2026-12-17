@@ -1,283 +1,11 @@
-// Point and tweak: while customizing, the selected part gets a glass sheet beside it with every
-// option it has: its style (type, colour, size, spacing, fill, lines) and the preferences that
-// belong to it (the player bar's buttons, the table's columns and rows, the status bar's
-// readouts), so the hot bar keeps only what is global.
-//
-// Where it goes (`TweakPlacement`): beside the part, never over it, inside the window and below
-// the title strip. It stays put while used. When the pointer rests on another part the sheet
-// covers (0.45 s, so crossing a part on the way to the sheet does nothing), it slides to where
-// that part shows; moving into the sheet before then cancels the move. Dragging its grip places
-// it by hand; the pin keeps it there across selections.
+// A part's own editing, shown by the Look panel when the part is selected (LookPanel.swift):
+// everything its kind has (type, colour, size, spacing, fill, lines) under Fine-tune, and the
+// preferences that belong to it (the player bar's buttons, the table's rows and columns, the
+// status bar's readouts).
 import Polymer
 
-/// Where the sheet goes: pure geometry, so it can be checked without a window.
-enum TweakPlacement {
-    static let gap = 10.0
-
-    /// The sheet's top-left. `keep` is where it is now: kept while it covers neither the part nor
-    /// what to avoid. Otherwise the first place beside the part (right, left, below, above, then
-    /// the window's corners) that covers neither; failing that, the one covering least.
-    static func place(size: Size, target: Rect, avoid: Rect? = nil, in bounds: Rect, keep: Point? = nil) -> Point {
-        func rect(_ p: Point) -> Rect { Rect(origin: clamp(p, size, bounds), size: size) }
-        func cost(_ r: Rect) -> Double {
-            overlap(r, target.insetBy(dx: -4, dy: -4)) * 4 + (avoid.map { overlap(r, $0) } ?? 0)
-        }
-        if let keep, cost(rect(keep)) == 0 { return clamp(keep, size, bounds) }
-        let candidates = [
-            Point(x: target.maxX + gap, y: target.minY),
-            Point(x: target.minX - gap - size.width, y: target.minY),
-            Point(x: target.minX, y: target.maxY + gap),
-            Point(x: target.minX, y: target.minY - gap - size.height),
-            Point(x: bounds.maxX - size.width, y: bounds.minY),
-            Point(x: bounds.maxX - size.width, y: bounds.maxY - size.height),
-            Point(x: bounds.minX, y: bounds.minY),
-            Point(x: bounds.minX, y: bounds.maxY - size.height),
-        ].map(rect)
-        let best = candidates.first { cost($0) == 0 } ?? candidates.min { cost($0) < cost($1) }!
-        return best.origin
-    }
-
-    static func clamp(_ p: Point, _ size: Size, _ b: Rect) -> Point {
-        Point(x: max(b.minX, min(p.x, b.maxX - size.width)), y: max(b.minY, min(p.y, b.maxY - size.height)))
-    }
-
-    static func overlap(_ a: Rect, _ b: Rect) -> Double {
-        let w = min(a.maxX, b.maxX) - max(a.minX, b.minX), h = min(a.maxY, b.maxY) - max(a.minY, b.minY)
-        return w > 0 && h > 0 ? w * h : 0
-    }
-
-    /// How long the pointer rests on a covered part before the sheet moves off it.
-    static let dwell = 0.45
-    /// The clock the dwell is measured on (tests set it).
-    @MainActor static var now: () -> Double = {
-        let d = Platform.clock.uptime.components
-        return Double(d.seconds) + Double(d.attoseconds) / 1e18
-    }
-}
-
-private extension Rect {
-    func insetBy(dx: Double, dy: Double) -> Rect {
-        Rect(origin: Point(x: origin.x + dx, y: origin.y + dy), size: Size(width: max(0, size.width - 2 * dx), height: max(0, size.height - 2 * dy)))
-    }
-    func intersects(_ o: Rect) -> Bool { TweakPlacement.overlap(self, o) > 0 }
-}
-
-/// The layer over the window that holds the sheet. It draws and takes clicks only on the sheet.
-struct TweakLayer: View {
-    let store: CustomizeStore
-    let settings: AppSettings
-    let fonts: UIFonts
-    /// Below the title strip (the hot bar stays visible).
-    static let top = 50.0
-    @State private var origin: Point? = nil
-    @State private var size = Size(width: TweakSheet.width, height: 420)
-    @State private var pinned = false
-    /// Moved by hand: no automatic moves until another part is selected.
-    @State private var manual = false
-    @State private var dodge: (from: Point, at: Double)? = nil
-    @State private var dragStart: Point? = nil
-    /// The window area the sheet keeps to, from the last layout.
-    @State private var area: Rect? = nil
-    /// The current place was chosen knowing where the part is.
-    @State private var placed = false
-    @Environment(\.theme) private var theme
-
-    static func bounds(_ s: Size) -> Rect {
-        Rect(origin: Point(x: 6, y: top), size: Size(width: max(0, s.width - 12), height: max(0, s.height - top - 6)))
-    }
-
-    var body: some View {
-        let bounds = area ?? Self.bounds(Size(width: 1240, height: 780))
-        let p = origin ?? place(bounds, keep: nil)
-        ZStack(alignment: .topLeading) {
-            Color.clear.allowsHitTesting(false)
-            TweakSheet(store: store, settings: settings, fonts: fonts, maxHeight: bounds.size.height, pinned: pinned,
-                       onPin: { pinned.toggle(); manual = pinned },
-                       onDrag: { t in
-                           let start = dragStart ?? p
-                           if dragStart == nil { dragStart = p }
-                           manual = true
-                           origin = TweakPlacement.clamp(Point(x: start.x + t.width, y: start.y + t.height), size, bounds)
-                       },
-                       onDragEnd: { dragStart = nil })
-                .onSizeChange { s in
-                    guard s != size else { return }
-                    size = s
-                    // Taller or shorter: keep clear of the part.
-                    if let o = origin, !pinned, !manual, let a = area { origin = place(a, keep: o) }
-                }
-                .accessibilityIdentifier("tweak-sheet")
-                .offset(p)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // After layout, where every part is known: place the sheet if it was placed blind, and
-        // keep it inside the window when the window changes size.
-        .onSizeChange { s in
-            let b = Self.bounds(s)
-            area = b
-            if !placed { origin = place(b, keep: nil); placed = hasTarget }
-            else if let o = origin { origin = TweakPlacement.clamp(o, size, b) }
-        }
-        .onChange(of: store.engine.selection, initial: true) { _, _ in
-            guard !pinned else { return }
-            manual = false
-            dodge = nil
-            guard let a = area else { return }
-            let next = place(a, keep: nil)
-            placed = hasTarget
-            if origin == nil { origin = next } else { withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) { origin = next } }
-        }
-        .onChange(of: store.engine.hoveredTarget) { _, hovered in
-            if let a = area { hover(hovered, bounds: a, at: origin ?? p) }
-        }
-    }
-
-    private var hasTarget: Bool { store.primary.flatMap { store.engine.frame(of: $0.rawValue) } != nil }
-
-    private func place(_ bounds: Rect, keep: Point?, avoid: Rect? = nil) -> Point {
-        let target = store.primary.flatMap { store.engine.frame(of: $0.rawValue) }
-            ?? Rect(origin: Point(x: bounds.maxX, y: bounds.minY), size: .zero)
-        let r = TweakPlacement.place(size: size, target: target, avoid: avoid, in: bounds, keep: keep)
-        return r
-    }
-
-    /// The pointer rests on another part: if the sheet covers it, slide off it after the dwell;
-    /// if it left that part before the dwell ran out (on its way to the sheet), stay.
-    private func hover(_ key: String?, bounds: Rect, at p: Point) {
-        guard !pinned, !manual else { return }
-        let sheet = Rect(origin: p, size: size)
-        let hovered = key.flatMap { k in CustomElement.from(key: k).map { $0.rawValue } }
-        if let hovered, !store.selected.map(\.rawValue).contains(hovered),
-           let f = store.engine.frame(of: hovered), f.intersects(sheet) {
-            let next = place(bounds, keep: p, avoid: f)
-            guard next != p else { return }
-            dodge = (p, TweakPlacement.now())
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.9).delay(TweakPlacement.dwell)) { origin = next }
-        } else if let d = dodge {
-            dodge = nil
-            if TweakPlacement.now() - d.at < TweakPlacement.dwell {
-                withAnimation(.easeOut(duration: 0.12)) { origin = d.from }
-            }
-        }
-    }
-}
-
-/// The sheet: the part's name and actions, then everything it has.
-struct TweakSheet: View, Equatable {
-    /// Its own reads (the store, the settings) redraw it; the layer's hover and moves do not.
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.pinned == b.pinned && a.maxHeight == b.maxHeight && a.fonts == b.fonts }
-
-    let store: CustomizeStore
-    let settings: AppSettings
-    let fonts: UIFonts
-    let maxHeight: Double
-    let pinned: Bool
-    let onPin: @MainActor () -> Void
-    let onDrag: @MainActor (Size) -> Void
-    let onDragEnd: @MainActor () -> Void
-    @State private var contentHeight = 300.0
-    @Environment(\.theme) private var theme
-    @Environment(\.appUI) private var app
-
-    static let width = 280.0
-    /// The slider beside a label and a value: the width minus the insets, label column and value.
-    static let sliderWidth = width - 2 * InspectorUI.inset - InspectorUI.labelWidth - 8 - 8 - InspectorUI.valueWidth
-    static let headerHeight = 36.0
-
-    var body: some View {
-        let ui = InspectorUI(fonts: fonts, theme: theme)
-        VStack(alignment: .leading, spacing: 0) {
-            if let e = store.primary {
-                header(ui, e)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        TweakContent(store: store, settings: settings, ui: ui, e: e)
-                        if let section = TweakOptions.settingsSection(e) {
-                            ui.hairline.frame(height: 1).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
-                            HStack(spacing: 6) {
-                                Text("More in Settings").font(ui.text)
-                                Spacer()
-                                Text(TweakIcon.settings).font(ui.smallIcon)
-                            }
-                            .foregroundStyle(theme.colors.textSecondary)
-                            .frame(height: 32)
-                            .contentShape(Rectangle())
-                            .onTapGesture { app?.openSettings(section) }
-                            .accessibilityIdentifier("tweak-settings")
-                        }
-                    }
-                    .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 8, trailing: InspectorUI.inset))
-                    .onSizeChange { s in if abs(s.height - contentHeight) > 0.5 { contentHeight = s.height } }
-                }
-                .frame(height: min(contentHeight, max(120, maxHeight - Self.headerHeight)))
-            }
-        }
-        .frame(width: Self.width)
-        .background(ZStack {
-            BackdropBlur(radius: theme.glass.blurRadius)
-            theme.glass.tint
-        })
-        .border(Color(white: 1, opacity: 0.14), width: 1)
-        .shadow(color: Color(white: 0, opacity: 0.45), radius: 14, y: 6)
-        .contentShape(Rectangle())
-        // The sheet is Customize's tool, not a part of the window: its controls take clicks.
-        .environment(\.customizeState, nil)
-    }
-
-    private func header(_ ui: InspectorUI, _ e: CustomElement) -> some View {
-        let c = theme.colors
-        let n = store.selected.count
-        let pane = PaneID.allCases.first { $0.element == e }
-        let hidden = pane.map { store.layout.hidden.contains($0) } ?? store.customization(e).isHidden
-        let changed = !store.style(e).isEmpty || !store.customization(e).isDefault
-        return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                // The title is the handle: drag it to move the sheet.
-                HStack(spacing: 7) {
-                    Text(TweakIcon.kind(e.kind)).font(ui.smallIcon).foregroundStyle(c.textMuted)
-                    Text(n > 1 ? "\(n) parts" : e.label.capitalizedFirst).font(ui.caption).foregroundStyle(c.textPrimary).lineLimit(1)
-                        .help(n > 1 ? store.selected.map { $0.label.capitalizedFirst }.joined(separator: ", ") : "")
-                        .accessibilityIdentifier("tweak-title")
-                        .layoutPriority(1)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 1)
-                    .onChanged { v in onDrag(v.translation) }
-                    .onEnded { _ in onDragEnd() })
-                .accessibilityIdentifier("tweak-grip")
-                .layoutPriority(1)
-                action(ui, TweakIcon.copy, "Copy style", id: "copy") { store.copyStyle(e) }
-                action(ui, TweakIcon.paste, "Paste style", id: "paste", enabled: store.clipboard != nil) { store.pasteStyle(to: store.selected) }
-                action(ui, hidden ? TweakIcon.eyeOff : TweakIcon.eye, hidden ? "Show" : "Hide", id: "hide") {
-                    for x in store.selected { if hidden { store.unhide(x) } else { store.hide(x) } }
-                }
-                action(ui, TweakIcon.reset, "Reset all", id: "reset", enabled: changed) { store.selected.forEach(store.reset) }
-                action(ui, TweakIcon.pin, pinned ? "Unpin" : "Pin", id: "pin", lit: pinned) { onPin() }
-                action(ui, TweakIcon.close, "Close", id: "close") { store.engine.clearSelection() }
-            }
-            .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 0, trailing: 6))
-            .frame(height: Self.headerHeight - 1)
-            ui.hairline.frame(height: 1)
-        }
-    }
-
-    private func action(_ ui: InspectorUI, _ glyph: String, _ name: String, id: String, enabled: Bool = true, lit: Bool = false,
-                        _ run: @escaping @MainActor () -> Void) -> some View {
-        let c = theme.colors
-        return Text(glyph).font(ui.smallIcon)
-            .foregroundStyle(lit ? c.accent : enabled ? c.textSecondary : c.textMuted.opacity(0.45))
-            .frame(width: 24, height: 24)
-            .contentShape(Rectangle())
-            .onTapGesture { if enabled { run() } }
-            .help(name)
-            .accessibilityIdentifier("tweak-\(id)")
-    }
-}
-
 /// Everything the part has, by kind, then its own preferences.
-private struct TweakContent: View {
+struct TweakContent: View {
     let store: CustomizeStore
     let settings: AppSettings
     let ui: InspectorUI
@@ -291,7 +19,6 @@ private struct TweakContent: View {
             case .panel: PanelTweaks(store: store, ui: ui, e: e, s: s)
             case .controls: ControlTweaks(store: store, ui: ui, e: e, s: s)
             }
-            TweakOptions(settings: settings, store: store, ui: ui, e: e)
         }
     }
 
@@ -488,7 +215,7 @@ struct TweakOptions: View, Equatable {
         case .player?, .nowPlaying?, .status?, .lyrics?: .panels
         case .table?: .table
         case .toolbar?, .grid?: .layout
-        case .windowButtons?: .appearance
+        case .windowButtons?: nil
         case nil: nil
         }
     }
@@ -540,6 +267,8 @@ struct TweakOptions: View, Equatable {
                 ui.propSwitch("Selection count", d.statusBarShowSelectionCount, id: "selection-count") { settings.data.statusBarShowSelectionCount = $0 }
                 ui.propSwitch("Scan progress", d.statusBarShowScanProgress, id: "scan-progress") { settings.data.statusBarShowScanProgress = $0 }
             case .toolbar?:
+                ui.sheetSection("Buttons", id: "options-buttons")
+                ButtonsEditor(settings: settings, ui: ui)
                 ui.sheetSection("Filter field", id: "options-filter")
                 ui.propSwitch("Show", d.showSearchField, id: "filter-field") { settings.data.showSearchField = $0 }
                 if d.showSearchField {
@@ -547,9 +276,10 @@ struct TweakOptions: View, Equatable {
                                   { settings.data.searchFieldWidth = $0.rounded() }, ended: {})
                 }
             case .windowButtons?:
-                ui.sheetSection("Window buttons", id: "options-window")
-                segments("Style", WindowControlStyle.allCases, \.label, d.windowControlStyle, id: "window-style") { settings.data.windowControlStyle = $0 }
-                segments("Shape", WindowControlShape.allCases, \.label, d.windowControlShape, id: "window-shape") { settings.data.windowControlShape = $0 }
+                ui.sheetSection("Window buttons", id: "options-window", reset: ui.when(WindowControlSettingsEditor.isCustomized(d)) {
+                    WindowControlSettingsEditor.reset(settings)
+                })
+                WindowButtonsEditor(settings: settings, ui: ui)
             case .lyrics?:
                 ui.sheetSection("Lyrics", id: "options-lyrics")
                 ui.propSlider("Offset", d.lyricsOffset, -5...5, step: 0.1,

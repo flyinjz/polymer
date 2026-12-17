@@ -38,7 +38,7 @@ enum CustomizeSelfTests {
             AppSelfTest("customize-snap", description: "Dragging a pane previews its snapped grid slot and lands on the grid; panels never free-move") { snap(fonts) },
             AppSelfTest("customize-element-fixed", description: "Text, controls and covers keep their layout place: no free drags, nudges or saved offsets") { fixedElements(fonts) },
             AppSelfTest("customize-mode", description: "The brush toggles Customize; click, ⇧-click, right-click menu, Done") { mode(fonts) },
-            AppSelfTest("customize-sheet", description: "The part's sheet sits beside it, slides off a covered part the pointer rests on, stays when the pointer heads into it, pins and drags") { sheet(fonts) },
+            AppSelfTest("customize-panel", description: "The Look panel docks beside the window; looks, colour, type, density, surface and layout dials edit; the quick bar sits on its part, never over it") { panel(fonts) },
         ] + StudioSelfTests.all(fonts: fonts)
     }
 
@@ -49,6 +49,13 @@ enum CustomizeSelfTests {
         tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
         _ = tree.render(background: Theme.i2s.colors.background)
         return tree
+    }
+
+    /// Updates until the quick bar has read the parts' laid-out frames (it looks again once the
+    /// window is laid out after a change; a window draws that second pass at once).
+    @MainActor static func settle(_ tree: ViewTree) {
+        tree.update()
+        tree.update()
     }
 
     @MainActor static func render(_ tree: ViewTree) -> Bitmap {
@@ -274,6 +281,9 @@ enum CustomizeSelfTests {
         let tree = window(fonts, store)
         p.expect(tree.click(id: "customize") && store.isCustomizing, "the brush does not start Customize")
         tree.update()
+        p.expect(tree.point(ofID: "grip-browse") == nil, "a pane shows its grip before it is selected")
+        store.engine.select(CustomElement.browsePanel.rawValue)
+        tree.update()
         guard let grip = tree.point(ofID: "grip-browse") else { return p.list + ["no grip-browse"] }
         _ = tree.pointerDown(at: grip)
         tree.pointerMoved(to: Point(x: grip.x + 6, y: grip.y + 6))
@@ -330,16 +340,23 @@ enum CustomizeSelfTests {
         var p = MusicSelfTests.Problems()
         let store = CustomizeStore()
         let tree = window(fonts, store)
+        // Tall, so the whole Look panel is on screen without scrolling.
+        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 1400))
         p.expect(tree.click(id: "customize") && store.isCustomizing, "the brush does not start Customize")
         tree.update()
-        p.expect(tree.point(ofID: "customize-hotbar") != nil, "no hot bar while customizing")
-        p.expect(tree.click(id: "nowPlayingTitle") && store.primary == .nowPlayingTitle, "click selected \(String(describing: store.primary))")
-        tree.update()
-        // The part's sheet opens beside it, never over it.
-        if let sheet = tree.frame(ofID: "tweak-sheet"), let part = tree.frame(ofID: "nowPlayingTitle") {
-            p.expect(TweakPlacement.overlap(sheet, part) == 0, "the sheet \(sheet) covers its part \(part)")
+        if let panel = tree.frame(ofID: "look-panel"), let brush = tree.frame(ofID: "customize") {
+            p.expect(panel.maxX == 1240 && panel.height == 1400 && panel.width == LookPanel.width && brush.maxX <= panel.minX,
+                     "the panel \(panel) does not dock beside the window (brush \(brush))")
         } else {
-            p.expect(false, "no sheet for the selected part")
+            p.expect(false, "no Look panel while customizing")
+        }
+        p.expect(tree.click(id: "nowPlayingTitle") && store.primary == .nowPlayingTitle, "click selected \(String(describing: store.primary))")
+        settle(tree)
+        p.expect(tree.elementTree.contains("Now playing title") || tree.point(ofID: "tweak-title") != nil, "the panel does not narrow to the part")
+        if let bar = tree.frame(ofID: "quick-bar"), let part = tree.frame(ofID: "nowPlayingTitle") {
+            p.expect(!bar.intersects(part), "the quick bar \(bar) covers its part \(part)")
+        } else {
+            p.expect(false, "no quick bar on the selected part")
         }
         p.expect(tree.hasActiveAnimations, "the selected element's marching-ants outline does not animate")
         let antsBefore = CustomizeSelfTests.render(tree)
@@ -349,114 +366,102 @@ enum CustomizeSelfTests {
         p.expect(tree.click(id: "statusText", modifiers: .shift) && store.selected == [.nowPlayingTitle, .statusText],
                  "⇧-click gave \(store.selected)")
         tree.update()
-        p.expect(tree.elementTree.contains("2 parts"), "the sheet does not name the two parts")
-        p.expect(tree.click(id: "weight-bold"), "no Bold on the sheet")
-        p.expect(store.style(.nowPlayingTitle).weight == .bold && store.style(.statusText).weight == .bold, "the sheet's weight missed the selection: \(store.style(.nowPlayingTitle).weight.map(\.rawValue) ?? "nil"), \(store.style(.statusText).weight.map(\.rawValue) ?? "nil")")
+        p.expect(tree.elementTree.contains("2 parts"), "the panel does not name the two parts")
+        p.expect(tree.click(id: "weight-bold"), "no Bold weight in the panel")
+        p.expect(store.style(.nowPlayingTitle).weight == .bold && store.style(.statusText).weight == .bold, "the weight missed the selection: \(store.style(.nowPlayingTitle).weight.map(\.rawValue) ?? "nil"), \(store.style(.statusText).weight.map(\.rawValue) ?? "nil")")
         p.expect(tree.click(id: "customize-undo") && store.style(.statusText).weight == nil, "undo button")
         p.expect(tree.rightClick(id: "playerTitle") && tree.elementTree.contains("Copy Style") && tree.elementTree.contains("Hide"),
                  "right-click menu lacks Hide / Copy Style")
         p.expect(tree.elementTree.contains("Select All Text") && tree.elementTree.contains("Edit Style"), "right-click menu lacks Select All Text / Edit Style")
         tree.dismissContextMenu()
-        // The library table is a part like any other; its sheet has the table's rows and columns.
+        // The library table is a part like any other; the panel has the table's rows and columns.
         p.expect(tree.click(id: "tableText") && store.primary == .tableText, "a click on the track table selects \(store.engine.selection)")
         tree.update()
-        p.expect(tree.point(ofID: "column-genre") != nil && tree.point(ofID: "density-menu") != nil, "the table's sheet lacks columns or density")
-        p.expect(tree.click(id: "tweak-close") && store.engine.selection.isEmpty && tree.point(ofID: "tweak-sheet") == nil, "the sheet's close leaves it open")
-        p.expect(tree.click(id: "hot-layers") && tree.hasOpenContextMenu, "no Layers on the hot bar")
-        p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "a Layers row does not select")
-        p.expect(tree.hasOpenContextMenu, "Layers closed on a pick")
+        p.expect(tree.point(ofID: "column-genre") != nil && tree.point(ofID: "density-menu") != nil, "the table's panel lacks columns or density")
+        p.expect(tree.click(id: "look-back") && store.engine.selection.isEmpty && tree.point(ofID: "look-title") != nil, "‹ Customize does not step back")
+        p.expect(tree.click(id: "fold-parts"), "no All parts fold")
+        tree.update()
+        p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "a part row does not select")
+        store.engine.clearSelection()
         store.search = "library ti"
         tree.update()
         p.expect(tree.click(id: "result-libraryTitle") && store.primary == .libraryTitle && store.search.isEmpty,
                  "a search result does not select (\(String(describing: store.primary)))")
-        p.expect(tree.click(at: Point(x: 600, y: 700)) && !tree.hasOpenContextMenu, "a click outside does not close Layers")
-        p.expect(tree.click(id: "hot-settings") && tree.elementTree.contains("Library Table"), "the hot bar's Settings menu lacks its sections")
-        tree.dismissAllContextMenus()
         p.expect(tree.click(id: "customize-done") && !store.isCustomizing, "Done does not end Customize")
         tree.update()
-        p.expect(tree.point(ofID: "customize-hotbar") == nil, "hot bar left open")
+        p.expect(tree.point(ofID: "look-panel") == nil, "the panel stayed open")
         return p.list
     }
 
-    @MainActor static func sheet(_ fonts: UIFonts) -> [String] {
+    @MainActor static func panel(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
-        // Placement: beside the part, inside the window, off what to avoid.
-        let b = Rect(origin: Point(x: 6, y: 50), size: Size(width: 1228, height: 724))
-        let size = Size(width: 304, height: 400)
-        func r(_ o: Point) -> Rect { Rect(origin: o, size: size) }
-        let right = Rect(origin: Point(x: 1100, y: 60), size: Size(width: 120, height: 30))
-        let atRight = TweakPlacement.place(size: size, target: right, in: b)
-        p.expect(TweakPlacement.overlap(r(atRight), right) == 0 && atRight.x + size.width <= b.maxX && atRight.y >= b.minY,
-                 "a part at the right edge gets the sheet at \(atRight)")
-        let wide = Rect(origin: Point(x: 6, y: 50), size: Size(width: 1228, height: 300))
-        let below = TweakPlacement.place(size: size, target: wide, in: b)
-        p.expect(TweakPlacement.overlap(r(below), wide) == 0, "a wide part gets the sheet over it at \(below)")
-        let avoid = Rect(origin: Point(x: 240, y: 100), size: Size(width: 200, height: 100))
-        let off = TweakPlacement.place(size: size, target: Rect(origin: Point(x: 20, y: 100), size: Size(width: 100, height: 20)), avoid: avoid, in: b,
-                                       keep: Point(x: 130, y: 100))
-        p.expect(TweakPlacement.overlap(r(off), avoid) == 0, "the sheet kept over what to avoid at \(off)")
-
-        // In the window: the sheet opens beside the selection.
-        var now = 100.0
-        let clock = TweakPlacement.now
-        TweakPlacement.now = { now }
-        defer { TweakPlacement.now = clock }
         let store = CustomizeStore()
-        let tree = window(fonts, store)
+        let themes = ThemeManager(theme: AppTheme())
+        let settings = AppSettings()
+        let tree = StudioSelfTests.window(fonts, store, themes: themes, settings: settings)
+        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 1400))
         store.isCustomizing = true
         tree.update()
-        store.engine.select(CustomElement.nowPlayingTitle.rawValue)
-        tree.update(); _ = tree.tick(0.5); tree.update()
-        // The smallest part the sheet covers (not the selection): the one the pointer will rest on.
-        let selection = CustomElement.nowPlayingTitle
-        let sheetNow = tree.frame(ofID: "tweak-sheet")
-        let under = CustomElement.allCases.filter { $0 != selection && !CustomElement.panes.contains($0) }.compactMap { e -> (CustomElement, Rect)? in
-            guard let f = store.engine.frame(of: e.rawValue), let s = sheetNow, TweakPlacement.overlap(f, s) > 0 else { return nil }
-            return (e, f)
-        }.min { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
-        guard let first = sheetNow, let title = tree.frame(ofID: "nowPlayingTitle"), let (coveredPart, covered) = under else {
-            p.expect(false, "no sheet, title or part under the sheet")
-            return p.list
+        // The window moves over: nothing of it lies under the panel.
+        guard let panel = tree.frame(ofID: "look-panel") else { return ["no Look panel"] }
+        for id in ["customize", "playerTitle", "statusText", "libraryTitle"] {
+            if let f = tree.frame(ofID: id) { p.expect(f.maxX <= panel.minX, "\(id) at \(f) lies under the panel \(panel)") }
         }
-        p.expect(TweakPlacement.overlap(first, title) == 0, "the sheet \(first) covers its part \(title)")
-        // The pointer crosses the library title on its way into the sheet: the sheet stays.
-        store.engine.hoveredTarget = coveredPart.rawValue
+        // Looks: a tile applies the whole theme and is marked.
+        p.expect(tree.click(id: "look-graphite") && themes.theme.name == "Graphite", "the Graphite tile gives \(themes.theme.name)")
+        p.expect(tree.click(id: "look-i2s") && themes.theme == AppTheme(), "the i2s tile does not restore the design")
+        // Colour: a fixed accent, then the cover again.
+        p.expect(tree.click(id: "accent-#4F7CFF") && themes.theme.accentMode == .fixed && themes.theme.colors.accent.hex == 0x4F7CFF,
+                 "a colour dot gives \(themes.theme.accentMode) \(themes.theme.colors.accent.hex)")
+        p.expect(tree.click(id: "accent-#D8D8D8") && themes.theme.colors.accentText.hex == 0x111111, "a light accent keeps light text on it")
+        p.expect(tree.click(id: "accent-cover") && themes.theme.accentMode == .cover, "the cover dot does not follow the cover")
+        // Type.
+        p.expect(tree.click(id: "typeface-inter") && store.tokens.typeface == .inter, "the Inter tile gives \(String(describing: store.tokens.typeface))")
+        p.expect(tree.click(id: "typeface-plexSans") && store.tokens.typeface == nil, "the Plex tile does not restore the design's type")
+        p.expect(tree.click(id: "text-scale-up") && abs(store.tokens.textScale - 1.05) < 0.001, "text size + gives \(store.tokens.textScale)")
+        // Density and surface.
+        p.expect(tree.click(id: "density-compact") && settings.data.density == .compact, "the density tile gives \(settings.data.density)")
+        p.expect(tree.click(id: "surface-dim") && themes.theme.glass.backdropVeil == SurfaceChoice.dimVeil, "Dim gives a veil of \(themes.theme.glass.backdropVeil)")
+        p.expect(tree.click(id: "surface-solid") && themes.theme.backdrop == .solid, "Solid keeps the cover")
+        p.expect(tree.click(id: "surface-cover") && themes.theme.backdrop == .art && themes.theme.glass.backdropVeil < 0.5, "Cover is still dim or solid")
+        // Layout: arrangements and spacing.
+        p.expect(tree.click(id: "arrangement-focus") && Arrangement.of(store.layout) == .focus && store.layout.hidden.contains(.nowPlaying),
+                 "Focus gives \(Arrangement.shape(store.layout))")
         tree.update()
-        now += 0.2
-        store.engine.hoveredTarget = nil
-        tree.update(); _ = tree.tick(0.8); tree.update()
-        p.expect(tree.frame(ofID: "tweak-sheet") == first, "the sheet moved when the pointer only crossed a part: \(String(describing: tree.frame(ofID: "tweak-sheet")))")
-        // The pointer rests on it: the sheet slides off it, still clear of the selection.
-        store.engine.hoveredTarget = coveredPart.rawValue
-        tree.update(); _ = tree.tick(1.2); tree.update()
-        now += 1
-        if let moved = tree.frame(ofID: "tweak-sheet") {
-            p.expect(TweakPlacement.overlap(moved, covered) == 0 && TweakPlacement.overlap(moved, title) == 0,
-                     "the sheet did not slide off the rested-on part: \(moved)")
-            // Leaving the part afterwards does not bring the sheet back over it.
-            store.engine.hoveredTarget = nil
-            tree.update(); _ = tree.tick(0.5); tree.update()
-            p.expect(tree.frame(ofID: "tweak-sheet") == moved, "the sheet jumped back after the hover ended")
-        }
-        // Pinned, it stays put across selections.
-        p.expect(tree.click(id: "tweak-pin"), "no pin")
-        let pinned = tree.frame(ofID: "tweak-sheet")?.origin
-        store.engine.select(CustomElement.statusBar.rawValue)
-        tree.update(); _ = tree.tick(0.6); tree.update()
-        p.expect(tree.frame(ofID: "tweak-sheet")?.origin == pinned, "a pinned sheet moved")
-        p.expect(tree.click(id: "tweak-pin"), "no pin")
-        // The grip moves it.
-        if let grip = tree.point(ofID: "tweak-grip"), let before = tree.frame(ofID: "tweak-sheet") {
-            _ = tree.pointerDown(at: grip)
-            for k in 1...4 { _ = tree.pointerMoved(to: Point(x: grip.x - 20 * Double(k), y: grip.y + 10 * Double(k))) }
-            _ = tree.pointerUp(at: Point(x: grip.x - 80, y: grip.y + 40))
-            tree.update()
-            let after = tree.frame(ofID: "tweak-sheet")
-            p.expect(after.map { abs($0.minX - before.minX + 80) < 2 && abs($0.minY - before.minY - 40) < 2 } ?? false,
-                     "dragging the grip moved the sheet from \(before) to \(String(describing: after))")
+        p.expect(tree.point(ofID: "nowPlayingTitle") == nil, "Focus still shows now playing")
+        p.expect(tree.click(id: "arrangement-standard") && store.layout == .standard, "Standard does not restore the layout")
+        p.expect(tree.click(id: "gap-up") && store.tokens.gap == DesignTokens().gap + 2, "spacing + gives \(store.tokens.gap)")
+        // Every arrangement draws as its own picture.
+        p.expect(Set(Arrangement.allCases.map { Arrangement.shape($0.layout) }).count == Arrangement.allCases.count, "two arrangements are the same")
+        // The quick bar: above a small part, inside a pane, and its edits land.
+        store.engine.select(CustomElement.nowPlayingTitle.rawValue)
+        settle(tree)
+        if let bar = tree.frame(ofID: "quick-bar"), let part = tree.frame(ofID: "nowPlayingTitle") {
+            p.expect(!bar.intersects(part) && bar.maxX <= panel.minX, "the quick bar \(bar) covers \(part) or the panel")
         } else {
-            p.expect(false, "no grip")
+            p.expect(false, "no quick bar on the title")
         }
+        p.expect(tree.click(id: "quick-larger") && store.customization(.nowPlayingTitle).scale == 1.05, "A+ gives \(store.customization(.nowPlayingTitle).scale)")
+        p.expect(tree.click(id: "quick-bold") && store.style(.nowPlayingTitle).weight == .bold, "B does not bold the title")
+        p.expect(tree.click(id: "quick-tone-accent") && store.style(.nowPlayingTitle).tone == .accent, "the accent dot does not colour the title")
+        store.engine.select(CustomElement.libraryPanel.rawValue)
+        settle(tree)
+        if let bar = tree.frame(ofID: "quick-bar"), let pane = store.engine.frame(of: CustomElement.libraryPanel.rawValue) {
+            p.expect(bar.minX >= pane.minX && bar.maxX <= pane.maxX && bar.minY >= pane.minY, "the pane's quick bar \(bar) is not inside \(pane)")
+        } else {
+            p.expect(false, "no quick bar on the library pane")
+        }
+        p.expect(tree.click(id: "quick-fill-darker") && store.style(.libraryPanel).fill == 0x000000, "Darker does not fill the pane")
+        p.expect(tree.click(id: "panel-glass") && store.style(.libraryPanel).fill == nil, "the panel's Glass tile does not clear the fill")
+        p.expect(tree.point(ofID: "grip-library") != nil, "the selected pane has no grip")
+        if let grip = tree.frame(ofID: "grip-library"), let bar = tree.frame(ofID: "quick-bar") {
+            p.expect(!grip.intersects(bar), "the pane's grip \(grip) lies under its quick bar \(bar)")
+        }
+        p.expect(tree.point(ofID: "grip-playlists") == nil, "an unselected pane shows its grip")
+        // Fine-tune keeps every raw control of the part.
+        p.expect(tree.click(id: "fold-part-fine"), "no Fine-tune for the part")
+        tree.update()
+        p.expect(tree.point(ofID: "slider-padding") != nil, "the part's Fine-tune lacks padding")
         return p.list
     }
 }

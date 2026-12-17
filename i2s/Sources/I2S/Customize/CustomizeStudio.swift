@@ -1,4 +1,4 @@
-// Customize helpers shared by the hot bar's popovers (HotBar.swift): the search results over every
+// Customize helpers shared by the Look panel (LookPanel.swift): the search results over every
 // part, the tabs' titles, and InspectorUI's section, note and toggle rows. The popovers' content
 // lives in StudioStyleTab.swift (a selection's style) and StudioTabs.swift (layers, theme,
 // layout, files).

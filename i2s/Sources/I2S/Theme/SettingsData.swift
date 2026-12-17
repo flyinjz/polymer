@@ -119,7 +119,7 @@ enum WindowControlHover: String, Codable, CaseIterable, Identifiable, Sendable {
     var label: String {
         switch self {
         case .accent: return "Accent"
-        case .own: return "Its color"
+        case .own: return "Its colour"
         case .brighten: return "Brighten"
         }
     }
@@ -583,4 +583,19 @@ private extension JSON {
         o[key] = (o[key] ?? .object([:])).setting(Array(path.dropFirst()), value)
         return .object(o)
     }
+}
+
+// Short names for segmented controls in the narrow Customize panel; `label` stays the full name
+// (menus, tooltips).
+extension WindowControlStyle {
+    var short: String { self == .bare ? "Icon" : label }
+}
+extension WindowControlShape {
+    var short: String { self == .rounded ? "Round" : label }
+}
+extension ButtonFill {
+    var short: String { self == .text ? "Text" : label }
+}
+extension ButtonSize {
+    var short: String { self == .compact ? "Small" : label }
 }

@@ -1,4 +1,4 @@
-// The hot bar's Layers list, Theme popover and the ⋯ popover's looks and files.
+// The Look panel's All parts list, its Colours and glass editor (ThemeSection) and Setups and files.
 import Polymer
 
 // MARK: Elements
@@ -68,49 +68,9 @@ private struct ElementRow: View {
 
 // MARK: Theme
 
-/// The theme creator: edits `AppTheme` live (the window is the preview), one undo step per edit.
-/// Each section is its own view compared on the fields it shows, so a slider step re-evaluates
-/// only its section.
-/// The Theme popover: presets and saved themes with the swatches; the accent, the backdrop and
-/// the glass (what most looks need); "All colours" opens surfaces, text and shape beside them.
-struct ThemePopover: View {
-    let themes: ThemeManager
-    let ui: InspectorUI
-    @State private var everything = false
-
-    @State private var height = 400.0
-
-    var body: some View {
-        let t = themes.theme
-        let accent = ui.theme.colors.accent
-        // One column, the sheet's width; long, it scrolls.
-        ScrollView {
-            PopoverColumn(ui: ui) {
-                ThemeLibraryCard(themes: themes, ui: ui)
-                ThemeSwatches(theme: t)
-                    .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
-                if let palette = themes.coverPalette {
-                    CoverPaletteRow(palette: palette, ui: ui)
-                        .padding(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
-                }
-                ThemeSection(part: .accent, t: t, accent: accent, themes: themes, ui: ui)
-                ThemeSection(part: .backdrop, t: t, accent: accent, themes: themes, ui: ui)
-                ThemeSection(part: .glass, t: t, accent: accent, themes: themes, ui: ui)
-                if everything {
-                    ThemeSection(part: .surfaces, t: t, accent: accent, themes: themes, ui: ui)
-                    ThemeSection(part: .text, t: t, accent: accent, themes: themes, ui: ui)
-                    ThemeSection(part: .shape, t: t, accent: accent, themes: themes, ui: ui)
-                }
-                ui.button(everything ? "Fewer Colours" : "All Colours") { everything.toggle() }
-                    .padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
-            }
-            .onSizeChange { s in if abs(s.height - height) > 0.5 { height = s.height } }
-        }
-        .frame(width: TweakSheet.width, height: min(height + 8, 600))
-    }
-}
-
-private struct ThemeSection: View, Equatable {
+/// The theme's raw controls (the Look panel's Fine-tune): each section is its own view compared
+/// on the fields it shows, so a slider step re-evaluates only its section.
+struct ThemeSection: View, Equatable {
     enum Part: CaseIterable { case accent, backdrop, glass, surfaces, text, shape }
     let part: Part
     let t: AppTheme
@@ -188,12 +148,12 @@ private struct ThemeSection: View, Equatable {
 
     @ViewBuilder private var surfaceRows: some View {
         ui.section("surfaces", id: "theme-surfaces")
-        ui.row("fields and buttons") { color(\.colors.surface, "surface") }
-        ui.row("menus and popovers") { color(\.colors.surfaceElevated, "raised") }
+        ui.row("controls") { color(\.colors.surface, "surface") }
+        ui.row("menus") { color(\.colors.surfaceElevated, "raised") }
         ui.row("lines") { color(\.colors.line, "line") }
         ui.row("alternate rows") { color(\.colors.rowAlt, "row-alt") }
         ui.row("hover") { color(\.colors.hover, "hover") }
-        ui.row("selection strength") { slider(\.colors.selectionOpacity, 0...0.5, "selection", text: ui.percent(t.colors.selectionOpacity)) }
+        ui.row("selection") { slider(\.colors.selectionOpacity, 0...0.5, "selection", text: ui.percent(t.colors.selectionOpacity)) }
     }
 
     @ViewBuilder private var textRows: some View {
@@ -226,92 +186,6 @@ private struct ThemeSection: View, Equatable {
         ui.slider(t[keyPath: path], range, step: step, text: text, id: "theme-\(id)",
                   { [themes] v in themes.edit(coalesce: id) { $0[keyPath: path] = (v * 100).rounded() / 100 } },
                   ended: { [themes] in themes.endGesture() })
-    }
-}
-
-/// The active theme's name (rename), the presets and saved themes, Save, Duplicate, Delete.
-private struct ThemeLibraryCard: View {
-    let themes: ThemeManager
-    let ui: InspectorUI
-    @State private var name = ""
-    @State private var editing = false
-
-    var body: some View {
-        let t = themes.theme
-        let isSaved = themes.saved.contains { $0.name == t.name }
-        let entries: [MenuEntry] = [.header("Presets")]
-            + AppTheme.presets.map { p in .action(p.name, checked: p == t) { themes.apply(p) } }
-            + (themes.saved.isEmpty ? [] : [.divider, .header("Your themes")]
-                + themes.saved.map { s in .action(s.name, checked: s == t) { themes.apply(s) } })
-            + (isSaved ? [.divider, .action("Delete “\(t.name)”") { themes.deleteSaved(t.name) }] : [])
-        VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Theme", id: "theme-library")
-            Group {
-                if editing {
-                    PolymerTextField("Theme name", text: $name) { themes.renameCurrent(name); editing = false }
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("theme-name")
-                } else {
-                    ui.menu(t.name, note: isSaved ? (themes.saved.first { $0.name == t.name } == t ? "Saved" : "Edited")
-                            : AppTheme.presets.contains(t) ? "Preset" : "Unsaved",
-                            id: "themes", entries)
-                }
-            }
-            HStack(spacing: 4) {
-                ui.button("Save", prominent: !isSaved || themes.saved.first { $0.name == t.name } != t, stretch: true) { themes.saveCurrent() }
-                ui.button("Duplicate", stretch: true) { themes.duplicateCurrent() }
-                ui.button(editing ? "Cancel" : "Rename", stretch: true) { name = t.name; editing.toggle() }
-            }
-            .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
-        }
-    }
-}
-
-/// The theme's colours side by side: a glance at the palette while the window shows it in use.
-private struct ThemeSwatches: View, Equatable {
-    let theme: AppTheme
-
-    var body: some View {
-        let c = theme.colors
-        let swatches = [c.background, c.surface, c.surfaceElevated, c.line, c.textMuted, c.textSecondary, c.textPrimary, c.accent]
-        HStack(spacing: 2) {
-            ForEach(0..<swatches.count) { i in
-                swatches[i].color.frame(maxWidth: .infinity).frame(height: 18)
-            }
-        }
-        .border(Color(hex: 0x333333))
-        .accessibilityIdentifier("theme-swatches")
-    }
-}
-
-/// The palette derived from the playing cover (or the library's first cover when idle): the
-/// surfaces, lines, text tones and accent that "From Cover" uses, shown live beside the theme.
-private struct CoverPaletteRow: View, Equatable {
-    let palette: CoverPalette
-    let ui: InspectorUI
-
-    nonisolated static func == (a: CoverPaletteRow, b: CoverPaletteRow) -> Bool {
-        a.palette == b.palette && a.ui.theme == b.ui.theme
-    }
-
-    var body: some View {
-        let swatches = [palette.background, palette.surface, palette.surfaceElevated, palette.glass,
-                        palette.line, palette.textSecondary, palette.textPrimary, palette.accent]
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text("From the cover").font(ui.label).foregroundStyle(ui.theme.colors.textMuted)
-                Spacer()
-                Text("#" + Format.hex(UInt64(palette.dominantHex), width: 6))
-                    .font(ui.label).foregroundStyle(ui.theme.colors.textMuted)
-            }
-            HStack(spacing: 2) {
-                ForEach(0..<swatches.count) { i in
-                    swatches[i].frame(maxWidth: .infinity).frame(height: 14)
-                }
-            }
-            .border(Color(hex: 0x333333))
-            .accessibilityIdentifier("cover-palette")
-        }
     }
 }
 
@@ -365,10 +239,10 @@ struct FilesTab: View {
     @State private var message: String? = nil
 
     var body: some View {
-        PopoverColumn(ui: ui) {
-            ui.sheetSection("Looks", id: "workspaces", help: "A look keeps the pane layout, type, spacing and every part's style.")
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Setups", id: "workspaces", help: "A setup keeps the pane layout, type, spacing and every part's style. The look's colours are saved with the look.")
             HStack(spacing: 6) {
-                PolymerTextField("Name this look", text: $name) { save() }
+                PolymerTextField("Name this setup", text: $name) { save() }
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("workspace-name")
                 ui.button("Save", enabled: !name.trimmingSpaces.isEmpty, prominent: true) { save() }
@@ -384,7 +258,7 @@ struct FilesTab: View {
                 .accessibilityIdentifier("workspace-\(n)")
             }
 
-            ui.sheetSection("Files", id: "style-files", help: "Styles and themes as JSON. i2s and meimei files import.")
+            ui.sheetSection("Files", id: "style-files", help: "Every part's style and the layout as JSON. i2s and meimei files import. Looks export from the Look menu.")
             ui.prop("Styles") {
                 HStack(spacing: 4) {
                     ui.button("Export…", stretch: true) {
@@ -397,27 +271,6 @@ struct FilesTab: View {
                         Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Styles", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
                             guard let path = paths.first else { return }
                             message = store.importFile(path) ?? "Styles imported."
-                        }
-                    }
-                }
-            }
-            ui.prop("Theme") {
-                HStack(spacing: 4) {
-                    ui.button("Export…", stretch: true) {
-                        Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Theme", suggestedName: "\(themes.theme.name).json")) { path in
-                            guard let path else { return }
-                            message = (try? Platform.files.writeAtomically(Array(themes.exportJSON().pretty.utf8), to: path)) != nil
-                                ? "Theme exported." : "Could not write \(Path.fileName(path))."
-                        }
-                    }
-                    ui.button("Import…", stretch: true) {
-                        Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Theme", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
-                            guard let path = paths.first else { return }
-                            guard let bytes = try? Platform.files.read(path), let json = try? JSON.parse(bytes) else {
-                                message = "\(Path.fileName(path)) is not JSON."
-                                return
-                            }
-                            message = themes.importJSON(json) ?? "Theme imported."
                         }
                     }
                 }

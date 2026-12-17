@@ -25,7 +25,8 @@ struct UIFonts: Equatable {
 }
 
 /// The main window: top strip, player bar, the columns of panes and the status bar, a grid gap
-/// apart. Customize mode puts its hot bar in the title strip and shows grips and resize handles on the panes.
+/// apart. Customize mode docks the Look panel at the right edge (the window moves over), puts the
+/// quick bar on the selected part, and lets panes be dragged and resized.
 struct MainWindow: View {
     let player: Player
     let browser: Browser
@@ -48,6 +49,8 @@ struct MainWindow: View {
         let theme = Theme.i2s(skin)
         ZStack(alignment: .topTrailing) {
             let d = settings.data
+            HStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
             VStack(spacing: t.gap) {
                 TopBar(fonts: fonts, sidebarVisible: $sidebarVisible, customize: customize, themes: themes, settings: settings)
                 if d.playerBarPosition == .top { PlayerBar(player: player, fonts: fonts) }
@@ -67,11 +70,17 @@ struct MainWindow: View {
             .environment(\.appUI, ui)
             if customize.isCustomizing {
                 CustomizeSnapGuides(state: customize.engine)
-                if !customize.engine.selection.isEmpty {
-                    TweakLayer(store: customize, settings: settings, fonts: fonts)
-                        .environment(\.appUI, ui)
-                        .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.14)))
-                }
+                QuickBar(store: customize, fonts: fonts)
+            }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if customize.isCustomizing {
+                LookPanel(store: customize, themes: themes, settings: settings, fonts: fonts)
+                    .environment(\.skin, skin)
+                    .environment(\.appUI, ui)
+                    .environment(\.appSettings, settings)
+                    .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.14)))
+            }
             }
             if ui.paletteOpen {
                 CommandPaletteView(player: player, browser: browser, ui: ui, fonts: fonts) { run($0) }
@@ -213,8 +222,12 @@ struct PaneArea: View {
                     .frame(width: f.width, height: 8).offset(x: f.minX, y: f.maxY - 4)
                     .accessibilityIdentifier("resize-\(p.rawValue)-bottom")
             }
-            PaneGrip(pane: p, drag: paneDragGesture(p, frames: frames, layout: layout, size: size))
-                .offset(x: f.midX - 23, y: f.minY + 6)
+            // The grip shows on the selected pane only, in its top-left corner (the quick bar
+            // takes the top-right); any pane also moves by dragging its body.
+            if customize.engine.selection.contains(p.element.rawValue) {
+                PaneGrip(pane: p, drag: paneDragGesture(p, frames: frames, layout: layout, size: size))
+                    .offset(x: f.minX + 8, y: f.minY + 15)
+            }
         }
     }
 

@@ -431,3 +431,43 @@ One switch (a pill) in both.
 Every label is sentence case, menu headers included. Explanations are a "?" with a tooltip
 (`HelpMark`), never a grey line under a control; descriptions that only restated the label are
 gone.
+
+## 2026-12-16: Customize is one docked Look panel, a quick bar, and pictured layouts
+
+A design study found the hot bar and its popovers made every change a hunt: nine icons with no
+order of importance, each opening a different window. Customize is now one panel docked on the
+window's right (280 pt; the app area narrows beside it, nothing is covered), read top to bottom
+from biggest change to smallest:
+
+- **Looks**: every theme as a picture of a small window; one click applies it. ", edited" shows
+  when the theme matches no look; the ⋯ menu saves, saves as new, renames, deletes, exports and
+  imports looks.
+- **Four dials**: Colour (the cover or one of eight swatches, or any colour), Type (six faces as
+  "Aa" tiles, every face in the menu, text size), Density (three tiles), Surface (cover, dim cover,
+  solid).
+- **Layout**: six pictured arrangements drawn from the real pane geometry (Standard, Lyrics, Four
+  columns, Two columns, Focus, List only) and the spacing.
+- **All parts** and **Fine-tune** folds: the parts list, then Colours and glass, Buttons, Window
+  buttons, Icons, and Setups and files (a setup is every part's style and the layout; a look is
+  the theme).
+
+Clicking a part turns the panel into that part's level ("‹ Customize" goes back): its weight,
+colour and alignment as tiles and dots, size, its own preferences, then its Fine-tune fold with
+every style property. The weight shown is the part's real one (each text part notes its design
+weight as it draws), so Bold is lit on a title that is bold by design.
+
+A quick bar sits on the selected part for the five things changed most: smaller, larger, bold,
+tone, alignment (text); fill and hide (panels); tone and hide (controls). It goes above the part,
+below it when the title strip is in the way, and inside a pane's top-right corner for a whole
+pane; content wider than its pane counts only up to the next pane. It is placed after layout
+(a probe re-reads part frames once the window has been laid out after any change).
+
+A pane's ⠿ grip shows only on the selected pane, in its top-left corner, clear of the quick bar;
+any pane still moves by dragging its body and resizes from its edges.
+
+When the window is narrow, the fixed columns give up width (down to 160 pt each, by what they can
+spare) before the library goes below 360 pt; before, the library could shrink to nothing and the
+playlists pane drew over it.
+
+Settings has no Appearance page: its rail's Appearance row opens Customize. Button and window
+button editors live in Fine-tune only (one home per setting).

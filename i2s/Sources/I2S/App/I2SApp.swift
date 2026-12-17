@@ -137,8 +137,8 @@ struct I2S: PolymerApplication {
             theme.backdrop = .solid
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: theme)
         }
-        for (name, selected, about) in [("main-customize", true, "the track title selected: its type controls on the hot bar"),
-                                        ("main-customize-none", false, "nothing selected: the hot bar offers Theme, Layout and the ⋯ menu")] {
+        for (name, selected, about) in [("main-customize", true, "the track title selected: its controls in the Look panel and the quick bar"),
+                                        ("main-customize-none", false, "nothing selected: the Look panel with looks, colour, type, density, surface and layout")] {
             screens.register(name: name, description: "Customize with \(about)", defaultSize: size) {
                 window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(selected: selected))
             }

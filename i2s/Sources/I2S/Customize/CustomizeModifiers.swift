@@ -14,6 +14,8 @@ struct TextLook: Equatable {
     var style = ElementStyle()
     var textScale = 1.0
     var typeface: AppFontFamily?
+    /// The text element this text belongs to, so it can note its design weight.
+    var element: CustomElement?
 
     /// For views drawing many texts (table rows, the timeline): the font and colour without a
     /// wrapper view per text, so a row costs one body.
@@ -53,15 +55,21 @@ struct StyledText<Content: View>: View {
     @Environment(\.textLook) private var look
     @Environment(\.customizeScale) private var scale
     @Environment(\.theme) private var theme
+    @Environment(\.customizeStore) private var store
 
     var body: some View {
         let s = look.style
+        let _ = noteWeight()
         let styled = content.font(Self.font(base, look, scale: scale))
         if let tone = s.tone {
             lined(styled.foregroundStyle(tone.color(theme.colors)), s)
         } else {
             lined(styled, s)
         }
+    }
+
+    private func noteWeight() {
+        if let e = look.element, let store, let w = Fonts.style(of: base.face)?.1 { store.noteDesignWeight(e, w) }
     }
 
     static func font(_ base: Font, _ look: TextLook, scale: Double = 1) -> Font {
@@ -126,7 +134,8 @@ struct ElementView<Content: View>: View {
     @ViewBuilder
     private func looked(_ store: CustomizeStore) -> some View {
         if element.kind == .text {
-            content.environment(\.textLook, TextLook(style: store.style(element), textScale: look.textScale, typeface: look.typeface))
+            content.environment(\.textLook, TextLook(style: store.style(element), textScale: look.textScale, typeface: look.typeface,
+                                                    element: element))
         } else {
             let s = store.style(element)
             let tint = element.kind == .controls && s.tone == .accent ? theme.colors.accent : nil

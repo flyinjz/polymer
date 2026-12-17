@@ -1,7 +1,6 @@
 // The Customize inspector's controls, on one scale: 28 pt rows with the property's name on the
 // left (a fixed column, so controls line up) and its control on the right; controls 24 pt high;
-// text 11.5 pt, icons 13 pt; 1 pt lines. Used by the point-and-tweak sheet and the hot bar's
-// popovers.
+// text 11.5 pt, icons 13 pt; 1 pt lines. Used by the Look panel and its Fine-tune folds.
 import Polymer
 
 /// Material Design codepoints in the bundled symbol font.
@@ -17,7 +16,7 @@ enum TweakIcon {
     static let borderAll = "\u{F08A1}", borderBottom = "\u{F08A2}", borderLeft = "\u{F08A3}"
     static let borderRight = "\u{F08A5}", borderTop = "\u{F08A6}"
     static let text = "\u{F0B34}", panel = "\u{F0574}", controls = "\u{F12A8}", table = "\u{F04EB}", plus = "\u{F0415}"
-    static let chevron = "\u{F0140}"
+    static let chevron = "\u{F0140}", chevronRight = "\u{F0142}", chevronLeft = "\u{F0141}", image = "\u{F02E9}"
 
     static func kind(_ k: CustomElement.Kind) -> String {
         switch k {
@@ -85,7 +84,7 @@ extension InspectorUI {
 
     /// A property set with a slider, its value on the right.
     func propSlider(_ name: String, _ value: Double, _ range: ClosedRange<Double>, step: Double? = nil, text: String, id: String,
-                    width: Double = TweakSheet.sliderWidth, _ set: @escaping @MainActor (Double) -> Void,
+                    width: Double = LookPanel.sliderWidth, _ set: @escaping @MainActor (Double) -> Void,
                     ended: @escaping @MainActor () -> Void) -> some View {
         prop(name) {
             HStack(spacing: 8) {
@@ -122,7 +121,7 @@ extension InspectorUI {
 
     // The earlier names, kept for the popovers that use them.
     func iconSlider(_ glyph: String, _ name: String, _ value: Double, _ range: ClosedRange<Double>, step: Double? = nil, text: String,
-                    id: String, width: Double = TweakSheet.sliderWidth, _ set: @escaping @MainActor (Double) -> Void,
+                    id: String, width: Double = LookPanel.sliderWidth, _ set: @escaping @MainActor (Double) -> Void,
                     ended: @escaping @MainActor () -> Void) -> some View {
         propSlider(name, value, range, step: step, text: text, id: id, width: width, set, ended: ended)
     }

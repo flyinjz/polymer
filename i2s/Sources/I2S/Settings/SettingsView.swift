@@ -11,7 +11,7 @@ import Polymer
 // icon editor's role list (window.close / minimize / zoom).
 
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case layout, panels, table, equalizer, appearance, behavior, sources
+    case layout, panels, table, equalizer, behavior, sources
     var id: String { rawValue }
 
     var label: String {
@@ -20,7 +20,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .panels: "Panels"
         case .table: "Library Table"
         case .equalizer: "Equalizer"
-        case .appearance: "Appearance"
         case .behavior: "Behavior"
         case .sources: "Sources"
         }
@@ -32,7 +31,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .panels: "rectangle.3.group"
         case .table: "tablecells"
         case .equalizer: "slider.vertical.3"
-        case .appearance: "paintpalette"
         case .behavior: "switch.2"
         case .sources: "dot.radiowaves.up.forward"
         }
@@ -44,7 +42,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .panels: "Show, size, and tune each piece of chrome individually"
         case .table: "Columns, grouping, and row styling"
         case .equalizer: "Parametric EQ and signal path"
-        case .appearance: "Accent, backdrop, controls, icons, and type"
         case .behavior: "Click, crossfade, fetch, and memory"
         case .sources: "Soulseek network"
         }
@@ -67,6 +64,7 @@ struct SettingsView: View {
     static let minSize = Size(width: 820, height: 600)
     let models: SettingsModels
     @Environment(\.skin) private var skin
+    @Environment(\.windowControl) private var windowControl
 
     var body: some View {
         let ui = models.ui
@@ -115,6 +113,12 @@ struct SettingsView: View {
                 }
                 .polymerContextMenu { [.action("Show \(s.label)") { ui.settingsSection = s }] }
             }
+            // Appearance lives in Customize: this opens it in the main window and closes Settings.
+            SettingsNavRow(icon: "paintpalette", title: "Appearance", isSelected: false, id: "settings-nav-appearance") {
+                models.customize.isCustomizing = true
+                windowControl.close()
+            }
+            .help("Opens Customize in the main window")
             Spacer()
             Hairline(color: skin.hairline, inset: 4).padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             Button { settings.resetToDefaults() } label: {
@@ -140,7 +144,6 @@ struct SettingsView: View {
         case .panels: PanelsPage(settings: models.settings, customize: models.customize, ui: models.ui)
         case .table: TablePage(settings: models.settings)
         case .equalizer: EqualizerPage(equalizer: models.equalizer, player: models.player)
-        case .appearance: AppearancePage(models: models)
         case .behavior: BehaviorPage(settings: models.settings)
         case .sources: SourcesSettingsPage(ui: models.ui)
         }
@@ -401,44 +404,6 @@ private struct EqualizerPage: View {
 
 // MARK: - Appearance page
 
-private struct AppearancePage: View {
-    let models: SettingsModels
-
-    var body: some View {
-        let settings = models.settings, themes = models.themes, r = SettingsRows(settings: settings)
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsCard(title: "Preview") { AppearancePreviewCard() }
-            SettingsCard(title: "Theme") {
-                SettingsLabel(text: "Accent").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                SettingsSegmented(options: [AppTheme.AccentMode.cover, .fixed], selection: Binding(get: { themes.theme.accentMode },
-                                  set: { themes.theme.accentMode = $0 }), label: { $0 == .cover ? "From cover" : "Fixed" },
-                                  id: "accent-mode", reset: { themes.theme.accentMode = AppTheme().accentMode })
-                ColorFieldRow(label: "Accent colour", hex: Binding(get: { themes.theme.colors.accent.hex }, set: { themes.theme.colors.accent.hex = $0 }),
-                              id: "accent-color")
-                    .polymerContextMenu { [.action("Reset to Default") { themes.theme.colors.accent = AppTheme().colors.accent }] }
-                SettingsRowDivider()
-                SettingsLabel(text: "Backdrop").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                SettingsSegmented(options: [AppTheme.BackdropMode.art, .solid], selection: Binding(get: { themes.theme.backdrop },
-                                  set: { themes.theme.backdrop = $0 }), label: { $0 == .art ? "Album art" : "Solid" },
-                                  id: "backdrop", reset: { themes.theme.backdrop = AppTheme().backdrop })
-            }
-            SettingsCard(title: "Window") {
-                r.toggle("Use the system window frame", nil, \.systemWindowFrame)
-            }
-            SettingsCard(title: "Buttons") { ButtonSettingsEditor(settings: settings) }
-            SettingsCard(title: "Window Controls") { WindowControlSettingsEditor(settings: settings) }
-            SettingsCard(title: "Icons") { IconSettingsEditor(settings: settings) }
-            SettingsCard(title: "Typeface") {
-                FontMenu(selection: settings.data.fontFamily, id: "settings-typeface") { family in
-                    settings.data.fontFamily = family
-                    // The app's type is the Customize typeface token: one source for every window.
-                    models.customize.setTokens { $0.typeface = family == .plexSans ? nil : family }
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Behavior page
 
 private struct BehaviorPage: View {
@@ -534,30 +499,8 @@ struct SourcesSettingsPage: View {
 
 // MARK: - Buttons and window controls
 
-struct ButtonSettingsEditor: View {
-    let settings: AppSettings
-
-    var body: some View {
-        let r = SettingsRows(settings: settings)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                PillButton(title: "Play", glyph: "play.fill", prominent: true, id: "button-sample-play") {}
-                PillButton(title: "Shuffle", glyph: "shuffle", id: "button-sample-shuffle") {}
-                PillButton(title: "Grouped", glyph: "rectangle.3.group", isActive: true, id: "button-sample-grouped") {}
-            }
-            .padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-            labeled("Fill") { r.segments("button-fill", \.buttonFill, \.label) }
-            labeled("Shows") { r.segments("button-content", \.buttonContent, \.label) }
-            labeled("Size") { r.segments("button-size", \.buttonSize, \.label) }
-            r.toggle("Primary actions in the accent colour", nil, \.buttonAccentPrimary)
-        }
-    }
-}
-
-/// Window buttons' look: every option inline (meimei `WindowControlSettingsEditor`).
-struct WindowControlSettingsEditor: View {
-    let settings: AppSettings
-
+/// The window buttons' settings as one group: whether any differs from the design, and a reset.
+enum WindowControlSettingsEditor {
     static func isCustomized(_ d: AppSettingsData) -> Bool {
         let f = AppSettingsData()
         return d.windowControlStyle != f.windowControlStyle || d.windowControlGlyphs != f.windowControlGlyphs
@@ -569,7 +512,7 @@ struct WindowControlSettingsEditor: View {
             || d.windowControlCloseLast || ["window.close", "window.minimize", "window.zoom"].contains { d.iconOverrides[$0] != nil }
     }
 
-    static func reset(_ settings: AppSettings) {
+    @MainActor static func reset(_ settings: AppSettings) {
         let f = AppSettingsData()
         var d = settings.data
         d.windowControlStyle = f.windowControlStyle
@@ -588,55 +531,5 @@ struct WindowControlSettingsEditor: View {
         for role in ["window.close", "window.minimize", "window.zoom"] { d.iconOverrides[role] = nil }
         settings.data = d
     }
-
-    var body: some View {
-        let d = settings.data, r = SettingsRows(settings: settings)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 18) {
-                WindowSquares(zoom: true, prefix: "settings-preview")
-                WindowSquares(closeOnly: true, prefix: "settings-preview-single")
-                Spacer(minLength: 0)
-            }
-            .allowsHitTesting(false)
-            .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            labeled("Style") { r.segments("window-control-style", \.windowControlStyle, \.label) }
-            if d.windowControlStyle != .bare {
-                labeled("Shape") { r.segments("window-control-shape", \.windowControlShape, \.label) }
-                labeled("Icons in the buttons") { r.segments("window-control-glyphs", \.windowControlGlyphs, \.label) }
-            }
-            r.slider("Size", \.windowControlSide, 9...24, pt)
-            r.slider("Icon size", \.windowControlIconScale, 0.4...1, percent)
-            r.slider("Spacing", \.windowControlSpacing, 2...16, pt)
-            if d.windowControlStyle == .outline {
-                r.slider("Border", \.windowControlBorder, 0.5...3) { Format.decimal($0, places: 1) + " pt" }
-            }
-            r.slider("Strength at rest", \.windowControlRestOpacity, 0.2...1, percent)
-            labeled("Color") { r.segments("window-control-coloring", \.windowControlColoring, \.label) }
-            if d.windowControlColoring == .custom {
-                ForEach(["close", "minimize", "zoom"], id: \.self) { kind in
-                    HStack(spacing: 8) {
-                        SettingsLabel(text: kind.capitalizedFirst, size: 11, secondary: true).frame(width: 70, alignment: .leading)
-                        ColorWell(value: Binding(get: { settings.data.windowControlColors[kind] }, set: { settings.data.windowControlColors[kind] = $0 }),
-                                  noneLabel: "theme", id: "window-control-color-\(kind)")
-                    }
-                }
-            }
-            labeled("Under the pointer") { r.segments("window-control-hover", \.windowControlHover, \.label) }
-            r.toggle("Close button last", nil, \.windowControlCloseLast)
-            PillButton(title: "Reset Window Buttons", compact: true, enabled: Self.isCustomized(d)) { Self.reset(settings) }
-            if d.systemWindowFrame { SettingsNote(text: "Hidden while the system window frame is on.") }
-        }
-    }
 }
 
-/// A label and its control on one line, the control in the same column as a slider row's
-/// slider and value, so an editor's rows line up.
-@MainActor
-private func labeled<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-    HStack(spacing: 12) {
-        Text(title).styledFont(SettingsType.font(12)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-        content().frame(width: SettingsSliderRow.controlWidth)
-    }
-    .frame(minHeight: 30)
-    .padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
-}

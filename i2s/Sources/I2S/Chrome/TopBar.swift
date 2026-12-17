@@ -1,8 +1,7 @@
 import Polymer
 
 /// The window's top strip: window squares and the sidebar toggle on the left, the search field
-/// centred on the window, and the download / library / Customize icons on the right. While
-/// customizing, the Customize hot bar takes the search field's place.
+/// centred on the window, and the download / library / Customize icons on the right.
 struct TopBar: View {
     let fonts: UIFonts
     @Binding var sidebarVisible: Bool
@@ -43,12 +42,7 @@ struct TopBar: View {
                 .element(.toolbarButtons)
             }
             .padding(EdgeInsets(top: 0, leading: 14.5, bottom: 0, trailing: 6.5))
-            if customize.isCustomizing {
-                CustomizeHotBar(store: customize, fonts: fonts, themes: themes, settings: settings)
-                    .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.14)))
-            } else {
-                search.element(.searchField)
-            }
+            search.element(.searchField)
         }
         .frame(height: 46)
     }
