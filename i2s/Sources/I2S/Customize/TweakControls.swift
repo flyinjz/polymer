@@ -169,12 +169,12 @@ struct IconSegments<T: Hashable>: View, Equatable {
                     segment(glyph, on: on, c).frame(width: 28, height: h)
                         .background(on ? c.textPrimary.opacity(0.14) : Color(white: 0, opacity: 0.0001))
                         .contentShape(Rectangle()).onTapGesture { pick(value) }.help(name)
-                        .accessibilityIdentifier("\(id)-\(name.lowercased().replacingOccurrences(of: " ", with: "-"))")
+                        .accessibilityIdentifier("\(id)-\(name.idSlug)")
                 } else {
                     segment(glyph, on: on, c).frame(maxWidth: .infinity).frame(height: h)
                         .background(on ? c.textPrimary.opacity(0.14) : Color(white: 0, opacity: 0.0001))
                         .contentShape(Rectangle()).onTapGesture { pick(value) }.help(name)
-                        .accessibilityIdentifier("\(id)-\(name.lowercased().replacingOccurrences(of: " ", with: "-"))")
+                        .accessibilityIdentifier("\(id)-\(name.idSlug)")
                 }
             }
         }
@@ -241,7 +241,7 @@ struct OptionList<T: Hashable>: View {
                 .background(on ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
                 .contentShape(Rectangle())
                 .onTapGesture { pick(value) }
-                .accessibilityIdentifier("\(id)-\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+                .accessibilityIdentifier("\(id)-\(title.idSlug)")
             }
         }
         .padding(4)

@@ -209,7 +209,7 @@ private struct LookSection: View {
         }
     }
 
-    static func slug(_ s: String) -> String { s.lowercased().replacingOccurrences(of: " ", with: "-") }
+    static func slug(_ s: String) -> String { s.idSlug }
 
     private func menu(_ t: AppTheme) -> [MenuEntry] {
         let isPreset = AppTheme.presets.contains { $0.name == t.name }
@@ -631,4 +631,9 @@ enum PanelFillChoice: CaseIterable {
         case .lighter: Color(white: 1, opacity: 0.12)
         }
     }
+}
+
+extension String {
+    /// Lowercased with spaces as hyphens, for accessibility identifiers ("Window buttons" -> "window-buttons").
+    var idSlug: String { String(lowercased().map { $0 == " " ? "-" : $0 }) }
 }

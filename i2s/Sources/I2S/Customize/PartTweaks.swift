@@ -236,12 +236,12 @@ struct TweakOptions: View, Equatable {
                 segments("Position", PlayerBarPosition.allCases, \.label, d.playerBarPosition, id: "player-position") { settings.data.playerBarPosition = $0 }
                 segments("Style", PlayerBarStyle.allCases, \.label, d.playerBarStyle, id: "player-style") { settings.data.playerBarStyle = $0 }
                 ui.prop("Buttons") {
-                    IconSegments(ui: ui, [(\AppSettingsData.showShuffleRepeat, Glyph.shuffle, "Shuffle and repeat"),
+                    IconSegments(ui: ui, [(\AppSettingsData.showShuffleRepeat as WritableKeyPath<AppSettingsData, Bool>, Glyph.shuffle, "Shuffle and repeat"),
                                           (\AppSettingsData.showLyricsButton, Glyph.lyrics, "Lyrics"),
                                           (\AppSettingsData.showQueueButton, Glyph.queue, "Up next"),
                                           (\AppSettingsData.showEQToggle, Glyph.equalizer, "Equalizer"),
                                           (\AppSettingsData.showMiniPlayerButton, TweakIcon.window, "Mini player")],
-                                 many: Set([\AppSettingsData.showShuffleRepeat, \.showLyricsButton, \.showQueueButton, \.showEQToggle,
+                                 many: Set<WritableKeyPath<AppSettingsData, Bool>>([\AppSettingsData.showShuffleRepeat, \.showLyricsButton, \.showQueueButton, \.showEQToggle,
                                             \.showMiniPlayerButton].filter { d[keyPath: $0] }), fit: true, id: "player-button") { k in settings.data[keyPath: k].toggle() }
                 }
                 ui.propSlider("Controls", d.transportButtonScale, 0.85...1.3, text: ui.percent(d.transportButtonScale), id: "control-size",
@@ -333,7 +333,7 @@ private struct ColumnFlow<T: Hashable>: View, Equatable {
                             .border(c.textPrimary.opacity(on ? 0.2 : 0.08))
                             .contentShape(Rectangle())
                             .onTapGesture { pick(value) }
-                            .accessibilityIdentifier("\(id)-\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+                            .accessibilityIdentifier("\(id)-\(title.idSlug)")
                     }
                     if rows[r].count < 3 { ForEach(0..<(3 - rows[r].count)) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) } }
                 }
