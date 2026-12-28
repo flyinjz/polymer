@@ -170,6 +170,8 @@ struct HoverView<Content: View>: View, PrimitiveView {
 final class HoverNode: PassthroughNode {
     var action: (@MainActor (Bool) -> Void)?
     var isHovered = false
+    /// In `TreeState.hoverNodes`; it stays there until it leaves the tree for good.
+    var isRegistered = false
 }
 
 /// The pointer's shape over a view (SwiftUI `PointerStyle`; the names that differ say what they mean).
@@ -234,7 +236,7 @@ extension Node {
 
 extension TreeState {
     func registerHover(_ n: HoverNode) {
-        if !hoverNodes.contains(where: { $0.node === n }) { hoverNodes.append(WeakHoverNode(node: n)) }
+        if !n.isRegistered { n.isRegistered = true; hoverNodes.append(WeakHoverNode(node: n)) }
     }
 
     /// Tells hover handlers whose state changed: leaving first, then entering.

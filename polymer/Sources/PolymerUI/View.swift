@@ -8,6 +8,34 @@ import PolymerBase
 public protocol View {
     associatedtype Body: View
     @ViewBuilder var body: Body { get }
+    /// How the framework updates this kind of view; never written by apps. A requirement, so that a view's type
+    /// answers it directly: asking each value whether it is built in cost a dynamic cast per view per update.
+    static func _resolve(_ view: Self, _ place: _ViewPlace) -> _ResolvedView
+}
+
+/// Where a view is resolved: the node that stood there before, and what the parent hands down.
+public struct _ViewPlace {
+    let existing: Node?
+    let context: ResolveContext
+}
+
+/// The node of a view, and whether anything in it or below may have changed.
+public struct _ResolvedView {
+    let node: Node
+    var changed = true
+}
+
+extension View {
+    /// A view with a body: its host node keeps its state and evaluates the body.
+    public static func _resolve(_ view: Self, _ place: _ViewPlace) -> _ResolvedView {
+        if let host = place.existing as? HostNode<Self> {
+            // An unchanged Equatable view in an unchanged environment: nothing below changed.
+            return _ResolvedView(node: host, changed: host.update(view, place.context))
+        }
+        let host = HostNode<Self>(view, place.context)
+        _ = host.update(view, place.context)
+        return _ResolvedView(node: host)
+    }
 }
 
 extension Never: View {
@@ -16,13 +44,16 @@ extension Never: View {
 
 /// Built-in views implement this instead of `body`.
 @MainActor
-protocol PrimitiveView {
+protocol PrimitiveView: View {
     /// Updates `existing` when it is this view's kind of node, or makes a new one.
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node
 }
 
 extension PrimitiveView {
     public var body: Never { fatalError("\(Self.self) is a built-in view; it has no body") }
+    public static func _resolve(_ view: Self, _ place: _ViewPlace) -> _ResolvedView {
+        _ResolvedView(node: view.resolve(place.existing, place.context))
+    }
 }
 
 /// Brings the node for `view` up to date. `existing` is the node that stood
@@ -31,21 +62,12 @@ extension PrimitiveView {
 /// comes back.
 @MainActor
 func reconcile<V: View>(_ view: V, _ existing: Node?, _ c: ResolveContext) -> Node {
-    let node: Node
     let outerAnimation = c.tree.passAnimation
     c.tree.passAnimation = c.animation
     defer { c.tree.passAnimation = outerAnimation }
-    if let p = view as? PrimitiveView {
-        node = p.resolve(existing, c)
-    } else if let host = existing as? HostNode<V> {
-        // An unchanged Equatable view in an unchanged environment: nothing below changed.
-        if !host.update(view, c) { return host }
-        node = host
-    } else {
-        let host = HostNode<V>(view, c)
-        _ = host.update(view, c)
-        node = host
-    }
+    let resolved = V._resolve(view, _ViewPlace(existing: existing, context: c))
+    let node = resolved.node
+    guard resolved.changed else { return node }
     node.scale = c.environment.displayScale
     node.invalidateLayout()
     return node

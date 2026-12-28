@@ -24,20 +24,29 @@ struct PropertyLinker {
     let environment: EnvironmentValues
 }
 
-/// Where a `@State` value lives. Observable, so reads and writes are tracked like any other.
-final class StateStorage<Value>: Observable {
-    fileprivate(set) var stored: Value
+/// One thing that can change, tracked by Observation. It has a single key path, made once: a key path
+/// written in a generic class is looked up again at every read.
+class Signal: Observable {
     private let registrar = ObservationRegistrar()
+    private nonisolated(unsafe) static let key: KeyPath<Signal, Int> = \.tracked
+    private var tracked: Int { 0 }
+    final func touch() { registrar.access(self, keyPath: Signal.key) }
+    final func change(_ body: () -> Void) { registrar.withMutation(of: self, keyPath: Signal.key, body) }
+}
+
+/// Where a `@State` value lives. Observable, so reads and writes are tracked like any other.
+final class StateStorage<Value>: Signal {
+    fileprivate(set) var stored: Value
 
     init(_ value: Value) { stored = value }
 
     var value: Value {
         get {
-            registrar.access(self, keyPath: \.value)
+            touch()
             return stored
         }
         set {
-            registrar.withMutation(of: self, keyPath: \.value) { stored = newValue }
+            change { stored = newValue }
         }
     }
 }
@@ -190,11 +199,8 @@ final class Invalidator: Sendable {
 /// Every tracking of a host also reads its epoch. Changing the epoch fires
 /// those trackings, which removes them from every object they were watching,
 /// so a view never leaves old registrations behind.
-final class Epoch: Observable {
-    private let registrar = ObservationRegistrar()
-    var value: Int { 0 }
-    func touch() { registrar.access(self, keyPath: \.value) }
-    func bump() { registrar.withMutation(of: self, keyPath: \.value) {} }
+final class Epoch: Signal {
+    func bump() { change {} }
 }
 
 /// State shared by every node of one tree.
@@ -272,8 +278,6 @@ struct LinkSlot {
 
 /// What the framework needs to know about a view type, worked out once per type.
 struct ViewTypeInfo {
-    /// The type's name without generic arguments.
-    var name: String
     /// Has `@State`, `@Environment` or similar properties to link before `body` runs.
     var linked: Bool
     /// Where those properties are, so linking doesn't search the view each time. Nil when
@@ -291,8 +295,7 @@ struct ViewTypeInfo {
     let type = ObjectIdentifier(V.self)
     if let known = viewTypes[type] { return known }
     let props = linkedProperties(view)
-    let info = ViewTypeInfo(name: String(String(describing: V.self).prefix { $0 != "<" }),
-                            linked: !props.isEmpty, slots: linkSlots(view),
+    let info = ViewTypeInfo(linked: !props.isEmpty, slots: linkSlots(view),
                             readsEnvironment: view is LinksNestedProperties || props.contains { $0 is EnvironmentReading },
                             equatable: view is any Equatable)
     viewTypes[type] = info
@@ -362,7 +365,8 @@ final class HostNode<V: View>: PassthroughNode, ViewHost {
         invalidator.host = self
     }
 
-    override var role: String { info.name }
+    /// The type's name without generic arguments.
+    override var role: String { String(String(describing: V.self).prefix { $0 != "<" }) }
     override var isElement: Bool { !(V.self is HiddenFromElementTree.Type) }
 
     /// Called when the parent hands down a new value of the view. Returns
