@@ -15,7 +15,8 @@ final class Waveform: Sendable {
 
 /// The waveforms of tracks played this session. A track's is read once, off the main actor, the
 /// first time the waveform seek bar shows it (the file is decoded once more, start to end); until it
-/// is ready the bar draws as a line.
+/// is ready the bar draws as a line. One file is read at a time: skipping through songs cancels the reading of the one
+/// left, so quick skips never pile up decodes.
 @MainActor
 @Observable
 final class Waveforms {
@@ -23,22 +24,28 @@ final class Waveforms {
     static let bins = 240
 
     private var made: [UUID: Waveform] = [:]
-    @ObservationIgnored private var pending: Set<UUID> = []
+    /// Files that could not be read: not tried again this session.
+    @ObservationIgnored private var unreadable: Set<UUID> = []
     @ObservationIgnored private var order: [UUID] = []
+    @ObservationIgnored private var reading: (id: UUID, task: Task<Void, Never>)?
 
     func waveform(for track: MusicTrack?, library: MusicLibrary) -> Waveform? {
         guard let track else { return nil }
         if let w = made[track.id] { return w }
-        guard pending.insert(track.id).inserted else { return nil }
+        guard !unreadable.contains(track.id), reading?.id != track.id else { return nil }
+        reading?.task.cancel()
         let path = track.path, channels = track.channels, frames = track.frames, files = library.files, id = track.id, bins = Self.bins
-        Task { [weak self] in
-            let levels = await Task.detached(priority: .utility) { Self.levels(path: path, channels: channels, frames: frames, files: files, bins: bins) }.value
-            guard let self, let levels else { return }          // stays pending: a file that cannot be read is not retried
-            self.pending.remove(id)
+        let job = Task.detached(priority: .utility) { Self.levels(path: path, channels: channels, frames: frames, files: files, bins: bins) }
+        reading = (id, Task { [weak self] in
+            // Cancelling this task cancels the reading too.
+            let levels = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+            guard let self, !Task.isCancelled else { return }
+            if self.reading?.id == id { self.reading = nil }
+            guard let levels else { self.unreadable.insert(id); return }
             self.made[id] = Waveform(levels)
             self.order.append(id)
             if self.order.count > 64 { self.made[self.order.removeFirst()] = nil }
-        }
+        })
         return nil
     }
 
@@ -49,6 +56,7 @@ final class Waveforms {
         var sums = [Double](repeating: 0, count: bins), counts = [Int](repeating: 0, count: bins)
         var frame = 0
         while frame < frames {
+            if Task.isCancelled { return nil }
             let chunk = stream.read(frame, 65_536)
             if chunk.isEmpty { break }
             var i = chunk.startIndex
@@ -90,26 +98,47 @@ struct FlipText: View {
         .animation(Animation.easeOut(duration: 0.12))
 }
 
-/// The idle fade (`idleFade` seconds, 0 off): once nobody has touched any window for that long, the
-/// top bar, the player bar and the browse and playlists panes dim; any input brings them back at
-/// once. Looks twice a second while on; nothing runs while off.
+/// The idle fade (`idleFade` seconds, 0 off): once nobody has touched any window for that long, the top bar, the
+/// player bar and the browse and playlists panes dim; any input brings them back at once. Nothing polls: one sleep runs
+/// until the time could be up (and again for what is left after input), and while dimmed only Polymer's input hook
+/// is waiting, which undims at once.
 @MainActor
 @Observable
 final class IdleFade {
     private(set) var idle = false
+    @ObservationIgnored private var seconds = 0.0
     @ObservationIgnored private var watch: Task<Void, Never>?
 
     func run(after seconds: Double) {
+        self.seconds = max(0, seconds)
+        if self.seconds > 0 {
+            UserActivity.onInput = { [weak self] in self?.touched() }
+        } else {
+            UserActivity.onInput = nil
+        }
+        if idle { idle = false }
+        restart()
+    }
+
+    private func touched() {
+        guard idle else { return }
+        idle = false
+        restart()
+    }
+
+    private func restart() {
         watch?.cancel()
         watch = nil
-        if idle { idle = false }
         guard seconds > 0 else { return }
+        let seconds = seconds
         watch = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
-                guard let self else { return }
-                let now = UserActivity.idleSeconds >= seconds
-                if now != self.idle { self.idle = now }
+                let left = seconds - UserActivity.idleSeconds
+                if left <= 0 {
+                    if let self, !self.idle { self.idle = true }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(Int(left * 1000) + 20))
             }
         }
     }

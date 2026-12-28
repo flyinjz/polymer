@@ -756,6 +756,20 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
   grouping turns album grouping off (other groupings stay), so undo comes back exactly.
 - Fixture covers (`rec:`) are inked too under Ink covers, so headless screens show the look; screens' browsers follow
   their settings, so a look's grouping shows.
+- **The compact player bar centres its seek bar** (owner: "why's the play bar off-center"): the controls and the song
+  fill the left half and the side buttons the right one, each as wide as the other, so the timeline sits on the window's
+  centre line whatever the song's length; the bar grows to 360 pt. The centred style was already centred.
+- **Audit of the day's additions, performance first:**
+  - The waveform reader runs one file at a time: a skip cancels the reading of the song left, so quick skips never pile
+    up decodes; an unreadable file is not tried again this session.
+  - The idle fade polls nothing. Polymer calls `UserActivity.onInput` on each input (i2s only checks a flag there); one
+    sleep runs until the time could be up, and while dimmed nothing runs until input.
+  - Under Ink covers the full-colour picture is dropped from the cover cache once its inked version is made, so the
+    cache holds one picture per cover, not two.
+  - Times an hour or longer get room for the hour in the player bar.
+  - Read and left as they are: the new pointer loops in `Canvas` (bounds come from the clip mask, as before; a debug
+    `assert` there would catch a mismatch early) and the Windows frame thread (it ends on `quit` and sleeps a frame when
+    the compositor does not wait).
 
 ## 2026-12-28: Frame pacing on Windows and faster clipped drawing (owner's request; not yet built or checked)
 

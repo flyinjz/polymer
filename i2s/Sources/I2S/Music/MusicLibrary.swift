@@ -689,12 +689,21 @@ final class MusicLibrary {
         if let image = covers[id] { return image }
         guard let source = cover(key, pixels: pixels), coverPending.insert(id).inserted else { return nil }
         // One dither cell per device pixel on small covers, two on large ones, so the dots stay visible.
-        let bitmap = source.bitmap, cell = size >= 256 ? 2 : 1
+        let bitmap = source.bitmap, cell = size >= 256 ? 2 : 1, sourceID = "\(size)|\(key)"
         Task { [weak self] in
             let image = await Task.detached(priority: .utility) { RenderImage(Self.inked(bitmap, light: light, dark: dark, cell: cell)) }.value
-            self?.cache(id, image)
+            guard let self else { return }
+            self.cache(id, image)
+            // Under Ink covers the full-colour picture is not shown: let it go, so the cache holds one picture per
+            // cover, not two. It is decoded again only if the inks change.
+            self.uncache(sourceID)
         }
         return nil
+    }
+
+    private func uncache(_ id: String) {
+        guard covers.removeValue(forKey: id) != nil else { return }
+        coverOrder.removeAll { $0 == id }
     }
 
     /// `b` as two colours by an 8×8 Bayer dither of its brightness. Alpha is kept.

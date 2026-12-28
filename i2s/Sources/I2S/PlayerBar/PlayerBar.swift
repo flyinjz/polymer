@@ -32,12 +32,17 @@ struct PlayerBar: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity) }
             case .compact:
+                // The seek bar in the middle of the bar: the controls and the song fill the left half, the side
+                // buttons the right one, each as wide as the other, so the timeline sits on the window's centre line.
                 GeometryReader { p in
                     HStack(spacing: 12) {
-                        PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
-                        PlayerSong(player: player, fonts: fonts, cover: 28, inline: true)
-                        PlayerTimeline(player: player, font: fonts.time, width: min(320, max(90, p.size.width - 830 - extra))).element(.playerTimes)
-                        PlayerSideButtons(player: player, fonts: fonts)
+                        HStack(spacing: 12) {
+                            PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
+                            PlayerSong(player: player, fonts: fonts, cover: 28, inline: true)
+                        }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        PlayerTimeline(player: player, font: fonts.time, width: min(360, max(90, p.size.width - 900 - extra))).element(.playerTimes)
+                        PlayerSideButtons(player: player, fonts: fonts).frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -211,8 +216,9 @@ private struct PlayerTimeline: View {
         let duration = player.duration, position = seeking ?? player.position
         let d = settings?.data, dot = d?.dotNumerals == true, flip = d?.flipDigits == true
         let wave = d?.sliderStyle == .waveform ? Waveforms.shared.waveform(for: player.current, library: player.library) : nil
-        // Dot-matrix figures are drawn larger, so they keep their dots, and take more room.
-        let timeWidth = dot ? 44.0 : 30.0
+        // Dot-matrix figures are drawn larger, so they keep their dots, and take more room; so does an hour.
+        let hours = duration >= 3600
+        let timeWidth = dot ? (hours ? 62.0 : 44.0) : (hours ? 44.0 : 30.0)
         HStack(spacing: 8) {
             time(Format.clock(Int(position)), flip: flip).frame(width: timeWidth, alignment: .trailing)
             BarSlider(value: position, range: 0...max(duration, 0.001), width: width,

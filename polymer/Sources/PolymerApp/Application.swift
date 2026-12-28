@@ -430,7 +430,13 @@ extension CommandID {
 public enum UserActivity {
     public private(set) static var lastInput = 0.0
 
-    static func touched() { lastInput = now }
+    /// Called on every input, after `lastInput` is set: keep it cheap (i2s's idle fade only checks a flag).
+    public static var onInput: (@MainActor () -> Void)?
+
+    static func touched() {
+        lastInput = now
+        onInput?()
+    }
 
     /// Seconds since the last input.
     public static var idleSeconds: Double { now - lastInput }
