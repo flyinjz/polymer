@@ -534,6 +534,22 @@ struct ChangeScreen: View {
         c.expect(tree.contains("Rectangle (60, 0, 115x20)") && tree.contains("Rectangle (185, 0, 115x20)"),
                  "flexible children share the rest:\n\(tree)")
     },
+    Check("ui.text-between-scales") { c in
+        // Snapped frames lose part of a pixel at 125 % or 150 %: labels with room for them stay whole and on one line.
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 11.5)
+        let labels = ["Play", "Shuffle All", "Library", "Add Folder…", "3 hr 36 min", "FLAC"]
+        let letters = labels.reduce(0) { $0 + TextLayout.lines($1, font: font.face, pixelSize: font.size)[0].glyphs.count }
+        for percent in stride(from: 100, through: 300, by: 5) {
+            var e = EnvironmentValues()
+            e.displayScale = Double(percent) / 100
+            let tree = ViewTree(VStack(alignment: .trailing, spacing: 3.3) {
+                HStack(spacing: 5.7) { ForEach(labels, id: \.self) { Text($0).padding(horizontal: 7, vertical: 2.3) } }
+            }.padding(4.1).font(font), environment: e)
+            _ = tree.render()
+            let drawn = (tree.displayList?.items ?? []).reduce(0) { n, k in if case .glyphs(let g) = k.operation { n + g.glyphs.count } else { n } }
+            c.expectEqual(drawn, letters, "letters drawn at \(percent) %")
+        }
+    },
     Check("ui.state") { c in
         let model = CounterModel()
         let tree = ViewTree(try sampleCounter(root: c.root, model: model))

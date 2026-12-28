@@ -1002,3 +1002,10 @@ best of three, with the strips of the entry before (one thread) and now (four):
 What is left in those frames is mostly layout and body updates on the main thread (`update` in the perf lines). Peak
 memory is 72 MB (each thread's 1.3 MB strip and caches). Still to do on Windows: `bgraScratch` is a second copy of the
 frame that GDI reads; presenting from a DIB section the frame is converted into directly would drop it.
+
+## 2026-12-28: Labels stay whole between scales
+
+Frames snap to whole pixels, so at 110, 125, 150 or 175 % a text could be offered up to a pixel less than it asked for. It
+was then measured as cut, kept that narrower size and ended in "…" (60 labels over 13 screens at 110 %, 42 at 125 %). A
+text that fits with one more pixel is now neither wrapped nor cut (`TextNode.lines`), so what is cut is the same at every
+scale. `ui.text-between-scales` draws labels from 100 to 300 %.

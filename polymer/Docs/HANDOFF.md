@@ -107,7 +107,6 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 
 ## Open questions and debts
 
-- At 150 % scale some short labels end in "…" though they fit ("Library", "Shuffle All"); not at 100 or 200 %. Seen before this work too.
 - Satoshi: run `i2s/Tools/fetch_satoshi.sh` once on every machine. The script was not run against the real download yet.
 - Look: gradients under glass are dimmed in the sidebar and panels; icon and button tint; table
   column insets and the # column about 5 pt off `main-default`; pill hover fades; the cover

@@ -70,7 +70,13 @@ final class TextNode: Node, AnimatableTicking {
     /// a `height` too short for them all, the text keeps the lines that fit (at
     /// least one) and the last of them ends in an ellipsis, as in SwiftUI.
     func lines(_ font: Font, width: Double?, height: Double?) -> [TextLine] {
-        let all = layout(font, width: width, limit: lineLimit)
+        var all = layout(font, width: width, limit: lineLimit)
+        // Frames snap to whole pixels, so at 125 % or 150 % a text is offered up to a pixel less than it asked for: that
+        // neither wraps nor cuts it.
+        if let width, all.count > 1 || all.contains(where: \.truncated) {
+            let whole = layout(font, width: nil, limit: lineLimit)
+            if whole.allSatisfy({ !$0.truncated && $0.width <= width + 1 / scale }) { all = whole }
+        }
         guard let height, height.isFinite else { return all }
         let fit = max(1, Int(((height + 1e-6) / lineHeight(font)).rounded(.down)))
         return all.count > fit ? layout(font, width: width, limit: fit) : all
@@ -193,7 +199,13 @@ final class TextNode: Node, AnimatableTicking {
 
     override func draw(_ list: inout DisplayList) {
         guard let font, list.isVisible(frame) else { return }
-        let ls = lines(font, width: frame.width, height: frame.height)
+        var ls = lines(font, width: frame.width, height: frame.height)
+        // The same pixel for a wrapped text: its lines stay as measured.
+        if ls.contains(where: \.truncated) {
+            let pixel = 1 / scale
+            let whole = lines(font, width: frame.width + pixel, height: frame.height + pixel)
+            if !whole.contains(where: \.truncated) { ls = whole }
+        }
         let lh = lineHeight(font)
         let top = frame.minY + (frame.height - lh * Double(ls.count)) / 2 + (lh - maxLineHeight(font)) / 2 + maxAscent(font)
         for (i, line) in ls.enumerated() {
