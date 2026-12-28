@@ -328,7 +328,7 @@ public final class WindowHost {
     /// Returns false to fall back cleanly to CPU `renderFrame()` (e.g. headless or `POLYMER_RENDER=cpu`).
     public func renderGPUFrame(width: Int, height: Int, scale: Double) -> Bool {
         guard !gpuDisabled, width > 0, height > 0 else { return false }
-        if Platform.process.environment("POLYMER_RENDER") == "cpu" {
+        if gpuSurface == nil, Platform.process.environment("POLYMER_RENDER") == "cpu" {
             gpuDisabled = true
             return false
         }

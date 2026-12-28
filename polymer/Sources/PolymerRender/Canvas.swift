@@ -199,28 +199,24 @@ public struct Canvas {
         let x0 = max(m.left, clip.x), x1 = min(m.left + m.width, clip.x + clip.width)
         guard x0 < x1, y0 < y1 else { return }
         // `blend` inlined over pointers, as in `fill(_:_:)`.
-        let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
+        let op = Float(color.opacity)
+        let ink = SIMD4<Float>(Float(color.red), Float(color.green), Float(color.blue), 1)
         let w = width
         m.coverage.withUnsafeBufferPointer { cov in
             pixels.withUnsafeMutableBufferPointer { buf in
-                guard let p = buf.baseAddress, let mc = cov.baseAddress else { return }
+                guard let base = buf.baseAddress, let mc = cov.baseAddress else { return }
+                let p = UnsafeMutableRawPointer(base)
                 var y = y0
                 while y < y1 {
                     let row = (y - m.top) * m.width - m.left
-                    var x = x0, i = (y * w + x0) * 4
+                    var x = x0, i = (y * w + x0) * 16
                     while x < x1 {
-                        let c = mc[row + x]
-                        if c > 0 {
-                            let a = op * c
-                            if a > 0 {
-                                let k = 1 - a
-                                p[i] = cr * a + p[i] * k
-                                p[i + 1] = cg * a + p[i + 1] * k
-                                p[i + 2] = cb * a + p[i + 2] * k
-                                p[i + 3] = a + p[i + 3] * k
-                            }
+                        let a = op * mc[row + x]
+                        if a > 0 {
+                            let under = p.loadUnaligned(fromByteOffset: i, as: SIMD4<Float>.self)
+                            p.storeBytes(of: ink * a + under * (1 - a), toByteOffset: i, as: SIMD4<Float>.self)
                         }
-                        x += 1; i += 4
+                        x += 1; i += 16
                     }
                     y += 1
                 }
@@ -1265,10 +1261,11 @@ public struct Canvas {
         }
     }
 
-    /// `UInt8(min(max(v, 0), 255))` without the conversion's range check: a whole number
-    /// below 2^23 plus 2^23 keeps it in the low mantissa bits (same bytes, and it vectorises).
+    /// `UInt8(min(max(v, 0), 255))` without the conversion's range check: adding 2^23 rounds to a
+    /// whole number in the low mantissa bits, less one where that rounded up (same bytes, and it vectorises).
     @inline(__always) private func byte(_ v: Float) -> UInt8 {
-        UInt8(truncatingIfNeeded: (min(max(v, 0), 255).rounded(.towardZero) + 8_388_608).bitPattern)
+        let c = min(max(v, 0), 255), t = c + 8_388_608
+        return UInt8(truncatingIfNeeded: t.bitPattern &- (t - 8_388_608 > c ? 1 : 0))
     }
 }
 
