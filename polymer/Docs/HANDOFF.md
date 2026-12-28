@@ -10,8 +10,10 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   phase 2 (networking, Soulseek, online metadata, the crypto seal) has not started.
 - Windows: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- Not compiled since the changes of 2026-12-16 and later: the Mac backends. Never compiled: the Linux
-  backend (`PolymerPlatformLinux/Linux.swift`).
+- macOS (2026-12-28, Swift 6.2.3, arm64): both packages compile without changes, 150 polymer checks
+  and 73 i2s self-tests pass, all 119 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
+  ../i2s` fails on its one known line.
+- Never compiled: the Linux backend (`PolymerPlatformLinux/Linux.swift`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
 - 2026-12-28: five new looks, a tabbed Customize panel, softer Settings; see `DECISIONS.md`. The
   gallery is i2s (the default), Tonal, Plain Text, Pebble, Noir and Bordeaux; the earlier looks are gone.
@@ -46,6 +48,19 @@ interleaved runs, before and after the 2026-12-27 pass. Compare on one machine o
 
 Resizing (about 50 ms) is the slowest frame left. The perf limits are never loosened.
 
+The same test on the owner's Mac (12 cores), 2026-12-28, best of three; not comparable with Windows.
+
+| Frame | Mac |
+|---|---|
+| First frame | 64.4 |
+| Scroll | 4.1 |
+| Click a row | 1.5 |
+| Filter typing | 3.8 |
+| Filter clear | 9.7 |
+| Open albums page | 15.7 |
+| Open all music | 11.8 |
+| Resize by 1 px | 22.0 |
+
 ## Needs a person (cannot be proven headless)
 
 - Windows: the look and feel in a visible window, audible output, file dialogs, media keys, the
@@ -64,21 +79,15 @@ Resizing (about 50 ms) is the slowest frame left. The perf limits are never loos
 
 ## Mac side
 
-For the next Mac session, in order. A real Mac is needed only for this; other work stays on Windows.
+The 2026-12-28 session built and checked everything (State above). For the next one:
 
-1. `git pull --ff-only` on `main`, then build both packages and run every check
-   and self-test. `MacWindow`, the shared performance work and the merged files have not been
-   compiled there since 2026-12-16. The `render.image` hashes were pinned on Windows x86_64: if only
-   a hash differs there, look for a last-bit rounding difference before suspecting the decoder.
-   `PolymerPlatformLinux/Linux.swift` (four files merged) has only been parsed, not compiled.
-   `Tools/check.sh` expects `.build/release/polymer` on the Mac; newer toolchains may put it elsewhere
-   (`swift build -c release --show-bin-path`).
-2. Render the screens (`--list-screens`, `--screen <name> --headless-render <png>`), above all
-   `main-preset-0` to `5` and `look-1` to `5`, which no Mac has drawn yet.
+1. Build both packages, run every check and self-test, and render the screens again
+   (`--list-screens`, `--screen <name> --headless-render <png>`).
+2. If only `Examples/MiniApp` fails to link in `Tools/check.sh`, its object file is stale: touch
+   `Examples/MiniApp/Sources/MiniApp/MiniApp.swift` and run it again.
 3. `cd i2s && bash Tools/build_app.sh release` makes `i2s/dist/i2s.app`. The owner opens it and goes
-   through the Mac list under "Needs a person"; agents stay headless.
-4. Record `I2S --self-test perf` on the Mac as its own table; do not compare it with Windows.
-5. Refresh the CoreText reference images only if a case is added
+   through the Mac list under "Needs a person" (not done yet); agents stay headless.
+4. Refresh the CoreText reference images only if a case is added
    (`Tools/Reference/coretext_reference.swift`).
 
 ## Open questions and debts
@@ -101,7 +110,7 @@ For the next Mac session, in order. A real Mac is needed only for this; other wo
 
 ## Next
 
-1. The Mac session above.
+1. The owner's Mac list under "Needs a person".
 2. The Windows gaps: `FileWatcher` and `Workspace` first (the library should update by itself), then
    the media overlay (SMTC) and work that pauses during a live resize.
 3. Resize speed, the slowest frame left, and the cost of the rounded looks (Tonal, Pebble), which has
