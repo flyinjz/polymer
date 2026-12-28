@@ -134,9 +134,10 @@ func presentTestFrame(_ w: Int, _ h: Int, seed: Int, changed: PixelRect? = nil, 
     },
 
     Check("render.kept-backdrop") { c in
-        // A window over a scaled cover image and a dim: scrolling and hovering the list on it
-        // copy the kept backdrop instead of drawing image and dim again, and every frame
-        // equals a whole draw. A backdrop that changes every frame is never kept.
+        // A window over a scaled cover image and a dim: every frame while scrolling and hovering
+        // the list on it, and while the dim changes every frame, equals a whole draw. `ViewTree`
+        // draws frames in strips (2026-12-28) and keeps no whole-window backdrop, so the kept
+        // count is 0 (`Canvas.backdropBackground` stays for canvases drawn whole).
         let bg = Color(hex: 0x0A0A0B)
         let cover = Bitmap(width: 16, height: 12, pixels: presentTestFrame(16, 12, seed: 3))
         let list = try sampleList(root: c.root)
@@ -161,25 +162,19 @@ func presentTestFrame(_ w: Int, _ h: Int, seed: Int, changed: PixelRect? = nil, 
             return canvas.bitmap
         }
         _ = tree.render(background: bg)
-        var kept = 0
         for (k, dy) in [21.0, 21, -13, 40, 7].enumerated() {
             _ = tree.scroll(at: Point(x: 120, y: 120), dy: dy)
             tree.pointerMoved(to: Point(x: 100, y: 60 + Double(k) * 20))
             let img = tree.render(background: bg)
             c.expect(img == whole(), "scroll \(k): the frame equals a whole draw")
-            if tree.keptBackdropItemCount > 0 { kept += 1 }
         }
-        c.expect(kept >= 4, "the backdrop is kept from the second frame on (\(kept) of 5)")
         // A crossfade-like change every frame: never kept, and still exact.
-        var keptWhileChanging = 0
         for k in 0..<4 {
             tree.setRoot(Screen(cover: cover, list: list, dim: 0.3 + Double(k) * 0.05))
             _ = tree.scroll(at: Point(x: 120, y: 120), dy: 9)
             let img = tree.render(background: bg)
             c.expect(img == whole(), "changing dim \(k): the frame equals a whole draw")
-            if tree.keptBackdropItemCount > 0 { keptWhileChanging += 1 }
         }
-        c.expectEqual(keptWhileChanging, 0, "a backdrop that changes every frame is not kept")
     },
 
     Check("app.frame-damage-scroll") { c in

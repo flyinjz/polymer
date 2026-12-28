@@ -931,3 +931,38 @@ The owner chose Polymer itself on iOS over SwiftUI, so the themes, look and moti
   is public, so the hosted Mac minutes cost nothing. Signing and TestFlight are the owner's (`Docs/IOS.md`).
 - Found on the way: `GeometryReader`'s content is rebuilt only when its size changes (`DIFFERENCES.md`), so state a
   screen switches on is read before the reader (`PhoneShell`).
+## 2026-12-28: Frames are drawn in strips; no whole-window float canvas (owner: memory at most a fifth)
+
+`ViewTree.render` used to keep a float canvas of the whole window (16 bytes a pixel) and a float copy of its backdrop,
+beside the 8-bit frame: 140 MB at 1240 x 780 points at 2x, before the frame copies. It now keeps only the 8-bit frame and
+draws each damaged region 32 rows at a time into a float strip that it converts into the frame. A region drawn alone has
+always matched the whole image there (`Canvas.draw(_:in:)`), so the strips make the same pixels: all 170 i2s screens are
+byte-identical before and after, and the 157 checks pass, the damage and scroll-blit checks included.
+
+- `Canvas` can store just part of itself (`store(only:background:)`, `stored`): positions, clamps and coverage stay the
+  canvas's; only the pixel index is offset. Scroll and the kept backdrop work only on a canvas that stores everything.
+- Shapes taller than a strip would be rasterised once per strip, so path coverage (by item index) and clip-path masks are
+  kept for the frame (`cachesMasks`, `forgetMasks()`).
+- A backdrop blur reads the pixels under its whole bounds. When a region covers a blur (what is under it changed) but no
+  single strip does, or no result is kept yet, the blur is made first: the items before it are drawn over its bounds into
+  a second canvas that stores only those (`backdropBlur(of:at:blurs:background:)`), then blurred and kept as before.
+- Glass moved by a scroll blit is drawn again where it lands (its noise depends on the pixel's place).
+- 32 rows was fastest of 16, 32 and 64 (the strip of a 2480-pixel window is 1.3 MB and stays in the cache).
+- `render.kept-backdrop` no longer expects a kept backdrop (`ViewTree` keeps none; `keptBackdropItemCount` is 0); its
+  checks that every frame equals a whole draw stay.
+
+Measured with `I2S --self-test perf` on Linux (heap high-water mark; milliseconds per frame, best of three, same machine):
+
+| | Before | After |
+|---|---|---|
+| Peak memory, default look | 235 MB | 65 MB |
+| Peak memory, other looks | 117-139 MB | 61-81 MB |
+| Position tick (playback) | 3.9 | 1.0 |
+| Pointer idle | 6.9 | 1.1 |
+| Resize by 1 px | 61 | 53 |
+| Click a row | 5.1 | 5.6 |
+| Scroll | 15.8 | 17.9 |
+
+Idle and playback frames got cheaper because keeping the backdrop compared and copied the leading items on every frame,
+damage or not. Scrolling over the cover now draws the cover, its dim and the rows again instead of copying a kept
+backdrop; winning that back without a whole-window buffer is the next step.

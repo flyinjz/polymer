@@ -336,11 +336,15 @@ Read this before changing drawing in `PolymerUI` or `PolymerRender`.
   both frames, so it can't differ. Rectangles that touch are joined;
   past eight, the pair whose union adds least area is joined.
 - **ViewTree.render** records a list each frame (two lists are reused in
-  turn, so no allocation once warm), compares it with the last, clears and
-  redraws only the damage in the kept canvas, and exposes `damage` and
-  `displayList`. A size, scale or background change redraws everything.
-  `render()` still converts the whole canvas to a `Bitmap` (headless
-  output); a window will present only the damage.
+  turn, so no allocation once warm), compares it with the last, and draws
+  only the damage, 32 rows at a time, into a float strip (`Canvas.store(only:)`:
+  the canvas keeps its size and coordinates but stores one strip), converting
+  each strip into the kept 8-bit `Bitmap`; scroll blits move that bitmap. No
+  whole-window float canvas or kept backdrop exists. Path and clip masks are
+  kept across the strips of a frame (`cachesMasks`). A blur taller than a strip
+  is made first from the items under it drawn over its bounds
+  (`Canvas.backdropBlur(of:at:blurs:background:)`). A size, scale or background
+  change redraws everything. Exposes `damage` and `displayList`.
 - Known limits: scrolling damages the whole viewport (moving the
   pixels that stay visible comes later); a changed text run damages the
   whole run; the kept CPU canvas is 16 bytes per pixel.

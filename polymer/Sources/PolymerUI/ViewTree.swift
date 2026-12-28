@@ -40,10 +40,14 @@ public final class ViewTree {
     /// The last frame: what it drew, its pixels and background.
     private var lastList: DisplayList?
     private var spareList: DisplayList?
-    private var frameCanvas: PolymerRender.Canvas?
-    /// `frameCanvas` as 8-bit pixels; only the parts that changed are converted again.
+    /// The float strip frames are drawn in (`render`), and its kept blurs.
+    private var strip: PolymerRender.Canvas?
+    /// Where blurs taller than a strip are made; kept while they are being made frame after frame.
+    private var blurStrip: PolymerRender.Canvas?
+    /// The last frame as 8-bit pixels; only the parts that changed are drawn again.
     private var frameBitmap: Bitmap?
     private var frameBackground: Color?
+    private var frameScale: Double?
 
     /// True while a context menu overlay is currently open.
     public var hasOpenContextMenu: Bool { contextMenuRoot != nil }
@@ -56,12 +60,9 @@ public final class ViewTree {
     public private(set) var scrollBlits: [ScrollBlit] = []
     /// What the last `render()` drew, in drawing order.
     public var displayList: DisplayList? { lastList }
-    /// Leading items of the last frame drawn from the canvas's kept backdrop
-    /// (`Canvas.backdropBackground`): 0 while the backdrop is drawn afresh.
-    public var keptBackdropItemCount: Int {
-        guard let canvas = frameCanvas, let list = lastList else { return 0 }
-        return canvas.keptBackdropCount(list)
-    }
+    /// Leading items of the last frame drawn from a kept backdrop (`Canvas.backdropBackground`):
+    /// always 0 now that frames are drawn in strips, which keep no whole-window backdrop.
+    public var keptBackdropItemCount: Int { 0 }
 
     /// Environment of the root view. `displayScale` is the pixels per point images are drawn at.
     public var environment: EnvironmentValues { didSet { needsResolve = true } }
@@ -233,76 +234,113 @@ public final class ViewTree {
     /// The tree is recorded as a display list and compared with the last
     /// frame's; only the pixels that can differ (`damage`) are drawn again
     /// into the kept image. The result is identical to drawing everything.
+    ///
+    /// The damage is drawn `stripRows` rows at a time into a float strip and converted into the
+    /// kept 8-bit image, so no whole-window float buffer exists (it was 16 bytes a pixel, plus a
+    /// kept backdrop of the same size). A region drawn alone matches the whole image there, so the
+    /// strips add up to the same pixels. A backdrop blur taller than a strip is made first, from the
+    /// items under it drawn over its bounds (`Canvas.backdropBlur(of:at:blurs:background:)`).
     public func render(background: Color = .clear) -> Bitmap {
         update()
         let list = record()
         let w = list.width, h = list.height, scale = list.scale
-        if var canvas = frameCanvas, canvas.width == w, canvas.height == h, canvas.scale == scale,
-           frameBackground == background, let old = lastList {
-            frameCanvas = nil   // the only reference, so drawing doesn't copy the pixels
+        var canvas = strip ?? {
+            var c = PolymerRender.Canvas(width: 0, height: 0, scale: scale)
+            c.glyphCache = glyphCache
+            c.keepsBlurs = true
+            c.cachesMasks = true
+            return c
+        }()
+        strip = nil
+        canvas.resize(width: w, height: h, scale: scale)
+        var bitmap = frameBitmap ?? Bitmap(width: 0, height: 0)
+        frameBitmap = nil   // the only reference once the caller let go of the last frame: drawing doesn't copy it
+        var regions: [PixelRect]
+        if bitmap.width == w, bitmap.height == h, frameScale == scale, frameBackground == background, let old = lastList {
             let plan = list.damagePlan(since: old)
             scrollBlits = plan.blits
             damage = plan.damage
-            for b in plan.blits { canvas.scroll(b.rect, dx: b.dx, dy: b.dy) }
-            // A kept backdrop is copied over each region, so clearing it first would be wasted.
-            let clears = canvas.keptBackdropCount(list) == 0
-            for r in plan.damage {
-                if clears { canvas.clear(r, to: background) }
-                canvas.draw(list, in: r)
-            }
-            canvas.keepBlurs(of: list)
-            canvas.keepBackdrop(of: list)
-            canvas.ditherGlass(of: list)
-            if var bitmap = frameBitmap {
-                frameBitmap = nil   // unique again once the caller let go of the last frame
-                for b in plan.blits { bitmap.scroll(b.rect, dx: b.dx, dy: b.dy) }
-                for r in plan.damage { canvas.copy(r, into: &bitmap) }
-                // Moved glass carries the noise of where it was: convert it again where it is now.
-                if !plan.blits.isEmpty {
-                    for g in canvas.ditherRects {
-                        for b in plan.blits {
-                            let moved = g.clamped(to: b.rect)
-                            if !moved.isEmpty { canvas.copy(moved, into: &bitmap) }
-                        }
-                    }
-                }
-                frameBitmap = bitmap
-            } else {
-                frameBitmap = canvas.bitmap
-            }
-            frameCanvas = canvas
+            for b in plan.blits { bitmap.scroll(b.rect, dx: b.dx, dy: b.dy) }
+            regions = plan.damage
         } else {
-            var canvas: PolymerRender.Canvas
-            if var existing = frameCanvas {
-                frameCanvas = nil
-                existing.reset(width: w, height: h, scale: scale, background: background, for: list)
-                existing.backdropBackground = background
-                canvas = existing
-            } else {
-                canvas = PolymerRender.Canvas(width: w, height: h, scale: scale, background: background)
-                canvas.glyphCache = glyphCache
-                canvas.keepsBlurs = true
-                canvas.backdropBackground = background
-            }
-            canvas.draw(list)
-            canvas.keepBackdrop(of: list)
-            canvas.ditherGlass(of: list)
+            bitmap.resize(width: w, height: h)
             scrollBlits = []
             damage = w > 0 && h > 0 ? [list.fullRect] : []
-            if var bitmap = frameBitmap {
-                frameBitmap = nil
-                bitmap.resize(width: w, height: h)
-                if w > 0 && h > 0 { canvas.copy(list.fullRect, into: &bitmap) }
-                frameBitmap = bitmap
-            } else {
-                frameBitmap = canvas.bitmap
-            }
-            frameCanvas = canvas
-            frameBackground = background
+            regions = damage
         }
+        canvas.ditherGlass(of: list)
+        // Moved glass carries the noise of where it was: draw it again where it is now.
+        if !scrollBlits.isEmpty {
+            for g in canvas.ditherRects {
+                for b in scrollBlits {
+                    let moved = g.clamped(to: b.rect)
+                    if !moved.isEmpty { regions.append(moved) }
+                }
+            }
+        }
+        if !regions.isEmpty {
+            prepareBlurs(list, regions: regions, canvas: &canvas, background: background)
+            canvas.forgetMasks()
+            for r in regions {
+                var y = r.y
+                while y < r.y + r.height {
+                    let band = PixelRect(x: r.x, y: y, width: r.width, height: min(Self.stripRows, r.y + r.height - y))
+                    canvas.store(only: band, background: background)
+                    canvas.draw(list, in: band)
+                    canvas.copy(band, into: &bitmap)
+                    y += Self.stripRows
+                }
+            }
+            canvas.forgetMasks()
+        }
+        canvas.keepBlurs(of: list)
+        strip = canvas
+        frameBitmap = bitmap
+        frameBackground = background
+        frameScale = scale
         spareList = lastList
         lastList = list
-        return frameBitmap!
+        return bitmap
+    }
+
+    /// Rows of the float strip a frame is drawn in.
+    static let stripRows = 32
+
+    /// Makes the blurs that `regions` need and a strip cannot: a blur whose bounds a region covers
+    /// (what is under it changed) but no single strip does, or one with no kept result yet.
+    private func prepareBlurs(_ list: DisplayList, regions: [PixelRect], canvas: inout PolymerRender.Canvas, background: Color) {
+        let full = list.fullRect
+        var made = false
+        for k in list.items.indices {
+            let item = list.items[k]
+            guard case .backdropBlur = item.operation else { continue }
+            let box = item.bounds.clamped(to: full)
+            guard !box.isEmpty else { continue }
+            var needed = false
+            for r in regions where !r.clamped(to: box).isEmpty {
+                if r.clamped(to: box) == box {
+                    // The strip of `r` holding the blur's top row, if it holds the whole blur, makes it.
+                    let bandTop = r.y + (box.y - r.y) / Self.stripRows * Self.stripRows
+                    if box.y + box.height > bandTop + Self.stripRows { needed = true }
+                } else if !canvas.keepsBlur(of: item) {
+                    needed = true
+                }
+            }
+            guard needed else { continue }
+            var scratch = blurStrip ?? {
+                var c = PolymerRender.Canvas(width: 0, height: 0, scale: list.scale)
+                c.glyphCache = glyphCache
+                return c
+            }()
+            blurStrip = nil
+            if let buf = scratch.backdropBlur(of: list, at: k, blurs: canvas, background: background) {
+                canvas.keep(buf, asBlurOf: item)
+            }
+            blurStrip = scratch
+            made = true
+        }
+        // Glass that keeps its backdrop needs no scratch: let its pixels go.
+        if !made { blurStrip = nil }
     }
 
     /// The element tree as text: role, frame in points, and details, one element per line.
