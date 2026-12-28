@@ -19,16 +19,6 @@ public enum MacBackend {
     }
 }
 
-/// libdispatch's pool, one thread per core (iOS uses it too).
-public struct DarwinParallelWork: ParallelWork {
-    public let width: Int
-    public init() { width = max(1, sysconf(_SC_NPROCESSORS_ONLN)) }
-    public func run(_ count: Int, _ body: @Sendable (Int) -> Void) {
-        if count <= 1 || width <= 1 { for i in 0..<count { body(i) }; return }
-        DispatchQueue.concurrentPerform(iterations: count, execute: body)
-    }
-}
-
 /// Writes a minimal async-signal-safe backtrace to `~/Library/Logs/i2s-crash.log` on fatal signals,
 /// then re-raises the default handler so macOS DiagnosticReports also captures the full crash.
 enum MacCrashLog {

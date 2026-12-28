@@ -2,6 +2,8 @@
 // Written on Windows and not yet compiled on a Mac (see Docs/HANDOFF.md).
 #if os(macOS) || os(iOS)
 import Darwin
+import Dispatch
+import PolymerBase
 import PolymerPlatform
 
 public struct MacFileSystem: FileSystem {
@@ -78,6 +80,16 @@ public struct MacProcess: Process {
     public func exit(_ code: Int32) -> Never {
         fflush(nil)
         Darwin.exit(code)
+    }
+}
+
+/// libdispatch's pool, one thread per core (iOS uses it too).
+public struct DarwinParallelWork: ParallelWork {
+    public let width: Int
+    public init() { width = max(1, sysconf(_SC_NPROCESSORS_ONLN)) }
+    public func run(_ count: Int, _ body: @Sendable (Int) -> Void) {
+        if count <= 1 || width <= 1 { for i in 0..<count { body(i) }; return }
+        DispatchQueue.concurrentPerform(iterations: count, execute: body)
     }
 }
 #endif
