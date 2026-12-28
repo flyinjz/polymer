@@ -58,7 +58,11 @@ private struct WindowCheckMini: View {
 }
 
 @MainActor
+private final class WindowCheckQuits { var count = 0 }
+
 private struct WindowCheckApp: PolymerApplication {
+    let quits = WindowCheckQuits()
+    func willQuit() { quits.count += 1 }
     let probe = WindowProbe()
     let commands = CommandRegistry()
 
@@ -122,8 +126,10 @@ private func middle(_ fb: FrameBuffer) -> [UInt8] {
 
         c.expect(!manager.open("nope"), "unknown id refused")
         c.expect(manager.lastError?.contains("Windows: main, equalizer, mini") == true, "error lists the ids: \(manager.lastError ?? "")")
+        c.expectEqual(app.quits.count, 0, "closing one of several windows does not end the app")
         manager.dismiss("main")
         c.expect(server.windows.isEmpty && manager.hosts.isEmpty, "all closed")
+        c.expectEqual(app.quits.count, 1, "willQuit runs once, after the last window")
         c.expectEqual(server.log, ["open main", "focus main", "open equalizer", "focus equalizer", "focus main",
                                    "close equalizer", "close main"], "window operations in order")
     },

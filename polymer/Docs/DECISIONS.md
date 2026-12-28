@@ -1009,3 +1009,29 @@ Frames snap to whole pixels, so at 110, 125, 150 or 175 % a text could be offere
 was then measured as cut, kept that narrower size and ended in "…" (60 labels over 13 screens at 110 %, 42 at 125 %). A
 text that fits with one more pixel is now neither wrapped nor cut (`TextNode.lines`), so what is cut is the same at every
 scale. `ui.text-between-scales` draws labels from 100 to 300 %.
+
+## 2026-12-28: Newest save wins, and quitting finishes saving
+
+- `library.json` written on the spot (`saveNow`) could be overwritten by an older background save still running: a like or a
+  play was lost (`music-persist` failed 11 times in 60). `SaveQueue` numbers the writes of one file; one older than what is on
+  disk is dropped, and of several waiting only the last is written. The session's files use it too.
+- Settings, themes, Customize and the equalizer write 0.4 s after a change and the session every 3 s, so quitting right after
+  lost it. `PolymerApplication.willQuit()` runs when the last window has closed; i2s writes what is waiting there and nothing
+  else, so a fresh install that changed nothing gets no files. A phone app that is ended by the system does not get it.
+
+## 2026-12-28: Views say how they resolve
+
+`View._resolve` is a protocol requirement (built-in views and views with a body each have their default), in place of a
+dynamic cast per view per update. `@State` reads use one key path made once, hover views carry a flag instead of being
+searched for, and a view type's name is made only when asked for. Linux, two cores, release, median of seven, milliseconds:
+
+| Frame | Before | After |
+|---|---|---|
+| First frame | 131.7 | 108.0 |
+| Open albums page | 32.3 | 28.3 |
+| Double-click a row | 8.6 | 6.7 |
+| Resize by 1 px | 23.7 | 22.4 |
+
+Most of what is left in `update` is the Swift runtime looking up types of modifier chains. Building with
+`-Xswiftc -cross-module-optimization` took another 10 to 20 % off `update` before this change; not turned on, as it was only
+tried on Linux with Swift 6.1.

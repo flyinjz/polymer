@@ -348,6 +348,14 @@ enum PlayerFeatureSelfTests {
         p.expect(lib.tracks.map(\.plays) == plays, "coming back counted a play")
         again.toggle()
         p.expect(AppSelfTests.run(again, 0.3) > 0 && again.position > 1.5, "Play after coming back does not carry on: \(again.position)")
+        // Quitting right after a change: it is written then, not lost with its delay; with nothing waiting, nothing is written.
+        let disk = InMemoryFileSystem(), kept = AppSettings(folder: "/q", files: disk)
+        kept.data.skipSeconds += 5
+        kept.finishSaving()
+        p.expect(AppSettings(folder: "/q", files: disk).data.skipSeconds == kept.data.skipSeconds, "a change made just before quitting is lost")
+        let look = CustomizeStore(folder: "/q2", files: disk)
+        look.finishSaving()
+        p.expect(!disk.exists("/q2"), "quitting without a change wrote a file")
         // A song that left the library leaves the queue; the place stays on its song.
         let gone = player.playingOrder[0].id, current = player.current?.id
         lib.remove([gone])

@@ -1,5 +1,4 @@
 import Polymer
-import Synchronization
 
 /// What comes back when i2s opens: level, shuffle and repeat always; the queue and the place in the
 /// song, and the library page, as Settings asks. Kept in `<data>/session.json` (small, every few
@@ -87,6 +86,17 @@ final class SessionKeeper {
         }
     }
 
+    /// Before quitting: the place in the song as it is now, on disk when this returns.
+    func finishSaving() {
+        guard loop != nil else { return }
+        let was = synchronous
+        synchronous = true
+        defer { synchronous = was }
+        savedQueue = -1
+        saved = nil
+        save()
+    }
+
     private func write<T: Encodable & Sendable>(_ value: T, to name: String) {
         let folder = folder, files = files
         let run: @Sendable () -> Void = {
@@ -94,20 +104,10 @@ final class SessionKeeper {
             try? files.createDirectory(folder)
             try? files.writeAtomically(bytes, to: Path.join(folder, name))
         }
-        if synchronous { run() } else { queue.enqueue(run) }
+        guard let queue = queues[name] else { return }
+        if synchronous { queue.now(run) } else { queue.later(run) }
     }
-    /// Checks write at once.
+    /// Checks write at once, and so does quitting.
     var synchronous = false
-    private let queue = FileQueue()
-}
-
-/// File writes one after another, off the main actor: a long queue takes a while to encode.
-private final class FileQueue: Sendable {
-    private let last = Mutex<Task<Void, Never>?>(nil)
-    func enqueue(_ work: @escaping @Sendable () -> Void) {
-        last.withLock { task in
-            let before = task
-            task = Task.detached(priority: .utility) { await before?.value; work() }
-        }
-    }
+    private let queues = [SessionKeeper.stateFile: SaveQueue(), SessionKeeper.queueFile: SaveQueue()]
 }

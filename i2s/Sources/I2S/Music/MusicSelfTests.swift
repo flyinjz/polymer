@@ -213,6 +213,16 @@ enum MusicSelfTests {
         p.expect(again.tracks == lib.tracks, "round trip differs")
         p.expect(again.likedCount == 1 && again.track(id: m.id)?.plays == 2, "likes/plays lost")
         p.expect(again.albums == lib.albums && again.artists == lib.artists && again.totalDuration == lib.totalDuration, "derived differ")
+        // A save on the spot is never overwritten by one asked for before it, however the threads fall.
+        for round in 0..<300 {
+            let liked = round % 2 == 1
+            lib.setLiked([m.id], !liked)
+            lib.setLiked([m.id], liked)
+            if round % 3 == 0 { lib.saveNow() } else { lib.finishSaving() }
+            let back = MusicLibrary(dataFolder: lib.dataFolder, musicFolder: root, files: fs, watcher: watcher)
+            back.load()
+            guard back.track(id: m.id)?.liked == liked else { p.expect(false, "round \(round): an older save was written over the newest"); break }
+        }
         try? fs.write(Array("{\"tracks\": [nope".utf8), to: lib.libraryFile)
         let broken = MusicLibrary(dataFolder: lib.dataFolder, musicFolder: root, files: fs, watcher: watcher)
         broken.load()

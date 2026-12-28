@@ -419,6 +419,9 @@ final class CustomizeStore {
         }
     }
 
+    /// Before quitting: writes a change still waiting its 0.4 s.
+    func finishSaving() { if let saving, !saving.isCancelled { saveNow() } }
+
     func saveNow() {
         saving?.cancel()
         guard let file else { return }

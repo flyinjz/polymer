@@ -111,6 +111,16 @@ struct I2S: PolymerApplication {
                        mobile: PhoneRoot(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings))
     }
 
+    /// Everything still waiting to be written is written before the app ends.
+    func willQuit() {
+        session.finishSaving()
+        settings.finishSaving()
+        customize.finishSaving()
+        themes.finishSaving()
+        equalizer.finishSaving()
+        library.finishSaving()
+    }
+
     /// Fixture screens for headless captures; they never read or write a real folder.
     func registerScreens(in screens: ScreenRegistry) {
         let fonts = fonts

@@ -24,6 +24,8 @@ public protocol PolymerApplication {
     /// Windows besides the main one (equalizer, mini player, settings), opened with
     /// `@Environment(\.openWindow)`. Default: none.
     var windows: [Window] { get }
+    /// Called when the last window has closed, before the app ends: finish saving here, synchronously. Default: nothing.
+    func willQuit()
 }
 
 extension PolymerApplication {
@@ -32,6 +34,7 @@ extension PolymerApplication {
     public var settings: SettingsStore { SettingsStore() }
     public var backgroundColor: Color { Color(hex: 0x0A0A0B) }
     public var windows: [Window] { [] }
+    public func willQuit() {}
 
     /// Creates a `WindowHost` bound to this application's body, commands, and settings.
     public func makeHost(environment: EnvironmentValues = EnvironmentValues()) -> WindowHost {

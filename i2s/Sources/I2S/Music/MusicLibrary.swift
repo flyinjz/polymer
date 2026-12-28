@@ -103,7 +103,7 @@ final class MusicLibrary {
     @ObservationIgnored private var index: [UUID: Int] = [:]
     @ObservationIgnored private var watches: [ClockTimer] = []
     @ObservationIgnored private var work: Task<Void, Never>?
-    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private let saves = SaveQueue()
     @ObservationIgnored private var covers: [String: RenderImage] = [:]
     @ObservationIgnored private var coverOrder: [String] = []
     @ObservationIgnored private var coverPending: Set<String> = []
@@ -620,16 +620,16 @@ final class MusicLibrary {
                     excluded: excluded.isEmpty ? nil : excluded.sorted(), startersAdded: true)
     }
 
-    /// Writes library.json off the main actor, after any write still going.
+    /// Writes library.json off the main actor.
     func save() {
-        let file = file, folder = dataFolder, path = libraryFile, files = files, previous = saving
-        saving = Task.detached {
-            await previous?.value
-            Self.write(file, folder: folder, path: path, files: files)
-        }
+        let file = file, folder = dataFolder, path = libraryFile, files = files
+        saves.later { Self.write(file, folder: folder, path: path, files: files) }
     }
 
-    func saveNow() { Self.write(file, folder: dataFolder, path: libraryFile, files: files) }
+    func saveNow() { saves.now { Self.write(file, folder: dataFolder, path: libraryFile, files: files) } }
+
+    /// Before quitting: what was asked to be saved is on disk when this returns.
+    func finishSaving() { if saves.isPending { saveNow() } }
 
     nonisolated private static func write(_ file: LibraryFile, folder: String, path: String, files: any FileSystem) {
         guard let bytes = try? JSONEncoder().encode(file) else { return }

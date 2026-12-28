@@ -214,6 +214,7 @@ public final class WindowManager {
     public let runner: any WindowRunner
     /// Last frame of each window by id (`{"x","y","width","height"}` in points).
     public let frames: SettingsStore
+    var onLastWindowClosed: (@MainActor () -> Void)?
     public let mainID: String
     /// Open windows by id.
     public private(set) var hosts: [String: WindowHost] = [:]
@@ -277,6 +278,7 @@ public final class WindowManager {
             if let frame = host?.session?.windowFrame, !frame.isEmpty { self.saveFrame(frame, for: id) }
             self.hosts.removeValue(forKey: id)
             if self.focusedID == id { self.focusedID = nil }
+            if self.hosts.isEmpty { self.onLastWindowClosed?() }
         }
         hosts[id] = host
         do {
@@ -338,6 +340,7 @@ extension PolymerApplication {
     public func makeWindowManager(runner: any WindowRunner, framesFile: String?) -> WindowManager {
         let manager = WindowManager(runner: runner, framesFile: framesFile, mainID: windowConfig.id)
         manager.declare(id: windowConfig.id) { env in WindowHost(application: self, environment: env) }
+        manager.onLastWindowClosed = { willQuit() }
         let (commands, settings, background) = (commands, settings, backgroundColor)
         for window in windows {
             manager.declare(id: window.windowConfig.id) { env in
