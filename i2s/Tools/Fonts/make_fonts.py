@@ -8,6 +8,7 @@ Usage: python3 Tools/Fonts/make_fonts.py <sources> (needs fontTools and brotli).
 A variable font is one file per slant and is kept whole. The others are one file a style, without hinting (Polymer
 draws unhinted); Iosevka also keeps only the characters the
 app's Iosevka has always had, without its thousands of alternate forms.
+Bold is the heaviest weight the app offers.
 Satoshi is not here: its license forbids publishing the files. `Tools/fetch_satoshi.sh` gets it.
 """
 import glob, io, os, sys
@@ -18,7 +19,7 @@ from fontTools.varLib import instancer
 SRC = sys.argv[1]
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Resources", "Fonts")
 OUT = os.path.join(ROOT, "Families")
-WEIGHTS = {100: "Thin", 200: "ExtraLight", 300: "Light", 400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold", 800: "ExtraBold", 900: "Black"}
+WEIGHTS = {100: "Thin", 200: "ExtraLight", 300: "Light", 400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
 
 
 def find(pattern):
@@ -60,7 +61,7 @@ for cut in ("Neon", "Argon", "Xenon", "Radon", "Krypton"):
         if n.nameID in (1, 3, 4, 6, 16, 25): n.string = n.toUnicode().replace("Monaspace", "Monaspice")
     f.flavor = None
     f.save(os.path.join(OUT, f"Monaspice{cut}.ttf"))
-for stem, folder, weights, italics in (("JetBrainsMono", "jetbrains", range(100, 900, 100), True), ("SNPro", "sn-pro", range(200, 1000, 100), True),
+for stem, folder, weights, italics in (("JetBrainsMono", "jetbrains", range(100, 800, 100), True), ("SNPro", "sn-pro", range(200, 800, 100), True),
                                        ("SpaceGrotesk", "space-grotesk", range(300, 800, 100), False)):
     for w in weights:
         for italic in (False, True) if italics else (False,):
@@ -79,9 +80,8 @@ for w in range(200, 800, 100):
         save(merge.Merger().merge(parts), f"CommitMono-{w}{'i' if italic else ''}.ttf")
 have = set(TTFont(os.path.join(ROOT, "Iosevka-Regular.ttf")).getBestCmap())
 keep = [c for c in have if c < 0x2C00 and not 0x2800 <= c < 0x2900]
-NAMES = {**WEIGHTS, 900: "Heavy"}
 for width in ("", "Extended"):
-    for w, name in NAMES.items():
+    for w, name in WEIGHTS.items():
         for italic in (False, True):
             style = width + (name if w != 400 else "") + ("Italic" if italic else "")
             save(TTFont(find(f"iosevka/**/Iosevka-{style or 'Regular'}.ttf")), f"Iosevka{width}-{w}{'i' if italic else ''}.ttf", keep,

@@ -2,13 +2,14 @@ import Polymer
 
 // The styles inside a typeface: its versions (Condensed, Display, Argon …), weights and italics. The files are in
 // `Resources/Fonts/Families` (`Tools/Fonts/make_fonts.py`): a variable font holds every weight in one file, others
-// have a file a style. A typeface left as it is draws from the light, regular and bold files it always had.
+// have a file a style. Bold is the heaviest offered (owner). A typeface left as it is draws from the
+// light, regular and bold files it always had.
 
 /// A choice inside a typeface. The defaults are the typeface as designed into the app.
 struct FontVariant: Codable, Hashable, Sendable {
     /// `FontCut.id`; empty for the typeface's first version.
     var cut = ""
-    /// 100 to 900, what regular text is set in; 0 for the typeface's own regular.
+    /// 100 to 700, what regular text is set in; 0 for the typeface's own regular.
     var weight = 0
     var italic = false
 
@@ -46,7 +47,7 @@ struct FontCut: Identifiable, Sendable {
         let base = nearest(regular == 0 ? 400 : regular)
         return switch role {
         case .regular: base
-        case .bold: regular == 0 ? nearest(700) : nearest(min(900, base + 300))
+        case .bold: regular == 0 ? nearest(700) : nearest(base + 300)
         case .light: regular == 0 ? nearest(300) : nearest(max(100, base - 100))
         }
     }
@@ -66,22 +67,22 @@ extension AppFontFamily {
         switch self {
         case .plexSans: return [variable("IBMPlexSans", "Sans", 100...700), variable("IBMPlexSans", "Condensed", id: "condensed", 100...700, axes: ["wdth": 85]),
                                 variable("IBMPlexSerif", "Serif", id: "serif", 100...700)]
-        case .inter: return [variable("Inter", "Text", 100...900), variable("Inter", "Display", id: "display", 100...900, axes: ["opsz": 32])]
-        case .iosevka: return [styles("Iosevka", "Normal", 100...900), styles("IosevkaExtended", "Extended", id: "extended", 100...900)]
+        case .inter: return [variable("Inter", "Text", 100...700), variable("Inter", "Display", id: "display", 100...700, axes: ["opsz": 32])]
+        case .iosevka: return [styles("Iosevka", "Normal", 100...700), styles("IosevkaExtended", "Extended", id: "extended", 100...700)]
         case .monaspiceNeon:
             return ["Neon", "Argon", "Xenon", "Radon", "Krypton"].map { cut in
                 FontCut(id: cut == "Neon" ? "" : cut.lowercased(), label: cut,
-                        source: .variable("Families/Monaspice\(cut).ttf", italic: "Families/Monaspice\(cut).ttf", slant: ["slnt": -11]), weights: Self.steps(200...800))
+                        source: .variable("Families/Monaspice\(cut).ttf", italic: "Families/Monaspice\(cut).ttf", slant: ["slnt": -11]), weights: Self.steps(200...700))
             }
-        case .geist: return [variable("Geist", "Geist", 100...900)]
-        case .geistMono: return [variable("GeistMono", "Geist Mono", 100...900)]
+        case .geist: return [variable("Geist", "Geist", 100...700)]
+        case .geistMono: return [variable("GeistMono", "Geist Mono", 100...700)]
         case .blexMono: return [variable("IBMPlexMono", "Mono", 100...700)]
-        case .jetBrainsMono: return [styles("JetBrainsMono", "JetBrains Mono", 100...800)]
+        case .jetBrainsMono: return [styles("JetBrainsMono", "JetBrains Mono", 100...700)]
         case .commitMono: return [styles("CommitMono", "Commit Mono", 200...700)]
         case .spaceGrotesk: return [styles("SpaceGrotesk", "Space Grotesk", 300...700, italics: false)]
-        case .snPro: return [styles("SNPro", "SN Pro", 200...900)]
+        case .snPro: return [styles("SNPro", "SN Pro", 200...700)]
         case .satoshi: return [FontCut(label: "Satoshi", source: .variable("Families/Satoshi-Variable.ttf", italic: "Families/Satoshi-VariableItalic.ttf"),
-                                       weights: Self.steps(300...900))]
+                                       weights: Self.steps(300...700))]
         }
     }
 
@@ -119,9 +120,7 @@ extension AppFontFamily {
         case ..<450: "Regular"
         case ..<550: "Medium"
         case ..<650: "Semibold"
-        case ..<750: "Bold"
-        case ..<850: "Extra Bold"
-        default: "Black"
+        default: "Bold"
         }
     }
 }

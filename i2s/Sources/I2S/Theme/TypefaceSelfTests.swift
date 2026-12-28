@@ -46,6 +46,9 @@ enum TypefaceSelfTests {
                 }
             }
         }
+        // Bold is the heaviest offered; a heavier one saved before draws as Bold.
+        p.expect(AppFontFamily.allCases.allSatisfy { $0.cuts.allSatisfy { $0.weights.last == 700 } }, "a typeface offers more than Bold")
+        p.expect(AppFontFamily.inter.describe(FontVariant(weight: 900)) == "Bold", "an old Black reads as \(AppFontFamily.inter.describe(FontVariant(weight: 900)))")
         p.expect(AppFontFamily.plexSans.describe(FontVariant()) == "Regular" && AppFontFamily.plexSans.describe(FontVariant(cut: "condensed", weight: 500, italic: true)) == "Condensed Medium Italic"
                  && AppFontFamily.geist.describe(FontVariant(italic: true)) == "Italic", "names of styles")
         return p.list

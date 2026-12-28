@@ -32,7 +32,8 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   `Examples/MiniApp` and runs the checks. `polymer probe` runs the live window checks (Windows).
 - `cd i2s && swift run -c release I2S`: the app. `--music <dir>` chooses the library,
   `--list-screens` lists the headless screens and self-tests, `--self-test <name>` runs one.
-  `--data <dir>` only applies to headless runs; a windowed run uses the real app data folder.
+  `--data <dir>` keeps all app data in `<dir>`, in windowed runs too. `bash Tools/fresh.sh` opens i2s as a new install
+  (`--keep`, then `--again` for the second launch), to see what shows only once.
 - `polymer check app.purity --path ../i2s` checks that i2s is pure Polymer.
 - One build per package folder at a time (SwiftPM locks its database).
 - Commit as `xpgr`, no AI attribution, and push after every batch (`git push origin main`).
