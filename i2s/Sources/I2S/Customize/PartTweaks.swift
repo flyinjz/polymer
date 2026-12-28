@@ -281,10 +281,12 @@ struct OptionGroup: View, Equatable {
                               { settings.data.volumeSliderWidth = $0.rounded() }, ended: {})
                 segments("Seek bar", SliderStyleOption.allCases, \.label, d.sliderStyle, id: "slider-style") { settings.data.sliderStyle = $0 }
                 ui.propSwitch("Accent progress", d.accentProgress, id: "accent-progress") { settings.data.accentProgress = $0 }
+                ui.propSwitch("Up next start times", d.upNextClock, id: "up-next-clock") { settings.data.upNextClock = $0 }
             case .nowPlaying:
                 ui.sheetSection("Now playing", id: "options-now-playing")
                 ui.propSwitch("Format and quality", d.showFormatStrip, id: "format-strip") { settings.data.showFormatStrip = $0 }
                 ui.propSwitch("Album and year", d.showNowPlayingSubtitle, id: "now-playing-subtitle") { settings.data.showNowPlayingSubtitle = $0 }
+                ui.propSwitch("Ink covers", d.coverInk, id: "now-playing-cover-ink") { settings.data.coverInk = $0 }
             case .table:
                 ui.sheetSection("Rows", id: "options-rows")
                 ui.propMenu("Density", LayoutDensity.allCases.map { ($0, $0.label) }, selected: d.density, id: "density") { settings.data.density = $0 }
@@ -323,6 +325,7 @@ struct OptionGroup: View, Equatable {
                 ui.sheetSection("Album covers", id: "options-covers")
                 ui.propSlider("Size", d.albumGridTileSize, 110...240, text: "\(Int(d.albumGridTileSize)) pt", id: "cover-size",
                               { settings.data.albumGridTileSize = $0.rounded() }, ended: {})
+                ui.propSwitch("Ink covers", d.coverInk, id: "cover-ink") { settings.data.coverInk = $0 }
             case .spectrum:
                 ui.sheetSection("Spectrum", id: "options-spectrum")
                 ui.propSwitch("Show in the player", d.showSpectrum, id: "spectrum") { settings.data.showSpectrum = $0 }

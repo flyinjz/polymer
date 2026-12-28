@@ -66,6 +66,9 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     var playerBar: PlayerBarStyle = .comfy
     var sliderStyle: SliderStyleOption = .line
     var accentProgress = false
+    var upNextClock = false
+    // Covers
+    var coverInk = false
     // Controls
     var buttonFill: ButtonFill = .solid
     var buttonSize: ButtonSize = .regular
@@ -101,6 +104,8 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
         windowControlStyle = d.windowControlStyle
         windowControlShape = d.windowControlShape
         accentProgress = d.accentProgress
+        upNextClock = d.upNextClock
+        coverInk = d.coverInk
         pageMotion = d.pageMotion
         lyrics = d.lyricsHighlight
     }
@@ -128,6 +133,8 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
         d.windowControlStyle = windowControlStyle
         d.windowControlShape = windowControlShape
         d.accentProgress = accentProgress
+        d.upNextClock = upNextClock
+        d.coverInk = coverInk
         d.pageMotion = pageMotion
         d.lyricsHighlight = lyrics
     }
@@ -136,7 +143,7 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
 /// A colour variation, usable on every theme, in a dark and a light version: what the theme is made
 /// of stays, only its colours change. `album` follows the playing cover; the others are fixed.
 enum Flavor: String, CaseIterable, Sendable {
-    case album, graphite, midnight, forest, bordeaux, champagne
+    case album, graphite, midnight, forest, bordeaux, champagne, ember, night, paper
 
     var title: String { rawValue.capitalizedFirst }
 
@@ -178,6 +185,21 @@ enum Flavor: String, CaseIterable, Sendable {
             set(0x0A0908, 0x12100D, 0x1D1A15, text: 0xEFE8DC, 0xA39A8B, 0x736B5F, accent: 0xCDB07A, on: 0x17120A, line: ThemeColor(0xCDB07A, alpha: 0.16))
         case (.champagne, true):
             set(0xF5F0E6, 0xFDFAF4, 0xEBE3D4, text: 0x221C12, 0x635844, 0x7F735D, accent: 0x7E5E22, on: 0xFFFFFF, line: ThemeColor(0x7E5E22, alpha: 0.2))
+        // One ink: every tone is the same dark orange at another strength.
+        case (.ember, false):
+            set(0x120B07, 0x170E09, 0x22150D, text: 0xF4B07A, 0xC9845A, 0x9A6847, accent: 0xE07A35, on: 0x120B07, line: ThemeColor(0xE07A35, alpha: 0.18))
+        case (.ember, true):
+            set(0xF2EEE8, 0xF8F5F0, 0xE9E2D8, text: 0x74280D, 0x8E3A18, 0xA35E3A, accent: 0x8A3110, on: 0xF8F5F0, line: ThemeColor(0x8A3110, alpha: 0.2))
+        // True black with warm, dim type; a quiet warm white on the light side.
+        case (.night, false):
+            set(0x000000, 0x000000, 0x0E0D0C, text: 0xD8D0C4, 0x8F877C, 0x6A645C, accent: 0xE0705A, on: 0x000000, line: ThemeColor(0xD8D0C4, alpha: 0.08))
+        case (.night, true):
+            set(0xF7F5F2, 0xF7F5F2, 0xECE9E4, text: 0x1C1A17, 0x5E5850, 0x8A847B, accent: 0xB2452F, on: 0xFFFFFF, line: ThemeColor(0x1C1A17, alpha: 0.08))
+        // White paper, black type, one blue; a plain near-black on the dark side.
+        case (.paper, true):
+            set(0xFFFFFF, 0xFFFFFF, 0xF4F4F4, text: 0x141414, 0x5C5C5C, 0x8A8A8A, accent: 0x2E5BFF, on: 0xFFFFFF, line: ThemeColor(0x000000, alpha: 0.09))
+        case (.paper, false):
+            set(0x111111, 0x111111, 0x1C1C1C, text: 0xEDEDED, 0xA3A3A3, 0x707070, accent: 0x7C9BFF, on: 0x0B0B0B, line: ThemeColor(0xFFFFFF, alpha: 0.09))
         }
         return c
     }
@@ -292,12 +314,40 @@ extension AppTheme {
             $0.buttonFill = .outline; $0.iconPack = .remix; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
             $0.pageMotion = .fade; $0.lyrics = .step
         }),
+        // One ink on paper: covers printed in the ink, Up next as a timetable of start times.
+        AppTheme("Herald", .ember, radius: 0, line: 1, pane: .bare, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.nowPlaying, .browse], width: 260), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.playlists], width: 240)], hidden: [.lyrics])
+            $0.gap = 10; $0.typeface = .geist; $0.headingSize = 44; $0.headingWeight = .light
+            $0.alternatingRows = false; $0.buttonFill = .outline; $0.windowControlStyle = .bare
+            $0.coverInk = true; $0.upNextClock = true; $0.pageMotion = .fade
+        }),
+        // True black, no lines, lyrics open beside the songs; the chrome stays small.
+        AppTheme("Blackout", .night, radius: 0, line: 0, pane: .bare, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.nowPlaying, .browse], width: 260), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.lyrics], width: 340), PaneColumn(panes: [.playlists])], hidden: [.playlists])
+            $0.gap = 14; $0.typeface = .geist; $0.headingSize = 22; $0.headingWeight = .light
+            $0.alternatingRows = false; $0.statusBar = false
+            $0.playerBar = .compact; $0.buttonFill = .text; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+            $0.pageMotion = .fade; $0.lyrics = .spotlight
+        }),
+        // Light and table first: the browse list and one wide ruled table, the player below.
+        AppTheme("Ledger", .paper, radius: 4, line: 1, pane: .bare, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 210), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.nowPlaying], width: 280)], hidden: [.lyrics, .nowPlaying])
+            $0.gap = 0; $0.typeface = .inter; $0.headingSize = 30; $0.headingWeight = .regular
+            $0.selection = .bar; $0.gridLines = true; $0.alternatingRows = false; $0.statusBar = false
+            $0.playerPosition = .bottom; $0.playerBar = .compact; $0.buttonFill = .text
+            $0.windowControlStyle = .bare; $0.pageMotion = .none
+        }),
     ]
 
     /// What a theme is, in a few words.
     static let blurbs = ["i2s": "Square glass and hairlines", "Gallery": "The cover on stage, soft glass",
                          "Tonal": "Rounded cards, quiet surfaces", "Editorial": "Large type, no boxes",
-                         "Terminal": "Monospaced, dense, ruled", "Atelier": "Edge to edge, fine lines"]
+                         "Terminal": "Monospaced, dense, ruled", "Atelier": "Edge to edge, fine lines",
+                         "Herald": "One ink, printed covers", "Blackout": "True black, lyrics beside",
+                         "Ledger": "Light, table first"]
 }
 
 extension ThemeManager {

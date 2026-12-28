@@ -147,6 +147,8 @@ struct MainWindow: View {
         .theme(theme)
         .upNextSheet(player: player)
         .metadataSheets(manager: LibraryManager.shared, settings: settings)
+        .environment(\.coverInk, settings.data.coverInk)
+        .environment(\.upNextClock, settings.data.upNextClock)
         .onChange(of: 0, initial: true) { _, _ in
             ui.openWindow = openWindow
             ui.run = run

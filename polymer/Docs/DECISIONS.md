@@ -697,3 +697,22 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
   gets them (`build_app.sh` runs it). Without them Geist draws in its place and Satoshi is not offered.
 - **First launch**: `Tools/fresh.sh` runs i2s on a throwaway `--data` folder instead of a second repository or a reset button.
   One-time screens must keep their "seen" mark in the data folder, or it cannot bring them back.
+
+## 2026-12-28: Herald, Blackout and Ledger (owner's request; not yet built or checked)
+
+- Three themes join the presets, from the owner's picks on the theme studies: **Herald** (one dark orange ink, covers printed
+  in it, Up next as a timetable; Herald and Departures merged), **Blackout** (true black, no lines, lyrics open beside the
+  songs; Readout and Nocturne merged, with Readout's extra readings left out) and **Ledger** (light, one wide ruled table).
+  No pane titles, captions or labels were added for them.
+- Three flavors join, each with a light and a dark side, so every theme can wear them: **Ember** (every tone the same orange),
+  **Night** (true black, warm dim type) and **Paper** (white, black type, one blue). Their tones were picked against the
+  `look-contrast` and `studio` limits on paper (solid and bare panes); over glass and covers they are unchecked.
+- **Ink covers** (`coverInk`, Customize → Album covers and Now playing): every cover drawn in two colours, the accent and the
+  background, by an 8×8 Bayer dither of its brightness. Made off the main actor from the decoded cover and cached beside it
+  (`MusicLibrary.inkCover`); fixture covers (`rec:`) are not inked. Changing the accent recolours the covers.
+- **Up next start times** (`upNextClock`, Customize → Player): each queued track shows the clock time it starts and the
+  header shows when the queue ends. Recomputed from the player's position, so with the sheet open it updates as play goes on.
+  12-hour times for now ("h:mm a"); following the system's 12/24-hour choice needs a platform setting we do not read yet.
+- Not done yet, from the studies: dot-matrix numerals (needs the Doto font bundled), flipping digits, the waveform seek bar
+  (needs loudness envelopes from the scan), the idle fade, Blackout's "format · bit-perfect" line, and Ledger grouped by
+  album (grouping is a user setting today, not part of a theme, and a theme setting it would reset it on every theme change).

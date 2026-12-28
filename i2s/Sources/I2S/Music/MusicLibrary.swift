@@ -679,6 +679,48 @@ final class MusicLibrary {
         guard let bytes, let bitmap = try? RenderImage.decodeImage(bytes) else { return nil }
         return RenderImage(bitmap.thumbnail(maxPixel: size))
     }
+
+    /// The cover for `key` printed in two colours (Ink covers): an ordered dither of its brightness,
+    /// `light` where the picture is bright and `dark` where it is dark. Made off the main actor from
+    /// the decoded cover once that is ready, then cached beside it; nil until then.
+    func inkCover(_ key: String?, pixels: Int, light: UInt32, dark: UInt32) -> RenderImage? {
+        guard let key else { return nil }
+        let size = Self.coverSize(pixels), id = "ink \(light) \(dark)|\(size)|\(key)"
+        if let image = covers[id] { return image }
+        guard let source = cover(key, pixels: pixels), coverPending.insert(id).inserted else { return nil }
+        // One dither cell per device pixel on small covers, two on large ones, so the dots stay visible.
+        let bitmap = source.bitmap, cell = size >= 256 ? 2 : 1
+        Task { [weak self] in
+            let image = await Task.detached { RenderImage(Self.inked(bitmap, light: light, dark: dark, cell: cell)) }.value
+            self?.cache(id, image)
+        }
+        return nil
+    }
+
+    /// `b` as two colours by an 8×8 Bayer dither of its brightness. Alpha is kept.
+    nonisolated static func inked(_ b: Bitmap, light: UInt32, dark: UInt32, cell: Int) -> Bitmap {
+        let bayer: [Int] = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
+                            12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+                            3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25,
+                            15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21]
+        var level = [Int](repeating: 0, count: 256)
+        // Near-black stays clean paper; the rest is lifted slightly so mid tones keep detail.
+        for v in 16..<256 { level[v] = Int(pow(base: Double(v - 16) / 239, 0.8) * 64) }
+        let on = (UInt8(truncatingIfNeeded: light >> 16), UInt8(truncatingIfNeeded: light >> 8), UInt8(truncatingIfNeeded: light))
+        let off = (UInt8(truncatingIfNeeded: dark >> 16), UInt8(truncatingIfNeeded: dark >> 8), UInt8(truncatingIfNeeded: dark))
+        let step = max(1, cell)
+        var out = b
+        for y in 0..<b.height {
+            let row = ((y / step) & 7) * 8
+            for x in 0..<b.width {
+                let o = (y * b.width + x) * 4
+                let l = (54 * Int(b.pixels[o]) + 183 * Int(b.pixels[o + 1]) + 19 * Int(b.pixels[o + 2])) >> 8
+                let c = level[min(255, l)] > bayer[row + ((x / step) & 7)] ? on : off
+                out.pixels[o] = c.0; out.pixels[o + 1] = c.1; out.pixels[o + 2] = c.2
+            }
+        }
+        return out
+    }
 }
 
 /// library.json.

@@ -312,6 +312,10 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var showQueueButton = true
     var showMiniPlayerButton = false
     var accentProgress = false
+    /// Up next shows the clock time each track starts, and when the queue ends.
+    var upNextClock = false
+    /// Covers drawn in the theme's accent with an ordered dither, as if printed in one ink.
+    var coverInk = false
 
     // Appearance (the look itself is the theme: Theme/Theme.swift)
     var sliderStyle: SliderStyleOption = .line

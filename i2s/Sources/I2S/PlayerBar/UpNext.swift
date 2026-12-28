@@ -1,5 +1,17 @@
 import Polymer
 
+private enum UpNextClockKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    /// Up next shows the clock time each track starts and when the queue ends (`upNextClock`).
+    var upNextClock: Bool {
+        get { self[UpNextClockKey.self] }
+        set { self[UpNextClockKey.self] = newValue }
+    }
+}
+
 /// Player-bar button that opens the Up Next sheet (meimei `UpNextButton`).
 struct UpNextButton: View {
     let player: Player
@@ -40,13 +52,16 @@ struct UpNextView: View {
     @State private var saved = false
     @Environment(\.theme) private var theme
     @Environment(\.customizeStore) private var store
+    @Environment(\.upNextClock) private var clock
 
     var body: some View {
         let upcoming = Array(player.upNext.prefix(100))
         let type = PanelType(fonts: UpNextView.fonts)
+        let times = clock && !upcoming.isEmpty ? timetable(upcoming) : nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(upcoming.isEmpty ? " " : "\(player.upNext.count) \(player.upNext.count == 1 ? "track" : "tracks")")
+                Text(upcoming.isEmpty ? " " : "\(player.upNext.count) \(player.upNext.count == 1 ? "track" : "tracks")"
+                     + (times.map { ", until \($0.end)" } ?? ""))
                     .font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
                 Spacer()
                 if player.shuffle {
@@ -78,7 +93,7 @@ struct UpNextView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(0..<upcoming.count) { i in
-                            row(i, upcoming[i], type: type)
+                            row(i, upcoming[i], start: times?.starts[i], type: type)
                         }
                     }
                     .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -89,9 +104,26 @@ struct UpNextView: View {
         .element(.upNextList)
     }
 
-    private func row(_ i: Int, _ track: MusicTrack, type: PanelType) -> some View {
+    /// The clock time each upcoming track starts, and when the whole queue ends: now, plus what is
+    /// left of this track, plus each length in turn. Paused, the times are as if play went on now.
+    private func timetable(_ upcoming: [MusicTrack]) -> (starts: [String], end: String) {
+        let now = MusicLibrary.now(), calendar = Calendar.local
+        var t = max(0, player.duration - player.position)
+        var starts: [String] = []
+        starts.reserveCapacity(upcoming.count)
+        for track in upcoming {
+            starts.append(Self.clockTime.string(from: now + t, in: calendar))
+            t += track.duration
+        }
+        for track in player.upNext.dropFirst(upcoming.count) { t += track.duration }
+        return (starts, Self.clockTime.string(from: now + t, in: calendar))
+    }
+
+    static let clockTime = DateFormat("h:mm a")
+
+    private func row(_ i: Int, _ track: MusicTrack, start: String?, type: PanelType) -> some View {
         let lifted = dragging == i
-        return UpNextRow(library: player.library, track: track, type: type)
+        return UpNextRow(library: player.library, track: track, start: start, type: type)
             .offset(x: 0, y: lifted ? dragY : 0)
             .zIndex(lifted ? 1 : 0)
             .opacity(lifted ? 0.85 : 1)
@@ -117,15 +149,17 @@ struct UpNextView: View {
     @MainActor static let fonts = UIFonts()
 }
 
-/// One upcoming track: cover, title over artist, length. Hover tints it.
+/// One upcoming track: cover, title over artist, length (or, with start times on, the clock time
+/// it starts). Hover tints it.
 private struct UpNextRow: View, Equatable {
     let library: MusicLibrary
     let track: MusicTrack
+    let start: String?
     let type: PanelType
     @State private var hovering = false
     @Environment(\.theme) private var theme
 
-    nonisolated static func == (a: UpNextRow, b: UpNextRow) -> Bool { a.library === b.library && a.track == b.track }
+    nonisolated static func == (a: UpNextRow, b: UpNextRow) -> Bool { a.library === b.library && a.track == b.track && a.start == b.start }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -135,7 +169,12 @@ private struct UpNextRow: View, Equatable {
                 Text(track.artist).font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(Format.clock(Int(track.duration))).font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
+            if let start {
+                Text(start).font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
+                    .help("Starts at \(start), \(Format.clock(Int(track.duration))) long")
+            } else {
+                Text(Format.clock(Int(track.duration))).font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
+            }
         }
         .padding(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
         .frame(height: UpNextView.rowHeight)

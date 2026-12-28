@@ -127,6 +127,8 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 
 ## Next
 
+0. Herald, Blackout and Ledger (themes, flavors Ember, Night, Paper, Ink covers, Up next start times) were written
+   without a compiler: run `swift build` and the checks, then look at `main-preset-6` to `-8` (`DECISIONS.md`, 2026-12-28).
 1. The owner's Mac list under "Needs a person".
 2. The Windows gaps: `FileWatcher` and `Workspace` first (the library should update by itself), then
    the media overlay (SMTC) and work that pauses during a live resize.

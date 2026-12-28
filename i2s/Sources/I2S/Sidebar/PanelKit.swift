@@ -146,6 +146,18 @@ extension Theme {
     func coverCorner(_ size: Double) -> Double { min(radii.medium, size * 0.14) }
 }
 
+private enum CoverInkKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    /// Covers are drawn in two colours, the accent and the background (Ink covers, `coverInk`).
+    var coverInk: Bool {
+        get { self[CoverInkKey.self] }
+        set { self[CoverInkKey.self] = newValue }
+    }
+}
+
 /// A track's, album's or artist's cover at `size` points: the decoded embedded picture (decoded
 /// once off the main actor at the bucketed size, then cached by the library), the generated
 /// square for fixture keys ("rec:n"), or a plain square until it's ready or when there is none.
@@ -158,6 +170,7 @@ struct CoverView: View, Equatable {
     var pixels: Int? = nil
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var scale
+    @Environment(\.coverInk) private var ink
 
     nonisolated static func == (a: CoverView, b: CoverView) -> Bool {
         a.library === b.library && a.key == b.key && a.size == b.size && a.pixels == b.pixels
@@ -181,6 +194,12 @@ struct CoverView: View, Equatable {
 
     private var image: RenderImage? {
         _ = library.coverVersion                    // redraw when a decode finishes
-        return library.cover(key, pixels: pixels ?? Int(size * max(scale, 1)))
+        let decode = self.pixels ?? Int(size * max(scale, 1))
+        guard ink else { return library.cover(key, pixels: decode) }
+        // Ink covers: the accent and the background, the lighter one where the picture is bright.
+        let accent = theme.colors.accent, paper = theme.colors.background
+        let accentLighter = AppTheme.luma(accent) > AppTheme.luma(paper)
+        return library.inkCover(key, pixels: decode, light: (accentLighter ? accent : paper).toHex(),
+                                dark: (accentLighter ? paper : accent).toHex())
     }
 }
