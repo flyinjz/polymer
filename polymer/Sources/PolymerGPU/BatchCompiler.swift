@@ -133,11 +133,21 @@ public final class DisplayListCompiler {
     public let glyphAtlas: GlyphAtlas
     public let pathAtlas: GlyphAtlasPage
 
-    private var imageTextureIDs: [RenderImage: UInt64] = [:]
+    /// Image textures by image, with the frame that last drew each.
+    private var images: [RenderImage: (id: UInt64, lastFrame: Int)] = [:]
     private var imageTextures: [UInt64: any GPUTexture] = [:]
     private var pendingImages: [UInt64: RenderImage] = [:]
-    /// Coverage too large for the path atlas, in its own texture; dropped at the next compile.
-    private var transientTextures: [UInt64: any GPUTexture] = [:]
+    /// Bytes of the images in `images`; over `imageBudget`, the ones off screen are dropped.
+    private var imageBytes = 0
+    static let imageBudget = 128 << 20
+    /// Rasterised paths and clip masks, kept while the path atlas has room.
+    private var coverage: [CoverageKey: PlacedCoverage] = [:]
+    /// Coverage that did not fit the path atlas, in its own texture; kept while drawn.
+    private var ownTextures: [UInt64: any GPUTexture] = [:]
+    private var coverageTextureID: UInt64 = 0
+    /// The atlas ran out of room: it starts over at the next compile.
+    private var atlasFull = false
+    private var frame = 0
     private var nextSyntheticTextureID: UInt64 = 10_000
     private var pipelines: [GPUQuadInstance.Kind: any GPUPipeline] = [:]
     private var boundDeviceID: ObjectIdentifier?
@@ -154,63 +164,105 @@ public final class DisplayListCompiler {
         self.pathAtlas = GlyphAtlasPage(pageIndex: 0, width: max(64, pathAtlasSize), height: max(64, pathAtlasSize), padding: 1)
     }
 
-    /// Where a coverage mask landed: texture, its top-left texel, and the texture size.
+    /// What a kept coverage mask was made from.
+    private enum CoverageKey: Hashable {
+        /// A filled path, and where its origin falls inside a pixel: moved by whole pixels
+        /// (scrolling) it has the same coverage.
+        case path(Path, scale: Double, x: Double, y: Double)
+        /// The combined clip of paths in window pixels, cropped to a window of this size.
+        case clip([Path], width: Int, height: Int)
+    }
+
+    /// Where a coverage mask landed: the pixels it covers (relative to the path's whole-pixel
+    /// origin, or to the window for a clip), its texture, top-left texel and the texture size.
     private struct PlacedCoverage {
+        var rect: PixelRect
         var textureID: UInt64
-        var x: Int
-        var y: Int
+        var x = 0
+        var y = 0
         var textureWidth: Int
         var textureHeight: Int
+        var inAtlas = false
+        var lastFrame: Int
     }
 
-    /// Puts `coverage` (`width` x `height`, 0...1) in the path atlas, or in a texture of its
-    /// own when it does not fit. Without a device an oversize mask gets a synthetic ID only.
-    private func placeCoverage(_ coverage: [Float], width: Int, height: Int, pathTextureID: UInt64,
-                               device: (any GPUDevice)?) -> PlacedCoverage {
+    /// The kept mask for `key`, or the one `make` returns, put in the path atlas (in a texture of
+    /// its own when it does not fit). Without a device an oversize mask gets a synthetic ID only.
+    private func placed(_ key: CoverageKey, device: (any GPUDevice)?,
+                        make: () -> (rect: PixelRect, coverage: [Float])?) -> PlacedCoverage? {
+        if let index = coverage.index(forKey: key) {
+            coverage.values[index].lastFrame = frame
+            return coverage.values[index]
+        }
+        guard let (rect, values) = make() else { return nil }
+        let width = rect.width, height = rect.height
+        var p = PlacedCoverage(rect: rect, textureID: coverageTextureID, textureWidth: width, textureHeight: height, lastFrame: frame)
         if let packed = pathAtlas.allocate(width: width, height: height) {
-            pathAtlas.writeCoverage(coverage, into: packed)
-            return PlacedCoverage(textureID: pathTextureID, x: packed.x, y: packed.y,
-                                  textureWidth: pathAtlas.width, textureHeight: pathAtlas.height)
+            pathAtlas.writeCoverage(values, into: packed)
+            p.x = packed.x; p.y = packed.y
+            p.textureWidth = pathAtlas.width; p.textureHeight = pathAtlas.height
+            p.inAtlas = true
+        } else {
+            let room = 2 * pathAtlas.padding
+            if width + room <= pathAtlas.width, height + room <= pathAtlas.height { atlasFull = true }
+            if let device {
+                let tex = device.makeTexture(width: width, height: height, format: .r8Unorm,
+                                             usage: [.sampled, .transferDst], label: "Coverage(\(width)x\(height))")
+                values.map { byteClamped($0 * 255.0) }.withUnsafeBytes { raw in
+                    tex.upload(bytes: raw, bytesPerRow: width, region: PixelRect(x: 0, y: 0, width: width, height: height))
+                }
+                ownTextures[tex.id] = tex
+                p.textureID = tex.id
+            } else {
+                p.textureID = nextSyntheticTextureID
+                nextSyntheticTextureID += 1
+            }
         }
-        guard let device else {
-            defer { nextSyntheticTextureID += 1 }
-            return PlacedCoverage(textureID: nextSyntheticTextureID, x: 0, y: 0, textureWidth: width, textureHeight: height)
-        }
-        let tex = device.makeTexture(width: width, height: height, format: .r8Unorm,
-                                     usage: [.sampled, .transferDst], label: "Coverage(\(width)x\(height))")
-        var bytes = [UInt8](repeating: 0, count: width * height)
-        for i in 0..<bytes.count { bytes[i] = byteClamped(coverage[i] * 255.0) }
-        bytes.withUnsafeBytes { raw in
-            tex.upload(bytes: raw, bytesPerRow: width, region: PixelRect(x: 0, y: 0, width: width, height: height))
-        }
-        transientTextures[tex.id] = tex
-        return PlacedCoverage(textureID: tex.id, x: 0, y: 0, textureWidth: width, textureHeight: height)
+        coverage[key] = p
+        return p
     }
 
-    /// A placed clip mask: the screen rect it covers and texel = pixel + offset.
-    private struct ClipMaskBinding {
-        var textureID: UInt64
-        var rect: PixelRect
-        var offsetX: Int
-        var offsetY: Int
+    /// Before a frame: starts the atlas over when it is nearly full (or its texture changed),
+    /// and drops the separate textures the last frame did not draw.
+    private func trimCoverage(textureID: UInt64) {
+        let changed = textureID != coverageTextureID
+        let restart = changed || atlasFull || pathAtlas.usedArea * 4 > pathAtlas.width * pathAtlas.height * 3
+        coverageTextureID = textureID
+        if restart { pathAtlas.resetSkyline(); atlasFull = false }
+        guard restart || !ownTextures.isEmpty else { return }
+        let last = frame - 1
+        coverage = coverage.filter { $0.value.inAtlas ? !restart : !changed && $0.value.lastFrame == last }
+        let kept = Set(coverage.values.lazy.filter { !$0.inAtlas }.map(\.textureID))
+        ownTextures = ownTextures.filter { kept.contains($0.key) }
     }
 
-    /// Builds the clip mask for `clipPaths` exactly as `Canvas` does, cropped to the target.
-    private func makeClipMask(_ clipPaths: [Path], width: Int, height: Int, pathTextureID: UInt64,
-                              device: (any GPUDevice)?) -> ClipMaskBinding? {
-        let m = Canvas.clipCoverageMask(for: clipPaths, width: width, height: height)
-        guard m.width > 0, m.height > 0 else { return nil }
-        let rect = PixelRect(x: m.left, y: m.top, width: m.width, height: m.height)
-            .clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
-        guard !rect.isEmpty else { return nil }
-        var cropped = [Float](repeating: 0, count: rect.width * rect.height)
-        for y in 0..<rect.height {
-            let src = (rect.y + y - m.top) * m.width + (rect.x - m.left)
-            let dst = y * rect.width
-            for x in 0..<rect.width { cropped[dst + x] = m.coverage[src + x] }
+    /// Before a frame: over the budget, drops the images not drawn for a few frames.
+    private func trimImages() {
+        guard imageBytes > Self.imageBudget else { return }
+        for (image, entry) in images where entry.lastFrame < frame - 3 {
+            images[image] = nil
+            imageTextures[entry.id] = nil
+            pendingImages[entry.id] = nil
+            imageBytes -= image.width * image.height * 4
         }
-        let placed = placeCoverage(cropped, width: rect.width, height: rect.height, pathTextureID: pathTextureID, device: device)
-        return ClipMaskBinding(textureID: placed.textureID, rect: rect, offsetX: placed.x - rect.x, offsetY: placed.y - rect.y)
+    }
+
+    /// The clip mask for `clipPaths` exactly as `Canvas` makes it, cropped to the target.
+    private func clipMask(_ clipPaths: [Path], width: Int, height: Int, device: (any GPUDevice)?) -> PlacedCoverage? {
+        placed(.clip(clipPaths, width: width, height: height), device: device) {
+            let m = Canvas.clipCoverageMask(for: clipPaths, width: width, height: height)
+            guard m.width > 0, m.height > 0 else { return nil }
+            let rect = PixelRect(x: m.left, y: m.top, width: m.width, height: m.height)
+                .clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
+            guard !rect.isEmpty else { return nil }
+            var cropped: [Float] = []
+            cropped.reserveCapacity(rect.width * rect.height)
+            for y in rect.y..<(rect.y + rect.height) {
+                let start = (y - m.top) * m.width + (rect.x - m.left)
+                cropped.append(contentsOf: m.coverage[start..<(start + rect.width)])
+            }
+            return (rect, cropped)
+        }
     }
 
     /// Compiles `list` into coalesced `GPUBatch`es while strictly preserving painter's order.
@@ -220,23 +272,22 @@ public final class DisplayListCompiler {
         let scale = list.scale
         let canvasRect = PixelRect(x: 0, y: 0, width: list.width, height: list.height)
 
-        // Reset path coverage atlas each frame (paths and clip masks are frame-ephemeral).
-        pathAtlas.resetSkyline()
-        transientTextures.removeAll(keepingCapacity: true)
-        let pathTextureID: UInt64 = (device != nil) ? pathAtlas.attachTexture(from: device!).id : 9_000
+        frame += 1
+        trimCoverage(textureID: device.map { pathAtlas.attachTexture(from: $0).id } ?? 9_000)
+        trimImages()
 
         // Clip mask of the current item (consecutive items usually share their clip paths).
         var cachedClipPaths: [Path] = []
-        var cachedMask: ClipMaskBinding?
-        var mask: ClipMaskBinding?
+        var cachedMask: PlacedCoverage?
+        var mask: PlacedCoverage?
 
         func emit(_ instance: GPUQuadInstance, scissor: PixelRect, textureID: UInt64) {
             var instance = instance
             let maskTextureID = mask?.textureID ?? 0
             if let mask {
                 instance.flags = GPUQuadInstance.clipMaskFlag
-                instance.maskOffsetX = Float(mask.offsetX)
-                instance.maskOffsetY = Float(mask.offsetY)
+                instance.maskOffsetX = Float(mask.x - mask.rect.x)
+                instance.maskOffsetY = Float(mask.y - mask.rect.y)
             }
             totalInstances += 1
             // Backdrop blurs act as a resolve barrier and are never merged into an existing batch.
@@ -260,8 +311,7 @@ public final class DisplayListCompiler {
             if !item.clipPaths.isEmpty {
                 if item.clipPaths != cachedClipPaths {
                     cachedClipPaths = item.clipPaths
-                    cachedMask = makeClipMask(item.clipPaths, width: list.width, height: list.height,
-                                              pathTextureID: pathTextureID, device: device)
+                    cachedMask = clipMask(item.clipPaths, width: list.width, height: list.height, device: device)
                 }
                 guard let m = cachedMask else { continue }
                 clip = clip.clamped(to: m.rect)
@@ -288,24 +338,29 @@ public final class DisplayListCompiler {
             case .path(let path, let color):
                 let a = Float(color.opacity)
                 guard a > 0, !path.isEmpty else { continue }
-                let t = AffineTransform(a: scale, b: 0, c: 0, d: scale, tx: item.origin.x * scale, ty: item.origin.y * scale)
-                let contours = path.applying(t).flattened(tolerance: 0.01)
-                let coverage = Rasterizer.rasterize(contours)
-                guard coverage.width > 0 && coverage.height > 0 && !coverage.coverage.isEmpty else { continue }
-                let placed = placeCoverage(coverage.coverage, width: coverage.width, height: coverage.height,
-                                           pathTextureID: pathTextureID, device: device)
-                let invW = 1.0 / Float(placed.textureWidth)
-                let invH = 1.0 / Float(placed.textureHeight)
+                let ox = item.origin.x * scale, oy = item.origin.y * scale
+                let ix = ox.rounded(.down), iy = oy.rounded(.down)
+                let key = CoverageKey.path(path, scale: scale, x: ox - ix, y: oy - iy)
+                let made = placed(key, device: device) {
+                    let t = AffineTransform(a: scale, b: 0, c: 0, d: scale, tx: ox - ix, ty: oy - iy)
+                    let m = Rasterizer.rasterize(path.applying(t).flattened(tolerance: 0.01))
+                    guard m.width > 0, m.height > 0, !m.coverage.isEmpty else { return nil }
+                    return (PixelRect(x: m.left, y: m.top, width: m.width, height: m.height), m.coverage)
+                }
+                guard let spot = made else { continue }
+                let rect = spot.rect
+                let invW = 1.0 / Float(spot.textureWidth)
+                let invH = 1.0 / Float(spot.textureHeight)
                 let inst = GPUQuadInstance(
                     kind: .pathCoverage,
-                    x: Float(coverage.left), y: Float(coverage.top),
-                    width: Float(coverage.width), height: Float(coverage.height),
-                    u0: Float(placed.x) * invW, v0: Float(placed.y) * invH,
-                    u1: Float(placed.x + coverage.width) * invW, v1: Float(placed.y + coverage.height) * invH,
+                    x: Float(rect.x + Int(ix)), y: Float(rect.y + Int(iy)),
+                    width: Float(rect.width), height: Float(rect.height),
+                    u0: Float(spot.x) * invW, v0: Float(spot.y) * invH,
+                    u1: Float(spot.x + rect.width) * invW, v1: Float(spot.y + rect.height) * invH,
                     r: Float(color.red) * a, g: Float(color.green) * a, b: Float(color.blue) * a, a: a,
                     clip: clip
                 )
-                emit(inst, scissor: clip, textureID: placed.textureID)
+                emit(inst, scissor: clip, textureID: spot.textureID)
 
             case .glyphs(let run):
                 let a = Float(run.color.opacity)
@@ -414,40 +469,33 @@ public final class DisplayListCompiler {
     }
 
     private func registerImage(_ image: RenderImage, device: (any GPUDevice)?) -> UInt64 {
-        if let id = imageTextureIDs[image] {
-            if let device, imageTextures[id] == nil {
-                uploadImage(image, id: id, device: device)
-            }
+        if let index = images.index(forKey: image) {
+            images.values[index].lastFrame = frame
+            let id = images.values[index].id
+            if let device, imageTextures[id] == nil { uploadImage(image, id: id, device: device) }
             return id
         }
+        let id: UInt64
         if let device {
-            let tex = device.makeTexture(
-                width: image.width,
-                height: image.height,
-                format: .rgba8Unorm,
-                usage: [.sampled, .transferDst],
-                label: "RenderImage(\(image.width)x\(image.height))"
-            )
-            image.bitmap.pixels.withUnsafeBytes { raw in
-                tex.upload(
-                    bytes: raw,
-                    bytesPerRow: image.width * 4,
-                    region: PixelRect(x: 0, y: 0, width: image.width, height: image.height)
-                )
-            }
-            imageTextureIDs[image] = tex.id
-            imageTextures[tex.id] = tex
-            return tex.id
+            let tex = makeTexture(image, device: device)
+            id = tex.id
+            imageTextures[id] = tex
         } else {
-            let id = nextSyntheticTextureID
+            id = nextSyntheticTextureID
             nextSyntheticTextureID += 1
-            imageTextureIDs[image] = id
             pendingImages[id] = image
-            return id
         }
+        images[image] = (id, frame)
+        imageBytes += image.width * image.height * 4
+        return id
     }
 
     private func uploadImage(_ image: RenderImage, id: UInt64, device: any GPUDevice) {
+        imageTextures[id] = makeTexture(image, device: device)
+        pendingImages[id] = nil
+    }
+
+    private func makeTexture(_ image: RenderImage, device: any GPUDevice) -> any GPUTexture {
         let tex = device.makeTexture(
             width: image.width,
             height: image.height,
@@ -462,8 +510,7 @@ public final class DisplayListCompiler {
                 region: PixelRect(x: 0, y: 0, width: image.width, height: image.height)
             )
         }
-        imageTextures[id] = tex
-        pendingImages.removeValue(forKey: id)
+        return tex
     }
 
     private func ensurePipelines(for device: any GPUDevice) {
@@ -494,7 +541,7 @@ public final class DisplayListCompiler {
     private func resolveTexture(id: UInt64, device: any GPUDevice) -> (any GPUTexture)? {
         if id == 0 { return nil }
         if let imgTex = imageTextures[id] { return imgTex }
-        if let t = transientTextures[id] { return t }
+        if let t = ownTextures[id] { return t }
         if let pending = pendingImages[id] {
             uploadImage(pending, id: id, device: device)
             return imageTextures[id]

@@ -131,9 +131,9 @@ public final class GlyphAtlasPage {
         dirtyRects = [PixelRect(x: 0, y: 0, width: width, height: height)]
     }
 
-    /// Resets the skyline for a new frame without zeroing or uploading the whole page.
+    /// Empties the page without zeroing or uploading all of it.
     /// Each subsequent `writeCoverage` clears its own 1-pixel padding border and marks only
-    /// that small region dirty, so frames with few or no paths upload almost nothing.
+    /// that small region dirty.
     public func resetSkyline() {
         skyline = [SkylineNode(x: padding, y: padding, width: max(0, width - padding))]
         packedCount = 0
@@ -226,7 +226,7 @@ public final class GlyphAtlasPage {
         let px0 = max(0, rect.x - pad), py0 = max(0, rect.y - pad)
         let px1 = min(width, rect.x + rect.width + pad), py1 = min(height, rect.y + rect.height + pad)
         if pad > 0 {
-            // Zero the padding border so bilinear sampling never bleeds previous-frame masks.
+            // Zero the padding border so bilinear sampling never bleeds masks from before a reset.
             for y in py0..<rect.y {
                 let row = y * width
                 for x in px0..<px1 { pixels[row + x] = 0 }

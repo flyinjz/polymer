@@ -200,6 +200,41 @@ import PolymerApp
         c.note("meanAbsErr=\(meanAbsErr)/255, glyphInkRatio=\(inkRatio), batches=\(compiled.drawCallCount)")
     },
 
+    Check("gpu.coverage-cache") { c in
+        // Path and clip coverage kept from frame to frame draws exactly what a fresh compiler
+        // draws: moved by whole and part pixels, changed, and with an atlas that overflows.
+        let bg = Color(hex: 0x101012)
+        func scene(_ frame: Int) -> DisplayList {
+            var list = DisplayList(width: 240, height: 180, scale: 2)
+            let y = Double(frame) * (frame % 3 == 0 ? 0.3 : 0.5)
+            for i in 0..<5 {
+                let r = Rect(x: 4 + Double(i) * 22, y: 4 + y, width: 18, height: 14)
+                list.fill(Path(roundedRect: r, cornerRadius: Double(1 + (i + frame / 4) % 5)), Color(hex: 0x3A82F6))
+            }
+            list.clipped(to: Path(roundedRect: Rect(x: 10, y: 24 + y, width: 90, height: 50), cornerRadius: 9)) { l in
+                l.fill(Rect(x: 0, y: 20, width: 120, height: 70), Color(hex: 0xE25555, opacity: 0.7))
+                l.fill(Path(ellipseIn: Rect(x: 40, y: 34, width: 40, height: 40)), Color(hex: 0x55B87A))
+            }
+            return list
+        }
+        func draw(_ list: DisplayList, _ compiler: DisplayListCompiler, _ device: RecordingGPUDevice) -> Bitmap {
+            let frame = compiler.compile(list, device: device)
+            return SoftwareGPURasterizer.rasterize(frame: frame, glyphAtlas: compiler.glyphAtlas,
+                                                   pathAtlas: compiler.pathAtlas, device: device, background: bg)
+        }
+        for size in [1024, 128] {
+            let device = RecordingGPUDevice(name: "CoverageCacheGPU")
+            let kept = DisplayListCompiler(pathAtlasSize: size)
+            var differing: [Int] = []
+            for i in 0..<24 {
+                let list = scene(i)
+                let fresh = draw(list, DisplayListCompiler(pathAtlasSize: size), RecordingGPUDevice(name: "FreshGPU"))
+                if draw(list, kept, device) != fresh { differing.append(i) }
+            }
+            c.expect(differing.isEmpty, "atlas \(size): kept coverage equals fresh coverage (frames that differ: \(differing))")
+        }
+    },
+
     Check("gpu.clip-paths") { c in
         // Clip-path masks and backdrop blur through DisplayListCompiler + SoftwareGPURasterizer
         // against the CPU Canvas.
