@@ -137,6 +137,10 @@ final class Win32WindowState: WindowSession {
     /// The first half of a surrogate pair from WM_CHAR, waiting for the second.
     var highSurrogate: UInt32?
     var timerRunning: Bool = false
+    /// Wakes the window once per display refresh while it animates; nil until the first
+    /// animation, and when no compositor wait exists (then the 8 ms timer drives frames).
+    var pacer: Win32FramePacer?
+    private var pacerTried = false
     var lastTickCounter: Int64 = 0
     var perfFrequency: Double = 1.0
     /// The last rendered frame as top-down BGRA, kept between frames: only damage is converted.
@@ -233,17 +237,20 @@ final class Win32WindowState: WindowSession {
         if bgraScratch.count != byteCount {
             bgraScratch = [UInt8](repeating: 0, count: byteCount)
         }
-        fb.pixels.withUnsafeBufferPointer { src in
-            bgraScratch.withUnsafeMutableBufferPointer { dst in
+        // One 32-bit load and store per pixel, swapping the R and B bytes (little-endian
+        // RGBA reads as 0xAABBGGRR); the same bytes as four byte copies, and it vectorises.
+        let w = fb.width
+        fb.pixels.withUnsafeBytes { srcBuf in
+            bgraScratch.withUnsafeMutableBytes { dstBuf in
+                guard let src = srcBuf.baseAddress, let dst = dstBuf.baseAddress else { return }
                 for y in y0..<y1 {
-                    var i = (y * fb.width + x0) * 4
-                    let end = (y * fb.width + x1) * 4
+                    var i = (y * w + x0) * 4
+                    let end = (y * w + x1) * 4
                     while i < end {
-                        dst[i] = src[i + 2]
-                        dst[i + 1] = src[i + 1]
-                        dst[i + 2] = src[i]
-                        dst[i + 3] = src[i + 3]
-                        i += 4
+                        let p = src.loadUnaligned(fromByteOffset: i, as: UInt32.self)
+                        let q = (p & 0xFF00_FF00) | ((p & 0x0000_00FF) << 16) | ((p >> 16) & 0x0000_00FF)
+                        dst.storeBytes(of: q, toByteOffset: i, as: UInt32.self)
+                        i &+= 4
                     }
                 }
             }
@@ -365,13 +372,30 @@ final class Win32WindowState: WindowSession {
             if QueryPerformanceCounter(&now) {
                 lastTickCounter = now.QuadPart
             }
-            // ~120 Hz tick cadence (8 ms interval) while animations are active.
-            _ = SetTimer(hwnd, Win32WindowHost.animationTimerID, 8, nil)
+            if !pacerTried {
+                pacerTried = true
+                pacer = Win32FramePacer.start(hwnd: hwnd, message: Win32WindowHost.frameMessage)
+            }
+            if let pacer {
+                // One frame per display refresh, in step with the compositor.
+                pacer.requestFrame()
+            } else {
+                // No compositor wait: an 8 ms user timer (it fires on the 15.6 ms system tick).
+                _ = SetTimer(hwnd, Win32WindowHost.animationTimerID, 8, nil)
+            }
             timerRunning = true
         } else if !want && timerRunning {
-            _ = KillTimer(hwnd, Win32WindowHost.animationTimerID)
+            // With a pacer nothing is asked for again, so its last frame message is ignored.
+            if pacer == nil { _ = KillTimer(hwnd, Win32WindowHost.animationTimerID) }
             timerRunning = false
         }
+    }
+
+    /// The pacer's frame: advance and render as a timer tick does, then ask for the next one.
+    func pacedFrame() {
+        guard timerRunning else { return }   // the animation ended before this frame came
+        handleTimerTick()                    // ends with syncAnimationTimer, which may stop it
+        if timerRunning { pacer?.requestFrame() }
     }
 
     func handleTimerTick() {
@@ -430,6 +454,9 @@ final class Win32WindowState: WindowSession {
 enum Win32WindowHost {
     static let className = "PolymerWin32WindowClass"
     static let animationTimerID: UINT_PTR = 1
+    /// Posted by a window's `Win32FramePacer` once per display refresh while it animates
+    /// (WM_APP + 1 is the tray's, on its own window).
+    static let frameMessage = UINT(WM_APP) + 2
     static var classRegistered = false
     static var windows: [UInt: Win32WindowState] = [:]
     /// Set by `WindowsLiveProbe`: windows are created but never shown (headless runs).
@@ -952,11 +979,17 @@ enum Win32WindowHost {
                 return 0
             }
 
+        case frameMessage:
+            state.pacedFrame()
+            return 0
+
         case UINT(WM_DESTROY):
             if state.timerRunning {
                 _ = KillTimer(hwnd, animationTimerID)
                 state.timerRunning = false
             }
+            state.pacer?.stop()
+            state.pacer = nil
             if !state.closedDispatched {
                 state.closedDispatched = true
                 state.onEvent(.closed)
@@ -971,6 +1004,111 @@ enum Win32WindowHost {
 
         return DefWindowProcW(hwnd, uMsg, wParam, lParam)
     }
+}
+
+/// Wakes a window once per display refresh while it animates, from a thread of its own that
+/// waits on the compositor: `DCompositionWaitForCompositorClock` (Windows 11, as Chromium's
+/// vsync thread) or else `DwmFlush` (Vista and later), both loaded at run time. A user timer
+/// cannot do this: it fires on the 15.6 ms system tick, so animations ran at 64 Hz at best,
+/// out of step with the display, on every screen. The window asks for each frame
+/// (`requestFrame`), so at most one frame message is ever queued.
+final class Win32FramePacer {
+    private typealias CompositorClockFn = @convention(c) (UInt32, UnsafeRawPointer?, UInt32) -> UInt32
+    private typealias DwmFlushFn = @convention(c) () -> Int32
+
+    private let window: UInt
+    private let message: UINT
+    /// Auto-reset: set by the window thread to ask for one more frame, or to stop.
+    private let wake: HANDLE
+    private let quit = Atomic<Bool>(false)
+    private var thread: HANDLE?
+    private let compositorClock: CompositorClockFn?
+    private let dwmFlush: DwmFlushFn?
+
+    private init(window: UInt, message: UINT, wake: HANDLE, compositorClock: CompositorClockFn?, dwmFlush: DwmFlushFn?) {
+        self.window = window
+        self.message = message
+        self.wake = wake
+        self.compositorClock = compositorClock
+        self.dwmFlush = dwmFlush
+    }
+
+    deinit {
+        CloseHandle(wake)
+        if let thread { CloseHandle(thread) }
+    }
+
+    /// Starts the thread; nil when neither wait exists or the thread cannot be made.
+    static func start(hwnd: HWND, message: UINT) -> Win32FramePacer? {
+        let clock = symbol("dcomp.dll", "DCompositionWaitForCompositorClock", as: CompositorClockFn.self)
+        let flush = symbol("dwmapi.dll", "DwmFlush", as: DwmFlushFn.self)
+        guard clock != nil || flush != nil, let wake = CreateEventW(nil, false, false, nil) else { return nil }
+        let pacer = Win32FramePacer(window: UInt(bitPattern: hwnd), message: message, wake: wake,
+                                    compositorClock: clock, dwmFlush: flush)
+        // The thread keeps the pacer alive until it returns.
+        let context = Unmanaged.passRetained(pacer).toOpaque()
+        guard let h = CreateThread(nil, 0, win32FramePacerThread, context, 0, nil) else {
+            Unmanaged<Win32FramePacer>.fromOpaque(context).release()
+            return nil
+        }
+        pacer.thread = h
+        return pacer
+    }
+
+    /// The library stays loaded for the life of the process: the thread calls into it.
+    private static func symbol<F>(_ dll: String, _ name: String, as type: F.Type) -> F? {
+        let wide = Array(dll.utf16) + [0]
+        guard let module = LoadLibraryW(wide), let sym = GetProcAddress(module, name) else { return nil }
+        return unsafeBitCast(sym, to: F.self)
+    }
+
+    /// Asks for one frame message after the next refresh (window thread).
+    func requestFrame() {
+        _ = SetEvent(wake)
+    }
+
+    /// Ends the thread (window thread, when the window is destroyed).
+    func stop() {
+        quit.store(true, ordering: .releasing)
+        _ = SetEvent(wake)
+        if let thread { _ = WaitForSingleObject(thread, 1000) }
+    }
+
+    /// Body of the thread.
+    fileprivate func run() {
+        var freq = LARGE_INTEGER()
+        _ = QueryPerformanceFrequency(&freq)
+        // A wait shorter than 1 ms did not wait: the display is off, the desktop occluded or
+        // composition paused. Sleeping a frame then keeps the thread from spinning (as Zed's gpui).
+        let early = max(Int64(1), freq.QuadPart / 1000)
+        var clockFailures = 0
+        while true {
+            _ = WaitForSingleObject(wake, 0xFFFF_FFFF)   // INFINITE
+            if quit.load(ordering: .acquiring) { return }
+            var t0 = LARGE_INTEGER(), t1 = LARGE_INTEGER()
+            _ = QueryPerformanceCounter(&t0)
+            var waited = false
+            if let clock = compositorClock, clockFailures < 3 {
+                // STATUS_SUCCESS (0) once the compositor clock ticks; 100 ms bounds a lost adapter.
+                waited = clock(0, nil, 100) == 0
+                clockFailures = waited ? 0 : clockFailures + 1
+            } else if let flush = dwmFlush {
+                waited = flush() >= 0
+            }
+            _ = QueryPerformanceCounter(&t1)
+            if !waited || t1.QuadPart - t0.QuadPart < early { Sleep(16) }
+            if quit.load(ordering: .acquiring) { return }
+            if let hwnd = HWND(bitPattern: window) { _ = PostMessageW(hwnd, message, 0, 0) }
+        }
+    }
+}
+
+private let win32FramePacerThread: LPTHREAD_START_ROUTINE = { context in
+    guard let context else { return 1 }
+    let pacer = Unmanaged<Win32FramePacer>.fromOpaque(context)
+    pacer.takeUnretainedValue().run()
+    pacer.release()
+    return 0
 }
 
 private let polymerWin32WndProc: WNDPROC = { hwnd, uMsg, wParam, lParam in

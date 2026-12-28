@@ -865,24 +865,17 @@ public struct Canvas {
     public mutating func scroll(_ rect: PixelRect, dx: Int, dy: Int) {
         let r = rect.clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
         guard !r.isEmpty, dx != 0 || dy != 0, abs(dx) < r.width, abs(dy) < r.height else { return }
-        let copyW = r.width - abs(dx), copyH = r.height - abs(dy)
-        let dstX0 = dx >= 0 ? r.x + dx : r.x
-        let dstY0 = dy >= 0 ? r.y + dy : r.y
-        let srcX0 = dx >= 0 ? r.x : r.x - dx
-        let srcY0 = dy >= 0 ? r.y : r.y - dy
-        let yOrder: StrideThrough<Int> = dy > 0 ? stride(from: copyH - 1, through: 0, by: -1) : stride(from: 0, through: copyH - 1, by: 1)
-        for row in yOrder {
-            let sy = srcY0 + row, dyRow = dstY0 + row
-            if dx > 0 {
-                for col in stride(from: copyW - 1, through: 0, by: -1) {
-                    let s = (sy * width + srcX0 + col) * 4, d = (dyRow * width + dstX0 + col) * 4
-                    pixels[d] = pixels[s]; pixels[d + 1] = pixels[s + 1]; pixels[d + 2] = pixels[s + 2]; pixels[d + 3] = pixels[s + 3]
-                }
-            } else {
-                for col in 0..<copyW {
-                    let s = (sy * width + srcX0 + col) * 4, d = (dyRow * width + dstX0 + col) * 4
-                    pixels[d] = pixels[s]; pixels[d + 1] = pixels[s + 1]; pixels[d + 2] = pixels[s + 2]; pixels[d + 3] = pixels[s + 3]
-                }
+        let w = width, rowBytes = (r.width - abs(dx)) * 16, rows = r.height - abs(dy)
+        let dstX = dx >= 0 ? r.x + dx : r.x, srcX = dx >= 0 ? r.x : r.x - dx
+        let dstY = dy >= 0 ? r.y + dy : r.y, srcY = dy >= 0 ? r.y : r.y - dy
+        // One memmove per row, as `Bitmap.scroll` (it was a bounds-checked copy of every float):
+        // bottom-up when moving down so no source row is overwritten before it is read, and
+        // `copyMemory` allows the overlap within a row when moving sideways.
+        pixels.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress else { return }
+            for k in 0..<rows {
+                let row = dy > 0 ? rows - 1 - k : k
+                (base + ((dstY + row) * w + dstX) * 16).copyMemory(from: base + ((srcY + row) * w + srcX) * 16, byteCount: rowBytes)
             }
         }
     }
@@ -1128,14 +1121,29 @@ public struct Canvas {
         let ix0 = max(clip.x, Int(x0.rounded(.down))), iy0 = max(clip.y, Int(y0.rounded(.down)))
         let ix1 = min(clip.x + clip.width, Int(x1.rounded(.up))), iy1 = min(clip.y + clip.height, Int(y1.rounded(.up)))
         guard ix0 < ix1, iy0 < iy1 else { return }
-        for y in iy0..<iy1 {
-            let cy = min(Double(y + 1), y1) - max(Double(y), y0)
-            let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
-            for x in ix0..<ix1 {
-                let clipCov = clipMask.coverage[maskRow + x]
-                guard clipCov > 0 else { continue }
-                let cx = min(Double(x + 1), x1) - max(Double(x), x0)
-                blend((y * width + x) * 4, color, Float(cx * cy) * clipCov)
+        // `blend` inlined over pointers, as in `fill(_:_:)`: the same arithmetic without
+        // per-pixel bounds and uniqueness checks (rounded panes draw through here).
+        let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
+        let w = width
+        clipMask.coverage.withUnsafeBufferPointer { cc in
+            pixels.withUnsafeMutableBufferPointer { buf in
+                guard let p = buf.baseAddress, let clipCoverage = cc.baseAddress else { return }
+                for y in iy0..<iy1 {
+                    let cy = min(Double(y + 1), y1) - max(Double(y), y0)
+                    let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
+                    for x in ix0..<ix1 {
+                        let clipCov = clipCoverage[maskRow + x]
+                        guard clipCov > 0 else { continue }
+                        let cx = min(Double(x + 1), x1) - max(Double(x), x0)
+                        let a = op * (Float(cx * cy) * clipCov)
+                        guard a > 0 else { continue }
+                        let k = 1 - a, q = p + (y * w + x) * 4
+                        q[0] = cr * a + q[0] * k
+                        q[1] = cg * a + q[1] * k
+                        q[2] = cb * a + q[2] * k
+                        q[3] = a + q[3] * k
+                    }
+                }
             }
         }
     }
@@ -1144,12 +1152,29 @@ public struct Canvas {
         let y0 = max(m.top, clip.y), y1 = min(m.top + m.height, clip.y + clip.height)
         let x0 = max(m.left, clip.x), x1 = min(m.left + m.width, clip.x + clip.width)
         guard x0 < x1, y0 < y1 else { return }
-        for y in y0..<y1 {
-            let row = (y - m.top) * m.width - m.left
-            let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
-            for x in x0..<x1 {
-                let c = m.coverage[row + x] * clipMask.coverage[maskRow + x]
-                if c > 0 { blend((y * width + x) * 4, color, c) }
+        // `blend` inlined over pointers, as in `composite(_:_:)` (glyphs and paths inside rounded panes).
+        let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
+        let w = width
+        m.coverage.withUnsafeBufferPointer { mc in
+            clipMask.coverage.withUnsafeBufferPointer { cc in
+                pixels.withUnsafeMutableBufferPointer { buf in
+                    guard let p = buf.baseAddress, let shape = mc.baseAddress, let clipCoverage = cc.baseAddress else { return }
+                    for y in y0..<y1 {
+                        let row = (y - m.top) * m.width - m.left
+                        let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
+                        for x in x0..<x1 {
+                            let c = shape[row + x] * clipCoverage[maskRow + x]
+                            guard c > 0 else { continue }
+                            let a = op * c
+                            guard a > 0 else { continue }
+                            let k = 1 - a, q = p + (y * w + x) * 4
+                            q[0] = cr * a + q[0] * k
+                            q[1] = cg * a + q[1] * k
+                            q[2] = cb * a + q[2] * k
+                            q[3] = a + q[3] * k
+                        }
+                    }
+                }
             }
         }
     }
@@ -1179,48 +1204,62 @@ public struct Canvas {
         let ix0 = max(clip.x, Int(x0.rounded(.down))), iy0 = max(clip.y, Int(y0.rounded(.down)))
         let ix1 = min(clip.x + clip.width, Int(x1.rounded(.up))), iy1 = min(clip.y + clip.height, Int(y1.rounded(.up)))
         guard ix0 < ix1, iy0 < iy1 else { return }
-        let src = image.bitmap.pixels
         let inv255: Float = 1 / 255
         let op = Float(min(max(opacity, 0), 1))
+        let w = width
+        // Pointers and `blendPremultiplied` inlined, the same arithmetic (covers in rounded panes).
+        image.bitmap.pixels.withUnsafeBufferPointer { sb in
+            clipMask.coverage.withUnsafeBufferPointer { cc in
+                pixels.withUnsafeMutableBufferPointer { buf in
+                    guard let p = buf.baseAddress, let src = sb.baseAddress, let clipCoverage = cc.baseAddress else { return }
 
-        @inline(__always) func premulSample(_ sx: Int, _ sy: Int) -> (Float, Float, Float, Float) {
-            let o = (sy * sw + sx) * 4
-            let a = Float(src[o + 3]) * inv255
-            return (Float(src[o]) * inv255 * a, Float(src[o + 1]) * inv255 * a, Float(src[o + 2]) * inv255 * a, a)
-        }
+                    @inline(__always) func premulSample(_ sx: Int, _ sy: Int) -> (Float, Float, Float, Float) {
+                        let o = (sy * sw + sx) * 4
+                        let a = Float(src[o + 3]) * inv255
+                        return (Float(src[o]) * inv255 * a, Float(src[o + 1]) * inv255 * a, Float(src[o + 2]) * inv255 * a, a)
+                    }
 
-        for y in iy0..<iy1 {
-            let cy = min(Double(y + 1), y1) - max(Double(y), y0)
-            let v = (Double(y) + 0.5 - y0) / dh * Double(sh)
-            let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
-            for x in ix0..<ix1 {
-                let clipCov = clipMask.coverage[maskRow + x]
-                guard clipCov > 0 else { continue }
-                let cx = min(Double(x + 1), x1) - max(Double(x), x0)
-                let cov = Float(cx * cy) * op * clipCov
-                guard cov > 0 else { continue }
-                let u = (Double(x) + 0.5 - x0) / dw * Double(sw)
-                let r, g, b, a: Float
-                switch filter {
-                case .nearest:
-                    let sx = min(max(Int(u.rounded(.down)), 0), sw - 1)
-                    let sy = min(max(Int(v.rounded(.down)), 0), sh - 1)
-                    (r, g, b, a) = premulSample(sx, sy)
-                case .bilinear:
-                    let fx = u - 0.5, fy = v - 0.5
-                    let xA = Int(fx.rounded(.down)), yA = Int(fy.rounded(.down))
-                    let tx = Float(fx - Double(xA)), ty = Float(fy - Double(yA))
-                    let sx0 = min(max(xA, 0), sw - 1), sx1 = min(max(xA + 1, 0), sw - 1)
-                    let sy0 = min(max(yA, 0), sh - 1), sy1 = min(max(yA + 1, 0), sh - 1)
-                    let p00 = premulSample(sx0, sy0), p10 = premulSample(sx1, sy0)
-                    let p01 = premulSample(sx0, sy1), p11 = premulSample(sx1, sy1)
-                    let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
-                    r = p00.0 * w00 + p10.0 * w10 + p01.0 * w01 + p11.0 * w11
-                    g = p00.1 * w00 + p10.1 * w10 + p01.1 * w01 + p11.1 * w11
-                    b = p00.2 * w00 + p10.2 * w10 + p01.2 * w01 + p11.2 * w11
-                    a = p00.3 * w00 + p10.3 * w10 + p01.3 * w01 + p11.3 * w11
+                    for y in iy0..<iy1 {
+                        let cy = min(Double(y + 1), y1) - max(Double(y), y0)
+                        let v = (Double(y) + 0.5 - y0) / dh * Double(sh)
+                        let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
+                        for x in ix0..<ix1 {
+                            let clipCov = clipCoverage[maskRow + x]
+                            guard clipCov > 0 else { continue }
+                            let cx = min(Double(x + 1), x1) - max(Double(x), x0)
+                            let cov = Float(cx * cy) * op * clipCov
+                            guard cov > 0 else { continue }
+                            let u = (Double(x) + 0.5 - x0) / dw * Double(sw)
+                            let r, g, b, a: Float
+                            switch filter {
+                            case .nearest:
+                                let sx = min(max(Int(u.rounded(.down)), 0), sw - 1)
+                                let sy = min(max(Int(v.rounded(.down)), 0), sh - 1)
+                                (r, g, b, a) = premulSample(sx, sy)
+                            case .bilinear:
+                                let fx = u - 0.5, fy = v - 0.5
+                                let xA = Int(fx.rounded(.down)), yA = Int(fy.rounded(.down))
+                                let tx = Float(fx - Double(xA)), ty = Float(fy - Double(yA))
+                                let sx0 = min(max(xA, 0), sw - 1), sx1 = min(max(xA + 1, 0), sw - 1)
+                                let sy0 = min(max(yA, 0), sh - 1), sy1 = min(max(yA + 1, 0), sh - 1)
+                                let p00 = premulSample(sx0, sy0), p10 = premulSample(sx1, sy0)
+                                let p01 = premulSample(sx0, sy1), p11 = premulSample(sx1, sy1)
+                                let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
+                                r = p00.0 * w00 + p10.0 * w10 + p01.0 * w01 + p11.0 * w11
+                                g = p00.1 * w00 + p10.1 * w10 + p01.1 * w01 + p11.1 * w11
+                                b = p00.2 * w00 + p10.2 * w10 + p01.2 * w01 + p11.2 * w11
+                                a = p00.3 * w00 + p10.3 * w10 + p01.3 * w01 + p11.3 * w11
+                            }
+                            let pa = a * cov
+                            guard pa > 0 else { continue }
+                            let k = 1 - pa, q = p + (y * w + x) * 4
+                            q[0] = r * cov + q[0] * k
+                            q[1] = g * cov + q[1] * k
+                            q[2] = b * cov + q[2] * k
+                            q[3] = pa + q[3] * k
+                        }
+                    }
                 }
-                blendPremultiplied((y * width + x) * 4, r * cov, g * cov, b * cov, a * cov)
             }
         }
     }
@@ -1237,26 +1276,31 @@ public struct Canvas {
         if let kept { bufA = kept } else { swap(&bufA, &blurScratch.out) }
         defer { if kept == nil { swap(&bufA, &blurScratch.out) } }
         guard kept != nil || blurred(blurBox, radius: radius, into: &bufA) else { return }
-        let bw = blurBox.width
-        for y in writeBox.y..<(writeBox.y + writeBox.height) {
-            let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
-            let blurRow = (y - blurBox.y) * bw
-            for x in writeBox.x..<(writeBox.x + writeBox.width) {
-                let clipCov = clipMask.coverage[maskRow + x]
-                guard clipCov > 0 else { continue }
-                let dst = (y * width + x) * 4
-                let src = (blurRow + (x - blurBox.x)) * 4
-                if clipCov >= 1 {
-                    pixels[dst] = bufA[src]
-                    pixels[dst + 1] = bufA[src + 1]
-                    pixels[dst + 2] = bufA[src + 2]
-                    pixels[dst + 3] = bufA[src + 3]
-                } else {
-                    let k = 1 - clipCov
-                    pixels[dst] = pixels[dst] * k + bufA[src] * clipCov
-                    pixels[dst + 1] = pixels[dst + 1] * k + bufA[src + 1] * clipCov
-                    pixels[dst + 2] = pixels[dst + 2] * k + bufA[src + 2] * clipCov
-                    pixels[dst + 3] = pixels[dst + 3] * k + bufA[src + 3] * clipCov
+        let bw = blurBox.width, w = width
+        // Pointers, the same arithmetic: glass panes with rounded corners write every pixel here.
+        bufA.withUnsafeBufferPointer { blurBuf in
+            clipMask.coverage.withUnsafeBufferPointer { cc in
+                pixels.withUnsafeMutableBufferPointer { buf in
+                    guard let p = buf.baseAddress, let blurPixels = blurBuf.baseAddress, let clipCoverage = cc.baseAddress else { return }
+                    for y in writeBox.y..<(writeBox.y + writeBox.height) {
+                        let maskRow = (y - clipMask.top) * clipMask.width - clipMask.left
+                        let blurRow = (y - blurBox.y) * bw
+                        for x in writeBox.x..<(writeBox.x + writeBox.width) {
+                            let clipCov = clipCoverage[maskRow + x]
+                            guard clipCov > 0 else { continue }
+                            let q = p + (y * w + x) * 4
+                            let s = blurPixels + (blurRow + (x - blurBox.x)) * 4
+                            if clipCov >= 1 {
+                                q[0] = s[0]; q[1] = s[1]; q[2] = s[2]; q[3] = s[3]
+                            } else {
+                                let k = 1 - clipCov
+                                q[0] = q[0] * k + s[0] * clipCov
+                                q[1] = q[1] * k + s[1] * clipCov
+                                q[2] = q[2] * k + s[2] * clipCov
+                                q[3] = q[3] * k + s[3] * clipCov
+                            }
+                        }
+                    }
                 }
             }
         }

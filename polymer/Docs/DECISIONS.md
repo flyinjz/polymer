@@ -737,3 +737,45 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
 - `Task.sleep(nanoseconds:)` is gone in favour of `Task.sleep(for:)`. Neither package depends on anything outside the
   repository, and the manifests are at tools version 6.2; no deprecated platform calls were found (CVDisplayLink, master
   audio elements, NSOpenGL and the like).
+
+## 2026-12-28: Frame pacing on Windows and faster clipped drawing (owner's request; not yet built or checked)
+
+Written without a Swift compiler (none can be installed on the machine that wrote it) and pushed on the owner's word. Build
+and run the checks first; every drawing change is meant to be bit-identical, so `render.display-list`, `ui.damage`, the
+`gpu` parity checks and the byte-for-byte screen comparison must pass unchanged. Then run `I2S --self-test perf`.
+
+- **Windows animations follow the display.** A window that animates now gets one frame per display refresh from a thread
+  that waits on the compositor (`Win32FramePacer`): `DCompositionWaitForCompositorClock` on Windows 11 (count 0, 100 ms
+  timeout, as Chromium's vsync thread), else `DwmFlush`, both loaded at run time. Before, an 8 ms `SetTimer` drove every
+  animation, but user timers fire on the 15.6 ms system tick: 64 frames a second at best, never in step with the screen,
+  so motion stuttered on every display and wasted 120, 144 and 240 Hz screens. The window asks for each frame, so at most
+  one frame message is queued; a wait that returns in under 1 ms (display off, desktop occluded) sleeps 16 ms instead of
+  spinning, as Zed's gpui does. After three failed compositor-clock waits the thread uses `DwmFlush`. Posted messages are
+  dispatched inside the modal loops too, so live resizing and menus animate as before. If neither function exists the old
+  timer is kept. To check by eye on the owner's PC: an animation on a 120 Hz or faster screen.
+- **Scroll blits are one memmove per row.** `Canvas.scroll` copied every float through a bounds-checked array subscript
+  (16 bytes a pixel, the whole viewport on every scroll step); it now moves whole rows like `Bitmap.scroll`. The index
+  arithmetic was compared with the old loop on 3,000 random rectangles and offsets.
+- **Clipped drawing uses pointers.** `fillClipped`, `compositeClipped`, `drawImageClipped` and `backdropBlurClipped` (what
+  rounded panes, rounded covers and glass with corners draw through) had the same per-pixel subscripts and `blend` calls
+  that `fill` and `composite` lost in the 2026-12-27 pass. They now inline the blend over pointers with the same arithmetic
+  in the same order, so the pixels are the same and rounded themes (Gallery, Tonal, Atelier) should scroll and resize faster.
+- **Windows present conversion** swaps R and B with one 32-bit load and store per pixel instead of four byte copies.
+
+Not done, worth trying next (in order of expected gain):
+
+1. **Rows on several cores.** Resizing and first frames are full-window pixel work on one core. The canvas already draws
+   whole-canvas layers in 64-row bands; giving each band to a worker needs a small `ParallelRows` interface in
+   `PolymerPlatform` (pthreads on macOS and Linux, a Win32 thread pool on Windows, standard library only above it) and a
+   canvas that draws a band into a shared pixel buffer without touching shared state (`clip`, `origin`, the glyph cache).
+2. **GPU presentation in windows.** The Metal and D3D12 backends render the display list offscreen and pass parity checks,
+   but windows still show CPU frames (Mac: IOSurface ring; Windows: GDI `StretchDIBits`). A `CAMetalLayer` on Mac and a
+   flip-model swap chain with a frame-latency waitable object on Windows would move compositing, blur and image scaling
+   to the GPU. On Windows that also allows DirectComposition and per-pixel transparency later.
+3. **An 8-bit premultiplied kept canvas.** The kept CPU canvas is 16 bytes a pixel; 4 bytes would cut memory traffic in
+   every clear, blend and copy by four. It changes rounding, so it needs its own reference images and the owner's eye.
+4. **One conversion instead of two.** Frames go premultiplied float to straight RGBA8 (`Canvas.copy`) and then to
+   premultiplied BGRA (Mac) or BGRA (Windows). Writing the platform's format straight from the canvas saves a pass.
+5. **Effects, for the owner to judge first (design-visible):** a dual-Kawase blur for glass (fewer passes than three box
+   blurs at large radii, smoother falloff), blue-noise dither on blurred glass to hide 8-bit banding, and spring-based
+   motion that keeps velocity when an animation is interrupted.

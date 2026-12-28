@@ -127,7 +127,8 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 
 ## Next
 
-0. Herald, Blackout and Ledger and their options (ink covers, Up next start times, dot-matrix times, flip digits, the
+0. Also unbuilt: Windows frame pacing, scroll blits and clipped drawing (`DECISIONS.md`, "Frame pacing on Windows"); its next ideas are listed there.
+   Herald, Blackout and Ledger and their options (ink covers, Up next start times, dot-matrix times, flip digits, the
    format line, the waveform seek bar, the idle fade) were written without a compiler and pushed on the owner's word: run
    `swift build` and the checks first, then look at `main-preset-6` to `-8` (`DECISIONS.md`, 2026-12-28).
 1. The owner's Mac list under "Needs a person".
