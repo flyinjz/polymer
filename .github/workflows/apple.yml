@@ -9,9 +9,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A run in progress finishes; pushes during it wait as one run of the newest commit.
 concurrency:
   group: apple-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   ios:
