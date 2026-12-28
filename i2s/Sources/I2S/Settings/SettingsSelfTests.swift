@@ -64,7 +64,7 @@ enum SettingsScreens {
         LibraryCommands.register(in: commands, browser: Browser(library: library), ui: ui)
         ui.register(in: commands)
         return SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: Equalizer(player: player),
-                              player: player, ui: ui, commands: commands)
+                              player: player, ui: ui, commands: commands, manager: LibraryManager(library: library, dataFolder: nil), history: ListenHistory())
     }
 }
 
@@ -95,7 +95,7 @@ enum SettingsSelfTests {
         let tree = tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, SettingsView.size)
         // Each page: a known row is on screen after clicking its rail row.
         let marks: [(SettingsSection, String)] = [(.playback, "settings-crossfade"), (.sound, "settings-play-through"),
-            (.shortcuts, "settings-shortcut-playback.shuffle"), (.about, "settings-privacy"), (.general, "settings-play-on-single-click")]
+            (.shortcuts, "settings-shortcut-playback.shuffle"), (.library, "settings-ignore-the-when-sorting"), (.privacy, "settings-privacy"), (.about, "settings-about-version"), (.general, "settings-play-on-single-click")]
         p.expect(Set(marks.map(\.0)) == Set(SettingsSection.allCases), "a page is not checked")
         for (section, id) in marks {
             p.expect(tree.click(id: "settings-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")
@@ -104,6 +104,31 @@ enum SettingsSelfTests {
             p.expect(tree.point(ofID: id) != nil, "\(section.rawValue): \(id) not drawn")
         }
         p.expect(tree.point(ofID: "settings-close") != nil, "no close square")
+        // Every bundled license can be read, and the way back works.
+        for a in Attribution.typefaces + Attribution.icons { p.expect((a.text?.count ?? 0) > 500, "\(a.name): no license text") }
+        let faces = Set(AppFontFamily.allCases.map(\.label))
+        p.expect(Set(Attribution.typefaces.map(\.name)).isSuperset(of: faces), "typefaces without a license: \(faces.subtracting(Attribution.typefaces.map(\.name)))")
+        m.ui.settingsSection = .about
+        let tall = Self.tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, Size(width: 900, height: 2400))
+        p.expect(tall.click(id: "settings-license-Inter"), "a license cannot be opened")
+        tall.update()
+        p.expect(tall.point(ofID: "settings-license-text") != nil && tall.click(id: "settings-license-back"), "the license is not shown, or has no way back")
+        tall.update()
+        p.expect(tall.point(ofID: "settings-license-Inter") != nil, "Back does not return to About")
+        // Erasing asks first; Cancel leaves everything.
+        m.ui.settingsSection = .privacy
+        tall.update()
+        guard let library = m.player?.library, let song = library.tracks.first?.id else { return p.list + ["no library"] }
+        library.recordPlay(song); library.setLiked([song], true)
+        p.expect(tall.click(id: "settings-clear-plays"), "Reset Plays cannot be clicked")
+        tall.update()
+        p.expect(tall.click(text: "Cancel") && library.track(id: song)?.plays == 1, "Cancel erased the plays")
+        tall.update()
+        _ = tall.click(id: "settings-clear-plays")
+        tall.update()
+        p.expect(tall.click(text: "Reset All Plays"), "the question has no button that resets")
+        p.expect(library.track(id: song)?.plays == 0 && library.track(id: song)?.liked == true && library.track(id: song)?.lastPlayed == nil, "plays not reset, or likes lost")
+        tree.update()
         // How the app looks is Customize's: the rail row opens it rather than a page.
         p.expect(tree.click(id: "settings-nav-customize") && m.customize.isCustomizing, "the Customize row does not open Customize")
         m.customize.isCustomizing = false

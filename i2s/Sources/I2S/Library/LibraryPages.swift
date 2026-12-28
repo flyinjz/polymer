@@ -135,11 +135,11 @@ enum AlbumSort: String, CaseIterable, Sendable {
         case .added: return stable { $0.added == $1.added ? nil : $0.added > $1.added }
         case .year: return stable { ($0.group.year ?? 0) == ($1.group.year ?? 0) ? nil : ($0.group.year ?? 0) > ($1.group.year ?? 0) }
         case .artist: return stable {
-            let c = Collation.compare($0.group.artist, $1.group.artist)
+            let c = SortNames.compare($0.group.artist, $1.group.artist)
             if c != .equal { return c == .less }
             return ($0.group.year ?? 0) == ($1.group.year ?? 0) ? nil : ($0.group.year ?? 0) < ($1.group.year ?? 0)
         }
-        case .title: return stable { let c = Collation.compare($0.group.title, $1.group.title); return c == .equal ? nil : c == .less }
+        case .title: return stable { let c = SortNames.compare($0.group.title, $1.group.title); return c == .equal ? nil : c == .less }
         case .length: return stable { $0.group.duration == $1.group.duration ? nil : $0.group.duration > $1.group.duration }
         }
     }

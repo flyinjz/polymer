@@ -55,7 +55,7 @@ struct TrackTable: View {
                      headerFont: header.font(type.mono(10.5), scale: scale), striped: settings.tableAlternatingRows,
                      columnLines: settings.tableShowGridLines, activatesOnClick: settings.playOnSingleClick,
                      contentVersion: browser.rowsVersion, dragsRows: true,
-                     onActivate: { i in if let t = rows[i].track { player.play(t, in: shown) } },
+                     onActivate: { i in if let t = rows[i].track { player.open(t, in: shown, as: settings.songClick) } },
                      onColumnResize: { id, width in
                          guard id != "title", let store else { return }
                          var c = store.tableColumns

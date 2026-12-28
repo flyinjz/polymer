@@ -464,10 +464,10 @@ enum PlayerCommands {
             },
             Command(id: "playback.mute", title: "Mute", category: "Playback", shortcut: KeyShortcut(.downArrow, modifiers: [.command, .option]),
                     isChecked: { player.volume < 0.001 }) { player.toggleMute() },
-            Command(id: "playback.skipForward", title: "Forward 10 Seconds", category: "Playback",
-                    shortcut: KeyShortcut(.rightArrow, modifiers: [.command, .option]), isEnabled: { player.current != nil }) { player.skip(10) },
-            Command(id: "playback.skipBack", title: "Back 10 Seconds", category: "Playback",
-                    shortcut: KeyShortcut(.leftArrow, modifiers: [.command, .option]), isEnabled: { player.current != nil }) { player.skip(-10) },
+            Command(id: "playback.skipForward", title: "Skip Forward", category: "Playback",
+                    shortcut: KeyShortcut(.rightArrow, modifiers: [.command, .option]), isEnabled: { player.current != nil }) { player.skip(player.options.skip) },
+            Command(id: "playback.skipBack", title: "Skip Back", category: "Playback",
+                    shortcut: KeyShortcut(.leftArrow, modifiers: [.command, .option]), isEnabled: { player.current != nil }) { player.skip(-player.options.skip) },
             Command(id: "playback.sleep", title: "Sleep Timer", category: "Playback", isChecked: { player.sleep.isOn }) {
                 if player.sleep.isOn { player.sleep.turnOff() } else { player.sleep.set(.minutes(sleepMinutes())) }
             },

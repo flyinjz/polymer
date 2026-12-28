@@ -53,7 +53,13 @@ struct I2S: PolymerApplication {
         customize.link(themes: themes, settings: settings)
         IconTheme.shared.apply(settings.data)
         Motion.apply(settings.data)
+        let library = library, history = history
         func apply(_ d: AppSettingsData) {
+            history.records = d.keepHistory
+            if SortNames.ignoresArticles != d.ignoreArticles {
+                SortNames.ignoresArticles = d.ignoreArticles
+                library.resort()
+            }
             player.apply(PlayerOptions(d))
             player.sleep.fade = d.sleepFade
             player.sleep.usual = Int(d.sleepMinutes)
@@ -70,8 +76,8 @@ struct I2S: PolymerApplication {
         [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize, themes: themes),
          AppWindows.miniWindow(player, fonts: fonts, customize: customize, themes: themes),
          AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
-                                                  player: player, ui: ui, commands: commands), fonts: fonts),
-         AppWindows.libraryWindow(manager, settings: settings, themes: themes, fonts: fonts, customize: customize)]
+                                                  player: player, ui: ui, commands: commands, manager: manager, history: history), fonts: fonts),
+         AppWindows.libraryWindow(manager, player: player, browser: browser, settings: settings, themes: themes, fonts: fonts, customize: customize)]
     }
 
     /// A headless run (render, tree, self-test): no audio device, no folder watch.

@@ -88,6 +88,20 @@ final class ListenHistory {
         }
     }
 
+    /// Off: finished listens are not kept (Settings). What is there stays.
+    @ObservationIgnored var records = true
+
+    /// Forgets every listen; the history starts again, empty.
+    func clear() {
+        let previous = pending, log = log
+        pending = Task { [weak self] in
+            await previous?.value
+            if let log { await Task.detached { log.clear() }.value }
+            self?.listens = []
+            self?.report = ListenLog.Report()
+        }
+    }
+
     /// Waits for the open and the writes in flight.
     func settle() async { await pending?.value }
 }
@@ -132,7 +146,7 @@ final class ListenTracker {
     func finish() {
         if let since = audibleSince { heard += uptime() - since }
         defer { track = nil; startedAt = nil; heard = 0; audibleSince = nil }
-        guard let t = track, let startedAt, let device = history.device,
+        guard history.records, let t = track, let startedAt, let device = history.device,
               ListenRules.counts(heard: heard, duration: t.duration) else { return }
         history.record(Listen(id: UUID(), trackID: t.id, trackKey: Listen.key(for: t), title: t.title, artist: t.displayArtist,
                               album: t.album, albumArtist: t.albumArtist, trackDuration: t.duration, startedAt: startedAt,

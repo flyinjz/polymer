@@ -2,6 +2,7 @@
 // artists) and the column sorts. Text order is Collation.compare (Finder order,
 // the same on every OS). Ported from meimei Core/Track.swift and LibraryRules.
 import Polymer
+import Synchronization
 
 /// A song file and what the library knows about it. Tags come from the file;
 /// `plays`, `lastPlayed`, `liked` and `added` are the library's own and survive rescans.
@@ -77,12 +78,33 @@ struct MusicTrack: Codable, Hashable, Sendable, Identifiable {
 
     /// Artist, album, then album order: the library's natural order.
     static func libraryOrder(_ a: MusicTrack, _ b: MusicTrack) -> Bool {
-        let ar = Collation.compare(a.displayArtist, b.displayArtist)
+        let ar = SortNames.compare(a.displayArtist, b.displayArtist)
         if ar != .equal { return ar == .less }
-        let al = Collation.compare(a.album, b.album)
+        let al = SortNames.compare(a.album, b.album)
         if al != .equal { return al == .less }
         return albumOrder(a, b)
     }
+}
+
+/// How names sort: as written, or without a leading "The", "A" or "An" (Settings). Scans sort off the
+/// main actor, so the choice is an atomic.
+enum SortNames {
+    private static let skipping = Atomic<Bool>(false)
+    static var ignoresArticles: Bool {
+        get { skipping.load(ordering: .relaxed) }
+        set { skipping.store(newValue, ordering: .relaxed) }
+    }
+
+    /// The part of `name` that sorts.
+    static func key(_ name: String) -> String {
+        guard ignoresArticles, let space = name.firstIndex(of: " ") else { return name }
+        let word = name[..<space].lowercased()
+        guard word == "the" || word == "a" || word == "an" else { return name }
+        let rest = name[name.index(after: space)...]
+        return rest.isEmpty ? name : String(rest)
+    }
+
+    static func compare(_ a: String, _ b: String) -> Ordering { Collation.compare(key(a), key(b)) }
 }
 
 /// One record: tracks sharing an `albumKey`, in album order.
@@ -119,8 +141,8 @@ enum MusicSort: String, CaseIterable, Sendable {
             }
             return order.map { tracks[$0] }
         }
-        func text(_ key: (MusicTrack) -> String, grouped: ((MusicTrack, MusicTrack) -> Bool)? = nil) -> [MusicTrack] {
-            let keys = tracks.map(key)
+        func text(names: Bool = false, _ key: (MusicTrack) -> String, grouped: ((MusicTrack, MusicTrack) -> Bool)? = nil) -> [MusicTrack] {
+            let keys = names ? tracks.map { SortNames.key(key($0)) } : tracks.map(key)
             let order = keys.indices.sorted { i, j in
                 let c = Collation.compare(keys[i], keys[j])
                 if c == .equal {
@@ -132,9 +154,9 @@ enum MusicSort: String, CaseIterable, Sendable {
             return order.map { tracks[$0] }
         }
         switch self {
-        case .title: return text(\.title)
-        case .artist: return text(\.displayArtist, grouped: MusicTrack.libraryOrder)
-        case .album: return text(\.album, grouped: MusicTrack.albumOrder)
+        case .title: return text(names: true, \.title)
+        case .artist: return text(names: true, \.displayArtist, grouped: MusicTrack.libraryOrder)
+        case .album: return text(names: true, \.album, grouped: MusicTrack.albumOrder)
         case .genre: return text(\.genre)
         case .format: return text(\.format)
         case .track: return by { $0.trackNumber ?? 0 }

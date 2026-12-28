@@ -335,11 +335,17 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
 
     // Behavior
     var playOnSingleClick = false
+    /// What opening a song in a list does (a double click, Return, or a click with the above).
+    var songClick: SongClick = .play
     var confirmBeforeRemovingFromLibrary = true
     /// i2s opens on the library page it was closed on.
     var rememberLastView = false
     /// The queue and the place in the song come back, paused, when i2s opens.
     var resumeLastSession = true
+    /// Artists, albums and titles sort without a leading "The", "A" or "An".
+    var ignoreArticles = false
+    /// Finished listens go into the listening history (the Profile page).
+    var keepHistory = true
 
     // Playback
     /// How long one song fades into the next; 0 plays them gapless.
@@ -353,6 +359,14 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     /// Added to the levelled songs' gain, in dB.
     var levelingBoost: Double = 0
     var queueEnd: QueueEnd = .stop
+    var shuffleBy: ShuffleBy = .songs
+    /// Previous goes back to the start of a song that has played for three seconds.
+    var previousRestarts = true
+    /// Seconds the skip commands jump.
+    var skipSeconds: Double = 10
+    var countPlay: CountPlay = .start
+    /// Playback pauses when the device it plays through goes away.
+    var pauseOnDisconnect = true
     var headphoneBlend: HeadphoneBlend = .off
     /// The output device's name; empty follows the system.
     var outputDevice = ""
@@ -394,6 +408,32 @@ enum QueueEnd: String, Codable, CaseIterable, Identifiable, Sendable {
     case stop, similar
     var id: String { rawValue }
     var label: String { self == .stop ? "Stop" : "Play similar songs" }
+}
+
+/// What shuffle mixes.
+enum ShuffleBy: String, Codable, CaseIterable, Identifiable, Sendable {
+    case songs, albums
+    var id: String { rawValue }
+    var label: String { self == .songs ? "Song by song" : "Album by album" }
+}
+
+/// What opening a song in a list does.
+enum SongClick: String, Codable, CaseIterable, Identifiable, Sendable {
+    case play, next, queue
+    var id: String { rawValue }
+    var label: String { switch self { case .play: "Play it now"; case .next: "Play it next"; case .queue: "Add it to the queue" } }
+}
+
+/// When a song counts as played.
+enum CountPlay: String, Codable, CaseIterable, Identifiable, Sendable {
+    case start, seconds, half
+    var id: String { rawValue }
+    var label: String { switch self { case .start: "When it starts"; case .seconds: "After 30 seconds"; case .half: "Halfway through" } }
+
+    /// Seconds of a song `duration` long that must play first.
+    func needed(_ duration: Double) -> Double {
+        switch self { case .start: 0; case .seconds: min(30, duration * 0.9); case .half: duration / 2 }
+    }
 }
 
 /// How much each ear hears of the other side on headphones.
@@ -649,6 +689,10 @@ final class AppSettings {
         { $0.notifyOnSongChange = $1.notifyOnSongChange }, { $0.onlineLookups = $1.onlineLookups },
         { $0.crossfadeSeconds = $1.crossfadeSeconds }, { $0.crossfadeShape = $1.crossfadeShape }, { $0.crossfadeAlbums = $1.crossfadeAlbums },
         { $0.softPause = $1.softPause }, { $0.queueEnd = $1.queueEnd },
+        { $0.songClick = $1.songClick }, { $0.shuffleBy = $1.shuffleBy }, { $0.previousRestarts = $1.previousRestarts },
+        { $0.skipSeconds = $1.skipSeconds }, { $0.countPlay = $1.countPlay }, { $0.pauseOnDisconnect = $1.pauseOnDisconnect },
+        { $0.ignoreArticles = $1.ignoreArticles }, { $0.keepHistory = $1.keepHistory },
+        { $0.writeTagsToFiles = $1.writeTagsToFiles },
         { $0.sleepFade = $1.sleepFade }, { $0.sleepMinutes = $1.sleepMinutes }, { $0.showSleepButton = $1.showSleepButton },
         { $0.volumeLeveling = $1.volumeLeveling }, { $0.levelingBoost = $1.levelingBoost },
         { $0.headphoneBlend = $1.headphoneBlend }, { $0.outputDevice = $1.outputDevice },

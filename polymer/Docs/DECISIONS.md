@@ -665,3 +665,17 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
   read are gone. Reset to Defaults covers these pages and leaves Customize alone.
 - **Library window**: controls that did nothing are gone or work (cover and lyrics search). Lyrics are kept as `.lrc`
   beside the song and never replace one in the batch search. Scanning is called Options.
+
+## 2026-12-28: Overview, settings and About (owner's request)
+
+- **Library overview** is about the music first: totals that open their page, new albums, most played, songs not heard
+  for two months (or never), genres, decades, then the files and what needs fixing. Covers and songs play from it.
+  `OverviewModel` works it out once per library change (`library-overview`).
+- **Settings** gained Library and Privacy. New options, each doing something at once (`play-settings`, `library-sorting`,
+  `data-backup`): what a double click does, shuffle by albums, whether Previous restarts, skip length, pause when the output
+  goes away (on by default), when a play counts, ignoring "The", keeping and clearing the history, resetting plays, a backup.
+  Folder scanning switches show here and in the Library window; both edit the same `ScanOptions`.
+- A song counted "halfway" counts by time played, not by position, so seeking ahead adds nothing.
+- **About** holds the notices and every bundled license in full (`Attribution`; `settings-pages` checks each has its text).
+  The symbols font's own sets (Material Design Icons, Codicons, Font Awesome, Octicons) had no license file; they do now.
+  The licenses left from the removed peer-to-peer client are not listed. The notices' wording is the owner's to confirm.

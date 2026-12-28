@@ -139,7 +139,7 @@ final class Player {
     /// Starts queue entry `index`. With shuffle on, the rest of the queue is reshuffled behind it.
     func play(_ index: Int) {
         guard queue.indices.contains(index) else { return }
-        order = shuffle ? Self.shuffled(queue.indices, first: index) : Array(queue.indices)
+        order = shuffle ? SongRules.shuffled(queue, first: index, by: options.shuffleBy) : Array(queue.indices)
         orderPos = order.firstIndex(of: index) ?? 0
         start()
         engine.play()
@@ -149,11 +149,35 @@ final class Player {
         noteAudible()
     }
 
+    /// Turns shuffle on and plays `list` from a random place (by albums, from the start of one).
+    func playShuffled(_ list: [MusicTrack]) {
+        guard !list.isEmpty else { return }
+        let i = shuffleStart(list)
+        if !shuffle { toggleShuffle() }
+        play(list[i], in: list)
+    }
+
+    private func shuffleStart(_ list: [MusicTrack]) -> Int {
+        let i = Int.random(in: list.indices)
+        guard options.shuffleBy == .albums, !list[i].album.isEmpty else { return i }
+        let key = list[i].albumKey
+        return list.indices.filter { list[$0].albumKey == key }.min { MusicTrack.albumOrder(list[$0], list[$1]) } ?? i
+    }
+
+    /// Opens `track` from `list` as Settings asks: plays it there, next, or after everything queued.
+    func open(_ track: MusicTrack, in list: [MusicTrack], as click: SongClick) {
+        switch click {
+        case .play: play(track, in: list)
+        case .next: playNext([track])
+        case .queue: addToQueue([track])
+        }
+    }
+
     /// Play / pause; with nothing loaded, starts the queue (or the whole library).
     func toggle() {
         guard currentIndex != nil else {
             if queue.isEmpty { queue = library.tracks }
-            if !queue.isEmpty { play(shuffle ? Int.random(in: queue.indices) : 0) }
+            if !queue.isEmpty { play(shuffle ? shuffleStart(queue) : 0) }
             return
         }
         if isPlaying {
@@ -173,7 +197,7 @@ final class Player {
     private func countIfWaiting() {
         guard countsOnPlay, let i = currentIndex else { return }
         countsOnPlay = false
-        library.recordPlay(queue[i].id)
+        notePlay(queue[i])
         tracker?.begin(queue[i], audible: volume > 0)
     }
 
@@ -189,7 +213,7 @@ final class Player {
     /// Otherwise the track before, wrapping to the last.
     func previous() {
         guard currentIndex != nil else { return }
-        if position > 3 || (orderPos == 0 && repeatMode == .off) { seek(0); return }
+        if (options.previousRestarts && position > 3) || (orderPos == 0 && repeatMode == .off) { seek(0); return }
         orderPos = orderPos > 0 ? orderPos - 1 : order.count - 1
         start()
     }
@@ -199,6 +223,7 @@ final class Player {
         engine.stop()
         sleep.set(.off)
         countsOnPlay = false
+        uncounted = nil
         isPlaying = false
         currentIndex = nil
         position = 0
@@ -295,7 +320,7 @@ final class Player {
     func toggleShuffle() {
         shuffle.toggle()
         let c = currentIndex ?? order.first ?? 0
-        order = shuffle ? Self.shuffled(queue.indices, first: c) : Array(queue.indices)
+        order = shuffle ? SongRules.shuffled(queue, first: c, by: options.shuffleBy) : Array(queue.indices)
         orderPos = order.firstIndex(of: c) ?? 0
         requeue()
     }
@@ -318,12 +343,6 @@ final class Player {
 
     /// Tells the listen tracker whether the track is heard (playing, volume above zero).
     private func noteAudible() { tracker?.setAudible(isPlaying && volume > 0) }
-
-    static func shuffled(_ indices: Range<Int>, first: Int) -> [Int] {
-        var rest = indices.filter { $0 != first }
-        rest.shuffle()
-        return [first] + rest
-    }
 
     /// The engine's source for the song at `k` in the play order, after `previous` (the one before
     /// it unless given): the gain that levels it, and whether the album runs on from the last song.
@@ -349,10 +368,18 @@ final class Player {
         trackChanged()
         if counts { countsOnPlay = !isPlaying }
         if counts && isPlaying {
-            library.recordPlay(queue[i].id)
+            notePlay(queue[i])
             tracker?.begin(queue[i], audible: isPlaying && volume > 0)
         }
     }
+
+    /// A play of `t` began: it counts now, or once enough of the song has played.
+    private func notePlay(_ t: MusicTrack) {
+        let needed = options.countPlay.needed(t.duration)
+        if needed <= 0 { library.recordPlay(t.id); uncounted = nil } else { uncounted = (t.id, needed) }
+    }
+    /// The playing song while it has not counted yet, and the seconds it still has to play.
+    @ObservationIgnored private var uncounted: (id: UUID, left: Double)?
 
     /// After a shuffle or repeat change: same track and place, new tracks behind it.
     private func requeue() {
@@ -376,7 +403,7 @@ final class Player {
                 countsOnPlay = true
                 tracker?.begin(nil, audible: false)
             } else {
-                library.recordPlay(queue[order[orderPos]].id)
+                notePlay(queue[order[orderPos]])
                 tracker?.begin(queue[order[orderPos]], audible: isPlaying && volume > 0)
                 notifySongChange()
             }
@@ -390,7 +417,15 @@ final class Player {
         // Set only on change: each set re-evaluates the views that show it.
         // The engine counts position in the playing file's frames.
         let p = currentIndex.map { Double(s.framePosition) / Double(queue[$0].sampleRate) } ?? 0
-        if p != position { position = p; lyrics.sync(position: p) }
+        if p != position {
+            // Time that passed by playing, not by a seek or a new song.
+            if let u = uncounted, isPlaying, p > position, p - position < 2 {
+                uncounted?.left -= p - position
+                if u.left <= p - position { library.recordPlay(u.id); uncounted = nil }
+            }
+            position = p
+            lyrics.sync(position: p)
+        }
         if stopped { isPlaying = false }
         publish()
         noteAudible()
@@ -531,11 +566,22 @@ final class Player {
             guard let self else { return }
             self.devicesRevision += 1
             guard self.stream != nil else { return }
+            let devices = Platform.audioOutput.listDevices()
+            if let open = self.openDevice, !devices.contains(where: { $0.id == open }) { self.outputLost() }
             switch event {
             case .streamLost: self.openOutput()
             case .defaultOutputChanged, .devicesChanged: if self.outputDevice()?.id != self.openDevice { self.openOutput() }
             }
         }
+    }
+
+    /// The device playing went away (headphones unplugged): pause rather than carry on through another.
+    func outputLost() {
+        guard options.pausesOnLoss, isPlaying else { return }
+        engine.pause(fadingOver: 0)
+        isPlaying = false
+        noteAudible()
+        publish()
     }
 
     /// The device sound goes to: the chosen one when it is there, else the system's.

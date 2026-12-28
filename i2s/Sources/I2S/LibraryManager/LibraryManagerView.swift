@@ -26,13 +26,19 @@ struct LibraryManagerView: View {
     static let size = Size(width: 900, height: 640)
     static let minSize = Size(width: 820, height: 560)
     let manager: LibraryManager
+    let player: Player
+    let browser: Browser
+    let fonts: UIFonts
     var settings: AppSettings? = nil
     @State private var section: LibraryManagerSection
     @State private var pendingRemoval: LibraryFolder?
     @Environment(\.skin) private var skin
 
-    init(manager: LibraryManager, settings: AppSettings? = nil, section: LibraryManagerSection = .overview) {
+    init(manager: LibraryManager, player: Player, browser: Browser, fonts: UIFonts, settings: AppSettings? = nil, section: LibraryManagerSection = .overview) {
         self.manager = manager
+        self.player = player
+        self.browser = browser
+        self.fonts = fonts
         self.settings = settings
         _section = State(initialValue: section)
     }
@@ -55,9 +61,9 @@ struct LibraryManagerView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 22) { page }
+                        VStack(alignment: .leading, spacing: section == .overview ? 30 : 22) { page }
                             .padding(24)
-                            .frame(maxWidth: 720, alignment: .leading)
+                            .frame(maxWidth: section == .overview ? 1000 : 720, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .clipped()
@@ -124,7 +130,7 @@ struct LibraryManagerView: View {
     @ViewBuilder
     private var page: some View {
         switch section {
-        case .overview: OverviewPage(manager: manager) { section = $0 }
+        case .overview: OverviewPage(manager: manager, player: player, browser: browser, type: PanelType(fonts: fonts)) { section = $0 }
         case .folders: FoldersPage(folders: manager.folders) { pendingRemoval = $0 }
         case .metadata: EmptyView()
         case .missing: MissingPage(folders: manager.folders)
@@ -170,122 +176,8 @@ private struct StatusBlock: View {
     }
 }
 
-// MARK: - Overview
-
-private struct OverviewPage: View {
-    let manager: LibraryManager
-    var show: (LibraryManagerSection) -> Void
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        let folders = manager.folders, library = manager.library
-        let tracks = library.tracks
-        ManagerHeader(title: "Overview", subtitle: "What is in your library, and what could use a look.")
-        if folders.folders.isEmpty { FirstFoldersCard(folders: folders) }
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                ManagerStatTile(label: "tracks", value: Format.grouped(tracks.count))
-                ManagerStatTile(label: "albums", value: Format.grouped(library.albums.count))
-                ManagerStatTile(label: "artists", value: Format.grouped(library.artists.count))
-                ManagerStatTile(label: "total length", value: Self.longDuration(library.totalDuration))
-            }
-            ManagerNote(text: (folders.libraryBytes > 0 ? "\(LibraryFormat.bytes(folders.libraryBytes)) on disk · " : "") + "\(Format.grouped(hiRes(tracks))) hi-res · \(Format.grouped(library.likedCount)) liked", size: 11.5)
-                .accessibilityIdentifier("library-totals")
-        }
-        SettingsCard(title: "Formats") { FormatBreakdown(tracks: tracks) }
-        if !tracks.isEmpty { Attention(manager: manager, show: show) }
-        SettingsCard(title: "Last scan") {
-            Group {
-                if let r = folders.lastReport {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(Self.changes(r)).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
-                        ManagerNote(text: "\(LibraryFormat.ago(r.finished).capitalizedFirst) · \(LibraryFormat.count(r.foldersScanned, "folder")) · \(LibraryFormat.count(r.filesSeen, "file")) in \(Format.decimal(r.seconds, places: 1)) s", size: 11)
-                    }
-                    .accessibilityIdentifier("library-last-scan")
-                } else {
-                    ManagerNote(text: "No scans yet.", size: 11)
-                }
-            }
-            .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-        }
-    }
-
-    private func hiRes(_ tracks: [MusicTrack]) -> Int { tracks.reduce(0) { $0 + ($1.bitDepth > 16 || $1.sampleRate > 48_000 ? 1 : 0) } }
-
-    /// "3 added, 1 missing", or that nothing changed.
-    static func changes(_ r: ScanReport) -> String {
-        let parts = [(r.added, "added"), (r.refreshed, "read again"), (r.relinked, "moved"), (r.missing, "missing"), (r.removed, "removed"),
-                     (r.offline, r.offline == 1 ? "folder offline" : "folders offline")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
-        return parts.isEmpty ? "Nothing changed" : parts.joined(separator: ", ")
-    }
-
-    /// meimei LibraryHeaderView.longDuration: "3 hr 12 min", "45 min".
-    static func longDuration(_ seconds: Double) -> String {
-        let minutes = Int(seconds / 60)
-        let h = minutes / 60, m = minutes % 60
-        if h >= 24 { return "\(h / 24) d \(h % 24) hr" }
-        return h > 0 ? "\(h) hr \(m) min" : "\(m) min"
-    }
-}
-
-/// What could use a look, each a click to where it is put right; one quiet line when nothing does.
-private struct Attention: View {
-    let manager: LibraryManager
-    var show: (LibraryManagerSection) -> Void
-
-    private struct Item: Identifiable { var id: String, text: String, section: LibraryManagerSection }
-
-    var body: some View {
-        let items = items
-        SettingsCard(title: "Needs a look") {
-            if items.isEmpty {
-                ManagerNote(text: "Everything is in order.", size: 11.5).padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            }
-            ForEach(items) { item in
-                AttentionRow(text: item.text, id: item.id) { show(item.section) }
-            }
-        }
-        .accessibilityIdentifier("library-attention")
-    }
-
-    private var items: [Item] {
-        let library = manager.library, missing = manager.folders.missingIDs.count
-        let coverless = library.albums.filter { $0.coverKey == nil }.count
-        let loose = library.tracks.reduce(0) { $0 + ($1.album.isEmpty ? 1 : 0) }
-        let unreadable = library.lastScan?.unreadable.count ?? 0
-        return [
-            missing > 0 ? Item(id: "missing", text: "\(LibraryFormat.count(missing, "file")) missing", section: .missing) : nil,
-            unreadable > 0 ? Item(id: "unreadable", text: "\(LibraryFormat.count(unreadable, "file")) that can't be read", section: .missing) : nil,
-            coverless > 0 ? Item(id: "covers", text: "\(LibraryFormat.count(coverless, "album")) without a cover", section: .metadata) : nil,
-            loose > 0 ? Item(id: "albums", text: "\(LibraryFormat.count(loose, "track")) without an album", section: .metadata) : nil,
-        ].compactMap { $0 }
-    }
-}
-
-private struct AttentionRow: View {
-    let text: String
-    let id: String
-    let action: @MainActor () -> Void
-    @State private var hovering = false
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(text).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
-                Spacer()
-                Text(Glyph.role("chevron.right")).font(SettingsType.icon(10)).foregroundStyle(hovering ? skin.textPrimary : skin.textTertiary)
-            }
-            .frame(height: 32)
-            .contentShape(Rectangle())
-        }
-        .onHover { hovering = $0 }
-        .accessibilityIdentifier("library-attention-" + id)
-    }
-}
-
 /// For a library with no folders yet: add some, or adopt the ones its tracks already come from.
-private struct FirstFoldersCard: View {
+struct FirstFoldersCard: View {
     let folders: LibraryFolders
 
     var body: some View {
@@ -304,52 +196,6 @@ private struct FirstFoldersCard: View {
             }
             .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
         }
-    }
-}
-
-/// The library's file formats: one bar shared out between them, and the counts.
-private struct FormatBreakdown: View {
-    let tracks: [MusicTrack]
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        var byFormat: [String: Int] = [:]
-        for t in tracks { byFormat[t.format, default: 0] += 1 }
-        let counts = byFormat.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-        let total = Double(max(1, tracks.count))
-        return Group {
-            if counts.isEmpty {
-                ManagerNote(text: "No tracks yet.", size: 11)
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    GeometryReader { geo in
-                        HStack(spacing: 2) {
-                            ForEach(0..<counts.count) { i in
-                                Self.tint(i, skin).frame(width: max(3, (geo.size.width - Double(2 * (counts.count - 1))) * Double(counts[i].value) / total))
-                            }
-                        }
-                    }
-                    .frame(height: 8)
-                    .clipShape(Capsule())
-                    HStack(spacing: 20) {
-                        ForEach(0..<counts.count) { i in
-                            HStack(spacing: 7) {
-                                Circle().foregroundStyle(Self.tint(i, skin)).frame(width: 7, height: 7)
-                                Text(counts[i].key.isEmpty ? "Other" : counts[i].key).styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textPrimary)
-                                Text(Format.grouped(counts[i].value)).styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textTertiary)
-                            }
-                            .accessibilityIdentifier("library-format-\(counts[i].key.lowercased())")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-    }
-
-    /// The accent for the most used, quieter with each after it.
-    private static func tint(_ i: Int, _ skin: Skin) -> Color {
-        i == 0 ? skin.accent : skin.textPrimary.opacity([0.5, 0.34, 0.24, 0.17][min(i - 1, 3)])
     }
 }
 

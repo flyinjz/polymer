@@ -31,6 +31,7 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
 cp "$BIN" "$CONTENTS/MacOS/I2S"
 cp -R "$ROOT/Resources/Fonts" "$CONTENTS/Resources/Fonts"
+cp "$ROOT/Resources/AppIcon.png" "$CONTENTS/Resources/AppIcon.png"
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 fi
@@ -61,7 +62,7 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>i2s</string>
+	<string>© 2026 pgr. All rights reserved.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
 	<key>LSMultipleInstancesProhibited</key>

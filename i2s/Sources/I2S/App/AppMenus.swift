@@ -182,10 +182,7 @@ struct AppActions: Equatable {
             .action("Open", icon: "arrow.up.forward") { browser.open(section) },
             .action("Play", icon: "play.fill") { let r = rows(); if let f = r.first { player.play(f, in: r) } },
             .action("Shuffle", icon: "shuffle") {
-                let r = rows()
-                guard let pick = r.randomElement() else { return }
-                if !player.shuffle { player.toggleShuffle() }
-                player.play(pick, in: r)
+                player.playShuffled(rows())
             },
         ]
         if case .playlist(let id) = section, let p = library.playlist(id) {

@@ -8,10 +8,10 @@ enum AppWindows {
     static let equalizer = "equalizer", mini = "mini", settings = "settings", library = "library"
 
     /// The Library window (title bar's library icon, ⇧⌘L): folders, scanning, missing files, metadata, upkeep.
-    static func libraryWindow(_ manager: LibraryManager, settings: AppSettings, themes: ThemeManager, fonts: UIFonts, customize: CustomizeStore) -> Window {
+    static func libraryWindow(_ manager: LibraryManager, player: Player, browser: Browser, settings: AppSettings, themes: ThemeManager, fonts: UIFonts, customize: CustomizeStore) -> Window {
         Window("Library", id: library, defaultSize: LibraryManagerView.size, minSize: LibraryManagerView.minSize,
                titleBarHidden: true, windowButtonsHidden: true, cornerStyle: .square) {
-            WindowRoot(customize: customize, fonts: fonts, themes: themes) { LibraryManagerView(manager: manager, settings: settings) }
+            WindowRoot(customize: customize, fonts: fonts, themes: themes) { LibraryManagerView(manager: manager, player: player, browser: browser, fonts: fonts, settings: settings) }
         }
     }
 

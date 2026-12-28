@@ -13,6 +13,9 @@ enum PlayerFeatureSelfTests {
             AppSelfTest("play-queue-end", description: "Similar songs carry on; Play after the end starts the queue again; plays are counted once") { queueEnd() },
             AppSelfTest("play-session", description: "The queue, place, level and page come back paused; removed songs drop out; damaged files are ignored") { session() },
             AppSelfTest("play-commands", description: "Space plays but types in a text field; skip, mute; the sleep button and its menu") { commands(fonts) },
+            AppSelfTest("play-settings", description: "Shuffle by albums, Previous, skip length, when a play counts, double clicks, unplugging") { choices() },
+            AppSelfTest("library-sorting", description: "The, A and An are skipped in sorting when asked, and only then") { sorting() },
+            AppSelfTest("data-backup", description: "A backup holds the data files and the history, never replaces another; the history clears and pauses") { backup() },
             AppSelfTest("play-lyrics-finder", description: "Finds missing lyrics, keeps .lrc files, passes over plain ones when asked, never replaces a file") { finder() },
         ]
     }
@@ -28,6 +31,132 @@ enum PlayerFeatureSelfTests {
         var t = 0.0
         while player.currentIndex == from, t < limit, player.isPlaying { _ = player.renderForTest(frames: 960); t += 0.02 }
         return t
+    }
+
+    @MainActor static func choices() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let (lib, player) = made(seconds: 10)
+        var d = AppSettingsData()
+        func set(_ edit: (inout AppSettingsData) -> Void) { edit(&d); player.apply(PlayerOptions(d)) }
+        func pass(_ seconds: Double) { for _ in 0..<Int((seconds * 50).rounded()) { _ = player.renderForTest(frames: 960) } }
+        // Albums stay whole and in order; the song chosen leads, what came before it on its album comes last.
+        let big = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6)).tracks
+        let mixed = big.shuffled(), first = mixed.firstIndex { $0.trackNumber == 3 }!
+        let order = SongRules.shuffled(mixed, first: first, by: .albums).map { mixed[$0] }
+        p.expect(Set(order.map(\.id)).count == big.count && order[0].id == mixed[first].id, "not every song once, the chosen one first")
+        p.expect(order.prefix(4).compactMap(\.trackNumber) == [3, 4, 5, 6] && order.suffix(2).compactMap(\.trackNumber) == [1, 2], "the chosen album is broken up")
+        let middle = Array(order.dropFirst(4).dropLast(2))
+        p.expect(stride(from: 0, to: middle.count, by: 6).allSatisfy { i in
+            Set(middle[i..<i + 6].map(\.albumKey)).count == 1 && middle[i..<i + 6].compactMap(\.trackNumber) == [1, 2, 3, 4, 5, 6]
+        }, "an album is not whole or out of order")
+        set { $0.shuffleBy = .albums }
+        player.playShuffled(lib.tracks)
+        p.expect(player.shuffle && player.current?.trackNumber == 1, "shuffling albums starts inside one")
+        player.toggleShuffle()
+        // Previous: back to the start, or straight to the song before.
+        player.play(1); player.seek(5); pass(0.1)
+        player.previous()
+        p.expect(player.currentIndex == 1 && player.position < 0.5, "Previous did not restart the song")
+        set { $0.previousRestarts = false }
+        player.seek(5); pass(0.1); player.previous()
+        p.expect(player.currentIndex == 0, "Previous did not go to the song before")
+        // The skip commands take the length from Settings.
+        let commands = CommandRegistry()
+        PlayerCommands.register(in: commands, player: player)
+        set { $0.skipSeconds = 5 }
+        player.play(0); player.seek(1)
+        _ = commands.execute("playback.skipForward")
+        p.expect(abs(player.position - 6) < 0.1, "skipped to \(player.position), want 6")
+        // Plays: halfway through, by listening, not by seeking; a skipped song does not count.
+        set { $0.countPlay = .half }
+        let ids = lib.tracks.map(\.id)
+        func plays(_ i: Int) -> Int { lib.track(id: ids[i])?.plays ?? -1 }
+        player.play(lib.tracks[2], in: lib.tracks)
+        let before = plays(2)
+        pass(1); player.seek(8); pass(1)
+        p.expect(plays(2) == before, "seeking ahead counted as listening")
+        player.seek(0); pass(3.5)
+        p.expect(plays(2) == before + 1, "half the song did not count: \(plays(2) - before)")
+        pass(2)
+        p.expect(plays(2) == before + 1, "one listen counted twice")
+        let next = plays(3)
+        player.next(); pass(1); player.next()
+        p.expect(plays(3) == next, "a skipped song counted")
+        p.expect(CountPlay.seconds.needed(200) == 30 && CountPlay.seconds.needed(20) == 18 && CountPlay.start.needed(200) == 0, "lengths")
+        // A double click queues instead of playing.
+        set { $0.countPlay = .start }
+        player.play(lib.tracks[0], in: Array(lib.tracks.prefix(2)))
+        player.open(lib.tracks[3], in: lib.tracks, as: .next)
+        p.expect(player.currentIndex == 0 && player.upNext.first?.id == ids[3], "Play it next: \(player.upNext.map(\.title))")
+        player.open(lib.tracks[2], in: lib.tracks, as: .queue)
+        p.expect(player.upNext.last?.id == ids[2] && player.isPlaying, "Add it to the queue: \(player.upNext.map(\.title))")
+        // Headphones unplugged: paused, or left playing when asked.
+        set { $0.pauseOnDisconnect = false }
+        player.outputLost()
+        p.expect(player.isPlaying, "paused though switched off")
+        set { $0.pauseOnDisconnect = true }
+        pass(0.5)
+        let place = player.position
+        player.outputLost()
+        p.expect(!player.isPlaying && player.renderForTest(frames: 960) == 0, "still playing after the device went away")
+        player.toggle(); pass(0.2)
+        p.expect(player.isPlaying && player.position > place, "does not carry on afterwards")
+        return p.list
+    }
+
+    @MainActor static func sorting() -> [String] {
+        var p = MusicSelfTests.Problems()
+        defer { SortNames.ignoresArticles = false }
+        func song(_ title: String, _ artist: String) -> FixtureTrack { FixtureTrack(artist: artist, album: "Record", title: title, number: 1) }
+        let lib = ScratchLibrary.musicLibrary([song("Z", "The Alphas"), song("A Kind", "Betas"), song("M", "Theory"), song("B", "The"), song("C", "An Echo")])
+        p.expect(lib.artists.map(\.name) == ["An Echo", "Betas", "The", "The Alphas", "Theory"], "as written: \(lib.artists.map(\.name))")
+        SortNames.ignoresArticles = true
+        lib.resort()
+        p.expect(lib.artists.map(\.name) == ["The Alphas", "Betas", "An Echo", "The", "Theory"], "without articles: \(lib.artists.map(\.name))")
+        p.expect(lib.tracks.map(\.displayArtist) == ["The Alphas", "Betas", "An Echo", "The", "Theory"], "songs follow: \(lib.tracks.map(\.displayArtist))")
+        p.expect(MusicSort.title.sorted(lib.tracks).map(\.title) == ["B", "C", "A Kind", "M", "Z"], "titles: \(MusicSort.title.sorted(lib.tracks).map(\.title))")
+        return p.list
+    }
+
+    @MainActor static func backup() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let fs = InMemoryFileSystem()
+        do {
+            try fs.createDirectory("/data/History"); try fs.createDirectory("/data/artwork"); try fs.createDirectory("/out")
+            for name in ["library.json", "settings.json", "History/listens.jsonl", "artwork/a.png"] { try fs.write(Array(name.utf8), to: "/data/" + name) }
+            let one = try DataBackup.write(from: "/data", into: "/out", day: "2026-12-28", files: fs)
+            let two = try DataBackup.write(from: "/data", into: "/out", day: "2026-12-28", files: fs)
+            p.expect(one == "/out/i2s backup 2026-12-28" && two == "/out/i2s backup 2026-12-28 (2)", "names: \(one), \(two)")
+            p.expect((try? fs.read(one + "/History/listens.jsonl")) == Array("History/listens.jsonl".utf8) && fs.exists(one + "/library.json")
+                     && !fs.exists(one + "/artwork"), "contents: \((try? fs.list(one)) ?? [])")
+        } catch { p.expect(false, "\(error)") }
+        // The history: cleared it is empty on disk too and takes new listens; switched off nothing is added.
+        let now = MusicLibrary.now(), track = ScratchTracks.track(title: "t", artist: "a", album: "A")
+        func listen(_ log: ListenLog, _ at: Double) throws {
+            let start = now.addingTimeInterval(at)
+            try log.append(Listen(id: UUID(), trackID: track.id, trackKey: Listen.key(for: track), title: "t", artist: "a", album: "A", albumArtist: "",
+                                  trackDuration: 240, startedAt: start, endedAt: start.addingTimeInterval(240), heardSeconds: 240, device: log.identity.device),
+                           now: start.addingTimeInterval(240))
+        }
+        do {
+            let log = try ListenLog(dir: "/h", files: fs, now: now)
+            try listen(log, 10)
+            log.clear()
+            let empty = try ListenLog(dir: "/h", files: fs, now: now.addingTimeInterval(600))
+            p.expect(log.listens.isEmpty && empty.listens.isEmpty, "not empty after clearing")
+            try listen(log, 300)
+            let later = try ListenLog(dir: "/h", files: fs, now: now.addingTimeInterval(600))
+            p.expect(later.listens.count == 1, "a cleared history takes no new listens")
+        } catch { p.expect(false, "history: \(error)") }
+        let history = ListenHistory(preview: [], device: UUID()), tracker = ListenTracker(history: history)
+        var clock = 0.0
+        tracker.uptime = { clock }
+        func hear() { tracker.begin(track, audible: true); clock += 300; tracker.finish() }
+        hear()
+        history.records = false
+        hear()
+        p.expect(history.listens.count == 1, "kept \(history.listens.count) listens, want the one before it was switched off")
+        return p.list
     }
 
     @MainActor static func crossfade() -> [String] {

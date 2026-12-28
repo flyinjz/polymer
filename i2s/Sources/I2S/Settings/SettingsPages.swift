@@ -15,15 +15,14 @@ struct GeneralPage: View {
                 r.toggle("Open the last page", "Otherwise i2s opens on all your songs.", \.rememberLastView)
             }
             SettingsCard(title: "Songs") {
+                r.choice("Double-clicking a song", "Return does the same, and so does one click when Play on single click is on.", SongClick.allCases, \.songClick,
+                         label: \.label)
+                SettingsRowDivider()
                 r.toggle("Play on single click", nil, \.playOnSingleClick)
                 SettingsRowDivider()
                 r.toggle("Confirm before removing songs from the library", nil, \.confirmBeforeRemovingFromLibrary)
                 SettingsRowDivider()
                 r.toggle("Notify when the song changes", nil, \.notifyOnSongChange)
-            }
-            SettingsCard(title: "Online") {
-                r.toggle("Allow online lookups", "Lyrics from LRCLIB and lyrics.ovh, covers from the iTunes Store. Only when you ask, and only the song's names are sent.",
-                         \.onlineLookups)
             }
         }
     }
@@ -51,6 +50,13 @@ struct PlaybackPage: View {
                 r.toggle("Fade when pausing", "A quarter of a second out, and back in when you play.", \.softPause)
                 SettingsRowDivider()
                 r.choice("After the last song", nil, QueueEnd.allCases, \.queueEnd, label: \.label)
+            }
+            SettingsCard(title: "Buttons") {
+                r.choice("Shuffle", "Album by album plays each album whole and in order, and mixes which one comes next.", ShuffleBy.allCases, \.shuffleBy, label: \.label)
+                SettingsRowDivider()
+                r.toggle("Previous restarts the song first", "Once a song has played for three seconds. Off always goes to the song before.", \.previousRestarts)
+                SettingsRowDivider()
+                r.choice("Skip forward and back by", "The keys are listed under Shortcuts.", [5, 10, 15, 30, 60], \.skipSeconds) { "\(Int($0)) seconds" }
             }
             SettingsCard(title: "Volume leveling") {
                 r.choice("Play at the same loudness", "Uses the ReplayGain values in your files' tags. Songs without them play as they are.",
@@ -126,6 +132,8 @@ struct SoundPage: View {
                 }
                 if let error = player?.error { SettingsNote(text: "No sound: \(error)", top: 2) }
                 SettingsRowDivider()
+                r.toggle("Pause when headphones are unplugged", "Also when any other device i2s plays through goes away, so nothing blares from the speakers.", \.pauseOnDisconnect)
+                SettingsRowDivider()
                 r.choice("Headphone blend", "Lets each ear hear a little of the other side, as with speakers. Turn it off for speakers.",
                          HeadphoneBlend.allCases, \.headphoneBlend, label: \.label)
             }
@@ -181,15 +189,89 @@ struct ShortcutsPage: View {
     }
 }
 
-/// The version, where the data lives, what leaves the computer.
-struct AboutPage: View {
-    let library: MusicLibrary?
+/// The folders, how they are kept up to date, sorting, plays. Folders and scanning are the Library window's own
+/// options, shown here too because this is where people look for them.
+struct LibrarySettingsPage: View {
+    let settings: AppSettings
+    let manager: LibraryManager?
     @Environment(\.skin) private var skin
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        let r = SettingsRows(settings: settings)
         VStack(alignment: .leading, spacing: 22) {
-            SettingsCard(title: "This app") {
-                line("Version", AppInfo.version, id: "version")
+            if let manager { folders(manager) }
+            SettingsCard(title: "Sorting") {
+                r.toggle("Ignore “The” when sorting", "Files The Beatles under B. A and An are skipped too.", \.ignoreArticles)
+            }
+            SettingsCard(title: "Plays") {
+                r.choice("Count a song as played", "Decides what Most Played, Recently Played and smart playlists see.", CountPlay.allCases, \.countPlay, label: \.label)
+            }
+            SettingsCard(title: "Changes you make") {
+                r.toggle("Write changes into the files", "Edited titles, covers and other tags are saved in the audio files, so other players see them.", \.writeTagsToFiles)
+            }
+        }
+    }
+
+    private func folders(_ manager: LibraryManager) -> some View {
+        let f = manager.folders
+        func bind(_ key: WritableKeyPath<ScanOptions, Bool>) -> Binding<Bool> {
+            Binding(get: { f.options[keyPath: key] }, set: { f.options[keyPath: key] = $0 })
+        }
+        func open(_ section: String) { manager.show(section); openWindow(id: AppWindows.library) }
+        return SettingsCard(title: "Music folders") {
+            HStack(spacing: 10) {
+                Text(f.folders.isEmpty ? "No folders added yet" : f.folders.map(\.name).joined(separator: ", "))
+                    .styledFont(SettingsType.font(12)).foregroundStyle(f.folders.isEmpty ? skin.textTertiary : skin.textPrimary).lineLimit(1)
+                Spacer(minLength: 10)
+                PillButton(title: "Manage Folders", compact: true, id: "library-manage") { open("folders") }
+            }
+            .frame(minHeight: SettingsType.rowHeight)
+            SettingsRowDivider()
+            SettingsToggleRow(title: "Look for new music when i2s opens", isOn: bind(\.scanOnLaunch), reset: { f.options.scanOnLaunch = true })
+            SettingsRowDivider()
+            SettingsToggleRow(title: "Notice changes as they happen", subtitle: "Watches your folders while i2s is open.", isOn: bind(\.watchFolders),
+                              reset: { f.options.watchFolders = true })
+        }
+    }
+}
+
+/// What the Privacy page can erase.
+enum ErasedData: String, Sendable { case history, plays }
+
+/// Lookups, the listening history, the data folder and a copy of it.
+struct PrivacyPage: View {
+    let settings: AppSettings
+    let library: MusicLibrary?
+    let history: ListenHistory?
+    @State private var saved: String?
+    @State private var problem: String?
+    @Environment(\.skin) private var skin
+    @Environment(\.appUI) private var ui
+
+    var body: some View {
+        let r = SettingsRows(settings: settings)
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsCard(title: "Online") {
+                Text("Your library, plays and settings stay on this computer. i2s goes online only when you ask for lyrics or a cover, and then sends the song's title, artist, album and length.")
+                    .styledFont(SettingsType.font(12)).foregroundStyle(skin.textSecondary)
+                    .padding(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+                    .accessibilityIdentifier("settings-privacy")
+                SettingsRowDivider()
+                r.toggle("Allow online lookups", "Lyrics from LRCLIB and lyrics.ovh, covers from the iTunes Store. Off, i2s never goes online.", \.onlineLookups)
+            }
+            SettingsCard(title: "What i2s remembers") {
+                r.toggle("Keep a listening history", "Feeds your Profile page. Off keeps what is there and adds nothing.", \.keepHistory)
+                if let history {
+                    SettingsRowDivider()
+                    row(history.listens.isEmpty ? "The history is empty" : "\(Format.grouped(history.listens.count)) listens in the history") {
+                        PillButton(title: "Clear History", compact: true, enabled: !history.listens.isEmpty, id: "clear-history") { ui?.erasing = .history }
+                    }
+                }
+                if let library {
+                    SettingsRowDivider()
+                    row("Play counts of your songs") { PillButton(title: "Reset Plays", compact: true, id: "clear-plays") { ui?.erasing = .plays } }
+                }
             }
             if let library {
                 SettingsCard(title: "Your data") {
@@ -202,29 +284,66 @@ struct AboutPage: View {
                         PillButton(title: "Show", compact: true, id: "about-data") { Platform.workspace.reveal(library.dataFolder) }
                     }
                     .padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    SettingsRowDivider()
+                    HStack(spacing: 6) {
+                        Text(problem ?? saved.map { "Saved as " + Path.fileName($0) } ?? "Back up").styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1)
+                        HelpMark("Copies the library, playlists, plays, themes and settings to a folder you choose, not the music. To go back, quit i2s and put the files into the folder above.")
+                        Spacer(minLength: 10)
+                        if let saved { PillButton(title: "Show", compact: true, id: "backup-show") { Platform.workspace.reveal(saved) } }
+                        PillButton(title: "Back Up…", compact: true, id: "backup") { backUp(library) }
+                    }
+                    .frame(minHeight: SettingsType.rowHeight)
                 }
-            }
-            SettingsCard(title: "Privacy") {
-                Text("Your library, plays and settings stay on this computer. i2s goes online only when you ask for lyrics or a cover, and then sends the song's title, artist, album and length.")
-                    .styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textSecondary)
-                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .accessibilityIdentifier("settings-privacy")
             }
         }
     }
 
-    private func line(_ title: String, _ value: String, id: String) -> some View {
-        HStack {
-            Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
-            Spacer()
-            Text(value).styledFont(SettingsType.font(12)).foregroundStyle(skin.textSecondary)
+    private func row<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 10) {
+            Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1)
+            Spacer(minLength: 10)
+            trailing()
         }
-        .frame(minHeight: 30)
-        .accessibilityIdentifier("settings-about-" + id)
+        .frame(minHeight: SettingsType.rowHeight)
+    }
+
+    private func backUp(_ library: MusicLibrary) {
+        let settings = settings
+        Platform.fileDialogs.openFolder(FileDialogOptions(title: "Back Up To")) { folder in
+            guard let folder else { return }
+            // What is waiting to be written goes first, so the copy is current.
+            library.saveNow()
+            settings.saveNow()
+            do {
+                saved = try DataBackup.write(from: library.dataFolder, into: folder, day: DateFormat("yyyy-MM-dd").string(from: MusicLibrary.now(), in: Calendar.local),
+                                             files: library.files)
+                problem = nil
+            } catch let error as FileError {
+                saved = nil
+                problem = "Not saved: \(error.message)"
+            } catch {
+                saved = nil
+                problem = "Not saved"
+            }
+        }
     }
 }
 
-enum AppInfo {
-    /// Kept in step with `Tools/build_app.sh`.
-    static let version = "0.2.0"
+extension View {
+    /// The questions before anything is erased, over the whole Settings window.
+    @MainActor func privacySheets(_ ui: AppUI, library: MusicLibrary?, history: ListenHistory?, skin: Skin) -> some View {
+        let what = ui.erasing
+        return environment(\.appUI, ui)
+            .polymerSheet(isPresented: Binding(get: { ui.erasing != nil }, set: { if !$0 { ui.erasing = nil } }),
+                          title: what == .plays ? "Reset every play count?" : "Clear the listening history?", width: 440, buttons: [
+                            SheetButton("Cancel", role: .cancel),
+                            SheetButton(what == .plays ? "Reset All Plays" : "Erase History", role: .destructive) {
+                                if what == .plays { library?.clearPlays() } else { history?.clear() }
+                            },
+                          ]) {
+                Text(what == .plays ? "Most Played, Recently Played and On repeat start over. Likes, playlists and the listening history stay. This can’t be undone."
+                     : "Your Profile page starts over. Play counts, likes and playlists stay. This can’t be undone.")
+                    .styledFont(SettingsType.font(12)).foregroundStyle(skin.textSecondary)
+            }
+    }
 }

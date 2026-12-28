@@ -158,6 +158,12 @@ final class ListenLog: @unchecked Sendable {
         needsNewline = data.last.map { $0 != 0x0A } ?? false
     }
 
+    /// Removes every listen from the file. The account stays.
+    func clear() {
+        try? files.writeAtomically([], to: file)
+        verify(now: identity.created)
+    }
+
     /// Appends one listen. Refuses listens that can't be real, and any listen at all while the
     /// clock reads earlier than the latest one.
     @discardableResult

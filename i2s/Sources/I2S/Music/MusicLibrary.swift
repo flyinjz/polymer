@@ -462,6 +462,16 @@ final class MusicLibrary {
         save()
     }
 
+    /// Sorts the library again (Settings changed how names sort).
+    func resort() { if !tracks.isEmpty { install(MusicLibraryContents.make(tracks)) } }
+
+    /// Every song's plays and last play forgotten; likes and playlists stay.
+    func clearPlays() {
+        var list = tracks
+        for i in list.indices { list[i].plays = 0; list[i].lastPlayed = nil }
+        replaceTracks(list)
+    }
+
     /// Points tracks at files found elsewhere (Locate…); they stop being missing.
     func relink(_ moves: [UUID: String]) {
         var list = tracks
@@ -724,7 +734,7 @@ struct MusicLibraryContents: Sendable {
             return t == .equal ? Collation.compare($0.artist, $1.artist) == .less : t == .less
         }
         c.artists = byArtist.map { MusicArtist(name: mostCommon($0.value.names), albumCount: $0.value.albums.count, trackCount: $0.value.tracks, coverKey: $0.value.cover) }
-            .sorted { Collation.compare($0.name, $1.name) == .less }
+            .sorted { SortNames.compare($0.name, $1.name) == .less }
         return c
     }
 

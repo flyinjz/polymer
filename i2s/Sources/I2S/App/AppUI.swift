@@ -8,6 +8,8 @@ import Polymer
 final class AppUI {
     var paletteOpen = false
     var settingsSection: SettingsSection = .general
+    /// What the Privacy page is about to erase, while it asks.
+    var erasing: ErasedData?
     /// The palette's search and results; kept between openings with its library index.
     let palette = PaletteModel()
     /// The main window's `openWindow`, for commands (they run outside any view).

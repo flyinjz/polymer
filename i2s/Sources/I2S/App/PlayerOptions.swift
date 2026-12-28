@@ -18,6 +18,14 @@ struct PlayerOptions: Equatable {
     /// The output device's name; empty is the system's.
     var device = ""
     var notifies = false
+    var shuffleBy = ShuffleBy.songs
+    /// Previous restarts a song that has played for three seconds.
+    var previousRestarts = true
+    /// Seconds the skip commands jump.
+    var skip = 10.0
+    var countPlay = CountPlay.start
+    /// Pause when the output device goes away.
+    var pausesOnLoss = false
 
     static let crossfadeLimit = 12.0
 
@@ -34,6 +42,11 @@ struct PlayerOptions: Equatable {
         blend = d.headphoneBlend
         device = d.outputDevice
         notifies = d.notifyOnSongChange
+        shuffleBy = d.shuffleBy
+        previousRestarts = d.previousRestarts
+        skip = min(max(1, d.skipSeconds), 120)
+        countPlay = d.countPlay
+        pausesOnLoss = d.pauseOnDisconnect
     }
 }
 
@@ -53,6 +66,28 @@ enum SongRules {
               next.album == last.album, next.displayArtist == last.displayArtist else { return false }
         let discA = last.discNumber ?? 1, discB = next.discNumber ?? 1
         return discA == discB ? b == a + 1 : discB == discA + 1 && b == 1
+    }
+
+    /// The order `queue` plays in, shuffled, with `first` leading. By albums: each album whole and in its
+    /// own order, `first`'s album from there on, and what came before `first` on it last of all.
+    static func shuffled(_ queue: [MusicTrack], first: Int, by: ShuffleBy) -> [Int] {
+        guard by == .albums, queue.indices.contains(first) else {
+            var rest = queue.indices.filter { $0 != first }
+            rest.shuffle()
+            return [first] + rest
+        }
+        var albums: [String: [Int]] = [:], keys: [String] = []
+        for (i, t) in queue.enumerated() {
+            let key = t.album.isEmpty ? t.id.uuidString : t.albumKey
+            if albums[key] == nil { keys.append(key) }
+            albums[key, default: []].append(i)
+        }
+        for key in keys { albums[key]!.sort { queue[$0].id == queue[$1].id ? $0 < $1 : MusicTrack.albumOrder(queue[$0], queue[$1]) } }
+        let own = keys.first { albums[$0]!.contains(first) }!
+        let mine = albums[own]!, at = mine.firstIndex(of: first)!
+        keys.removeAll { $0 == own }
+        keys.shuffle()
+        return Array(mine[at...]) + keys.flatMap { albums[$0]! } + Array(mine[..<at])
     }
 
     /// Songs that go with `song`: by genre, artist and years, some chance in the order, at most three

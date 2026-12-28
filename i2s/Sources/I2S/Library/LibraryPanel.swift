@@ -179,10 +179,7 @@ struct LibraryPanel: View {
                         .help("Group the table")
                 }
                 toolButton(PanelGlyph.shuffle, labels ? "Shuffle" : nil, type, data, enabled: !empty) {
-                    let rows = Self.playable(browser)
-                    guard let pick = rows.randomElement() else { return }
-                    if !player.shuffle { player.toggleShuffle() }
-                    player.play(pick, in: rows)
+                    player.playShuffled(Self.playable(browser))
                 }
                 .help("Shuffle")
                 toolButton(PanelGlyph.play, labels ? "Play" : nil, type, data, accent: data.buttonAccentPrimary, padding: 12, enabled: !empty) {
