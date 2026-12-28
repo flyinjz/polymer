@@ -53,12 +53,14 @@ PY
 
 # The phone screens, drawn headless by the iOS build (the same code as the live app).
 limit 120 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --list-screens > "$OUT/screens.txt" 2>&1 || echo "listing screens failed or timed out"
+date -u +"%H:%M:%S drawing the phone screens"
 for s in $(awk '$1 ~ /^phone-/ && $1 !~ /preset/ {print $1}' "$OUT/screens.txt" | sort -u); do
     echo "drawing $s"
     limit 180 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --screen "$s" --size 393x852 --scale 3 --headless-render "$OUT/headless-$s.png" \
         > "$OUT/headless-$s.txt" 2>&1 || echo "headless $s failed: $(tail -3 "$OUT/headless-$s.txt")"
 done
 
+date -u +"%H:%M:%S opening the app"
 # The live app: UIKit, the display link, Metal and the audio session.
 START="$(date -u +%Y-%m-%dT%H:%M:%S)"
 limit 120 xcrun simctl launch "$DEV" "$ID" | tee "$OUT/launch.txt"
@@ -69,4 +71,10 @@ if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then echo "i2s is running (pid $
 else echo "i2s is not running after launch" | tee "$OUT/status.txt"; fi
 limit 120 xcrun simctl spawn "$DEV" log show --start "${START/T/ }" --predicate 'process == "I2S"' --style compact > "$OUT/log.txt" 2>&1 || true
 cp ~/Library/Logs/DiagnosticReports/I2S* "$OUT/" 2>/dev/null || true
+# What the run made, readable in the job's log (artifacts need a download).
+ls -la "$OUT"
+for png in "$OUT/live.png" "$OUT/headless-phone-now-playing.png"; do
+    [ -f "$png" ] && limit 120 python3 "$(dirname "$0")/png_peek.py" "$png" 36
+done
+tail -20 "$OUT/log.txt" 2>/dev/null
 grep -q "is running" "$OUT/status.txt"
