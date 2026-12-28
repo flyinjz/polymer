@@ -32,7 +32,7 @@ final class Waveforms {
         guard pending.insert(track.id).inserted else { return nil }
         let path = track.path, channels = track.channels, frames = track.frames, files = library.files, id = track.id, bins = Self.bins
         Task { [weak self] in
-            let levels = await Task.detached { Self.levels(path: path, channels: channels, frames: frames, files: files, bins: bins) }.value
+            let levels = await Task.detached(priority: .utility) { Self.levels(path: path, channels: channels, frames: frames, files: files, bins: bins) }.value
             guard let self, let levels else { return }          // stays pending: a file that cannot be read is not retried
             self.pending.remove(id)
             self.made[id] = Waveform(levels)
@@ -87,7 +87,7 @@ struct FlipText: View {
 
     static let flip = AnyTransition.asymmetric(insertion: AnyTransition.opacity.combined(with: .offset(y: -5)),
                                                removal: AnyTransition.opacity.combined(with: .offset(y: 5)))
-        .animation(.easeOut(duration: 0.12))
+        .animation(Animation.easeOut(duration: 0.12))
 }
 
 /// The idle fade (`idleFade` seconds, 0 off): once nobody has touched any window for that long, the
@@ -130,6 +130,6 @@ extension EnvironmentValues {
 extension View {
     /// Dims to 35 % while the window is left alone, slowly; back at once on any input. Stays hit-testable.
     func idleDimmed(_ dim: Bool) -> some View {
-        opacity(dim ? 0.35 : 1).animation(dim ? .easeOut(duration: 0.8) : nil, value: dim)
+        opacity(dim ? 0.35 : 1).animation(dim ? Animation.easeOut(duration: 0.8) : nil, value: dim)
     }
 }

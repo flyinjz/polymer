@@ -264,7 +264,7 @@ extension AppTheme {
         return t
     }
 
-    private init(_ name: String, _ flavor: Flavor, radius: Double, line: Double, pane: PaneStyle, style: LookStyle,
+    private init(_ name: String, _ flavor: Flavor, light: Bool = false, radius: Double, line: Double, pane: PaneStyle, style: LookStyle,
                  _ change: (inout AppTheme) -> Void = { _ in }) {
         self.name = name
         self.radius = radius
@@ -272,7 +272,7 @@ extension AppTheme {
         self.pane = pane
         self.style = style
         change(&self)
-        flavor.apply(to: &self)
+        flavor.apply(to: &self, light: light)
     }
 
     /// The themes. Each is a canvas of its own: where the panes and the player sit, type, corners,
@@ -349,7 +349,7 @@ extension AppTheme {
             $0.pageMotion = .fade; $0.lyrics = .spotlight
         }),
         // Light and table first: the browse list and one wide ruled table, the player below.
-        AppTheme("Ledger", .paper, radius: 4, line: 1, pane: .bare, style: LookStyle {
+        AppTheme("Ledger", .paper, light: true, radius: 4, line: 1, pane: .bare, style: LookStyle {
             $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 210), PaneColumn(panes: [.library]),
                                              PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.nowPlaying], width: 280)], hidden: [.lyrics, .nowPlaying])
             $0.gap = 0; $0.typeface = .inter; $0.headingSize = 30; $0.headingWeight = .regular

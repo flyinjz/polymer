@@ -212,7 +212,7 @@ private struct PlayerTimeline: View {
         let d = settings?.data, dot = d?.dotNumerals == true, flip = d?.flipDigits == true
         let wave = d?.sliderStyle == .waveform ? Waveforms.shared.waveform(for: player.current, library: player.library) : nil
         // Dot-matrix figures are drawn larger, so they keep their dots, and take more room.
-        let timeWidth = dot ? 40.0 : 30.0
+        let timeWidth = dot ? 44.0 : 30.0
         HStack(spacing: 8) {
             time(Format.clock(Int(position)), flip: flip).frame(width: timeWidth, alignment: .trailing)
             BarSlider(value: position, range: 0...max(duration, 0.001), width: width,
@@ -224,7 +224,7 @@ private struct PlayerTimeline: View {
             .accessibilityIdentifier("seek")
             time("−" + Format.clock(Int(max(duration - position, 0))), flip: flip).frame(width: timeWidth, alignment: .leading)
         }
-        .font(look.font(dot ? Fonts.dot(size: font.size * 1.25) : font, scale: scale))
+        .font(look.font(dot ? Fonts.dot(size: font.size * 1.4) : font, scale: scale))
         .foregroundStyle(look.color(theme.colors.textMuted, theme.colors))
     }
 

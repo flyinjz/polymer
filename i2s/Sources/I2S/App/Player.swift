@@ -553,7 +553,7 @@ final class Player {
         tasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 self?.refresh()
-                try? await Task.sleep(nanoseconds: 100_000_000)
+                try? await Task.sleep(for: .milliseconds(100))
             }
         })
     }
@@ -622,7 +622,7 @@ final class Player {
             while !Task.isCancelled {
                 engine.pumpReadAhead()
                 // Quick while playing (a seek is heard within a few milliseconds), calm while paused.
-                try? await Task.sleep(nanoseconds: engine.state == .playing ? 5_000_000 : 25_000_000)
+                try? await Task.sleep(for: .milliseconds(engine.state == .playing ? 5 : 25))
             }
         })
     }

@@ -157,10 +157,10 @@ extension Fonts {
 
     private static var dotFace: FontFace?
 
-    /// Doto, for dot-matrix times (`dotNumerals`): round dots at a middle weight. Geist Mono if the file is missing.
+    /// Doto, for dot-matrix times (`dotNumerals`): round dots at full weight (lighter ones fade out at these sizes). Geist Mono if the file is missing.
     static func dot(size: Double) -> Font {
         if dotFace == nil {
-            dotFace = data("Families/Doto.ttf").flatMap { try? FontFace(data: $0, variations: ["wght": 500, "ROND": 100]) }
+            dotFace = data("Families/Doto.ttf").flatMap { try? FontFace(data: $0, variations: ["wght": 900, "ROND": 100]) }
                 ?? face(.geistMono, .regular)
         }
         return Font(dotFace ?? face(.geistMono, .regular), size: size, fallbacks: fallbacks)

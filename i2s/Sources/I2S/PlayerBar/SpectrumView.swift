@@ -34,7 +34,7 @@ struct SpectrumView: View, Equatable {
             sleeping?.cancel()
             if playing { asleep = false; return }
             sleeping = Task {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(for: .milliseconds(1500))
                 if !Task.isCancelled { asleep = true }
             }
         }

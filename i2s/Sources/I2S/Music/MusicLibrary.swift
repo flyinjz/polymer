@@ -691,7 +691,7 @@ final class MusicLibrary {
         // One dither cell per device pixel on small covers, two on large ones, so the dots stay visible.
         let bitmap = source.bitmap, cell = size >= 256 ? 2 : 1
         Task { [weak self] in
-            let image = await Task.detached { RenderImage(Self.inked(bitmap, light: light, dark: dark, cell: cell)) }.value
+            let image = await Task.detached(priority: .utility) { RenderImage(Self.inked(bitmap, light: light, dark: dark, cell: cell)) }.value
             self?.cache(id, image)
         }
         return nil

@@ -65,14 +65,17 @@ struct UpNextView: View {
     @Environment(\.theme) private var theme
     @Environment(\.customizeStore) private var store
     @Environment(\.upNextClock) private var clock
+    @State private var timetableCache = TimetableCache()
 
     var body: some View {
-        let upcoming = Array(player.upNext.prefix(100))
+        // Read once: the list is built on each read, and with start times on this body runs on every position tick.
+        let all = player.upNext
+        let upcoming = Array(all.prefix(100))
         let type = PanelType(fonts: UpNextView.fonts)
-        let times = clock && !upcoming.isEmpty ? timetable(upcoming) : nil
+        let times = clock && !upcoming.isEmpty ? timetable(upcoming, all: all) : nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(upcoming.isEmpty ? " " : "\(player.upNext.count) \(player.upNext.count == 1 ? "track" : "tracks")"
+                Text(upcoming.isEmpty ? " " : "\(all.count) \(all.count == 1 ? "track" : "tracks")"
                      + (times.map { ", until \($0.end)" } ?? ""))
                     .font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
                 Spacer()
@@ -118,17 +121,24 @@ struct UpNextView: View {
 
     /// The clock time each upcoming track starts, and when the whole queue ends: now, plus what is
     /// left of this track, plus each length in turn. Paused, the times are as if play went on now.
-    private func timetable(_ upcoming: [MusicTrack]) -> (starts: [String], end: String) {
-        let now = MusicLibrary.now(), calendar = Calendar.local
-        var t = max(0, player.duration - player.position)
+    /// The body runs on every position tick while the sheet is open, so the times are kept until the
+    /// current song's end moves by 10 s or more (a seek, a pause) or the queue changes.
+    private func timetable(_ upcoming: [MusicTrack], all: [MusicTrack]) -> (starts: [String], end: String) {
+        let now = MusicLibrary.now(), left = max(0, player.duration - player.position)
+        let key = Int((now.timeIntervalSince1970 + left) / 10), ids = all.map(\.id)
+        if let kept = timetableCache.value, timetableCache.key == key, timetableCache.ids == ids { return kept }
+        let calendar = Calendar.local
+        var t = left
         var starts: [String] = []
         starts.reserveCapacity(upcoming.count)
         for track in upcoming {
             starts.append(Self.clockTime.string(from: now + t, in: calendar))
             t += track.duration
         }
-        for track in player.upNext.dropFirst(upcoming.count) { t += track.duration }
-        return (starts, Self.clockTime.string(from: now + t, in: calendar))
+        for track in all.dropFirst(upcoming.count) { t += track.duration }
+        let made = (starts: starts, end: Self.clockTime.string(from: now + t, in: calendar))
+        timetableCache.key = key; timetableCache.ids = ids; timetableCache.value = made
+        return made
     }
 
     static let clockTime = DateFormat("h:mm a")
@@ -161,6 +171,13 @@ struct UpNextView: View {
     @MainActor static let fonts = UIFonts()
 }
 
+/// The last Up next timetable and what it was made for (not observed: writing it redraws nothing).
+final class TimetableCache {
+    var key = 0
+    var ids: [UUID] = []
+    var value: (starts: [String], end: String)?
+}
+
 /// One upcoming track: cover, title over artist, length (or, with start times on, the clock time
 /// it starts). Hover tints it.
 private struct UpNextRow: View, Equatable {
@@ -175,7 +192,7 @@ private struct UpNextRow: View, Equatable {
     nonisolated static func == (a: UpNextRow, b: UpNextRow) -> Bool { a.library === b.library && a.track == b.track && a.start == b.start }
 
     var body: some View {
-        let timeFont = dot ? Fonts.dot(size: 12.5) : type.mono(10.5)
+        let timeFont = dot ? Fonts.dot(size: 14) : type.mono(10.5)
         return HStack(spacing: 10) {
             CoverView(library: library, key: track.coverKey, size: 30, type: type)
             VStack(alignment: .leading, spacing: 1) {

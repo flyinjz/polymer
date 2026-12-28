@@ -52,7 +52,7 @@ public enum WindowsLiveProbe {
 
     /// Lets the message loop handle what was posted (and run timers) before the next step.
     @MainActor private static func settle() async {
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        try? await Task.sleep(for: .milliseconds(30))
     }
 
     /// Sets this thread's key state (what GetKeyState reads); the real keyboard is untouched.

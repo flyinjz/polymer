@@ -714,7 +714,8 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
   header shows when the queue ends. Recomputed from the player's position, so with the sheet open it updates as play goes on.
   12-hour times for now ("h:mm a"); following the system's 12/24-hour choice needs a platform setting we do not read yet.
 - **Dot-matrix times** (`dotNumerals`, Customize → Player): the player's times and Up next's in Doto (OFL 1.1, Google Fonts'
-  variable file in `Fonts/Families/Doto.ttf`, round dots at weight 500), 1.25 times larger so the dots stay whole. Added by
+  variable file in `Fonts/Families/Doto.ttf`, round dots at full weight: lighter ones fade to nothing at 10 to 14 pt),
+  1.4 times larger so the dots stay whole. Added by
   hand, not by `Tools/Fonts/make_fonts.py`: keep it if the families are made again. Geist Mono stands in if the file is missing.
 - **Flip digits** (`flipDigits`): a changed character of the player's times drops in over 120 ms (`FlipText`).
 - **Format under the title** (`playerFormat`): "FLAC 24/96" beside the artist in the player bar. Its tooltip says whether
@@ -729,3 +730,10 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
   Off while customizing.
 - **Ledger groups by album** (`LookStyle.groupByAlbum`): a theme can turn album grouping on but never turns the user's
   grouping off, so changing themes keeps the grouping they chose.
+- **Ledger starts light** (`AppTheme(…, light:)`): a preset can start on its flavor's light side; the others stay dark.
+- **Up next start times are kept** between position ticks (`TimetableCache`): the sheet's body runs on every tick (10 a
+  second) while they show, so the times are made again only when the current song's end moves by 10 s or the queue
+  changes, and the queue is read once per update. The dither and waveform jobs run at utility priority.
+- `Task.sleep(nanoseconds:)` is gone in favour of `Task.sleep(for:)`. Neither package depends on anything outside the
+  repository, and the manifests are at tools version 6.2; no deprecated platform calls were found (CVDisplayLink, master
+  audio elements, NSOpenGL and the like).
