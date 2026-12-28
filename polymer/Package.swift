@@ -5,8 +5,8 @@ import PackageDescription
 
 let package = Package(
     name: "Polymer",
-    // macOS 15 for the Synchronization module (Mutex, Atomic) used by view invalidation.
-    platforms: [.macOS(.v15)],
+    // macOS 15 and iOS 18 for the Synchronization module (Mutex, Atomic) used by view invalidation.
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .library(name: "Polymer", targets: ["Polymer"]),
         // For apps built on Polymer: their own headless checks, and the per-OS backends they install at startup.
@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "PolymerPlatformWindows", targets: ["PolymerPlatformWindows"]),
         .library(name: "PolymerPlatformMac", targets: ["PolymerPlatformMac"]),
         .library(name: "PolymerPlatformLinux", targets: ["PolymerPlatformLinux"]),
+        .library(name: "PolymerPlatformIOS", targets: ["PolymerPlatformIOS"]),
         .executable(name: "polymer", targets: ["PolymerTools"]),
     ],
     targets: [
@@ -33,6 +34,8 @@ let package = Package(
                 linkerSettings: [.linkedLibrary("uuid", .when(platforms: [.windows]))]),
         .target(name: "PolymerPlatformMac", dependencies: ["PolymerPlatform"]),
         .target(name: "PolymerPlatformLinux", dependencies: ["PolymerPlatform"]),
+        // iOS: UIKit window and touches, Metal present, RemoteIO audio; files and process from the Mac backend.
+        .target(name: "PolymerPlatformIOS", dependencies: ["PolymerPlatform", "PolymerPlatformMac"]),
 
         // Font parsing, outlines, the analytic rasteriser, text rendering.
         .target(name: "PolymerText", dependencies: ["PolymerBase"]),
@@ -71,7 +74,8 @@ let package = Package(
             .target(name: "PolymerPlatformWindows", condition: .when(platforms: [.windows])),
             .target(name: "PolymerPlatformMac", condition: .when(platforms: [.macOS])),
             .target(name: "PolymerPlatformLinux", condition: .when(platforms: [.linux])),
-            .target(name: "PolymerGPUMetal", condition: .when(platforms: [.macOS])),
+            .target(name: "PolymerPlatformIOS", condition: .when(platforms: [.iOS])),
+            .target(name: "PolymerGPUMetal", condition: .when(platforms: [.macOS, .iOS])),
             .target(name: "PolymerGPUD3D12", condition: .when(platforms: [.windows])),
         ]),
 

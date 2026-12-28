@@ -5,12 +5,12 @@ import PolymerBase
 import PolymerRender
 import PolymerGPU
 
-#if os(macOS)
+#if os(macOS) || os(iOS)
 import Metal
 import QuartzCore
 import Dispatch
 
-/// Registers Metal with `GPUBackends`; the macOS backend install calls this once.
+/// Registers Metal with `GPUBackends`; the macOS and iOS backend installs call this once.
 public enum MetalBackend {
     public static func register() {
         GPUBackends.register(GPUBackend(
@@ -594,7 +594,9 @@ public final class MetalGPUSurface: GPUSurface {
         layer.pixelFormat = .bgra8Unorm
         // backdropBlur reads the render target; framebufferOnly must be false.
         layer.framebufferOnly = false
+        #if os(macOS)
         layer.displaySyncEnabled = true
+        #endif
         layer.drawableSize = CGSize(width: self.width, height: self.height)
     }
 

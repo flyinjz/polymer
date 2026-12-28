@@ -64,7 +64,7 @@ public enum Checks {
         baseChecks + collationChecks
             + textChecks + textAdvancedChecks + textFeatureChecks
             + renderChecks + imageChecks + blurChecks + clipPathChecks
-            + uiChecks + editingAndGridChecks + uiPortChecks
+            + uiChecks + editingAndGridChecks + uiPortChecks + touchChecks
             + appAndDesignChecks + designComponentChecks + designWidgetChecks + appRuntimeAndControlsChecks + appPurityChecks + commandLineChecks + windowChecks
             + audioAndGPUChecks + audioEngineChecks + playbackEngineFixChecks + playbackEngineThreadChecks + playbackFadeChecks + bitPerfectChecks + fftChecks + emojiAndMetadataChecks + tagWriterChecks + fuzzChecks + audioDecoderFuzzChecks
             + platformAndGPUShaderChecks + presentChecks + wasapiLogicChecks + gpuMetalChecks + platformServicesChecks

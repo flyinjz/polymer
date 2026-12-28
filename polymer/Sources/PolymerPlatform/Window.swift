@@ -81,6 +81,11 @@ public struct WindowKeyEvent: Equatable, Hashable, Sendable {
     }
 }
 
+/// Where a finger is in its touch: down, moved, lifted, or taken by the OS (a system gesture, a call).
+public enum TouchPhase: Equatable, Hashable, Sendable {
+    case began, moved, ended, cancelled
+}
+
 /// Input, resize, animation tick, and lifecycle events emitted by a window.
 public enum WindowEvent: Equatable, Sendable {
     case resized(size: Size, scale: Double)
@@ -101,6 +106,13 @@ public enum WindowEvent: Equatable, Sendable {
     case frameChanged(Rect)
     /// The window became (true) or stopped being (false) the key window.
     case focusChanged(Bool)
+    /// One finger on a touch screen, in points; `time` is the OS's timestamp in seconds.
+    /// Only the first finger down is sent. `WindowHost` turns touches into presses,
+    /// scrolls, flings, drags and long presses (`TouchTracker`).
+    case touch(TouchPhase, Point, time: Double)
+    /// The parts of the window that the OS covers (status bar, home indicator, notch), in
+    /// points; sent before the first frame and whenever they change. Zero on desktops.
+    case safeAreaChanged(EdgeInsets)
     case closed
 }
 

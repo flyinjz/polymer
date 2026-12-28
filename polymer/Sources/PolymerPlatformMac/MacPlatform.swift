@@ -1,6 +1,6 @@
-// macOS backend: files and process through POSIX.
+// macOS backend: files and process through POSIX. iOS uses the same two (PolymerPlatformIOS).
 // Written on Windows and not yet compiled on a Mac (see Docs/HANDOFF.md).
-#if os(macOS)
+#if os(macOS) || os(iOS)
 import Darwin
 import PolymerPlatform
 

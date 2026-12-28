@@ -9,6 +9,9 @@ import PolymerGPUD3D12
 #elseif os(macOS)
 import PolymerPlatformMac
 import PolymerGPUMetal
+#elseif os(iOS)
+import PolymerPlatformIOS
+import PolymerGPUMetal
 #elseif os(Linux)
 import PolymerPlatformLinux
 #endif
@@ -23,6 +26,9 @@ public enum PolymerBackends {
         D3D12Backend.register()
         #elseif os(macOS)
         MacBackend.install()
+        MetalBackend.register()
+        #elseif os(iOS)
+        IOSBackend.install()
         MetalBackend.register()
         #elseif os(Linux)
         LinuxBackend.install()

@@ -7,7 +7,7 @@ enum AppInfo {
     static let version = "0.2.0"
 
     static var system: String {
-        switch Platform.operatingSystem { case .macOS: "macOS"; case .windows: "Windows"; case .linux: "Linux"; case .headless: "Headless" }
+        switch Platform.operatingSystem { case .macOS: "macOS"; case .windows: "Windows"; case .linux: "Linux"; case .iOS: "iOS"; case .headless: "Headless" }
     }
 }
 

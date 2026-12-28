@@ -562,6 +562,26 @@ public final class ViewTree {
         return true
     }
 
+    /// A drag gesture took the press now under way (one is under it; it starts once the
+    /// pointer moves its minimum distance, or at once when that is 0). A touch that a drag
+    /// takes moves it rather than scrolling.
+    public var pressHasDrag: Bool { activeDrag?.node != nil }
+
+    /// Ends the press under way without running anything: the button under it stops showing
+    /// as pressed, and a drag that had started ends. A touch calls it when it turns into a
+    /// scroll or a long press.
+    public func cancelPress() {
+        if let drag = activeDrag {
+            activeDrag = nil
+            if drag.isActive, let node = drag.node, node.isMounted, node.isEnabled {
+                node.gesture.onEndedAction?(DragGesture.Value(startLocation: drag.startLocation, location: drag.lastLocation))
+            }
+        }
+        if let b = pressedNode as? TapNode, b.isButton { setPressed(b, false) }
+        pressedNode = nil
+        activeTextNode = nil
+    }
+
     private func isDescendant(_ node: Node, of ancestor: Node) -> Bool {
         var cur: Node? = node
         while let n = cur {

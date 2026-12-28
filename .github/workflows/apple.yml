@@ -1,0 +1,65 @@
+# Builds Polymer and i2s on GitHub's Mac machines on every push: the macOS build and checks,
+# the iPhone build (unsigned), and a run in the iOS Simulator with a screenshot.
+# Nothing here signs or uploads anything; TestFlight steps are in polymer/Docs/IOS.md.
+name: Apple
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode with Swift 6.2
+        run: |
+          set -euo pipefail
+          xc="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)"
+          [ -n "$xc" ] || xc="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xc/Contents/Developer"
+          xcodebuild -version
+          swift --version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build for iPhone (unsigned)
+        working-directory: i2s
+        run: bash Tools/build_ios_app.sh device release
+      - name: Build for the Simulator
+        working-directory: i2s
+        run: bash Tools/build_ios_app.sh simulator debug
+      - name: Run in the Simulator
+        working-directory: i2s
+        run: bash Tools/simulator_run.sh dist/ios-simulator/i2s.app out/simulator
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: i2s-ios
+          path: |
+            i2s/dist/ios/i2s-unsigned.ipa
+            i2s/out/simulator
+          if-no-files-found: warn
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode with Swift 6.2
+        run: |
+          set -euo pipefail
+          xc="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)"
+          [ -n "$xc" ] || xc="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xc/Contents/Developer"
+          swift --version
+      - name: Polymer checks
+        working-directory: polymer
+        run: bash Tools/check.sh debug
+      - name: Build i2s
+        working-directory: i2s
+        run: swift build -c debug

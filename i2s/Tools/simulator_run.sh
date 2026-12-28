@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Installs a Simulator build of i2s, gives it a few test songs, draws the phone screens headless
+# inside the Simulator, then opens the app for real and takes a screenshot. Writes to <out>:
+# the PNGs, the app's log and any crash report.
+#   bash Tools/simulator_run.sh dist/ios-simulator/i2s.app out/simulator
+set -uo pipefail
+
+APP="$(cd "$1" && pwd)"
+mkdir -p "$2"
+OUT="$(cd "$2" && pwd)"
+ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
+
+# The newest iPhone the Simulator has.
+DEV="$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+d = json.load(sys.stdin)["devices"]
+best = None
+for runtime, devs in d.items():
+    if "iOS" not in runtime: continue
+    v = tuple(int(x) for x in runtime.split("iOS-")[-1].split("-") if x.isdigit())
+    for dev in devs:
+        if dev["name"].startswith("iPhone") and "Pro" in dev["name"]:
+            key = (v, dev["name"])
+            if best is None or key > best[0]: best = (key, dev["udid"])
+print(best[1] if best else "")')"
+[ -n "$DEV" ] || { echo "error: no iPhone simulator" >&2; xcrun simctl list devices available; exit 1; }
+echo "Simulator: $DEV"
+xcrun simctl boot "$DEV" 2>/dev/null || true
+xcrun simctl bootstatus "$DEV" -b >/dev/null
+xcrun simctl install "$DEV" "$APP"
+APPDIR="$(xcrun simctl get_app_container "$DEV" "$ID" app)"
+DATA="$(xcrun simctl get_app_container "$DEV" "$ID" data)"
+
+# Three short songs in Documents, the app's music folder: 24-bit, 96 kHz stereo WAV.
+python3 - "$DATA/Documents" <<'PY'
+import math, os, struct, sys
+folder = sys.argv[1]; os.makedirs(folder, exist_ok=True)
+for n, hz in [("01 Glass", 220.0), ("02 Ink", 330.0), ("03 Ember", 440.0)]:
+    rate, secs = 96000, 6
+    frames = bytearray()
+    for i in range(rate * secs):
+        v = int(0.2 * math.sin(2 * math.pi * hz * i / rate) * 8388607)
+        b = struct.pack("<i", v)[:3]
+        frames += b + b
+    data = bytes(frames)
+    fmt = struct.pack("<HHIIHH", 1, 2, rate, rate * 6, 6, 24)
+    with open(os.path.join(folder, n + ".wav"), "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", 4 + 8 + len(fmt) + 8 + len(data)) + b"WAVE")
+        f.write(b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(data)) + data)
+PY
+
+# The phone screens, drawn headless by the iOS build (the same code as the live app).
+xcrun simctl spawn "$DEV" "$APPDIR/I2S" --list-screens > "$OUT/screens.txt" 2>&1 || true
+for s in $(grep -o '^phone-[a-z0-9-]*' "$OUT/screens.txt" | sort -u); do
+    xcrun simctl spawn "$DEV" "$APPDIR/I2S" --screen "$s" --size 393x852 --scale 3 --headless-render "$OUT/headless-$s.png" \
+        > "$OUT/headless-$s.txt" 2>&1 || echo "headless $s failed: $(tail -3 "$OUT/headless-$s.txt")"
+done
+
+# The live app: UIKit, the display link, Metal and the audio session.
+START="$(date -u +%Y-%m-%dT%H:%M:%S)"
+xcrun simctl launch "$DEV" "$ID" | tee "$OUT/launch.txt"
+sleep 12
+xcrun simctl io "$DEV" screenshot "$OUT/live.png" || true
+PID="$(awk -F': ' '{print $2}' "$OUT/launch.txt" | tr -d ' ')"
+if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then echo "i2s is running (pid $PID)" | tee "$OUT/status.txt"
+else echo "i2s is not running after launch" | tee "$OUT/status.txt"; fi
+xcrun simctl spawn "$DEV" log show --start "${START/T/ }" --predicate 'process == "I2S"' --style compact > "$OUT/log.txt" 2>&1 || true
+cp ~/Library/Logs/DiagnosticReports/I2S* "$OUT/" 2>/dev/null || true
+grep -q "is running" "$OUT/status.txt"

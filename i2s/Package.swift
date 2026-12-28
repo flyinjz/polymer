@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "I2S",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v15), .iOS(.v18)],
     dependencies: [.package(name: "Polymer", path: "../polymer")],
     targets: [
         .executableTarget(

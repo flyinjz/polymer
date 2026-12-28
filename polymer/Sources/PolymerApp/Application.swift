@@ -93,7 +93,10 @@ public final class WindowHost {
     private var gpuSurface: (any GPUSurface)?
     private var gpuDisabled = false
 
-    public var needsAnimation: Bool { tree.hasActiveAnimations }
+    public var needsAnimation: Bool { tree.hasActiveAnimations || touch.needsTicks }
+
+    /// Turns touch-screen fingers into presses, scrolls, flings, drags and long presses.
+    public let touch = TouchTracker()
 
     public var windowOptions: WindowOptions {
         let width = max(1, Int(windowConfig.initialSize.width.rounded()))
@@ -236,7 +239,7 @@ public final class WindowHost {
     public func handle(_ event: WindowEvent) {
         lastEvent = event
         switch event {
-        case .pointerMoved, .pointerDown, .pointerUp, .scroll, .key, .focusChanged: UserActivity.touched()
+        case .pointerMoved, .pointerDown, .pointerUp, .scroll, .key, .focusChanged, .touch: UserActivity.touched()
         default: break
         }
         if publishedMenuRevision >= 0, publishedMenuRevision != commands.revision { updateSystemMenu() }
@@ -311,7 +314,17 @@ public final class WindowHost {
             _ = tree.dropFiles(paths, at: point)
 
         case .tick(let dt):
+            touch.tick(dt, tree: tree)
             _ = tree.tick(dt)
+
+        case .touch(let phase, let point, let time):
+            touch.handle(phase, at: point, time: time, tree: tree)
+
+        case .safeAreaChanged(let insets):
+            if tree.environment.safeAreaInsets != insets {
+                tree.environment.safeAreaInsets = insets
+                tree.update()
+            }
 
         case .closed:
             isClosed = true

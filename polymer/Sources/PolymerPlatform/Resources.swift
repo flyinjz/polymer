@@ -8,6 +8,8 @@ import PolymerBase
 /// code uses it only where output differs by OS on purpose (bundle layout).
 public enum OperatingSystem: String, Equatable, Hashable, Sendable {
     case macOS, windows, linux
+    /// iPhone and iPad (`PolymerPlatformIOS`).
+    case iOS
     /// No backend installed (checks before install, tools that never install one).
     case headless
 }

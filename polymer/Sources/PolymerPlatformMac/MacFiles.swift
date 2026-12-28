@@ -1,6 +1,7 @@
 // macOS backend: the rest of `FileSystem` (info, remove, move, copy, atomic
 // replace, append, ranged and streaming reads) and child processes, through POSIX.
-#if os(macOS)
+// Also built for iOS, which uses the same file system.
+#if os(macOS) || os(iOS)
 import Darwin
 import PolymerPlatform
 import Synchronization
