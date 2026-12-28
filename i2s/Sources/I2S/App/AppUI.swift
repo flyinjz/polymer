@@ -7,11 +7,13 @@ import Polymer
 @Observable
 final class AppUI {
     var paletteOpen = false
-    var settingsSection: SettingsSection = .behavior
+    var settingsSection: SettingsSection = .general
     /// The palette's search and results; kept between openings with its library index.
     let palette = PaletteModel()
     /// The main window's `openWindow`, for commands (they run outside any view).
     @ObservationIgnored var openWindow: OpenWindowAction?
+    /// The main window's `run`, for commands that need it.
+    @ObservationIgnored var run: (@MainActor (PaletteCommand) -> Void)?
 
     static let paletteCommand: CommandID = "app.commandPalette"
     static let settingsCommand: CommandID = "app.settings"
@@ -31,8 +33,15 @@ final class AppUI {
             Command(id: Self.settingsCommand, title: "Settings…", category: "App", shortcut: KeyShortcut(",", modifiers: .command)) {
                 self.openSettings()
             },
+            Command(id: "app.equalizer", title: "Equalizer", category: "View", shortcut: KeyShortcut("e", modifiers: [.command, .option])) {
+                self.run?(.equalizer)
+            },
+            Command(id: "app.miniPlayer", title: "Mini Player", category: "View", shortcut: KeyShortcut("m", modifiers: [.command, .shift])) {
+                self.run?(.miniPlayer)
+            },
         ])
-        registry.registerGroup(CommandGroup(id: "view", title: "View", items: [.command(Self.paletteCommand), .command(Self.settingsCommand)]))
+        registry.registerGroup(CommandGroup(id: "view", title: "View", items: [.command(Self.paletteCommand), .command("app.equalizer"), .command("app.miniPlayer"), .separator,
+                                                                            .command(Self.settingsCommand)]))
     }
 }
 

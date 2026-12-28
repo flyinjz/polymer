@@ -27,6 +27,10 @@ final class Player {
     private(set) var repeatMode = Repeat.off
     /// Output level, 0...1 (the gain is its square, so the slider feels even).
     private(set) var volume = 1.0
+    /// The sleep timer (App/SleepTimer.swift); `refresh` moves it on.
+    let sleep = SleepTimer()
+    /// Changes when output devices come and go, for lists of them.
+    private(set) var devicesRevision = 0
     /// The Up Next sheet is open (its button and the sheet host read it).
     var showsUpNext = false
 
@@ -46,6 +50,18 @@ final class Player {
     @ObservationIgnored private var enginePos = 0
     /// Engine queue length, to know when the next track must be appended.
     @ObservationIgnored private var queued = 0
+    /// Changes with `queue` and `order`, so the session knows when to save them.
+    @ObservationIgnored private(set) var queueRevision = 0
+    /// The song standing ready has not been counted as played yet: it was reached while pausing,
+    /// or came back with the last session.
+    @ObservationIgnored private var countsOnPlay = false
+    /// The level `toggleMute` goes back to.
+    @ObservationIgnored private var unmuted = 0.7
+    /// Crossfade, leveling, the pause fade, the output (App/PlayerOptions.swift).
+    @ObservationIgnored private(set) var options = PlayerOptions()
+    @ObservationIgnored private let blend = HeadphoneCrossfeed(preset: .off, sampleRate: Player.sampleRate)
+    /// What the system's media overlay was last told.
+    @ObservationIgnored private var published: (id: UUID?, playing: Bool) = (nil, false)
     /// The equalizer's nodes, in graph order before the volume: preamp, ten bells, the spectrum tap.
     @ObservationIgnored let preamp = GainNode(name: "Preamp")
     @ObservationIgnored let eq = ParametricEQ(bands: EQProfile.graphicFrequencies.map { .peaking(frequency: $0, q: EQProfile.graphicQ, gainDB: 0) },
@@ -66,7 +82,26 @@ final class Player {
         engine = GaplessPlaybackEngine(outputFormat: AudioFormat(sampleRate: Self.sampleRate, channelCount: 2, bitDepth: 64), prefillsOnSeek: false)
         engine.audioGraph.addNode(preamp)
         engine.audioGraph.addNode(eq)
+        engine.audioGraph.addNode(blend)
         engine.audioGraph.addNode(tap)
+        engine.enableReplayGain = true
+        sleep.onStart = { [weak self] in self?.startRefreshing() }
+        sleep.onCancelFade = { [weak self] in self?.fadeBackIn() }
+    }
+
+    /// Takes the playback settings; all of them act on what is playing now.
+    func apply(_ new: PlayerOptions) {
+        let old = options
+        guard new != old else { return }
+        options = new
+        engine.crossfadeSeconds = new.crossfade
+        engine.crossfadeCurve = new.shape == .smooth ? .equalPower : .linear
+        engine.fadesJoinedTracks = new.fadesAlbums
+        engine.replayGainPreampDB = new.boost
+        blend.configure(preset: new.blend.preset, sampleRate: Self.sampleRate)
+        if new.leveling != old.leveling { requeue() }                 // the gain travels with each queued song
+        if new.device != old.device, stream != nil { openOutput() }
+        if new.notifies, !old.notifies, outputEnabled { Platform.notifications.requestAuthorization { _ in } }
     }
 
     /// Sets the equalizer while playing (lock-free; the audio thread takes it at its next block).
@@ -109,6 +144,7 @@ final class Player {
         start()
         engine.play()
         if !isPlaying { isPlaying = true }
+        countIfWaiting()
         startOutput()
         noteAudible()
     }
@@ -120,14 +156,31 @@ final class Player {
             if !queue.isEmpty { play(shuffle ? Int.random(in: queue.indices) : 0) }
             return
         }
-        if isPlaying { engine.pause() } else { engine.play(); startOutput() }
+        if isPlaying {
+            engine.pause(fadingOver: options.pauseFade)
+        } else {
+            // After the last song the queue starts again from its first.
+            if engine.state == .ended { orderPos = 0; start() }
+            engine.play(fadingOver: options.pauseFade)
+            startOutput()
+        }
         isPlaying.toggle()
+        if isPlaying { countIfWaiting() }
         noteAudible()
+    }
+
+    /// Counts a song that was standing ready, now that it plays.
+    private func countIfWaiting() {
+        guard countsOnPlay, let i = currentIndex else { return }
+        countsOnPlay = false
+        library.recordPlay(queue[i].id)
+        tracker?.begin(queue[i], audible: volume > 0)
     }
 
     /// The next track in play order; at the end, wraps when repeating, else stops (meimei).
     func next() {
         guard currentIndex != nil else { return }
+        if orderPos + 1 >= order.count, options.keepsPlaying { extendQueue() }
         if orderPos + 1 < order.count { orderPos += 1 } else if repeatMode != .off { orderPos = 0 } else { stop(); return }
         start()
     }
@@ -144,6 +197,8 @@ final class Player {
     /// Nothing playing: the engine stops and the bar shows "Not Playing".
     func stop() {
         engine.stop()
+        sleep.set(.off)
+        countsOnPlay = false
         isPlaying = false
         currentIndex = nil
         position = 0
@@ -177,7 +232,8 @@ final class Player {
         } else {
             order.append(contentsOf: added)
             if repeatMode == .off {
-                for i in added { engine.enqueue(source(i)) }
+                for k in (order.count - added.count)..<order.count { engine.enqueue(source(at: k)) }
+                queueRevision += 1
                 queued += added.count
             } else {
                 requeue()
@@ -215,7 +271,7 @@ final class Player {
         guard currentIndex != nil, order.indices.contains(k) else { return }
         orderPos = k
         start()
-        if !isPlaying { engine.play(); isPlaying = true; startOutput() }
+        if !isPlaying { engine.play(); isPlaying = true; startOutput(); countIfWaiting() }
         noteAudible()
     }
 
@@ -226,6 +282,13 @@ final class Player {
         engine.seek(toFrame: frame)
         position = s
         lyrics.sync(position: s)
+        publish(force: true)
+    }
+
+    /// Forward (or back) by `seconds`; past the end goes to the next track.
+    func skip(_ seconds: Double) {
+        guard currentIndex != nil else { return }
+        if position + seconds >= duration { next() } else { seek(position + seconds) }
     }
 
     /// Shuffle on: the tracks after the current one play in a new random order. Off: queue order.
@@ -245,9 +308,13 @@ final class Player {
 
     func setVolume(_ v: Double) {
         volume = min(max(v, 0), 1)
+        if volume > 0.001 { unmuted = volume }
         engine.audioGraph.masterGain = volume * volume
         noteAudible()
     }
+
+    /// Silent, or back to the level before (at least a tenth).
+    func toggleMute() { setVolume(volume > 0.001 ? 0 : max(0.1, unmuted)) }
 
     /// Tells the listen tracker whether the track is heard (playing, volume above zero).
     private func noteAudible() { tracker?.setAudible(isPlaying && volume > 0) }
@@ -258,19 +325,30 @@ final class Player {
         return [first] + rest
     }
 
-    private func source(_ index: Int) -> AudioTrackSource { library.source(for: queue[index]) }
+    /// The engine's source for the song at `k` in the play order, after `previous` (the one before
+    /// it unless given): the gain that levels it, and whether the album runs on from the last song.
+    private func source(at k: Int, after previous: Int? = nil) -> AudioTrackSource {
+        let track = queue[order[k]], before = previous ?? k - 1
+        var s = library.source(for: track)
+        if order.indices.contains(before), before != k { s.joinsPrevious = SongRules.runsOn(track, from: queue[order[before]]) }
+        if let level = options.leveling.gain(of: track) { s.replayGainDB = level.gain; s.peak = level.peak }
+        return s
+    }
 
     /// Queues from `orderPos` and starts there at `seconds`; a start from the top counts as a play.
     private func start(atSeconds seconds: Double = 0, counts: Bool = true) {
         let i = order[orderPos]
-        let ahead = repeatMode == .one ? [i] : Array(order[orderPos...])
-        engine.setQueue(ahead.map(source), startIndex: 0)
+        let ahead = repeatMode == .one ? orderPos..<orderPos + 1 : orderPos..<order.count
+        engine.setQueue(ahead.map { source(at: $0) }, startIndex: 0)
+        queueRevision += 1
         let frame = Int(seconds * Double(queue[i].sampleRate))
         if frame > 0 { engine.seek(toFrame: frame, trackIndex: 0) }
         enginePos = 0; queued = ahead.count
         currentIndex = i; position = seconds
+        if isPlaying { engine.play(); sleep.songStarted() }
         trackChanged()
-        if counts {
+        if counts { countsOnPlay = !isPlaying }
+        if counts && isPlaying {
             library.recordPlay(queue[i].id)
             tracker?.begin(queue[i], audible: isPlaying && volume > 0)
         }
@@ -286,23 +364,35 @@ final class Player {
     /// keeps one track queued past the current one when repeating.
     func refresh() {
         let s = engine.snapshot()
+        defer { sleep.tick(self) }
         guard currentIndex != nil else { return }
+        // The engine stops by itself: at the end of the queue, or when the sleep timer is up.
+        let stopped = isPlaying && s.state != .playing
         if s.trackIndex > enginePos {
             if repeatMode != .one { orderPos = (orderPos + s.trackIndex - enginePos) % order.count }
             enginePos = s.trackIndex
             if currentIndex != order[orderPos] { currentIndex = order[orderPos]; trackChanged() }
-            library.recordPlay(queue[order[orderPos]].id)
-            tracker?.begin(queue[order[orderPos]], audible: isPlaying && volume > 0)
+            if stopped && s.state == .paused {
+                countsOnPlay = true
+                tracker?.begin(nil, audible: false)
+            } else {
+                library.recordPlay(queue[order[orderPos]].id)
+                tracker?.begin(queue[order[orderPos]], audible: isPlaying && volume > 0)
+                notifySongChange()
+            }
         }
         if enginePos == queued - 1, repeatMode != .off {
-            engine.enqueue(source(repeatMode == .one ? order[orderPos] : order[(orderPos + 1) % order.count]))
+            engine.enqueue(source(at: repeatMode == .one ? orderPos : (orderPos + 1) % order.count, after: orderPos))
             queued += 1
         }
+        if options.keepsPlaying, isPlaying, repeatMode == .off, orderPos == order.count - 1,
+           duration - position < max(20, options.crossfade + 5) { extendQueue() }
         // Set only on change: each set re-evaluates the views that show it.
         // The engine counts position in the playing file's frames.
         let p = currentIndex.map { Double(s.framePosition) / Double(queue[$0].sampleRate) } ?? 0
         if p != position { position = p; lyrics.sync(position: p) }
-        if isPlaying && (s.state == .stopped || s.state == .ended) { isPlaying = false }
+        if stopped { isPlaying = false }
+        publish()
         noteAudible()
     }
 
@@ -325,28 +415,106 @@ final class Player {
         lyrics.sync(position: position)
     }
 
-    private func startOutput() {
-        guard outputEnabled, stream == nil else { return }
-        let engine = engine
-        do {
-            let format = AudioStreamFormat(sampleRate: Self.sampleRate, channelCount: 2, maxFrames: 1024)
-            let s = try Platform.audioOutput.openStream(device: nil, format: format) { samples, frames, channels in
-                engine.renderOutput(into: AudioBufferView(samples: samples, channelCount: channels, frameCapacity: frames), frameCount: frames)
-            }
-            try s.start()
-            stream = s
-        } catch {
-            self.error = "\(error)"
-            Platform.process.writeStandardError("i2s: no audio output: \(error)\n")
+    /// The whole queue in the order it plays.
+    var playingOrder: [MusicTrack] { order.map { queue[$0] } }
+
+    // MARK: Ending by itself
+
+    /// Up Next grows by songs like the last ones, for "Play similar songs".
+    private func extendQueue() {
+        guard let i = currentIndex else { return }
+        addToQueue(SongRules.similar(to: queue[i], in: library.tracks, avoiding: Set(queue.suffix(400).map(\.id)), count: 10))
+    }
+
+    /// Fades out over `seconds` and pauses there; `refresh` notices.
+    func fadeOut(over seconds: Double) { engine.pause(fadingOver: max(0.05, seconds)) }
+
+    /// Back to full level, when the sleep timer is called off during its fade.
+    func fadeBackIn() { if isPlaying { engine.play(fadingOver: 1) } }
+
+    /// Stops at the end of the playing song, with the next one ready.
+    var pausesAtTrackEnd: Bool {
+        get { engine.pausesAtTrackEnd }
+        set { if engine.pausesAtTrackEnd != newValue { engine.pausesAtTrackEnd = newValue } }
+    }
+
+    /// The engine played the queue to its end.
+    var queueEnded: Bool { engine.state == .ended }
+
+    /// Whether the song after this one is on another album (or there is none).
+    var endsAlbumHere: Bool {
+        guard let i = currentIndex, repeatMode != .one else { return true }
+        guard orderPos + 1 < order.count || repeatMode == .all else { return true }
+        let a = queue[i], b = queue[order[(orderPos + 1) % order.count]]
+        return a.album != b.album || a.displayArtist != b.displayArtist
+    }
+
+    // MARK: The last session
+
+    /// The queue as it was, paused where it was; nothing counts as played until it plays.
+    func restore(_ tracks: [MusicTrack], order newOrder: [Int], at pos: Int, position seconds: Double) {
+        guard currentIndex == nil, tracks.indices.count == newOrder.count, newOrder.indices.contains(pos) else { return }
+        queue = tracks
+        order = newOrder
+        orderPos = pos
+        start(atSeconds: min(max(0, seconds), max(0, tracks[newOrder[pos]].duration - 1)), counts: false)
+        countsOnPlay = seconds < 1
+    }
+
+    /// Shuffle and repeat as they were, before anything plays.
+    func restoreModes(shuffle: Bool, repeat mode: Repeat) {
+        guard currentIndex == nil else { return }
+        self.shuffle = shuffle
+        repeatMode = mode
+    }
+
+    // MARK: Telling the system
+
+    /// The song in the system's media overlay (Control Center): sent on a new song, play, pause and
+    /// seek; the system counts on by itself.
+    private func publish(force: Bool = false) {
+        let track = current
+        guard force || published.id != track?.id || published.playing != isPlaying else { return }
+        let isNew = published.id != track?.id
+        published = (track?.id, isPlaying)
+        guard outputEnabled || Self.publishesInTests else { return }
+        guard let track else { Platform.mediaControls.publish(nil); return }
+        var info = NowPlaying(title: track.title, artist: track.artist, album: track.album, duration: track.duration,
+                              position: position, isPlaying: isPlaying, artwork: isNew ? nil : artwork)
+        guard isNew, let key = track.coverKey else {
+            if isNew { artwork = nil }
+            Platform.mediaControls.publish(info)
             return
         }
-        tasks.append(Task.detached { [engine] in
-            while !Task.isCancelled {
-                engine.pumpReadAhead()
-                // Quick while playing (a seek is heard within a few milliseconds), calm while paused.
-                try? await Task.sleep(nanoseconds: engine.state == .playing ? 5_000_000 : 25_000_000)
-            }
-        })
+        // The cover is read off the main actor and follows.
+        artwork = nil
+        Platform.mediaControls.publish(info)
+        let store = library.artwork, id = track.id
+        Task { [weak self] in
+            guard let bytes = await Task.detached(operation: { store.load(key) }).value, let self, self.published.id == id else { return }
+            self.artwork = NowPlayingArtwork(bytes: bytes)
+            info.artwork = self.artwork
+            info.position = self.position
+            info.isPlaying = self.isPlaying
+            Platform.mediaControls.publish(info)
+        }
+    }
+    @ObservationIgnored private var artwork: NowPlayingArtwork?
+    /// Checks watch what a player without a device would tell the system.
+    static var publishesInTests = false
+
+    private func notifySongChange() {
+        guard options.notifies, let t = current else { return }
+        Platform.notifications.post(LocalNotification(id: "now-playing", title: t.title,
+                                                      body: [t.artist, t.album].filter { !$0.isEmpty }.joined(separator: " — ")))
+    }
+
+    // MARK: Output
+
+    /// The refresh loop, without which the sleep timer would not run while nothing has played yet.
+    func startRefreshing() {
+        guard outputEnabled, !refreshing else { return }
+        refreshing = true
         tasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 self?.refresh()
@@ -354,4 +522,63 @@ final class Player {
             }
         })
     }
+    @ObservationIgnored private var refreshing = false
+
+    /// Follows devices as they come and go: the one chosen in Settings, else the system's.
+    func followDevices() {
+        guard outputEnabled else { return }
+        Platform.audioOutput.setDeviceChangeHandler { [weak self] event in
+            guard let self else { return }
+            self.devicesRevision += 1
+            guard self.stream != nil else { return }
+            switch event {
+            case .streamLost: self.openOutput()
+            case .defaultOutputChanged, .devicesChanged: if self.outputDevice()?.id != self.openDevice { self.openOutput() }
+            }
+        }
+    }
+
+    /// The device sound goes to: the chosen one when it is there, else the system's.
+    private func outputDevice() -> AudioDeviceInfo? {
+        let all = Platform.audioOutput.listDevices()
+        return all.first { $0.name == options.device && !options.device.isEmpty } ?? all.first(where: \.isDefault)
+    }
+    /// The id of the device the stream was opened on.
+    @ObservationIgnored private var openDevice: String?
+
+    private func openOutput() {
+        stream?.stop()
+        stream = nil
+        let engine = engine
+        do {
+            let format = AudioStreamFormat(sampleRate: Self.sampleRate, channelCount: 2, maxFrames: 1024)
+            let device = outputDevice()
+            let s = try Platform.audioOutput.openStream(device: device, format: format) { samples, frames, channels in
+                engine.renderOutput(into: AudioBufferView(samples: samples, channelCount: channels, frameCapacity: frames), frameCount: frames)
+            }
+            try s.start()
+            stream = s
+            openDevice = device?.id
+            error = nil
+        } catch {
+            self.error = "\(error)"
+            Platform.process.writeStandardError("i2s: no audio output: \(error)\n")
+        }
+    }
+
+    private func startOutput() {
+        guard outputEnabled, stream == nil else { return }
+        openOutput()
+        guard stream != nil, !pumping else { return }
+        pumping = true
+        startRefreshing()
+        tasks.append(Task.detached { [engine] in
+            while !Task.isCancelled {
+                engine.pumpReadAhead()
+                // Quick while playing (a seek is heard within a few milliseconds), calm while paused.
+                try? await Task.sleep(nanoseconds: engine.state == .playing ? 5_000_000 : 25_000_000)
+            }
+        })
+    }
+    @ObservationIgnored private var pumping = false
 }

@@ -14,14 +14,14 @@ enum SettingsScreens {
                 return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
             }
         }
-        screens.register(name: "settings-cover", description: "Settings on Behavior over the playing cover (subwindows share the main window's glass)",
+        screens.register(name: "settings-cover", description: "Settings on General over the playing cover (subwindows share the main window's glass)",
                          defaultSize: SettingsView.size) {
             let m = models()
-            m.ui.settingsSection = .behavior
+            m.ui.settingsSection = .general
             m.themes.ingestNow(key: ScratchLibrary.musicLibrary(ScratchLibrary.library()).ambientCoverKey)
             return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
         }
-        screens.register(name: "palette-overlay", description: "Library of 72 songs, the command palette open (13 commands)",
+        screens.register(name: "palette-overlay", description: "Library of 72 songs, the command palette open (15 commands)",
                          defaultSize: Size(width: 930, height: 585)) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
             let ui = AppUI()
@@ -59,8 +59,12 @@ enum SettingsScreens {
         let player = Player(library: library, outputEnabled: false)
         let themes = given ?? ThemeManager(theme: AppTheme())
         if given == nil { themes.ingestNow(key: nil) }
+        let commands = CommandRegistry(), ui = AppUI()
+        PlayerCommands.register(in: commands, player: player)
+        LibraryCommands.register(in: commands, browser: Browser(library: library), ui: ui)
+        ui.register(in: commands)
         return SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: Equalizer(player: player),
-                              player: player, ui: AppUI())
+                              player: player, ui: ui, commands: commands)
     }
 }
 
@@ -90,8 +94,8 @@ enum SettingsSelfTests {
         let m = SettingsScreens.models()
         let tree = tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, SettingsView.size)
         // Each page: a known row is on screen after clicking its rail row.
-        let marks: [(SettingsSection, String)] = [(.equalizer, "settings-signal-path"),
-            (.behavior, "settings-play-on-single-click")]
+        let marks: [(SettingsSection, String)] = [(.playback, "settings-crossfade"), (.sound, "settings-play-through"),
+            (.shortcuts, "settings-shortcut-playback.shuffle"), (.about, "settings-privacy"), (.general, "settings-play-on-single-click")]
         p.expect(Set(marks.map(\.0)) == Set(SettingsSection.allCases), "a page is not checked")
         for (section, id) in marks {
             p.expect(tree.click(id: "settings-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")
@@ -110,7 +114,7 @@ enum SettingsSelfTests {
         p.expect(!m.settings.data.playOnSingleClick, "Reset to Defaults left play on single click")
         p.expect(m.settings.data.density == .spacious, "Reset to Defaults in Settings undid Customize's density")
         // A row's right-click menu resets just that setting.
-        m.ui.settingsSection = .behavior
+        m.ui.settingsSection = .general
         m.settings.data.playOnSingleClick = true
         tree.update()
         if let at = tree.point(ofID: "settings-play-on-single-click") {
@@ -253,12 +257,12 @@ enum SettingsSelfTests {
         p.expect(artists <= 5 && albums <= 8 && songs <= 12, "limits: \(artists) artists, \(albums) albums, \(songs) songs")
         // Accents and case fold.
         p.expect(!index.search(PaletteIndex.normalize("ÉCHO")).isEmpty, "folded search found nothing")
-        // Rows: the empty query lists the 13 commands; a query adds the matching ones after the hits.
+        // Rows: the empty query lists the 15 commands; a query adds the matching ones after the hits.
         let model = PaletteModel()
         model.synchronous = true
         model.prepare(library)
         let player = Player(library: library, outputEnabled: false), browser = Browser(library: library)
-        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 13, "empty query rows")
+        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 15, "empty query rows")
         model.query = "equal"
         let rows = CommandPaletteView.items(model, player: player, browser: browser) { _ in }
         p.expect(rows.map(\.title) == ["Equalizer"], "\"equal\" rows: \(rows.map(\.title))")
@@ -294,7 +298,7 @@ enum SettingsSelfTests {
         _ = registry.execute(AppUI.paletteCommand)
         tree.update()
         p.expect(ui.paletteOpen && tree.point(ofID: "palette-field") != nil, "⌘K did not open the palette")
-        p.expect(tree.point(ofText: "13 results") != nil, "footer does not say 13 results")
+        p.expect(tree.point(ofText: "15 results") != nil, "footer does not say 15 results")
         // Typing: only the palette re-evaluates.
         tree.bodyLog = []
         for c in "echo 2" { _ = tree.key(c == " " ? "space" : String(c)) }

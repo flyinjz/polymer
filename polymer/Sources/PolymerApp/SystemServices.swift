@@ -32,7 +32,7 @@ extension CommandRegistry {
                     return .separator
                 case .command(let id):
                     guard let cmd = command(for: id) else { return nil }
-                    return .command(id: id.rawValue, title: cmd.title, shortcut: cmd.shortcut.map(Self.systemShortcut))
+                    return .command(id: id.rawValue, title: cmd.title, shortcut: cmd.shortcut.flatMap(Self.menuShortcut))
                 }
             }
         }
@@ -68,6 +68,10 @@ extension CommandRegistry {
         case .seek: return false
         }
     }
+
+    /// A key alone (Space) stays out of the menu bar: the OS would take it there before a text
+    /// field could type it. The window runs it when no view wanted the key.
+    static func menuShortcut(_ s: KeyShortcut) -> SystemMenuShortcut? { s.modifiers.isEmpty ? nil : systemShortcut(s) }
 
     static func systemShortcut(_ s: KeyShortcut) -> SystemMenuShortcut {
         let names: [Character: String] = [

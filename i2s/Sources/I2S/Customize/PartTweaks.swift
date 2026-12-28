@@ -247,9 +247,10 @@ struct OptionGroup: View, Equatable {
                     IconSegments(ui: ui, [(\AppSettingsData.showShuffleRepeat as WritableKeyPath<AppSettingsData, Bool>, Glyph.shuffle, "Shuffle and repeat"),
                                           (\AppSettingsData.showLyricsButton, Glyph.lyrics, "Lyrics"),
                                           (\AppSettingsData.showQueueButton, Glyph.queue, "Up next"),
+                                          (\AppSettingsData.showSleepButton, Glyph.role("moon.zzz"), "Sleep timer"),
                                           (\AppSettingsData.showEQToggle, Glyph.equalizer, "Equalizer"),
                                           (\AppSettingsData.showMiniPlayerButton, TweakIcon.window, "Mini player")],
-                                 many: Set<WritableKeyPath<AppSettingsData, Bool>>([\AppSettingsData.showShuffleRepeat, \.showLyricsButton, \.showQueueButton, \.showEQToggle,
+                                 many: Set<WritableKeyPath<AppSettingsData, Bool>>([\AppSettingsData.showShuffleRepeat, \.showLyricsButton, \.showQueueButton, \.showSleepButton, \.showEQToggle,
                                             \.showMiniPlayerButton].filter { d[keyPath: $0] }), fit: true, id: "player-button") { k in settings.data[keyPath: k].toggle() }
                 }
                 ui.propSlider("Controls", d.transportButtonScale, 0.85...1.3, text: ui.percent(d.transportButtonScale), id: "control-size",

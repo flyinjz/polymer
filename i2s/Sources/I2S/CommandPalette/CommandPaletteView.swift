@@ -280,7 +280,11 @@ struct CommandPaletteView: View {
             item("previous", "backward.fill", "Previous Track", "⌘←") { player.previous() },
             item("shuffle", "shuffle", player.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On", "⌥⌘S") { player.toggleShuffle() },
             item("repeat", "repeat", "Repeat: \(String(describing: repeatNext).capitalizedFirst)", "⌥⌘R") { player.cycleRepeat() },
-            item("current", "scope", "Go to Current Track") { onCommand(.goToCurrent) },
+            item("sleep", "moon.zzz", player.sleep.isOn ? "Turn Sleep Timer Off" : "Sleep Timer: \(player.sleep.usual) Minutes") {
+                if player.sleep.isOn { player.sleep.turnOff() } else { player.sleep.set(.minutes(player.sleep.usual)) }
+            },
+            item("sleep-song", "moon.zzz", "Stop After This Song") { player.sleep.set(.song) },
+            item("current", "scope", "Go to Current Song", "⌘L") { onCommand(.goToCurrent) },
             item("info", "info.circle", "Get Info for Selection") { onCommand(.getInfo) },
             item("playlist", "music.note.list", "New Playlist…", "⌘N") { onCommand(.newPlaylist) },
             item("add", "folder.badge.plus", "Add Music…", "⌘O") { onCommand(.addMusic) },

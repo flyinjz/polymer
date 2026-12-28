@@ -7,15 +7,15 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
 
 - The engine (`polymer/`) and i2s (`i2s/`) build and run on Windows and macOS from the same source.
   i2s is one target, `I2S`, that imports only `Polymer`. Every phase 1 wave of the port is done;
-  phase 2 (online metadata, the crypto seal) has not started.
+  of phase 2, lyrics and cover lookups work; album matching and the crypto seal are not started.
 - Windows: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- macOS (2026-12-28, Swift 6.2.3, arm64): both packages build, 155 polymer checks and 83 i2s
-  self-tests pass, all 156 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
+- macOS (2026-12-28, Swift 6.2.3, arm64): both packages build, 156 polymer checks and 85 i2s
+  self-tests pass, all 135 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
   ../i2s` fails on its one known line.
 - The Mac session also changed shared code, not built on Windows yet: input under inert drawings, stack
   spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes, drag modifiers, the playback
-  engine's threads, `Animation.motionSpeed` and the light and dark helpers of `ThemeColors`.
+  engine's threads and crossfade, the headphone crossfeed, `Animation.motionSpeed` and the light and dark helpers of `ThemeColors`.
 - Never compiled: the Linux backend (`PolymerPlatformLinux/Linux.swift`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
 - 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that
@@ -94,9 +94,11 @@ The 2026-12-28 session built and checked everything (State above). For the next 
    (`--list-screens`, `--screen <name> --headless-render <png>`).
 2. If only `Examples/MiniApp` fails to link in `Tools/check.sh`, its object file is stale: touch
    `Examples/MiniApp/Sources/MiniApp/MiniApp.swift` and run it again.
-3. `cd i2s && bash Tools/build_app.sh release` makes `i2s/dist/i2s.app`. The owner opens it and goes
+3. If `swift` asks for the Xcode license, use the Command Line Tools for that shell:
+   `export DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
+4. `cd i2s && bash Tools/build_app.sh release` makes `i2s/dist/i2s.app`. The owner opens it and goes
    through the Mac list under "Needs a person" (not done yet); agents stay headless.
-4. Refresh the CoreText reference images only if a case is added
+5. Refresh the CoreText reference images only if a case is added
    (`Tools/Reference/coretext_reference.swift`).
 
 ## Open questions and debts

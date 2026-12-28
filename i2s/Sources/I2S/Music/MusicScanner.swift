@@ -165,7 +165,9 @@ enum MusicScanner {
             duration: duration, format: format, bitDepth: meta.format == .mp3 ? 0 : (meta.bitDepth ?? 16),
             sampleRate: rate, channels: channels, frames: frames, size: info.size, modified: info.modified,
             added: Date(timeIntervalSinceReferenceDate: 0), plays: 0, lastPlayed: nil, liked: false, coverKey: coverKey,
-            composer: meta.extraTags["COMPOSER"].map(clean)))
+            composer: meta.extraTags["COMPOSER"].map(clean),
+            songGain: meta.replayGainTrackDB, albumGain: meta.replayGainAlbumDB,
+            songPeak: meta.replayGainTrackPeak, albumPeak: meta.replayGainAlbumPeak))
     }
 
     /// Checks common cover-art filenames beside an audio file when it has no embedded picture.

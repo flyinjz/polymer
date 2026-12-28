@@ -145,7 +145,7 @@ enum LibrarySelfTests {
         browser.open(.liked)
         p.expect(!browser.canGoForward && browser.canGoBack, "a new visit clears forward")
         let commands = CommandRegistry()
-        LibraryCommands.register(in: commands, browser: browser)
+        LibraryCommands.register(in: commands, browser: browser, ui: AppUI())
         commands.command(for: "library.back")?.perform()
         p.expect(browser.section == .albums, "⌘[ goes back")
         p.expect(commands.command(for: "library.forward")?.isEnabled() == true, "⌘] is enabled after going back")

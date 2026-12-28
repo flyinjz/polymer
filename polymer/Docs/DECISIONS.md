@@ -645,3 +645,23 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
 - The peer-to-peer client, its tunnel, the Downloads and legal windows, their Settings page, commands,
   icons, screens and tests are gone, and will not be ported. i2s plays the owner's own files only.
 - What it left in the data folder is not read, changed or deleted.
+
+## 2026-12-28: Playback features, Settings and the Library window (owner's request)
+
+- **Crossfade** lives in the engine's one fade path, 0 to 12 s, any sample rates, at most half of either song.
+  Consecutive songs of an album stay gapless (`AudioTrackSource.joinsPrevious`) unless Settings says
+  otherwise. The next song becomes the current one when the fade ends. Checks `audio.engine-fades`, `play-crossfade`.
+- **Sleep timer**: minutes, end of song or end of album. The countdown fades out and pauses; the other two use
+  the engine's `pausesAtTrackEnd`, so the next song waits at its start and counts as played only when it plays.
+  Check `play-sleep`.
+- **Volume leveling** reads ReplayGain tags only; songs are not analysed. Gain is held below the tagged peak,
+  so there is no limiter. Songs scanned earlier get their values with Read Tags Again.
+- **Session**: `session.json` (every 3 s when changed, as there is no quit hook) and `queue.json` (when the queue
+  changes) in the data folder. The queue comes back paused. Headless runs neither read nor write them.
+- **Output device** is stored by name. Away, sound goes to the system's device; the stream reopens on changes.
+- **Space** plays and pauses only when no view takes the key; a shortcut without modifiers is left out of the
+  system menu, which would take it from text fields.
+- **Settings** has General, Playback, Sound, Shortcuts (read from the commands) and About. Stored fields nothing
+  read are gone. Reset to Defaults covers these pages and leaves Customize alone.
+- **Library window**: controls that did nothing are gone or work (cover and lyrics search). Lyrics are kept as `.lrc`
+  beside the song and never replace one in the batch search. Scanning is called Options.

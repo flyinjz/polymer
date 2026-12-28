@@ -145,12 +145,18 @@ final class LyricsStore {
 
     @ObservationIgnored private let files: any FileSystem
     @ObservationIgnored private var loadedPath: String?
+    /// The song these lyrics belong to.
+    var path: String? { loadedPath }
+    /// An online search for the song's lyrics.
+    enum Search: Sendable { case none, searching, nothingFound }
+    private(set) var search = Search.none
+    func setSearch(_ s: Search, for path: String) { if loadedPath == path, search != s { search = s } }
     @ObservationIgnored private var lastPosition = 0.0
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     init(files: any FileSystem) { self.files = files }
 
-    static func lrcPath(for audioPath: String) -> String {
+    nonisolated static func lrcPath(for audioPath: String) -> String {
         Path.join(Path.parent(audioPath), Path.stem(audioPath) + ".lrc")
     }
 
@@ -160,6 +166,7 @@ final class LyricsStore {
         loadedPath = track?.path
         reading?.cancel()
         set(lines: [], synced: false, label: "")
+        if search != .none { search = .none }
         if hasTrack != (track != nil) { hasTrack = track != nil }
         guard let path = track?.path else { return }
         let lrc = Self.lrcPath(for: path)

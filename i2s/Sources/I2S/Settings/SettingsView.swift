@@ -7,28 +7,28 @@ import Polymer
 // and lands in settings.json.
 
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case behavior, equalizer
+    case general, playback, sound, shortcuts, about
     var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .equalizer: "Equalizer"
-        case .behavior: "Behavior"
-        }
-    }
+    var label: String { rawValue.capitalizedFirst }
 
     var icon: String {
         switch self {
-        case .equalizer: "slider.vertical.3"
-        case .behavior: "switch.2"
+        case .general: "switch.2"
+        case .playback: "playpause.fill"
+        case .sound: "slider.vertical.3"
+        case .shortcuts: "text.alignleft"
+        case .about: "info.circle"
         }
     }
 
     /// One line under the page title.
     var subtitle: String {
         switch self {
-        case .equalizer: "Where your music goes on its way to the speakers."
-        case .behavior: "What clicks do, and when i2s asks first."
+        case .general: "What happens when i2s opens, what clicks do, and what it may look up."
+        case .playback: "How one song follows another, and how the music stops."
+        case .sound: "Where your music goes on its way to the speakers."
+        case .shortcuts: "Everything the keyboard can do."
+        case .about: "The version, your data and your privacy."
         }
     }
 }
@@ -42,6 +42,8 @@ struct SettingsModels {
     let equalizer: Equalizer?
     let player: Player?
     let ui: AppUI
+    /// The app's commands, for the list of shortcuts.
+    var commands: CommandRegistry? = nil
 }
 
 struct SettingsView: View {
@@ -132,8 +134,11 @@ struct SettingsView: View {
     @ViewBuilder
     private func page(_ section: SettingsSection) -> some View {
         switch section {
-        case .equalizer: EqualizerPage(equalizer: models.equalizer, player: models.player)
-        case .behavior: BehaviorPage(settings: models.settings)
+        case .general: GeneralPage(settings: models.settings)
+        case .playback: PlaybackPage(settings: models.settings, player: models.player)
+        case .sound: SoundPage(settings: models.settings, equalizer: models.equalizer, player: models.player)
+        case .shortcuts: ShortcutsPage(commands: models.commands?.allCommands ?? [])
+        case .about: AboutPage(library: models.player?.library)
         }
     }
 }
@@ -164,61 +169,22 @@ struct SettingsRows {
     func toggle(_ title: String, _ subtitle: String? = nil, _ key: WritableKeyPath<AppSettingsData, Bool>) -> SettingsToggleRow {
         SettingsToggleRow(title: title, subtitle: subtitle, isOn: settings.binding(key), reset: { settings.reset(key) })
     }
+
+    func slider(_ title: String, _ subtitle: String? = nil, _ key: WritableKeyPath<AppSettingsData, Double>, _ range: ClosedRange<Double>,
+                step: Double, text: @escaping (Double) -> String) -> SettingsSliderRow {
+        SettingsSliderRow(title: title, subtitle: subtitle, value: settings.binding(key), range: range, step: step, text: text,
+                          reset: { settings.reset(key) })
+    }
+
+    func choice<T: Hashable>(_ title: String, _ subtitle: String? = nil, _ options: [T], _ key: WritableKeyPath<AppSettingsData, T>,
+                             label: @escaping (T) -> String) -> SettingsChoiceRow<T> {
+        SettingsChoiceRow(title: title, subtitle: subtitle, options: options, selection: settings.binding(key), label: label,
+                          reset: { settings.reset(key) })
+    }
 }
 
 func pt(_ v: Double) -> String { "\(Int(v)) pt" }
 func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
-
-// MARK: - Equalizer page
-
-/// The EQ itself lives in its own window; this page shows where the signal goes and opens it.
-private struct EqualizerPage: View {
-    let equalizer: Equalizer?
-    let player: Player?
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        let s = equalizer?.settings ?? EqualizerSettings(), track = player?.current
-        VStack(alignment: .leading, spacing: 22) {
-            SettingsCard(title: "Signal path") {
-                SignalPathView(equalizerEnabled: s.enabled, preamp: s.preampGain, volume: player?.volume ?? 1,
-                               sampleRate: track?.sampleRate, bitDepth: track?.bitDepth, fileFormat: track?.format,
-                               isPlaying: player?.isPlaying ?? false)
-                    .padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-            }
-            SettingsCard(title: "\(equalizer?.activeName ?? "Flat") · \(Equalizer.bandCount) bands") {
-                SettingsToggleRow(title: "Enable equalizer", subtitle: "Bypassed entirely when off: zero effect on sound.",
-                                  isOn: Binding(get: { equalizer?.enabled ?? false }, set: { equalizer?.setEnabled($0) }),
-                                  reset: { equalizer?.setEnabled(false) })
-                EQCurvePreview(settings: s, height: 96)
-                HStack {
-                    Spacer(minLength: 12)
-                    PillButton(title: "Open Equalizer", prominent: true) { openWindow(id: AppWindows.equalizer) }
-                }
-                .padding(EdgeInsets(top: 10, leading: 0, bottom: 6, trailing: 0))
-            }
-        }
-    }
-}
-
-// MARK: - Behavior page
-
-private struct BehaviorPage: View {
-    let settings: AppSettings
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        let r = SettingsRows(settings: settings)
-        VStack(alignment: .leading, spacing: 22) {
-            SettingsCard(title: "Playback") {
-                r.toggle("Play on single click", nil, \.playOnSingleClick)
-            }
-            SettingsCard(title: "Library") {
-                r.toggle("Confirm before removing tracks from library", nil, \.confirmBeforeRemovingFromLibrary)
-            }
-        }
-    }
-}
 
 // MARK: - Buttons and window controls
 

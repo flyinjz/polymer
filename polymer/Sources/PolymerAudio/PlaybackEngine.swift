@@ -70,8 +70,14 @@ public struct AudioTrackSource: Sendable {
     public let id: String
     public let format: AudioFormat
     public let totalFrames: Int
-    public let replayGainDB: Double?
+    /// How much louder or quieter the track plays with `enableReplayGain` (nil: as it is).
+    public var replayGainDB: Double?
+    /// The loudest sample (1 is full scale): the gain above never pushes the track past full scale.
+    public var peak: Double?
     public let samples: [Double]
+    /// The recording runs on from the track before it in the queue (an album played in order), so
+    /// the two join without a crossfade unless the engine `fadesJoinedTracks`.
+    public var joinsPrevious = false
 
     private let chunkProvider: (@Sendable (Int, Int) -> ArraySlice<Double>)?
 
@@ -212,6 +218,20 @@ private enum Stamped {
     }
 }
 
+/// Where the output level is going (1 when playing, 0 when pausing) and how much of the way it
+/// goes each frame, in one atomic word.
+private struct Ramp {
+    var target: Double
+    var step: Double
+
+    init(target: Double, step: Double) { self.target = target; self.step = step }
+    init(target: Double, seconds: Double, sampleRate: Double) {
+        self.init(target: target, step: seconds > 0 ? min(1, 1 / (seconds * sampleRate)) : 1)
+    }
+    init(word: UInt64) { self.init(target: Double(word & 1), step: Double(Float(bitPattern: UInt32(truncatingIfNeeded: word >> 1)))) }
+    var word: UInt64 { UInt64(Float(step).bitPattern) << 1 | (target > 0 ? 1 : 0) }
+}
+
 // MARK: - Gapless Playback Engine
 
 /// Real-time gapless playback controller bridging a playlist of `AudioTrackSource`s
@@ -237,6 +257,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         var preampDB = 0.0
         var crossfadeSeconds = 0.0
         var curve = CrossfadeCurve.equalPower
+        var fadesJoined = false
     }
     public var enableReplayGain: Bool {
         get { control.withLock { _ in mix.replayGain } }
@@ -253,6 +274,18 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     public var crossfadeCurve: CrossfadeCurve {
         get { control.withLock { _ in mix.curve } }
         set { control.withLock { _ in mix.curve = newValue } }
+    }
+    /// Whether tracks that belong together (`AudioTrackSource.joinsPrevious`) crossfade too.
+    public var fadesJoinedTracks: Bool {
+        get { control.withLock { _ in mix.fadesJoined } }
+        set { control.withLock { _ in mix.fadesJoined = newValue } }
+    }
+    /// Playback pauses at the end of the playing track, with the next one ready at its start. It
+    /// turns itself off when that happens. No crossfade begins while it is on; one that is
+    /// already under way finishes, and the new track then fades out.
+    public var pausesAtTrackEnd: Bool {
+        get { pauseAtTrackEnd.load(ordering: .acquiring) }
+        set { pauseAtTrackEnd.store(newValue, ordering: .releasing) }
     }
     /// Whether `seek` fills the read-ahead before it returns, which reads the file on the calling
     /// thread. Apps with a pump task turn it off: the task fills it within its next turn.
@@ -280,6 +313,23 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     private var resamplerOutScratch: [Double] = []
     /// Guarded by `pumping`. Kept between tracks and seeks: its filter table takes a while to make.
     private var resampler: SincResampler?
+    /// The second resampler, for the track that is coming in during a crossfade.
+    private var fadeResampler: SincResampler?
+
+    /// One side of a crossfade: how far its track has been read, and its frames at the output
+    /// rate that are not mixed yet.
+    private struct Voice {
+        var cursor = 0
+        var ready: [Double] = []
+        var offset = 0
+        var ended = false
+        var started = false
+    }
+    /// The crossfade under way, in output frames; no crossfade while the length is 0.
+    private var fadeLength = 0
+    private var fadeDone = 0
+    private var fadingOut = Voice()
+    private var fadingIn = Voice()
 
     // Ping-pong pre-allocated SPSC ring buffers so seek/reset never race with renderOutput.
     // `generation` counts resets; its low bit names the ring in use.
@@ -302,6 +352,11 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     private var consumerRatio: Double = 1.0
     private var consumerTotalFrames: Int = 0
     private var pendingBoundary: TrackBoundaryEvent? = nil
+
+    // The level play and pause ramp: the audio thread's own, and where it is asked to go.
+    private var level = 1.0
+    private let ramp = Atomic<UInt64>(Ramp(target: 1, step: 1).word)
+    private let pauseAtTrackEnd = Atomic<Bool>(false)
 
     // Lock-free atomic transport & telemetry state.
     private let stateRaw = Atomic<Int>(PlaybackState.stopped.rawValue)
@@ -381,6 +436,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         var old = tracks
         control.withLock { _ in
             swap(&self.tracks, &old)
+            leaveEnd()
             reset(track: min(max(0, startIndex), max(0, tracks.count - 1)), frame: 0)
         }
         // The old sources (and their files) go here, outside the lock.
@@ -407,8 +463,8 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    /// Starts or resumes playback.
-    public func play() {
+    /// Starts or resumes playback, coming up over `seconds` from a pause that faded out.
+    public func play(fadingOver seconds: Double = 0) {
         let restarted: Bool? = control.withLock { _ in
             guard !tracks.isEmpty else { return nil }
             guard state == .ended else { return false }
@@ -417,7 +473,16 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         }
         guard let restarted else { return }
         if restarted && prefillsOnSeek { pumpReadAhead() }
-        stateRaw.store(PlaybackState.playing.rawValue, ordering: .releasing)
+        // The level before the state: a fade-out that ends right now sees it and plays on.
+        ramp.store(Ramp(target: 1, seconds: seconds, sampleRate: outputFormat.sampleRate).word, ordering: .sequentiallyConsistent)
+        stateRaw.store(PlaybackState.playing.rawValue, ordering: .sequentiallyConsistent)
+    }
+
+    /// Fades out over `seconds`, then pauses. `state` stays `.playing` until the fade is over;
+    /// `play(fadingOver:)` before then turns it around.
+    public func pause(fadingOver seconds: Double) {
+        guard seconds > 0 else { pause(); return }
+        ramp.store(Ramp(target: 0, seconds: seconds, sampleRate: outputFormat.sampleRate).word, ordering: .sequentiallyConsistent)
     }
 
     /// Pauses playback while preserving buffered position for instantaneous resume.
@@ -446,8 +511,15 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     private func seekLocked(toFrame frame: Int, trackIndex: Int) -> Bool {
         guard !tracks.isEmpty else { return false }
         let target = min(max(0, trackIndex), tracks.count - 1)
+        leaveEnd()
         reset(track: target, frame: min(max(0, frame), tracks[target].totalFrames))
         return true
+    }
+
+    /// Moved after the queue had ended: paused at the new place, so `play()` continues from there
+    /// instead of starting the queue again.
+    private func leaveEnd() {
+        _ = stateRaw.compareExchange(expected: PlaybackState.ended.rawValue, desired: PlaybackState.paused.rawValue, ordering: .acquiringAndReleasing)
     }
 
     /// Advances to the next queued track (if available).
@@ -501,11 +573,11 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         var frames: Int
         /// Room for output frames.
         var free: Int
-        /// The next track, when this block lies in the crossfade.
-        var next: AudioTrackSource?
-        var fadeOffset = 0
-        var fadeFrames = 0
+        /// The track alone, or one side of a crossfade.
+        var part = Part.alone
         var resamples = false
+
+        enum Part { case alone, fadingOut, fadingIn }
     }
 
     /// Pumps decoded audio from the playlist into the read-ahead ring until it is full or
@@ -522,22 +594,32 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
                 case .read(let block):
                     // Files are read and the filter table is made here, with `control` free.
                     let a = block.track.readFrames(startFrame: block.start, frameCount: block.frames)
-                    let b = block.next?.readFrames(startFrame: block.fadeOffset, frameCount: block.frames)
-                    if block.resamples, resampler?.sourceRate != block.track.format.sampleRate {
-                        resampler = SincResampler(sourceRate: block.track.format.sampleRate, targetRate: outputFormat.sampleRate,
-                                                  channelCount: outputFormat.channelCount)
-                        control.withLock { _ in resamplerTrackIndex = -1 }
+                    if block.resamples {
+                        if block.part == .fadingIn {
+                            if fadeResampler?.sourceRate != block.track.format.sampleRate { fadeResampler = makeResampler(block.track) }
+                        } else if resampler?.sourceRate != block.track.format.sampleRate {
+                            resampler = makeResampler(block.track)
+                            control.withLock { _ in resamplerTrackIndex = -1 }
+                        }
                     }
                     total += control.withLock { _ in
                         // A seek or a new queue since: this block belongs nowhere now.
                         guard block.generation == generation.load(ordering: .relaxed) else { return 0 }
-                        if let next = block.next, let b { return mixFade(block, a, next, b) }
-                        return block.resamples ? resample(block, a) : copy(block, a)
+                        switch block.part {
+                        case .alone: return block.resamples ? resample(block, a) : copy(block, a)
+                        case .fadingOut: fill(&fadingOut, block, a)
+                        case .fadingIn: fill(&fadingIn, block, a)
+                        }
+                        return 0
                     }
                 }
             }
             return total
         }
+    }
+
+    private func makeResampler(_ track: AudioTrackSource) -> SincResampler {
+        SincResampler(sourceRate: track.format.sampleRate, targetRate: outputFormat.sampleRate, channelCount: outputFormat.channelCount)
     }
 
     // Everything below down to the pull path runs with `control` held.
@@ -556,6 +638,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         resamplerTrackIndex = -1
         resamplerPendingOut.removeAll(keepingCapacity: true)
         resamplerPendingOffset = 0
+        fadeLength = 0
         endOfStreamGeneration.store(tracks.isEmpty ? next : -1, ordering: .releasing)
 
         let track = tracks.indices.contains(index) ? tracks[index] : nil
@@ -583,26 +666,106 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         let free = min(ring.availableToWrite / ch, limit)
         guard free > 0, boundaryRing(at: gen & 1).availableToWrite > 0 else { return .done }
 
+        if fadeLength > 0 { return fadeStep(ring, generation: gen, free: free) }
+
         let track = tracks[producerTrackIndex], left = track.totalFrames - producerFrameCursor
         guard left > 0 else { advance(); return .wrote(0) }
         var block = Block(generation: gen, track: track, start: producerFrameCursor, frames: 0, free: free)
-        if !isNativeRate(track) {
-            block.resamples = true
-            block.frames = min(resamplerInScratch.count / ch, left)
-            return .read(block)
-        }
         let next = producerTrackIndex + 1 < tracks.count ? tracks[producerTrackIndex + 1] : nil
-        let fade = next.map { effectiveCrossfadeFrames(trackA: track, trackB: $0) } ?? 0
-        let room = min(free, producerChunkScratch.count / ch)
-        if left > fade {
-            block.frames = min(room, left - fade)
-        } else {
-            block.frames = min(room, left)
-            block.next = next
-            block.fadeFrames = fade
-            block.fadeOffset = fade - left
+        let fade = next.map { crossfadeFrames(from: track, to: $0) } ?? 0, ratio = fileFramesPerOutputFrame(track)
+        let tail = Int(Double(fade) * ratio)
+        if fade > 0 && left <= tail {
+            fadeLength = max(1, min(fade, Int(Double(left) / ratio)))
+            fadeDone = 0
+            fadingOut = Voice(cursor: producerFrameCursor)
+            fadingIn = Voice()
+            return .wrote(0)
         }
+        block.resamples = !isNativeRate(track)
+        block.frames = min(block.resamples ? resamplerInScratch.count / ch : min(free, producerChunkScratch.count / ch), left - tail)
         return .read(block)
+    }
+
+    /// The next step of the crossfade under way: a block for the side that has run out, else what
+    /// both sides have is mixed; at its end the incoming track carries on alone.
+    private func fadeStep(_ ring: SPSCRingBuffer<Double>, generation: Int, free: Int) -> Step {
+        let ch = outputFormat.channelCount
+        func block(_ voice: Voice, _ part: Block.Part, _ track: AudioTrackSource) -> Step? {
+            guard !voice.ended, voice.offset >= voice.ready.count else { return nil }
+            var b = Block(generation: generation, track: track, start: voice.cursor, frames: 0, free: 0, part: part)
+            b.resamples = !isNativeRate(track)
+            b.frames = min((b.resamples ? resamplerInScratch.count : producerChunkScratch.count) / ch, track.totalFrames - voice.cursor)
+            return .read(b)
+        }
+        if let step = block(fadingOut, .fadingOut, tracks[producerTrackIndex]) { return step }
+        if let step = block(fadingIn, .fadingIn, tracks[producerTrackIndex + 1]) { return step }
+
+        // A side that has ended is silent for what is left of the fade.
+        let haveOut = (fadingOut.ready.count - fadingOut.offset) / ch, haveIn = (fadingIn.ready.count - fadingIn.offset) / ch
+        var n = min(free, fadeLength - fadeDone, producerChunkScratch.count / ch)
+        if haveOut > 0 { n = min(n, haveOut) }
+        if haveIn > 0 { n = min(n, haveIn) }
+        let scale = fadeLength > 1 ? 1 / Double(fadeLength - 1) : 0
+        for f in 0..<n {
+            let (gainOut, gainIn) = Crossfader.gains(position: fadeLength > 1 ? Double(fadeDone + f) * scale : 1, curve: mix.curve)
+            for c in 0..<ch {
+                let a = haveOut > 0 ? fadingOut.ready[fadingOut.offset + f * ch + c] : 0
+                let b = haveIn > 0 ? fadingIn.ready[fadingIn.offset + f * ch + c] : 0
+                producerChunkScratch[f * ch + c] = a * gainOut + b * gainIn
+            }
+        }
+        write(producerChunkScratch, from: 0, frames: n, to: ring)
+        fadeDone += n
+        if haveOut > 0 { fadingOut.offset += n * ch }
+        if haveIn > 0 { fadingIn.offset += n * ch }
+        if fadeDone >= fadeLength { finishFade() }
+        return .wrote(n)
+    }
+
+    /// The incoming track becomes the one that plays, from where the crossfade left it.
+    private func finishFade() {
+        producerTrackIndex += 1
+        let track = tracks[producerTrackIndex]
+        producerFrameCursor = fadingIn.cursor
+        resamplerPendingOut = fadingIn.ready
+        resamplerPendingOffset = fadingIn.offset
+        resamplerTrackIndex = -1
+        if fadingIn.started && !isNativeRate(track) {
+            swap(&resampler, &fadeResampler)
+            resamplerTrackIndex = producerTrackIndex
+        }
+        announce(producerTrackIndex, frame: min(track.totalFrames, Int((Double(fadeLength) * fileFramesPerOutputFrame(track)).rounded())))
+        fadeLength = 0
+        fadingOut = Voice()
+        fadingIn = Voice()
+    }
+
+    /// A block for one side of the crossfade; a source that returns nothing ends that side.
+    private func fill(_ voice: inout Voice, _ block: Block, _ samples: ArraySlice<Double>) {
+        let ch = outputFormat.channelCount, n = frames(in: samples, of: block.track, block)
+        voice.ready.removeAll(keepingCapacity: true)
+        voice.offset = 0
+        guard n > 0 else { voice.ended = true; return }
+        if block.resamples {
+            let incoming = block.part == .fadingIn
+            guard let r = incoming ? fadeResampler : resampler else { voice.ended = true; return }
+            if incoming {
+                if !voice.started { r.reset() }
+            } else if resamplerTrackIndex != producerTrackIndex {
+                r.reset()
+                resamplerTrackIndex = producerTrackIndex
+            }
+            let (consumed, produced) = convert(block, samples, frames: n, with: r)
+            voice.ready.append(contentsOf: resamplerOutScratch[0..<produced * ch])
+            voice.cursor += consumed
+        } else {
+            adaptAndGain(source: samples, sourceChannels: block.track.format.channelCount, destination: &producerChunkScratch,
+                         destChannels: ch, frames: n, gain: gainLinear(for: block.track))
+            voice.ready.append(contentsOf: producerChunkScratch[0..<n * ch])
+            voice.cursor += n
+        }
+        voice.started = true
+        if voice.cursor >= block.track.totalFrames { voice.ended = true }
     }
 
     private func flushPending(_ ring: SPSCRingBuffer<Double>, limit: Int) -> Step {
@@ -630,7 +793,9 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
     private func gainLinear(for track: AudioTrackSource) -> Double {
         guard mix.replayGain, let rgDB = track.replayGainDB else { return 1.0 }
-        return AudioMath.dbToLinear(rgDB + mix.preampDB)
+        let gain = AudioMath.dbToLinear(rgDB + mix.preampDB)
+        guard let peak = track.peak, peak > 0, gain * peak > 1 else { return gain }
+        return min(gain, max(1 / peak, min(1, gain)))
     }
 
     private func isNativeRate(_ track: AudioTrackSource) -> Bool {
@@ -642,12 +807,11 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         isNativeRate(track) ? 1.0 : track.format.sampleRate / outputFormat.sampleRate
     }
 
-    private func effectiveCrossfadeFrames(trackA: AudioTrackSource, trackB: AudioTrackSource) -> Int {
-        // Crossfade requires matching native sample rates on both tracks.
-        guard mix.crossfadeSeconds > 0.0, isNativeRate(trackA), isNativeRate(trackB) else { return 0 }
-        let requested = Int((mix.crossfadeSeconds * outputFormat.sampleRate).rounded())
-        guard requested > 0 else { return 0 }
-        return min(requested, min(trackA.totalFrames / 2, trackB.totalFrames / 2))
+    /// How long the crossfade between two tracks is, in output frames: at most half of either.
+    private func crossfadeFrames(from a: AudioTrackSource, to b: AudioTrackSource) -> Int {
+        guard mix.crossfadeSeconds > 0, mix.fadesJoined || !b.joinsPrevious, !pauseAtTrackEnd.load(ordering: .relaxed) else { return 0 }
+        func length(_ t: AudioTrackSource) -> Int { Int(Double(t.totalFrames) / fileFramesPerOutputFrame(t)) }
+        return min(Int((mix.crossfadeSeconds * outputFormat.sampleRate).rounded()), length(a) / 2, length(b) / 2)
     }
 
     /// Whole frames in what a source returned for `block`.
@@ -668,28 +832,17 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         return n
     }
 
-    /// A block of the crossfade between the tail of one track and the head of the next.
-    private func mixFade(_ block: Block, _ a: ArraySlice<Double>, _ next: AudioTrackSource, _ b: ArraySlice<Double>) -> Int {
-        let ch = outputFormat.channelCount, chA = block.track.format.channelCount, chB = next.format.channelCount
-        let n = min(frames(in: a, of: block.track, block), frames(in: b, of: next, block))
-        guard n > 0 else { advance(startingAt: block.fadeFrames); return 0 }
-        let gainA = gainLinear(for: block.track), gainB = gainLinear(for: next)
-        let invDen = block.fadeFrames > 1 ? (1.0 / Double(block.fadeFrames - 1)) : 0.0
-        for f in 0..<n {
-            let t = block.fadeFrames > 1 ? Double(block.fadeOffset + f) * invDen : 1.0
-            let (gA, gB) = Crossfader.gains(position: t, curve: mix.curve)
-            let wA = gainA * gA
-            let wB = gainB * gB
-            for c in 0..<ch {
-                let sA = sampleAt(a, base: a.startIndex, frame: f, channel: c, srcChannels: chA, dstChannels: ch)
-                let sB = sampleAt(b, base: b.startIndex, frame: f, channel: c, srcChannels: chB, dstChannels: ch)
-                producerChunkScratch[f * ch + c] = sA * wA + sB * wB
+    /// A block resampled into `resamplerOutScratch`.
+    private func convert(_ block: Block, _ samples: ArraySlice<Double>, frames n: Int, with resampler: SincResampler) -> (consumed: Int, produced: Int) {
+        let ch = outputFormat.channelCount
+        adaptAndGain(source: samples, sourceChannels: block.track.format.channelCount, destination: &resamplerInScratch,
+                     destChannels: ch, frames: n, gain: gainLinear(for: block.track))
+        let capacity = resamplerOutScratch.count / ch
+        return resamplerInScratch.withUnsafeBufferPointer { inBuf in
+            resamplerOutScratch.withUnsafeMutableBufferPointer { outBuf in
+                resampler.process(input: inBuf, inputFrames: n, output: outBuf, outputFrameCapacity: capacity)
             }
         }
-        write(producerChunkScratch, from: 0, frames: n, to: activeRing())
-        producerFrameCursor += n
-        if producerFrameCursor >= block.track.totalFrames { advance(startingAt: block.fadeFrames) }
-        return n
     }
 
     /// A block at another rate; output beyond the room there is waits in `resamplerPendingOut`.
@@ -700,14 +853,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
             resampler.reset()
             resamplerTrackIndex = producerTrackIndex
         }
-        adaptAndGain(source: samples, sourceChannels: block.track.format.channelCount, destination: &resamplerInScratch,
-                     destChannels: ch, frames: n, gain: gainLinear(for: block.track))
-        let capacity = resamplerOutScratch.count / ch
-        let (consumed, produced) = resamplerInScratch.withUnsafeBufferPointer { inBuf in
-            resamplerOutScratch.withUnsafeMutableBufferPointer { outBuf in
-                resampler.process(input: inBuf, inputFrames: n, output: outBuf, outputFrameCapacity: capacity)
-            }
-        }
+        let (consumed, produced) = convert(block, samples, frames: n, with: resampler)
         producerFrameCursor += consumed
         let fits = min(produced, block.free)
         if fits > 0 { write(resamplerOutScratch, from: 0, frames: fits, to: activeRing()) }
@@ -720,14 +866,14 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
     /// On to the next track. At the same rate the resampler keeps its history, so an album stays
     /// gapless whatever the output rate.
-    private func advance(startingAt frame: Int = 0) {
+    private func advance() {
         let last = producerTrackIndex, continues = resamplerTrackIndex == last
         producerTrackIndex += 1
-        producerFrameCursor = frame
+        producerFrameCursor = 0
         guard producerTrackIndex < tracks.count else { return }
         let next = tracks[producerTrackIndex]
         resamplerTrackIndex = continues && next.format.sampleRate == tracks[last].format.sampleRate ? producerTrackIndex : -1
-        announce(producerTrackIndex, frame: frame)
+        announce(producerTrackIndex, frame: 0)
     }
 
     /// Tells the audio thread where in the stream track `index` begins.
@@ -865,11 +1011,24 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         let ch = outputFormat.channelCount
         let neededSamples = frames * ch
 
+        // Pausing at the end of the track: read up to where the next one begins, no further. What
+        // is in the ring now was announced before it was written, so the order here matters.
+        var wanted = frames, endsHere = false
+        if pauseAtTrackEnd.load(ordering: .acquiring) {
+            let ready = max(0, ring.availableToRead) / ch
+            if pendingBoundary == nil { pendingBoundary = boundaries.pop() }
+            if let ev = pendingBoundary, ev.initialTrackFrame == 0 {
+                endsHere = ev.streamFrame - consumedStreamFrames <= frames
+                if endsHere { wanted = max(0, ev.streamFrame - consumedStreamFrames) }
+            } else if pendingBoundary == nil {
+                wanted = min(frames, ready)
+            }
+        }
+
         let scratchView = pullScratch.view
         var samplesRead = 0
         if let scratchBase = scratchView.samples.baseAddress {
-            let slice = UnsafeMutableBufferPointer(start: scratchBase, count: neededSamples)
-            samplesRead = ring.read(into: slice)
+            if wanted > 0 { samplesRead = ring.read(into: UnsafeMutableBufferPointer(start: scratchBase, count: wanted * ch)) }
             if samplesRead < neededSamples {
                 for i in samplesRead..<neededSamples {
                     scratchBase[i] = 0.0
@@ -896,6 +1055,16 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
                 consumerRatio = ev.fileFramesPerOutputFrame
                 consumerTotalFrames = ev.totalFrames
                 pendingBoundary = nil
+                if endsHere {
+                    pauseAtTrackEnd.store(false, ordering: .releasing)
+                    _ = stateRaw.compareExchange(expected: PlaybackState.playing.rawValue, desired: PlaybackState.paused.rawValue,
+                                                 ordering: .acquiringAndReleasing)
+                    break
+                }
+                // Asked to stop here while the two tracks were already crossfading.
+                if ev.initialTrackFrame > 0, pauseAtTrackEnd.exchange(false, ordering: .acquiringAndReleasing) {
+                    ramp.store(Ramp(target: 0, seconds: 2, sampleRate: outputFormat.sampleRate).word, ordering: .sequentiallyConsistent)
+                }
             } else {
                 break
             }
@@ -904,7 +1073,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         Stamped.publish(position, gen, to: currentFramePositionAtomic)
 
         // Distinguish true end-of-stream from real-time buffer underrun.
-        if samplesRead < neededSamples {
+        if samplesRead < neededSamples && !endsHere {
             if endOfStreamGeneration.load(ordering: .acquiring) == gen && ring.isEmpty {
                 let playing = PlaybackState.playing.rawValue, ended = PlaybackState.ended.rawValue
                 _ = stateRaw.compareExchange(expected: playing, desired: ended, ordering: .acquiringAndReleasing)
@@ -921,6 +1090,8 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
         // Run the 64-bit float AudioGraph (EQ / crossfeed / limiter / master gain).
         audioGraph.render(source: scratchView, destination: output, frameCount: frames)
+
+        applyLevel(to: output, frames: frames)
 
         // Update lock-free stereo peak & RMS meters directly from output view.
         if let dst = output.samples.baseAddress {
@@ -956,6 +1127,27 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
             peakRBits.store(pR.bitPattern, ordering: .releasing)
             rmsLBits.store((sumSqL * invFrames).squareRoot().bitPattern, ordering: .releasing)
             rmsRBits.store((sumSqR * invFrames).squareRoot().bitPattern, ordering: .releasing)
+        }
+    }
+
+    /// Moves the output level along its ramp; at the end of a fade-out playback pauses.
+    @inline(__always)
+    private func applyLevel(to output: AudioBufferView, frames: Int) {
+        let ramp = Ramp(word: self.ramp.load(ordering: .sequentiallyConsistent))
+        guard level != 1 || ramp.target != 1, let out = output.samples.baseAddress else { return }
+        let ch = output.channelCount
+        for f in 0..<frames {
+            level = ramp.target > level ? min(ramp.target, level + ramp.step) : max(ramp.target, level - ramp.step)
+            // Squared, so the ear hears an even change.
+            let gain = level * level
+            for c in 0..<ch { out[f * ch + c] *= gain }
+        }
+        guard level == 0, ramp.target == 0 else { return }
+        let playing = PlaybackState.playing.rawValue, paused = PlaybackState.paused.rawValue
+        _ = stateRaw.compareExchange(expected: playing, desired: paused, ordering: .sequentiallyConsistent)
+        // `play` was called in the meantime: its level is set before its state.
+        if Ramp(word: self.ramp.load(ordering: .sequentiallyConsistent)).target == 1 {
+            _ = stateRaw.compareExchange(expected: paused, desired: playing, ordering: .sequentiallyConsistent)
         }
     }
 

@@ -1,7 +1,7 @@
 // Ported from meimei macOS/Views/Library/LibraryManagerView.swift: the Library window (`AppWindows.library`,
 // the title bar's library icon, the palette's "Library: folders and scanning", ⇧⌘L): where the music
-// lives and how i2s keeps up with it. Overview, Folders, Metadata, Missing, Scanning, Maintenance;
-// the status block (scan, refresh) under the section rail. Every row has an id (`library-…`) and a
+// lives and how i2s keeps up with it. Overview, Folders, Metadata, Missing, Options, Maintenance;
+// the status block (last scan, Scan) under the section rail. Every row has an id (`library-…`) and a
 // right-click menu; the rail and the page are Customize elements (#libraryNav, #libraryPage).
 // Lists are virtualised (LazyVStack) so a library with thousands of missing files stays cheap.
 import Polymer
@@ -9,14 +9,14 @@ import Polymer
 enum LibraryManagerSection: String, CaseIterable, Identifiable, Sendable {
     case overview, folders, metadata, missing, scanning, maintenance
     var id: String { rawValue }
-    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var title: String { self == .scanning ? "Options" : rawValue.capitalizedFirst }
     var icon: String {
         switch self {
         case .overview: "chart.bar"
-        case .folders: "folder.badge.plus"
+        case .folders: "folder"
         case .metadata: "music.note.list"
         case .missing: "info.circle"
-        case .scanning: "arrow.counterclockwise"
+        case .scanning: "gearshape"
         case .maintenance: "slider.horizontal.3"
         }
     }
@@ -51,12 +51,13 @@ struct LibraryManagerView: View {
                 if section == .metadata {
                     // Its own lists and editor scroll independently.
                     MetadataPage(manager: manager, settings: settings)
-                        .padding(20)
+                        .padding(24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 14) { page }
-                            .padding(20)
+                        VStack(alignment: .leading, spacing: 22) { page }
+                            .padding(24)
+                            .frame(maxWidth: 720, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .clipped()
@@ -123,11 +124,11 @@ struct LibraryManagerView: View {
     @ViewBuilder
     private var page: some View {
         switch section {
-        case .overview: OverviewPage(folders: manager.folders) { section = $0 }
+        case .overview: OverviewPage(manager: manager) { section = $0 }
         case .folders: FoldersPage(folders: manager.folders) { pendingRemoval = $0 }
         case .metadata: EmptyView()
         case .missing: MissingPage(folders: manager.folders)
-        case .scanning: ScanningPage(folders: manager.folders)
+        case .scanning: OptionsPage(manager: manager, settings: settings)
         case .maintenance: MaintenancePage(manager: manager)
         }
     }
@@ -143,7 +144,7 @@ enum AddFolderPanel {
     }
 }
 
-/// Scan state at the bottom of the sidebar: what's happening, progress, and the two buttons that matter most.
+/// The scan at the bottom of the rail: what it is doing or when it last ran, and Scan.
 private struct StatusBlock: View {
     let folders: LibraryFolders
     @Environment(\.skin) private var skin
@@ -151,88 +152,71 @@ private struct StatusBlock: View {
     var body: some View {
         let busy = folders.isScanning || folders.refreshing != nil
         VStack(alignment: .leading, spacing: 8) {
-            Text("Status").styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
-            Text(statusText).styledFont(SettingsType.font(11)).foregroundStyle(busy ? skin.textPrimary : skin.textSecondary).lineLimit(2)
+            Text(statusText).styledFont(SettingsType.font(11)).foregroundStyle(busy ? skin.textPrimary : skin.textTertiary).lineLimit(2)
                 .accessibilityIdentifier("library-status")
             if busy { ManagerProgress(fraction: folders.refreshing.map { $0.total > 0 ? Double($0.done) / Double($0.total) : 0 }) }
-            HStack(spacing: 6) {
-                PillButton(title: "Scan", glyph: "arrow.counterclockwise", prominent: true, compact: true, enabled: !folders.isScanning,
-                           id: "library-scan") { folders.scan() }
-                    .help("Look for new, changed, moved, and missing files in every library folder")
-                PillButton(title: "Refresh", glyph: "waveform", compact: true, enabled: !busy && !folders.library.tracks.isEmpty,
-                           id: "library-refresh") { refreshAll() }
-                    .help("Read every track's tags and details from its file again")
-            }
+            PillButton(title: "Scan Now", glyph: "arrow.counterclockwise", compact: true, enabled: !busy, id: "library-scan") { folders.scan() }
+                .help("Look for new, changed, moved and missing files in every library folder")
         }
-        .padding(8)
-        .ring(skin.textPrimary.opacity(0.12), width: 1)
-        .polymerContextMenu { [.action("Scan", enabled: !folders.isScanning) { folders.scan() },
-                               .action("Refresh Metadata", enabled: !busy) { refreshAll() }] }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 10, leading: 10, bottom: 6, trailing: 10))
+        .polymerContextMenu { [.action("Scan Now", enabled: !busy) { folders.scan() }] }
     }
 
     private var statusText: String {
-        if let r = folders.refreshing { return r.total > 0 ? "Refreshing \(r.done) of \(r.total)" : "Refreshing metadata…" }
+        if let r = folders.refreshing { return r.total > 0 ? "Reading tags, \(r.done) of \(r.total)" : "Reading tags…" }
         if folders.isScanning { return folders.phaseLabel }
-        return "Last scan " + LibraryFormat.ago(folders.lastReport?.finished)
-    }
-
-    private func refreshAll() {
-        let folders = folders
-        Task { _ = await folders.refreshFromFiles(Set(folders.library.tracks.map(\.id))) }
+        return folders.lastReport == nil ? "Not scanned yet" : "Scanned " + LibraryFormat.ago(folders.lastReport?.finished)
     }
 }
 
 // MARK: - Overview
 
 private struct OverviewPage: View {
-    let folders: LibraryFolders
+    let manager: LibraryManager
     var show: (LibraryManagerSection) -> Void
     @Environment(\.skin) private var skin
 
     var body: some View {
-        let library = folders.library
+        let folders = manager.folders, library = manager.library
         let tracks = library.tracks
-        let missing = folders.missingIDs.count
-        ManagerHeader(title: "Library")
+        ManagerHeader(title: "Overview", subtitle: "What is in your library, and what could use a look.")
         if folders.folders.isEmpty { FirstFoldersCard(folders: folders) }
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                ManagerStatTile(label: "tracks", value: "\(tracks.count)")
-                ManagerStatTile(label: "albums", value: "\(library.albums.count)")
-                ManagerStatTile(label: "artists", value: "\(library.artists.count)")
+                ManagerStatTile(label: "tracks", value: Format.grouped(tracks.count))
+                ManagerStatTile(label: "albums", value: Format.grouped(library.albums.count))
+                ManagerStatTile(label: "artists", value: Format.grouped(library.artists.count))
                 ManagerStatTile(label: "total length", value: Self.longDuration(library.totalDuration))
             }
-            HStack(spacing: 8) {
-                ManagerStatTile(label: "on disk", value: LibraryFormat.bytes(folders.libraryBytes))
-                ManagerStatTile(label: "hi-res", value: "\(tracks.reduce(0) { $0 + ($1.bitDepth > 16 || $1.sampleRate > 48_000 ? 1 : 0) })")
-                ManagerStatTile(label: "liked", value: "\(library.likedCount)")
-                ManagerStatTile(label: "missing", value: "\(missing)", accent: missing > 0)
-                    .onTapGesture { if missing > 0 { show(.missing) } }
-            }
+            ManagerNote(text: (folders.libraryBytes > 0 ? "\(LibraryFormat.bytes(folders.libraryBytes)) on disk · " : "") + "\(Format.grouped(hiRes(tracks))) hi-res · \(Format.grouped(library.likedCount)) liked", size: 11.5)
+                .accessibilityIdentifier("library-totals")
         }
         SettingsCard(title: "Formats") { FormatBreakdown(tracks: tracks) }
+        if !tracks.isEmpty { Attention(manager: manager, show: show) }
         SettingsCard(title: "Last scan") {
-            if let r = folders.lastReport {
-                VStack(alignment: .leading, spacing: 6) {
-                    ManagerNote(text: "\(LibraryFormat.ago(r.finished)) · \(LibraryFormat.count(r.foldersScanned, "folder")) · \(r.filesSeen) files seen in \(Format.decimal(r.seconds, places: 1)) s", size: 11)
-                    HStack(spacing: 14) {
-                        tag("added", r.added)
-                        tag("re-read", r.refreshed)
-                        tag("relinked", r.relinked)
-                        tag("missing", r.missing)
-                        if r.removed > 0 { tag("removed", r.removed) }
-                        if r.offline > 0 { tag("offline", r.offline) }
+            Group {
+                if let r = folders.lastReport {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Self.changes(r)).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
+                        ManagerNote(text: "\(LibraryFormat.ago(r.finished).capitalizedFirst) · \(LibraryFormat.count(r.foldersScanned, "folder")) · \(LibraryFormat.count(r.filesSeen, "file")) in \(Format.decimal(r.seconds, places: 1)) s", size: 11)
                     }
+                    .accessibilityIdentifier("library-last-scan")
+                } else {
+                    ManagerNote(text: "No scans yet.", size: 11)
                 }
-                .accessibilityIdentifier("library-last-scan")
-            } else {
-                ManagerNote(text: "No scans yet.", size: 11)
             }
+            .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         }
     }
 
-    private func tag(_ label: String, _ n: Int) -> some View {
-        Text("[\(n) \(label)]").styledFont(SettingsType.font(11)).foregroundStyle(n > 0 ? skin.textPrimary : skin.textTertiary)
+    private func hiRes(_ tracks: [MusicTrack]) -> Int { tracks.reduce(0) { $0 + ($1.bitDepth > 16 || $1.sampleRate > 48_000 ? 1 : 0) } }
+
+    /// "3 added, 1 missing", or that nothing changed.
+    static func changes(_ r: ScanReport) -> String {
+        let parts = [(r.added, "added"), (r.refreshed, "read again"), (r.relinked, "moved"), (r.missing, "missing"), (r.removed, "removed"),
+                     (r.offline, r.offline == 1 ? "folder offline" : "folders offline")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        return parts.isEmpty ? "Nothing changed" : parts.joined(separator: ", ")
     }
 
     /// meimei LibraryHeaderView.longDuration: "3 hr 12 min", "45 min".
@@ -244,6 +228,62 @@ private struct OverviewPage: View {
     }
 }
 
+/// What could use a look, each a click to where it is put right; one quiet line when nothing does.
+private struct Attention: View {
+    let manager: LibraryManager
+    var show: (LibraryManagerSection) -> Void
+
+    private struct Item: Identifiable { var id: String, text: String, section: LibraryManagerSection }
+
+    var body: some View {
+        let items = items
+        SettingsCard(title: "Needs a look") {
+            if items.isEmpty {
+                ManagerNote(text: "Everything is in order.", size: 11.5).padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+            ForEach(items) { item in
+                AttentionRow(text: item.text, id: item.id) { show(item.section) }
+            }
+        }
+        .accessibilityIdentifier("library-attention")
+    }
+
+    private var items: [Item] {
+        let library = manager.library, missing = manager.folders.missingIDs.count
+        let coverless = library.albums.filter { $0.coverKey == nil }.count
+        let loose = library.tracks.reduce(0) { $0 + ($1.album.isEmpty ? 1 : 0) }
+        let unreadable = library.lastScan?.unreadable.count ?? 0
+        return [
+            missing > 0 ? Item(id: "missing", text: "\(LibraryFormat.count(missing, "file")) missing", section: .missing) : nil,
+            unreadable > 0 ? Item(id: "unreadable", text: "\(LibraryFormat.count(unreadable, "file")) that can't be read", section: .missing) : nil,
+            coverless > 0 ? Item(id: "covers", text: "\(LibraryFormat.count(coverless, "album")) without a cover", section: .metadata) : nil,
+            loose > 0 ? Item(id: "albums", text: "\(LibraryFormat.count(loose, "track")) without an album", section: .metadata) : nil,
+        ].compactMap { $0 }
+    }
+}
+
+private struct AttentionRow: View {
+    let text: String
+    let id: String
+    let action: @MainActor () -> Void
+    @State private var hovering = false
+    @Environment(\.skin) private var skin
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(text).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
+                Spacer()
+                Text(Glyph.role("chevron.right")).font(SettingsType.icon(10)).foregroundStyle(hovering ? skin.textPrimary : skin.textTertiary)
+            }
+            .frame(height: 32)
+            .contentShape(Rectangle())
+        }
+        .onHover { hovering = $0 }
+        .accessibilityIdentifier("library-attention-" + id)
+    }
+}
+
 /// For a library with no folders yet: add some, or adopt the ones its tracks already come from.
 private struct FirstFoldersCard: View {
     let folders: LibraryFolders
@@ -252,10 +292,11 @@ private struct FirstFoldersCard: View {
         let suggestions = folders.suggestedFolders()
         SettingsCard(title: "Library folders") {
             ManagerNote(text: "Add the folders that contain your music.", size: 11.5, secondary: true)
+                .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             HStack(spacing: 8) {
                 PillButton(title: "Add Folder…", glyph: "folder.badge.plus", prominent: true, id: "library-add-folder") { AddFolderPanel.run(folders) }
                 if !suggestions.isEmpty {
-                    PillButton(title: "Use the \(LibraryFormat.count(suggestions.count, "folder")) your library already uses", id: "library-use-folders") {
+                    PillButton(title: suggestions.count == 1 ? "Use the folder your library already uses" : "Use the \(suggestions.count) folders your library already uses", id: "library-use-folders") {
                         folders.addFolders(suggestions)
                     }
                     .help(suggestions.joined(separator: "\n"))
@@ -266,7 +307,7 @@ private struct FirstFoldersCard: View {
     }
 }
 
-/// Track counts per file format, as bars.
+/// The library's file formats: one bar shared out between them, and the counts.
 private struct FormatBreakdown: View {
     let tracks: [MusicTrack]
     @Environment(\.skin) private var skin
@@ -275,26 +316,40 @@ private struct FormatBreakdown: View {
         var byFormat: [String: Int] = [:]
         for t in tracks { byFormat[t.format, default: 0] += 1 }
         let counts = byFormat.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-        let top = Double(counts.first?.value ?? 1)
+        let total = Double(max(1, tracks.count))
         return Group {
             if counts.isEmpty {
                 ManagerNote(text: "No tracks yet.", size: 11)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(counts, id: \.key) { format, n in
-                        HStack(spacing: 10) {
-                            Text(format.isEmpty ? "Other" : format).styledFont(SettingsType.font(11)).frame(width: 54, alignment: .leading)
-                            GeometryReader { geo in
-                                skin.accent.opacity(0.75).frame(width: max(2, geo.size.width * Double(n) / top))
+                VStack(alignment: .leading, spacing: 12) {
+                    GeometryReader { geo in
+                        HStack(spacing: 2) {
+                            ForEach(0..<counts.count) { i in
+                                Self.tint(i, skin).frame(width: max(3, (geo.size.width - Double(2 * (counts.count - 1))) * Double(counts[i].value) / total))
                             }
-                            .frame(height: 6)
-                            Text("\(n)").styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary).frame(width: 56, alignment: .trailing)
                         }
-                        .accessibilityIdentifier("library-format-\(format.lowercased())")
+                    }
+                    .frame(height: 8)
+                    .clipShape(Capsule())
+                    HStack(spacing: 20) {
+                        ForEach(0..<counts.count) { i in
+                            HStack(spacing: 7) {
+                                Circle().foregroundStyle(Self.tint(i, skin)).frame(width: 7, height: 7)
+                                Text(counts[i].key.isEmpty ? "Other" : counts[i].key).styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textPrimary)
+                                Text(Format.grouped(counts[i].value)).styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textTertiary)
+                            }
+                            .accessibilityIdentifier("library-format-\(counts[i].key.lowercased())")
+                        }
                     }
                 }
             }
         }
+        .padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+    }
+
+    /// The accent for the most used, quieter with each after it.
+    private static func tint(_ i: Int, _ skin: Skin) -> Color {
+        i == 0 ? skin.accent : skin.textPrimary.opacity([0.5, 0.34, 0.24, 0.17][min(i - 1, 3)])
     }
 }
 
@@ -306,25 +361,22 @@ private struct FoldersPage: View {
     @Environment(\.skin) private var skin
 
     var body: some View {
-        ManagerHeader(title: "Folders")
-        HStack(spacing: 8) {
-            PillButton(title: "Add Folder…", glyph: "folder.badge.plus", prominent: true, id: "library-add-folder") { AddFolderPanel.run(folders) }
-            PillButton(title: "Scan All", glyph: "arrow.counterclockwise", enabled: !folders.isScanning && !folders.folders.isEmpty,
-                       id: "library-scan-all") { folders.scan() }
-            Spacer()
+        HStack(alignment: .center) {
+            ManagerHeader(title: "Folders", subtitle: "Where your music lives on this computer.")
+            if !folders.folders.isEmpty {
+                PillButton(title: "Add Folder…", glyph: "folder.badge.plus", prominent: true, id: "library-add-folder") { AddFolderPanel.run(folders) }
+            }
         }
         if folders.folders.isEmpty {
             FirstFoldersCard(folders: folders)
         } else {
             let counts = folders.folderCounts()
-            VStack(spacing: 0) {
+            SettingsCard {
                 ForEach(folders.folders) { folder in
                     FolderRow(folder: folder, tracks: counts[folder.id] ?? 0, folders: folders) { onRemove(folder) }
                     if folder.id != folders.folders.last?.id { SettingsRowDivider() }
                 }
             }
-            .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-            .ring(skin.textPrimary.opacity(0.12), width: 1)
             let suggestions = folders.suggestedFolders()
             if !suggestions.isEmpty {
                 let outside = folders.library.tracks.filter { t in !folders.folders.contains { $0.contains(t.path) } }.count
@@ -351,7 +403,8 @@ private struct FolderRow: View {
         let offline = folders.offlineFolderIDs.contains(folder.id)
         let watching = folder.watched && folders.options.watchFolders
         let canScan = !folders.isScanning && !offline && folder.included
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
+            Text(Glyph.role("folder")).font(SettingsType.icon(16)).foregroundStyle(offline ? skin.textTertiary : skin.accent).frame(width: 20)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
                     Text(folder.name).styledFont(SettingsType.font(12.5, bold: true)).lineLimit(1)
@@ -365,23 +418,28 @@ private struct FolderRow: View {
             Spacer(minLength: 8)
             icon("dot.radiowaves.up.forward", folder.watched ? "Watching for changes (click to stop)" : "Not watched (click to watch for changes)",
                  "watch", active: watching) { folders.setWatched(folder.id, !folder.watched) }
-            icon(folder.included ? "pause.fill" : "play.fill", folder.included ? "Pause: leave this folder out of scans" : "Resume scanning this folder",
-                 "pause") { folders.setIncluded(folder.id, !folder.included) }
             icon("arrow.counterclockwise", "Scan this folder", "scan", enabled: canScan) { folders.scan(only: [folder.path]) }
-            icon("arrow.up.forward", "Show in Finder", "reveal", enabled: !offline) { Platform.workspace.reveal(folder.path) }
-            icon("trash", "Remove this folder…", "remove", action: onRemove)
+            Text(Glyph.role("ellipsis")).font(SettingsType.icon(13)).foregroundStyle(skin.textSecondary)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
+                .popupMenu { PolymerMenuPanel(menu(offline: offline, canScan: canScan), width: 210) }
+                .help("More")
+                .accessibilityIdentifier("library-folder-\(folder.name)-more")
         }
         .padding(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
         .opacity(folder.included ? 1 : 0.7)
         .accessibilityIdentifier("library-folder-\(folder.name)")
-        .polymerContextMenu { [
-            .action("Scan This Folder", enabled: canScan) { folders.scan(only: [folder.path]) },
-            .action(folder.included ? "Pause" : "Resume") { folders.setIncluded(folder.id, !folder.included) },
-            .action(folder.watched ? "Stop Watching" : "Watch for Changes") { folders.setWatched(folder.id, !folder.watched) },
-            .action("Show in Finder", enabled: !offline) { Platform.workspace.reveal(folder.path) },
+        .polymerContextMenu { menu(offline: offline, canScan: canScan) }
+    }
+
+    private func menu(offline: Bool, canScan: Bool) -> [MenuEntry] {
+        [
+            .action("Scan This Folder", icon: "arrow.counterclockwise", enabled: canScan) { folders.scan(only: [folder.path]) },
+            .action(folder.included ? "Pause" : "Resume", icon: folder.included ? "pause.fill" : "play.fill") { folders.setIncluded(folder.id, !folder.included) },
+            .action("Watch for Changes", icon: "dot.radiowaves.up.forward", checked: folder.watched) { folders.setWatched(folder.id, !folder.watched) },
+            AppActions.reveal(path: offline ? nil : folder.path),
             .divider,
-            .action("Remove Folder…", destructive: true) { onRemove() },
-        ] }
+            .action("Remove Folder…", icon: "trash", destructive: true) { onRemove() },
+        ]
     }
 
     private func icon(_ glyph: String, _ help: String, _ id: String, active: Bool = false, enabled: Bool = true,
@@ -405,23 +463,25 @@ private struct MissingPage: View {
 
     var body: some View {
         let missing = folders.missingTracks
-        ManagerHeader(title: "Missing Files")
-        HStack(spacing: 8) {
-            PillButton(title: "Scan Again", glyph: "arrow.counterclockwise", enabled: !folders.isScanning, id: "library-missing-scan") { folders.scan() }
-            PillButton(title: "Remove All from Library", glyph: "trash", enabled: !missing.isEmpty, id: "library-missing-remove-all") {
-                folders.removeMissing(Set(missing.map(\.id)))
+        HStack(alignment: .center) {
+            ManagerHeader(title: "Missing", subtitle: "Songs whose files moved or were deleted.")
+            if !missing.isEmpty {
+                PillButton(title: "Remove All from Library", glyph: "trash", id: "library-missing-remove-all") {
+                    folders.removeMissing(Set(missing.map(\.id)))
+                }
             }
-            Spacer()
-            if let note { ManagerNote(text: note, size: 11, accent: true) }
         }
+        if let note { ManagerNote(text: note, size: 11, accent: true) }
         if missing.isEmpty {
             SettingsCard {
                 ManagerNote(text: folders.lastReport == nil ? "Nothing checked yet. Scan to find files that moved or were deleted."
                             : "Every track's file is where it should be.", size: 11.5)
+                    .padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .accessibilityIdentifier("library-missing-none")
             }
         } else {
             ManagerNote(text: "Locating a file also relinks missing files from the same folder.", size: 11)
-            LazyVStack(spacing: 0) {
+            SettingsCard { LazyVStack(spacing: 0) {
                 ForEach(missing) { track in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -436,14 +496,13 @@ private struct MissingPage: View {
                         }
                         .help("Remove from library")
                     }
-                    .padding(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
+                    .padding(EdgeInsets(top: 7, leading: 0, bottom: 7, trailing: 0))
                     .accessibilityIdentifier("library-missing-row")
                     .polymerContextMenu { [.action("Locate…") { locate(track) },
                                            .action("Remove from Library", destructive: true) { folders.removeMissing([track.id]) }] }
-                    SettingsRowDivider()
+                    if track.id != missing.last?.id { SettingsRowDivider() }
                 }
-            }
-            .ring(skin.textPrimary.opacity(0.12), width: 1)
+            } }
         }
         if let scan = folders.library.lastScan, !scan.unreadable.isEmpty || !scan.skipped.isEmpty {
             SettingsCard(title: "Unreadable") {
@@ -473,10 +532,12 @@ private struct MissingPage: View {
     }
 }
 
-// MARK: - Scanning
+// MARK: - Options
 
-private struct ScanningPage: View {
-    let folders: LibraryFolders
+private struct OptionsPage: View {
+    let manager: LibraryManager
+    var settings: AppSettings?
+    private var folders: LibraryFolders { manager.folders }
     @State private var newIgnored = ""
     @Environment(\.skin) private var skin
 
@@ -486,9 +547,9 @@ private struct ScanningPage: View {
             Binding(get: { f.options[keyPath: key] }, set: { f.options[keyPath: key] = $0 })
         }
         func reset<T>(_ key: WritableKeyPath<ScanOptions, T>) -> @MainActor () -> Void { { f.options[keyPath: key] = ScanOptions()[keyPath: key] } }
-        return VStack(alignment: .leading, spacing: 14) {
-            ManagerHeader(title: "Scanning")
-            SettingsCard(title: "Automatic") {
+        return VStack(alignment: .leading, spacing: 22) {
+            ManagerHeader(title: "Options", subtitle: "How i2s keeps up with your files.")
+            SettingsCard(title: "Scanning") {
                 SettingsToggleRow(title: "Scan when i2s opens", isOn: bind(\.scanOnLaunch), id: "library-scan-on-launch", reset: reset(\.scanOnLaunch))
                 SettingsRowDivider()
                 SettingsToggleRow(title: "Watch folders for changes", isOn: bind(\.watchFolders), id: "library-watch", reset: reset(\.watchFolders))
@@ -505,16 +566,22 @@ private struct ScanningPage: View {
                                   reset: reset(\.missingPolicy))
                 SettingsNote(text: "Folders on disconnected drives are skipped.", top: 4)
             }
+            SettingsCard(title: "Edits") {
+                SettingsToggleRow(title: "Write changes into the files", subtitle: "Tags and covers you edit are saved in FLAC, MP3, M4A and ALAC files too, not only in the library.",
+                                  isOn: writeTagsBinding(manager, settings), id: "library-write-tags",
+                                  reset: settings.map { s in { s.reset(\.writeTagsToFiles) } })
+            }
             SettingsCard(title: "File types") {
                 let all = ScanOptions.audioExtensions.sorted()
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), alignment: .leading, spacing: 6) {
                     ForEach(all, id: \.self) { ext in
                         let on = f.options.formats.contains(ext)
-                        PillButton(title: ".\(ext)", isActive: on, compact: true, id: "library-format-\(ext)") {
+                        PillButton(title: ext, isActive: on, compact: true, id: "library-format-\(ext)") {
                             if on { f.options.formats.remove(ext) } else { f.options.formats.insert(ext) }
                         }
                     }
                 }
+                .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 .settingsMenu(reset(\.formats))
             }
             SettingsCard(title: "Skip folders named") {
@@ -563,14 +630,14 @@ private struct MaintenancePage: View {
 
     var body: some View {
         let folders = manager.folders, library = manager.library
-        ManagerHeader(title: "Maintenance")
-        SettingsCard(title: "Metadata") {
-            row("Refresh all metadata", "Reads every track's tags, artwork, and technical details from its file again. Plays, likes, and dates added stay.") {
-                PillButton(title: folders.refreshing != nil ? "Refreshing…" : "Refresh", compact: true,
+        ManagerHeader(title: "Maintenance", subtitle: "Reading tags again, duplicates, covers and backups.")
+        SettingsCard(title: "Songs") {
+            row("Read all tags again", "Reads every track's tags, artwork, and technical details from its file again. Plays, likes, and dates added stay.") {
+                PillButton(title: folders.refreshing != nil ? "Reading…" : "Read", compact: true,
                            enabled: folders.refreshing == nil && !library.tracks.isEmpty, id: "library-maintenance-refresh") {
                     Task {
                         let n = await folders.refreshFromFiles(Set(library.tracks.map(\.id)))
-                        note = "Re-read \(LibraryFormat.count(n, "track"))"
+                        note = "Read \(LibraryFormat.count(n, "track"))"
                     }
                 }
             }
@@ -613,7 +680,7 @@ private struct MaintenancePage: View {
             Spacer(minLength: 12)
             trailing()
         }
-        .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        .padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
         .accessibilityIdentifier("library-maintenance-" + settingsSlug(title))
         .polymerContextMenu { [.action("Copy “\(detail)”") { Platform.clipboard.setString(detail) }] }
     }

@@ -145,6 +145,7 @@ struct MainWindow: View {
         .metadataSheets(manager: LibraryManager.shared, settings: settings)
         .onChange(of: 0, initial: true) { _, _ in
             ui.openWindow = openWindow
+            ui.run = run
             customize.link(themes: themes, settings: settings)
         }
         .onChange(of: settings.data.systemWindowFrame, initial: true) { _, sys in
@@ -168,6 +169,7 @@ struct MainWindow: View {
         case .getInfo: LibraryManager.shared?.showInfo(browser.selection.first)
         case .library: openWindow(id: AppWindows.library)
         case .addMusic:
+            if let folders = LibraryManager.shared?.folders { AddFolderPanel.run(folders); return }
             let library = browser.library
             Platform.fileDialogs.openFolder(FileDialogOptions(title: "Choose Music Folder", directory: library.musicFolder)) { path in
                 if let path { library.chooseMusicFolder(path) }

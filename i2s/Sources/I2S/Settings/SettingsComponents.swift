@@ -150,6 +150,72 @@ struct SettingsSegmented<T: Hashable>: View {
     }
 }
 
+/// Title, "?" and a slider with its value written out.
+struct SettingsSliderRow: View {
+    var title: String
+    var subtitle: String? = nil
+    @Binding var value: Double
+    var range: ClosedRange<Double>
+    var step: Double
+    var text: (Double) -> String
+    var reset: (@MainActor () -> Void)? = nil
+    @Environment(\.skin) private var skin
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1).layoutPriority(1)
+            if let subtitle { HelpMark(subtitle) }
+            Spacer(minLength: 10)
+            PolymerSlider(value: $value, in: range, step: step, width: 200)
+                .accessibilityIdentifier("settings-" + settingsSlug(title))
+            Text(text(value)).styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textSecondary).lineLimit(1)
+                .frame(width: 62, alignment: .trailing)
+        }
+        .frame(minHeight: SettingsType.rowHeight)
+        .contentShape(Rectangle())
+        .settingsMenu(reset)
+    }
+}
+
+/// Title, "?" and a field that opens the choices in a menu.
+struct SettingsChoiceRow<T: Hashable>: View {
+    var title: String
+    var subtitle: String? = nil
+    var options: [T]
+    @Binding var selection: T
+    var label: (T) -> String
+    var width = 220.0
+    var reset: (@MainActor () -> Void)? = nil
+    @State private var hovering = false
+    @Environment(\.skin) private var skin
+
+    var body: some View {
+        let options = options, label = label, binding = $selection
+        HStack(spacing: 6) {
+            Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1).layoutPriority(1)
+            if let subtitle { HelpMark(subtitle) }
+            Spacer(minLength: 10)
+            HStack(spacing: 8) {
+                Text(label(selection)).styledFont(SettingsType.font(11.5)).foregroundStyle(skin.textPrimary).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(Glyph.role("chevron.down")).font(SettingsType.icon(9)).foregroundStyle(skin.textSecondary)
+            }
+            .padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
+            .frame(width: width, height: 26)
+            .box(skin.textPrimary.opacity(hovering ? 0.1 : 0.06))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .popupMenu {
+                PolymerMenuPanel(options.map { o in MenuEntry.action(label(o), checked: o == binding.wrappedValue) { binding.wrappedValue = o } }, width: width)
+            }
+            .accessibilityIdentifier("settings-" + settingsSlug(title))
+        }
+        .frame(minHeight: SettingsType.rowHeight)
+        .contentShape(Rectangle())
+        .settingsMenu(reset)
+    }
+}
+
 /// A titled group of related rows (meimei `LibrarySection`): the title carries the hierarchy and
 /// a soft fill does the grouping, so the card needs no outline.
 struct SettingsCard<Content: View>: View {

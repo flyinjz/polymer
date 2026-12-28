@@ -37,6 +37,7 @@ struct UpNextView: View {
     static let rowHeight = 42.0
     @State private var dragging: Int?
     @State private var dragY = 0.0
+    @State private var saved = false
     @Environment(\.theme) private var theme
     @Environment(\.customizeStore) private var store
 
@@ -50,6 +51,14 @@ struct UpNextView: View {
                 Spacer()
                 if player.shuffle {
                     Text("Shuffled").font(type.mono(10.5)).foregroundStyle(theme.colors.accent)
+                }
+                if player.current != nil {
+                    Button { player.library.newPlaylist(with: player.playingOrder.map(\.id)); saved = true } label: {
+                        Text(saved ? "Saved" : "Save as Playlist").font(type.mono(10.5)).foregroundStyle(theme.colors.textSecondary)
+                    }
+                    .disabled(saved)
+                    .help("A new playlist of the whole queue, in play order")
+                    .accessibilityIdentifier("up-next-save")
                 }
                 if !upcoming.isEmpty {
                     Button { player.clearUpNext() } label: {

@@ -1158,14 +1158,17 @@ public final class HeadphoneCrossfeed: AudioNode {
         public static let standard = Preset(cutoffHz: 700.0, feedDB: 4.5)
         public static let cmoy = Preset(cutoffHz: 700.0, feedDB: 6.0)
         public static let jmeier = Preset(cutoffHz: 650.0, feedDB: 9.5)
+        /// Nothing crosses over: the sound passes through unchanged.
+        public static let off = Preset(cutoffHz: 700.0, feedDB: .infinity)
     }
 
     public let name: String = "HeadphoneCrossfeed"
     public var isBypassed: Bool = false
     public private(set) var preset: Preset
 
-    private var alpha: Double = 0.0
-    private var crossGain: Double = 0.0
+    // Atomic, so `configure` may run while the audio thread is in `process`.
+    private let alphaBits = Atomic<UInt64>(0.0.bitPattern)
+    private let crossGainBits = Atomic<UInt64>(0.0.bitPattern)
     private var lpL: Double = 0.0
     private var lpR: Double = 0.0
 
@@ -1177,9 +1180,9 @@ public final class HeadphoneCrossfeed: AudioNode {
     public func configure(preset: Preset, sampleRate: Double) {
         self.preset = preset
         let fc = min(max(preset.cutoffHz, 100.0), sampleRate * 0.25)
-        self.alpha = 1.0 - Math.exp(-2.0 * Double.pi * fc / sampleRate)
-        let ratio = AudioMath.dbToLinear(-abs(preset.feedDB))
-        self.crossGain = ratio / (1.0 + ratio)
+        alphaBits.store((1.0 - Math.exp(-2.0 * Double.pi * fc / sampleRate)).bitPattern, ordering: .relaxed)
+        let ratio = preset.feedDB.isFinite ? AudioMath.dbToLinear(-abs(preset.feedDB)) : 0
+        crossGainBits.store((ratio / (1.0 + ratio)).bitPattern, ordering: .relaxed)
     }
 
     public func prepare(sampleRate: Double, channelCount: Int, maxFrames: Int) {
@@ -1197,9 +1200,9 @@ public final class HeadphoneCrossfeed: AudioNode {
             output.copy(from: input, frameCount: frameCount)
             return
         }
-        let a = alpha
+        let a = Double(bitPattern: alphaBits.load(ordering: .relaxed))
         let oneMinusA = 1.0 - a
-        let k = crossGain
+        let k = Double(bitPattern: crossGainBits.load(ordering: .relaxed))
         var sL = lpL
         var sR = lpR
 

@@ -132,9 +132,9 @@ enum ThemeSelfTests {
     @MainActor static func settings() -> [String] {
         var p: [String] = []
         // meimei CoreChecks.sharedData: lenient settings decode.
-        let stored = #"{"density":"spacious","spectrumStyle":"neon","crossfadeSeconds":2.5,"layoutPreset":"old"}"#
+        let stored = #"{"density":"spacious","iconPack":"neon","crossfadeSeconds":2.5,"layoutPreset":"old"}"#
         let decoded = AppSettingsData.decodeLeniently(from: Array(stored.utf8))
-        if !(decoded.density == .spacious && decoded.crossfadeSeconds == 2.5 && decoded.spectrumStyle == .gradient) {
+        if !(decoded.density == .spacious && decoded.crossfadeSeconds == 2.5 && decoded.iconPack == .material) {
             p.append("lenient settings decode keeps good keys, drops bad ones")
         }
         if AppSettingsData.decodeLeniently(from: Array("{}".utf8)) != AppSettingsData() { p.append("empty settings are the defaults") }

@@ -10,6 +10,20 @@ enum LibraryManagerScreens {
         return LibraryManager(library: library, dataFolder: nil)
     }
 
+    /// Four generated songs in two folders, one paused, after a scan that found a file gone.
+    @MainActor static func scanned() -> LibraryManager {
+        let (lib, fs, _, _) = MusicSelfTests.makeLibrary()
+        AppSelfTests.put(fs, folder: "/fixtures/Music", seconds: 0.3)
+        try? fs.createDirectory("/fixtures/Live recordings")
+        let manager = LibraryManager(library: lib, dataFolder: nil)
+        manager.folders.addFolders(["/fixtures/Music", "/fixtures/Live recordings"])
+        manager.folders.scanImmediately()
+        try? fs.remove("/fixtures/Music/Band/First/2.wav")
+        manager.folders.scanImmediately()
+        if let last = manager.folders.folders.last { manager.folders.setIncluded(last.id, false) }
+        return manager
+    }
+
     @MainActor static func window(_ manager: LibraryManager, fonts: UIFonts, section: LibraryManagerSection = .overview) -> some View {
         WindowRoot(customize: CustomizeStore(), fonts: fonts) { LibraryManagerView(manager: manager, section: section) }
     }
@@ -27,6 +41,10 @@ enum LibraryManagerScreens {
                 m.show("metadata", metadataMode: mode.rawValue)
                 return window(m, fonts: fonts, section: .metadata)
             }
+        }
+        for section in [LibraryManagerSection.overview, .folders, .missing] {
+            screens.register(name: "library-window-scanned-\(section.rawValue)", description: "Library window on \(section.title): two scanned folders, one file missing",
+                             defaultSize: LibraryManagerView.size) { window(scanned(), fonts: fonts, section: section) }
         }
         screens.register(name: "sheets-sheet-get-info", description: "Get Info over the main window", defaultSize: Size(width: 1240, height: 780)) {
             mainWindow(fonts) { $0.showInfo($0.library.tracks.first?.id) }
@@ -61,7 +79,7 @@ enum LibraryManagerScreens {
         let manager = LibraryManager(library: lib, dataFolder: nil)
         let tree = SettingsSelfTests.tree(window(manager, fonts: fonts), LibraryManagerView.size)
         let marks: [(LibraryManagerSection, String)] = [(.overview, "library-stat-tracks"), (.folders, "settings-library-add-folder"),
-            (.metadata, "settings-library-metadata-mode"), (.missing, "settings-library-missing-scan"), (.scanning, "settings-library-scan-on-launch"),
+            (.metadata, "settings-library-metadata-mode"), (.missing, "library-missing-none"), (.scanning, "settings-library-scan-on-launch"),
             (.maintenance, "settings-library-maintenance-refresh")]
         for (section, id) in marks {
             p.expect(tree.click(id: "library-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")

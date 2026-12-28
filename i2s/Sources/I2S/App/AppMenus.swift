@@ -33,6 +33,7 @@ struct AppActions: Equatable {
             .action("Shuffle", icon: "shuffle", checked: player.shuffle) { player.toggleShuffle() },
             .action(player.repeatMode == .one ? "Repeat One" : "Repeat", icon: "repeat", checked: player.repeatMode != .off) { player.cycleRepeat() },
             .action("Up Next…", icon: "list.number", enabled: player.current != nil) { player.showsUpNext = true },
+            .submenu("Sleep Timer", icon: "moon.zzz", player.sleep.menu(custom: player.sleep.usual)),
         ]
         if let t = player.current {
             out.insert(.title(t.title, subtitle: [t.artist, t.album].filter { !$0.isEmpty }.joined(separator: " · ")), at: 0)
@@ -83,7 +84,7 @@ struct AppActions: Equatable {
             ]
         }
         out += [.divider, .header("File"), Self.reveal(targets),
-                .action("Find Cover Online", icon: "magnifyingglass") { OnlineLookup.searchCover(for: first, in: browser.library) },
+                .action("Find Cover Online", icon: "magnifyingglass", enabled: OnlineLookup.allowed) { OnlineLookup.searchCover(for: first, in: browser.library) },
                 .divider]
         if let id = browser.manualPlaylist {
             out.append(.action("Remove from Playlist", icon: "trash") { library.remove(list, fromPlaylist: id) })
@@ -156,13 +157,14 @@ struct AppActions: Equatable {
     }
 
     /// "Show in Finder" (Explorer, the file manager) for the first track.
-    @MainActor static func reveal(_ tracks: [MusicTrack]) -> MenuEntry {
+    @MainActor static func reveal(_ tracks: [MusicTrack]) -> MenuEntry { reveal(path: tracks.first?.path) }
+
+    @MainActor static func reveal(path: String?) -> MenuEntry {
         let title = switch Platform.operatingSystem {
         case .windows: "Show in Explorer"
         case .macOS: "Show in Finder"
         default: "Show in Folder"
         }
-        let path = tracks.first?.path
         return .action(title, icon: "arrow.up.forward", enabled: path != nil) { if let path { Platform.workspace.reveal(path) } }
     }
 
@@ -212,8 +214,17 @@ extension EnvironmentValues {
 enum LibraryCommands {
     static let group = "library"
 
-    static func register(in registry: CommandRegistry, browser: Browser) {
+    static func register(in registry: CommandRegistry, browser: Browser, ui: AppUI) {
         registry.register([
+            Command(id: "library.add", title: "Add Music…", category: "Library", shortcut: KeyShortcut("o", modifiers: .command)) {
+                ui.run?(.addMusic)
+            },
+            Command(id: "library.window", title: "Library Window", category: "Library", shortcut: KeyShortcut("l", modifiers: [.command, .shift])) {
+                ui.run?(.library)
+            },
+            Command(id: "library.current", title: "Go to Current Song", category: "Library", shortcut: KeyShortcut("l", modifiers: .command)) {
+                ui.run?(.goToCurrent)
+            },
             Command(id: "library.newPlaylist", title: "New Playlist…", category: "Library", shortcut: KeyShortcut("n", modifiers: .command)) {
                 browser.newPlaylist(with: browser.selectedRows.map(\.id))
             },
@@ -223,7 +234,7 @@ enum LibraryCommands {
                     isEnabled: { browser.canGoForward }) { browser.goForward() },
         ])
         registry.registerGroup(CommandGroup(id: group, title: "Library", items: [
-            .command("library.newPlaylist"), .separator, .command("library.back"), .command("library.forward"),
+            .command("library.newPlaylist"), .command("library.add"), .command("library.window"), .separator, .command("library.current"), .command("library.back"), .command("library.forward"),
         ]))
     }
 }

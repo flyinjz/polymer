@@ -28,12 +28,6 @@ enum LayoutDensity: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 }
 
-enum SidebarWidthMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case proportional, fixed
-    var id: String { rawValue }
-    var label: String { self == .proportional ? "Proportional" : "Fixed width" }
-}
-
 /// Optional library table columns. Title is always shown.
 enum TrackColumnKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case track, artist, album, year, time, genre, plays, format, quality
@@ -130,19 +124,6 @@ enum WindowControlGlyphs: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
-enum WindowControlSize: String, Codable, CaseIterable, Identifiable, Sendable {
-    case small, regular, large
-    var id: String { rawValue }
-    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    var side: Double {
-        switch self {
-        case .small: return 11
-        case .regular: return 13
-        case .large: return 16
-        }
-    }
-}
-
 enum ButtonFill: String, Codable, CaseIterable, Identifiable, Sendable {
     case solid, outline, text
     var id: String { rawValue }
@@ -225,20 +206,6 @@ enum SelectionStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum SpectrumStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
-    case gradient, solid, segmented, mirrored
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .gradient: return "Gradient"
-        case .solid: return "Solid"
-        case .segmented: return "LED"
-        case .mirrored: return "Mirrored"
-        }
-    }
-}
-
 // MARK: - Persisted settings
 
 /// Every user preference, stored as one blob. Defaults reproduce the stock
@@ -253,20 +220,14 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var systemWindowFrame = false
 
     // Metadata
-    /// Online lookups (covers, album details) on request; off hides them.
+    /// Covers and lyrics may be looked up online when asked for; off hides those commands.
     var onlineLookups = true
-    /// Sources to ask, in order.
-    var metadataSources: [OnlineSource] = OnlineSource.allCases
     /// Edits go into the audio files' tags, not just the library.
     var writeTagsToFiles = true
     var cleanupRules = CleanupRules()
     // Lyrics
-    var lyricsSaveMode: LyricsSaveMode = .lrcFile
-    /// Lyrics sources to ask, in order.
-    var lyricsSources: [LyricsSource] = LyricsSource.allCases
     /// Take only timed lyrics; plain text counts as not found.
     var lyricsSyncedOnly = false
-    var lyricsReplaceExisting = false
 
     // Icons
     var iconPack: IconPack = .material
@@ -285,11 +246,10 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     // Window controls (own frame only)
     var windowControlStyle: WindowControlStyle = .outline
     var windowControlGlyphs: WindowControlGlyphs = .hover
-    var windowControlSize: WindowControlSize = .regular
     /// Tint the controls with the accent at rest, not only on hover.
     var windowControlAccent = false
     var windowControlShape: WindowControlShape = .square
-    /// Box size, in points (`windowControlSize` is the older preset).
+    /// Box size, in points.
     var windowControlSide: Double = 13
     var windowControlSpacing: Double = 6
     /// The icon's size within its box.
@@ -304,15 +264,9 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     /// Close at the far end instead of first.
     var windowControlCloseLast = false
     var showSpectrum = false
-    var showLyrics = false
 
     // Layout
     var density: LayoutDensity = .comfortable
-    var sidebarWidthMode: SidebarWidthMode = .proportional
-    var sidebarProportionalPercent: Double = 0.25
-    var sidebarFixedWidth: Double = 280
-    var lyricsPanelWidth: Double = 290
-    var collectionRailWidth: Double = 250
 
     // Headings and lists
     var headingSize: Double = 22
@@ -342,7 +296,6 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var statusBarShowScanProgress = true
 
     // Spectrum analyzer
-    var spectrumStyle: SpectrumStyleOption = .gradient
     var spectrumBarSpacing: Double = 2
     var spectrumWidth: Double = 90
     var spectrumBandCount: Int = 24
@@ -362,8 +315,6 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
 
     // Appearance (the look itself is the theme: Theme/Theme.swift)
     var sliderStyle: SliderStyleOption = .line
-    var useMonospacedNumbers = true
-    var fontFamily: AppFontFamily = .plexSans
 
     // Animations
     var motion: MotionLevel = .full
@@ -385,9 +336,34 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     // Behavior
     var playOnSingleClick = false
     var confirmBeforeRemovingFromLibrary = true
+    /// i2s opens on the library page it was closed on.
     var rememberLastView = false
+    /// The queue and the place in the song come back, paused, when i2s opens.
     var resumeLastSession = true
+
+    // Playback
+    /// How long one song fades into the next; 0 plays them gapless.
     var crossfadeSeconds: Double = 0
+    var crossfadeShape: CrossfadeShape = .smooth
+    /// Crossfade between consecutive songs of one album too.
+    var crossfadeAlbums = false
+    /// Pausing fades out and playing fades in, instead of cutting.
+    var softPause = true
+    var volumeLeveling: VolumeLeveling = .off
+    /// Added to the levelled songs' gain, in dB.
+    var levelingBoost: Double = 0
+    var queueEnd: QueueEnd = .stop
+    var headphoneBlend: HeadphoneBlend = .off
+    /// The output device's name; empty follows the system.
+    var outputDevice = ""
+    /// The sleep timer's fade-out, in seconds.
+    var sleepFade: Double = 20
+    /// The length the sleep timer's own choice starts on, in minutes.
+    var sleepMinutes: Double = 30
+    var showSleepButton = true
+    var notifyOnSongChange = false
+
+    // Lyrics timing and the profile
     var lyricsOffset: Double = 0
     /// Empty means "use the Mac account name". Never leaves the machine.
     var localAccountName = ""
@@ -395,6 +371,39 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var savedColors: [UInt32] = []
 
     init() {}
+}
+
+// MARK: - Playback options
+
+/// How a crossfade moves from one song to the next.
+enum CrossfadeShape: String, Codable, CaseIterable, Identifiable, Sendable {
+    case smooth, linear
+    var id: String { rawValue }
+    var label: String { self == .smooth ? "Even loudness" : "Straight line" }
+}
+
+/// Which of a file's volume tags (ReplayGain) sets how loud it plays.
+enum VolumeLeveling: String, Codable, CaseIterable, Identifiable, Sendable {
+    case off, song, album
+    var id: String { rawValue }
+    var label: String { switch self { case .off: "Off"; case .song: "Every song alike"; case .album: "Whole albums alike" } }
+}
+
+/// What happens after the last song in the queue.
+enum QueueEnd: String, Codable, CaseIterable, Identifiable, Sendable {
+    case stop, similar
+    var id: String { rawValue }
+    var label: String { self == .stop ? "Stop" : "Play similar songs" }
+}
+
+/// How much each ear hears of the other side on headphones.
+enum HeadphoneBlend: String, Codable, CaseIterable, Identifiable, Sendable {
+    case off, light, medium, strong
+    var id: String { rawValue }
+    var label: String { rawValue.capitalizedFirst }
+    var preset: HeadphoneCrossfeed.Preset {
+        switch self { case .off: .off; case .light: .jmeier; case .medium: .cmoy; case .strong: .standard }
+    }
 }
 
 // MARK: - Stored option types (meimei Core/Options.swift, LibraryRow.swift, MetadataTools.swift)
@@ -412,39 +421,6 @@ enum IconPack: String, Codable, CaseIterable, Identifiable, Sendable {
         case .codicons: return "Codicons"
         case .fontAwesome: return "Font Awesome"
         case .octicons: return "Octicons"
-        }
-    }
-}
-
-/// Where found lyrics are kept.
-enum LyricsSaveMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case lrcFile, embedded, both
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .lrcFile: return ".lrc file"
-        case .embedded: return "In the file's tags"
-        case .both: return "Both"
-        }
-    }
-}
-
-/// Where lyrics come from (Phase 2: no networking yet; stored so meimei settings round-trip).
-enum LyricsSource: String, Codable, CaseIterable, Identifiable, Sendable {
-    case lrclib, lyricsOvh
-    var id: String { rawValue }
-    var label: String { self == .lrclib ? "lrclib.net" : "lyrics.ovh" }
-}
-
-/// Where online covers and album details come from (Phase 2; stored only).
-enum OnlineSource: String, Codable, CaseIterable, Identifiable, Sendable {
-    case appleMusic, musicBrainz, deezer
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .appleMusic: return "Apple Music"
-        case .musicBrainz: return "MusicBrainz"
-        case .deezer: return "Deezer"
         }
     }
 }
@@ -666,12 +642,23 @@ final class AppSettings {
         try? files.writeAtomically(Array(json.pretty.utf8), to: file)
     }
 
-    /// The Settings window's own preferences back to their defaults. How the app looks is
-    /// Customize's and stays.
+    /// What the Settings window itself edits; how the app looks is Customize's.
+    static let preferenceResets: [(inout AppSettingsData, AppSettingsData) -> Void] = [
+        { $0.playOnSingleClick = $1.playOnSingleClick }, { $0.confirmBeforeRemovingFromLibrary = $1.confirmBeforeRemovingFromLibrary },
+        { $0.rememberLastView = $1.rememberLastView }, { $0.resumeLastSession = $1.resumeLastSession },
+        { $0.notifyOnSongChange = $1.notifyOnSongChange }, { $0.onlineLookups = $1.onlineLookups },
+        { $0.crossfadeSeconds = $1.crossfadeSeconds }, { $0.crossfadeShape = $1.crossfadeShape }, { $0.crossfadeAlbums = $1.crossfadeAlbums },
+        { $0.softPause = $1.softPause }, { $0.queueEnd = $1.queueEnd },
+        { $0.sleepFade = $1.sleepFade }, { $0.sleepMinutes = $1.sleepMinutes }, { $0.showSleepButton = $1.showSleepButton },
+        { $0.volumeLeveling = $1.volumeLeveling }, { $0.levelingBoost = $1.levelingBoost },
+        { $0.headphoneBlend = $1.headphoneBlend }, { $0.outputDevice = $1.outputDevice },
+    ]
+
+    /// The Settings window's own preferences back to their defaults.
     func resetPreferences() {
-        let d = AppSettingsData()
-        data.playOnSingleClick = d.playOnSingleClick
-        data.confirmBeforeRemovingFromLibrary = d.confirmBeforeRemovingFromLibrary
+        var d = data
+        for reset in Self.preferenceResets { reset(&d, AppSettingsData()) }
+        data = d
     }
 
     /// Keeps at least one optional column so the table never collapses to the title alone.

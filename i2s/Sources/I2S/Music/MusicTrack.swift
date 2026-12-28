@@ -38,6 +38,12 @@ struct MusicTrack: Codable, Hashable, Sendable, Identifiable {
     var coverKey: String?
     /// The composer tag; nil until the tag reader reads it (smart playlist rule "Composer").
     var composer: String? = nil
+    /// Volume tags (ReplayGain): the gain in dB that levels the song or its album, and the loudest
+    /// sample of each (1 is full scale). Nil without the tags.
+    var songGain: Double? = nil
+    var albumGain: Double? = nil
+    var songPeak: Double? = nil
+    var albumPeak: Double? = nil
 
     /// The name the artist views file this track under.
     var displayArtist: String {

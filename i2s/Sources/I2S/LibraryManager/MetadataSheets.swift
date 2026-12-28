@@ -23,6 +23,8 @@ final class GetInfoDraft {
     let originalLyrics: String
     var newArtwork: [UInt8]?
     var status = ""
+    /// An online lookup is under way.
+    var searching = false
     var writeToFile: Bool
 
     init(track: MusicTrack, files: any FileSystem) {
@@ -160,6 +162,30 @@ private struct GetInfoForm: View {
         }
     }
 
+    private var online: Bool { settings?.data.onlineLookups ?? true }
+
+    private func findCover() {
+        let draft = draft, track = track
+        draft.searching = true
+        Task {
+            let bytes = await OnlineLookup.fetchCover(artist: track.displayArtist, album: track.album, title: track.title)
+            draft.searching = false
+            if let bytes { draft.newArtwork = bytes }
+            draft.status = bytes == nil ? "No cover found online" : ""
+        }
+    }
+
+    private func findLyrics() {
+        let draft = draft, track = track
+        draft.searching = true
+        Task {
+            let found = await OnlineLookup.fetchLyrics(title: track.title, artist: track.artist, album: track.album, duration: track.duration)
+            draft.searching = false
+            if let found { draft.lyrics = found.text }
+            draft.status = found == nil ? "No lyrics found online" : ""
+        }
+    }
+
     private var artworkColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack {
@@ -175,8 +201,8 @@ private struct GetInfoForm: View {
             .help("Drop an image to replace the cover")
             HStack(spacing: 6) {
                 PillButton(title: "Choose…", glyph: "photo", compact: true, id: "info-cover-choose") { pickArtwork() }
-                PillButton(title: "Find Online", glyph: "magnifyingglass", compact: true, enabled: false, id: "info-cover-online") {}
-                    .help("Online lookups are off (Library → Metadata)")
+                PillButton(title: "Find Online", glyph: "magnifyingglass", compact: true, enabled: online && !draft.searching, id: "info-cover-online") { findCover() }
+                    .help(online ? "Looks in the iTunes Store" : "Online lookups are off in Settings, General")
             }
             if draft.newArtwork != nil { ManagerNote(text: "The new cover applies to every track on this album.", size: 10) }
             Text(track.path).styledFont(SettingsType.font(9.5)).foregroundStyle(skin.textTertiary).lineLimit(3).truncationMode(.middle)
@@ -209,8 +235,12 @@ private struct GetInfoForm: View {
                 HStack {
                     label("Lyrics")
                     Spacer()
-                    Text("Find Online").styledFont(SettingsType.font(10.5, bold: true)).foregroundStyle(skin.accent).opacity(0.35)
-                        .help("Online lookups are off (Library → Metadata)")
+                    Button { findLyrics() } label: {
+                        Text(draft.searching ? "Searching…" : "Find Online").styledFont(SettingsType.font(10.5, bold: true)).foregroundStyle(skin.accent)
+                    }
+                        .disabled(!online || draft.searching)
+                        .opacity(online && !draft.searching ? 1 : 0.4)
+                        .help(online ? "Looks on LRCLIB and lyrics.ovh" : "Online lookups are off in Settings, General")
                         .accessibilityIdentifier("info-lyrics-online")
                 }
                 TextEditor(text: $draft.lyrics)

@@ -4,7 +4,7 @@
 // with the library pages' own chrome (wave 2). meimei's `LibrarySection` is `SettingsCard`.
 import Polymer
 
-/// A Library page's title: plain text on the grid, no icon tile.
+/// A Library page's title and what it is for, as in Settings.
 struct ManagerHeader: View {
     var title: String
     var subtitle: String? = nil
@@ -12,15 +12,15 @@ struct ManagerHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).styledFont(SettingsType.font(17, bold: true)).foregroundStyle(skin.textPrimary)
-            if let subtitle { Text(subtitle).styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary) }
+            Text(title).styledFont(SettingsType.font(20, bold: true)).foregroundStyle(skin.textPrimary)
+            if let subtitle { Text(subtitle).styledFont(SettingsType.font(12)).foregroundStyle(skin.textSecondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
     }
 }
 
-/// A bracketed tag: "[offline]", "[3 missing]".
+/// A small word on a soft fill: "Offline", "Paused".
 struct ManagerTag: View {
     var text: String
     var accent = false
@@ -28,7 +28,9 @@ struct ManagerTag: View {
     @Environment(\.skin) private var skin
 
     var body: some View {
-        Text("[\(text)]").styledFont(SettingsType.font(size)).foregroundStyle(accent ? skin.accent : skin.textTertiary).lineLimit(1)
+        Text(text.capitalizedFirst).styledFont(SettingsType.font(size)).foregroundStyle(accent ? skin.accent : skin.textSecondary).lineLimit(1)
+            .padding(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+            .box((accent ? skin.accent : skin.textPrimary).opacity(0.1))
     }
 }
 
@@ -227,7 +229,7 @@ struct ManagerProgress: View {
     }
 }
 
-/// A number over its label in a 1px box (Overview).
+/// A large number over its label (Overview).
 struct ManagerStatTile: View {
     var label: String
     var value: String
@@ -236,12 +238,10 @@ struct ManagerStatTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(value).styledFont(SettingsType.font(17, bold: true)).foregroundStyle(accent ? skin.accent : skin.textPrimary).lineLimit(1)
-            Text(label.capitalizedFirst).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
+            Text(value).styledFont(SettingsType.font(22, bold: true)).foregroundStyle(accent ? skin.accent : skin.textPrimary).lineLimit(1)
+            Text(label.capitalizedFirst).styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .ring(skin.textPrimary.opacity(0.12), width: 1)
         .accessibilityIdentifier("library-stat-" + settingsSlug(label))
         .polymerContextMenu { [.action("Copy “\(value) \(label)”") { Platform.clipboard.setString("\(value) \(label)") }] }
     }

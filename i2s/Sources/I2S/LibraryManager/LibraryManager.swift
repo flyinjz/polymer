@@ -2,8 +2,7 @@
 // folders (LibraryFolders), the metadata saver, the duplicate review (meimei LibraryStore
 // detectDuplicates / resolveDuplicates, ignored groups in `<data>/duplicates-ignored.json`
 // instead of UserDefaults), Get Info's track, and requests to open a Library section
-// (meimei LibraryNavigator). Online lookups (covers, album match, lyrics search) are phase 2:
-// their controls show disabled with meimei's strings.
+// (meimei LibraryNavigator), and the search for missing lyrics (LyricsFinder).
 import Polymer
 
 /// What another part of the app asked the Library window to show (meimei LibraryNavigator.Request).
@@ -24,6 +23,7 @@ final class LibraryManager {
     let library: MusicLibrary
     let folders: LibraryFolders
     let saver: MetadataSaver
+    let lyrics = LyricsFinder()
     /// Groups waiting for review (the duplicates sheet shows while non-empty and `showingDuplicates`).
     private(set) var pendingDuplicates: [DuplicateGroup] = []
     var showingDuplicates = false

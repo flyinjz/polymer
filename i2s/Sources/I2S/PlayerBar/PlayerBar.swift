@@ -16,6 +16,8 @@ struct PlayerBar: View {
     var style: PlayerBarStyle = .comfy
 
     var body: some View {
+        // The sleep timer's time beside its button takes room from the middle.
+        let extra = player.sleep.isOn ? SleepButton.textWidth : 0
         PanelBox(.playerBar, height: style.height) {
             switch style {
             case .comfy:
@@ -26,7 +28,7 @@ struct PlayerBar: View {
                         PlayerSideButtons(player: player, fonts: fonts)
                     }
                     // Narrows with the window, so it never meets the buttons at the sides.
-                    PlayerNowPlaying(player: player, fonts: fonts, width: min(412, max(200, p.size.width - 522))).offset(x: -4)
+                    PlayerNowPlaying(player: player, fonts: fonts, width: min(412, max(200, p.size.width - 582 - 2 * extra))).offset(x: -4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity) }
             case .compact:
@@ -34,7 +36,7 @@ struct PlayerBar: View {
                     HStack(spacing: 12) {
                         PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
                         PlayerSong(player: player, fonts: fonts, cover: 28, inline: true)
-                        PlayerTimeline(player: player, font: fonts.time, width: min(320, max(90, p.size.width - 800))).element(.playerTimes)
+                        PlayerTimeline(player: player, font: fonts.time, width: min(320, max(90, p.size.width - 830 - extra))).element(.playerTimes)
                         PlayerSideButtons(player: player, fonts: fonts)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -45,7 +47,7 @@ struct PlayerBar: View {
                         PlayerSong(player: player, fonts: fonts, cover: 56, inline: false).padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 0))
                         VStack(spacing: 5) {
                             PlayerTransport(player: player, fonts: fonts)
-                            PlayerTimeline(player: player, font: fonts.time, width: min(460, max(140, p.size.width - 660))).element(.playerTimes)
+                            PlayerTimeline(player: player, font: fonts.time, width: min(460, max(140, p.size.width - 690 - extra))).element(.playerTimes)
                                 .frame(height: 18)
                         }
                         PlayerSideButtons(player: player, fonts: fonts).frame(maxWidth: .infinity, alignment: .trailing)
@@ -240,6 +242,7 @@ private struct PlayerSideButtons: View {
                 .accessibilityIdentifier("lyrics-toggle")
             }
             if d.showQueueButton { UpNextButton(player: player, font: fonts.icon) }
+            if d.showSleepButton { SleepButton(player: player, fonts: fonts, minutes: Int(d.sleepMinutes)) }
             if d.showEQToggle { EqualizerButton(player: player, font: fonts.icon) }
             if d.showMiniPlayerButton {
                 TransportButton(glyph: Glyph.role("pip"), font: fonts.icon, help: "Mini Player") { openWindow(id: AppWindows.mini) }
@@ -251,6 +254,31 @@ private struct PlayerSideButtons: View {
         .foregroundStyle(theme.colors.textSecondary)
         .element(.playerSideButtons)
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
+    }
+}
+
+/// The sleep timer: a moon that opens its choices, with what is left beside it while it runs.
+private struct SleepButton: View {
+    let player: Player
+    let fonts: UIFonts
+    let minutes: Int
+    static let textWidth = 48.0
+    @State private var hovering = false
+    @Environment(\.theme) private var theme
+    @Environment(\.controlTint) private var tint
+
+    var body: some View {
+        let sleep = player.sleep, on = sleep.isOn, c = theme.colors
+        HStack(spacing: 0) {
+            Text(Glyph.role("moon.zzz")).font(fonts.icon).frame(width: 30, height: 28)
+            if on { Text(sleep.left).styledFont(fonts.time).lineLimit(1).frame(width: Self.textWidth, alignment: .leading) }
+        }
+        .foregroundStyle(on ? c.accent : hovering ? c.textPrimary : tint ?? c.textSecondary)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .popupMenu { PolymerMenuPanel(sleep.menu(custom: minutes), width: 210) }
+        .help(on ? "Sleep Timer: \(sleep.left)" : "Sleep Timer")
+        .accessibilityIdentifier("sleep-timer")
     }
 }
 
@@ -279,14 +307,12 @@ private struct VolumeControl: View {
     let font: Font
     var width = 84.0
     var knob = false
-    /// The level the speaker restores after muting.
-    @State private var unmuted = 0.7
 
     var body: some View {
         let volume = player.volume
         HStack(spacing: 0) {
             TransportButton(glyph: Self.glyph(volume), font: font, help: volume > 0.001 ? "Mute" : "Unmute") {
-                if player.volume > 0.001 { unmuted = player.volume; player.setVolume(0) } else { player.setVolume(max(0.1, unmuted)) }
+                player.toggleMute()
             }
             .accessibilityIdentifier("mute")
             .padding(EdgeInsets(top: 0, leading: 3.5, bottom: 0, trailing: 0))
@@ -416,14 +442,14 @@ struct BarSlider: View, Equatable {
 
 /// meimei's Playback menu as commands, with its shortcuts: ⌘→ / ⌘← next and previous, ⌘. stop,
 /// ⌘↑ / ⌘↓ volume by 5 %, ⌥⌘S shuffle, ⌥⌘R repeat; the media keys run the same commands. Space
-/// (play / pause) is not a shortcut here: as one it would take the key from text fields.
+/// plays and pauses when nothing with the keyboard (a text field, a focused control) wants it.
 @MainActor
 enum PlayerCommands {
     static let group = "playback"
 
-    static func register(in registry: CommandRegistry, player: Player) {
+    static func register(in registry: CommandRegistry, player: Player, sleepMinutes: @escaping @MainActor () -> Int = { 30 }) {
         let commands = [
-            Command(id: .mediaPlayPause, title: "Play / Pause", category: "Playback") { player.toggle() },
+            Command(id: .mediaPlayPause, title: "Play / Pause", category: "Playback", shortcut: KeyShortcut(.space)) { player.toggle() },
             Command(id: .mediaNext, title: "Next Track", category: "Playback", shortcut: KeyShortcut(.rightArrow, modifiers: .command),
                     isEnabled: { player.current != nil }) { player.next() },
             Command(id: .mediaPrevious, title: "Previous Track", category: "Playback", shortcut: KeyShortcut(.leftArrow, modifiers: .command),
@@ -436,6 +462,17 @@ enum PlayerCommands {
             Command(id: "playback.volumeDown", title: "Volume Down", category: "Playback", shortcut: KeyShortcut(.downArrow, modifiers: .command)) {
                 player.setVolume(player.volume - 0.05)
             },
+            Command(id: "playback.mute", title: "Mute", category: "Playback", shortcut: KeyShortcut(.downArrow, modifiers: [.command, .option]),
+                    isChecked: { player.volume < 0.001 }) { player.toggleMute() },
+            Command(id: "playback.skipForward", title: "Forward 10 Seconds", category: "Playback",
+                    shortcut: KeyShortcut(.rightArrow, modifiers: [.command, .option]), isEnabled: { player.current != nil }) { player.skip(10) },
+            Command(id: "playback.skipBack", title: "Back 10 Seconds", category: "Playback",
+                    shortcut: KeyShortcut(.leftArrow, modifiers: [.command, .option]), isEnabled: { player.current != nil }) { player.skip(-10) },
+            Command(id: "playback.sleep", title: "Sleep Timer", category: "Playback", isChecked: { player.sleep.isOn }) {
+                if player.sleep.isOn { player.sleep.turnOff() } else { player.sleep.set(.minutes(sleepMinutes())) }
+            },
+            Command(id: "playback.sleepSong", title: "Stop After This Song", category: "Playback", isEnabled: { player.current != nil },
+                    isChecked: { player.sleep.mode == .song }) { player.sleep.set(player.sleep.mode == .song ? .off : .song) },
             Command(id: "playback.shuffle", title: "Shuffle", category: "Playback", shortcut: KeyShortcut("s", modifiers: [.command, .option]),
                     isChecked: { player.shuffle }) { player.toggleShuffle() },
             Command(id: "playback.repeat", title: "Cycle Repeat Mode", category: "Playback", shortcut: KeyShortcut("r", modifiers: [.command, .option])) {
@@ -448,8 +485,10 @@ enum PlayerCommands {
         registry.register(commands)
         registry.registerGroup(CommandGroup(id: group, title: "Playback", items: [
             .command(.mediaPlayPause), .command(.mediaNext), .command(.mediaPrevious), .command(.mediaStop), .separator,
-            .command("playback.volumeUp"), .command("playback.volumeDown"), .separator,
-            .command("playback.shuffle"), .command("playback.repeat"), .separator, .command("playback.upNext"),
+            .command("playback.skipForward"), .command("playback.skipBack"), .separator,
+            .command("playback.volumeUp"), .command("playback.volumeDown"), .command("playback.mute"), .separator,
+            .command("playback.shuffle"), .command("playback.repeat"), .separator, .command("playback.sleep"), .command("playback.sleepSong"),
+            .separator, .command("playback.upNext"),
         ]))
     }
 }

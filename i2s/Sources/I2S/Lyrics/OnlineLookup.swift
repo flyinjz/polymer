@@ -4,6 +4,9 @@
 import Polymer
 
 enum OnlineLookup {
+    /// Settings, General: whether anything may be looked up at all.
+    @MainActor static var allowed = true
+
     struct LyricsResult: Sendable {
         let text: String
         let source: String
@@ -100,17 +103,30 @@ enum OnlineLookup {
     @MainActor
     static func searchLyrics(for track: MusicTrack, into store: LyricsStore) {
         let path = track.path, title = track.title, artist = track.artist, album = track.album, duration = track.duration
+        guard allowed else { return }
+        store.setSearch(.searching, for: path)
         Task { @MainActor in
-            guard let result = await fetchLyrics(title: title, artist: artist, album: album, duration: duration) else { return }
-            store.apply(result.text, label: result.source)
-            let lrc = LyricsStore.lrcPath(for: path)
-            try? Platform.files.write(Array(result.text.utf8), to: lrc)
+            guard let result = await fetchLyrics(title: title, artist: artist, album: album, duration: duration) else {
+                store.setSearch(.nothingFound, for: path)
+                return
+            }
+            store.setSearch(.none, for: path)
+            // The next song may be playing by now; the file is kept for this one all the same.
+            if store.path == path { store.apply(result.text, label: result.source) }
+            save(result, for: path, files: Platform.files)
         }
+    }
+
+    /// Keeps found lyrics as `<song>.lrc` beside the file. False when it can't be written.
+    @discardableResult
+    static func save(_ result: LyricsResult, for path: String, files: any FileSystem) -> Bool {
+        (try? files.writeAtomically(Array(result.text.utf8), to: LyricsStore.lrcPath(for: path))) != nil
     }
 
     /// Fetches an online cover for `track` (and all tracks in its album) and saves it to the library.
     @MainActor
     static func searchCover(for track: MusicTrack, in library: MusicLibrary) {
+        guard allowed else { return }
         let artist = track.artist, album = track.album, title = track.title, albumKey = track.albumKey, trackID = track.id
         Task { @MainActor in
             guard let bytes = await fetchCover(artist: artist, album: album, title: title) else { return }

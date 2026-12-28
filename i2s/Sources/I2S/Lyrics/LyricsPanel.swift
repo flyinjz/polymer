@@ -16,13 +16,14 @@ struct LyricsContent: View {
     let player: Player
     let store: LyricsStore
     @Environment(\.theme) private var theme
+    @Environment(\.appSettings) private var settings
     @MainActor static let type = PanelType(fonts: UIFonts())
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
         if store.lines.isEmpty {
-            LyricsEmptyState(hasTrack: store.hasTrack, onSearch: {
+            LyricsEmptyState(hasTrack: store.hasTrack, search: store.search, online: settings?.data.onlineLookups ?? true, onSearch: {
                 if let track = player.current { OnlineLookup.searchLyrics(for: track, into: store) }
             })
         } else if store.isSynced {
@@ -49,18 +50,20 @@ struct LyricsContent: View {
 /// in this version: disabled) and the hint about `.lrc` files.
 private struct LyricsEmptyState: View, Equatable {
     let hasTrack: Bool
+    let search: LyricsStore.Search
+    let online: Bool
     let onSearch: @MainActor () -> Void
     @Environment(\.theme) private var theme
 
-    nonisolated static func == (a: LyricsEmptyState, b: LyricsEmptyState) -> Bool { a.hasTrack == b.hasTrack }
+    nonisolated static func == (a: LyricsEmptyState, b: LyricsEmptyState) -> Bool { a.hasTrack == b.hasTrack && a.search == b.search && a.online == b.online }
 
     var body: some View {
         let type = LyricsContent.type
         VStack(spacing: 10) {
             Text(Glyph.lyrics).font(type.icon(24)).foregroundStyle(theme.colors.accent.opacity(0.8))
-            Text(hasTrack ? "No lyrics for this track" : "Nothing playing").styledFont(type.mono(12))
+            Text(!hasTrack ? "Nothing playing" : search == .searching ? "Searching…" : search == .nothingFound ? "No lyrics found online" : "No lyrics for this track").styledFont(type.mono(12))
                 .foregroundStyle(theme.colors.textSecondary)
-            if hasTrack {
+            if hasTrack, online, search != .searching {
                 Button(action: onSearch) {
                     HStack(spacing: 6) {
                         Text(Glyph.search).font(type.icon(11))
@@ -99,7 +102,7 @@ private struct PlainLyrics: View {
         }
         .polymerContextMenu {
             [.action("Copy All Lyrics") { LyricsMenu.copy(store.lines.map(\.text).joined(separator: "\n")) },
-             .action("Find Synced Lyrics…") {
+             .action("Find Synced Lyrics…", enabled: OnlineLookup.allowed) {
                  if let track = player.current { OnlineLookup.searchLyrics(for: track, into: store) }
              }]
                 + (customize.map { [.divider, $0.menuEntry(.lyricsText)] } ?? [])
@@ -311,7 +314,7 @@ enum LyricsMenu {
                 .action("Later", shortcut: "+0.5 s") { store.offset += 0.5 },
                 .action("Reset", enabled: offset != 0) { store.offset = 0 },
             ]),
-            .action("Find Other Lyrics…") {
+            .action("Find Other Lyrics…", enabled: OnlineLookup.allowed) {
                 if let track = player.current { OnlineLookup.searchLyrics(for: track, into: store) }
             },
         ]

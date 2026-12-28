@@ -1,14 +1,12 @@
 // Ported from meimei macOS/Views/Library/MetadataPage.swift: Library → Metadata. Albums (album-by-album
 // editing: shared fields, cover from a file or removed, Case / Clean Up / Numbers / Artist tools, the
 // track table, Save with "Write tags"), Artist Names (merge spellings), Clean Up (rules, preview,
-// apply), Lyrics (coverage of local lyrics, saving settings) and Sources & Saving. Online lookups
-// (cover search, album match, lyrics search) are phase 2: their controls show disabled with meimei's
-// strings. Saves go through `MetadataSaver` (tags written off the main actor, progress, Stop).
+// apply) and Lyrics (how many songs have them, finding the missing ones online). Saves go through `MetadataSaver` (tags written off the main actor, progress, Stop).
 // Album rows and their issues are worked out off the main actor; the lists are virtualised.
 import Polymer
 
 enum MetadataMode: String, CaseIterable, Identifiable, Sendable {
-    case albums, artists, cleanup, lyrics, sources
+    case albums, artists, cleanup, lyrics
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -16,7 +14,6 @@ enum MetadataMode: String, CaseIterable, Identifiable, Sendable {
         case .artists: "Artist Names"
         case .cleanup: "Clean Up"
         case .lyrics: "Lyrics"
-        case .sources: "Sources & Saving"
         }
     }
 }
@@ -28,7 +25,7 @@ struct MetadataPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ManagerHeader(title: "Metadata")
+            ManagerHeader(title: "Metadata", subtitle: "Covers, names, numbers and lyrics.")
             SettingsSegmented(options: MetadataMode.allCases, selection: $mode, label: \.label, id: "library-metadata-mode")
             SaveStatus(saver: manager.saver)
             switch mode {
@@ -36,7 +33,6 @@ struct MetadataPage: View {
             case .artists: ScrollView { ArtistNamesMode(manager: manager, settings: settings).padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4)) }.clipped()
             case .cleanup: CleanupMode(manager: manager, settings: settings)
             case .lyrics: ScrollView { LyricsMode(manager: manager, settings: settings).padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4)) }.clipped()
-            case .sources: ScrollView { SourcesMode(manager: manager, settings: settings).padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4)) }.clipped()
             }
         }
         .onChange(of: manager.request, initial: true) { _, r in
@@ -50,7 +46,7 @@ struct MetadataPage: View {
 private func writeTags(_ manager: LibraryManager, _ settings: AppSettings?) -> Bool { settings?.data.writeTagsToFiles ?? manager.writeTagsToFiles }
 
 @MainActor
-private func writeTagsBinding(_ manager: LibraryManager, _ settings: AppSettings?) -> Binding<Bool> {
+func writeTagsBinding(_ manager: LibraryManager, _ settings: AppSettings?) -> Binding<Bool> {
     if let settings { return settings.binding(\.writeTagsToFiles) }
     return Binding(get: { manager.writeTagsToFiles }, set: { manager.writeTagsToFiles = $0 })
 }
@@ -230,6 +226,8 @@ private struct AlbumEditor: View {
     @State private var original: [MusicTrack] = []
     @State private var draft: [MusicTrack] = []
     @State private var newCover: [UInt8]?
+    @State private var searching = false
+    @State private var notFound = false
     @State private var removeCover = false
     @State private var note: String?
     @Environment(\.skin) private var skin
@@ -246,7 +244,6 @@ private struct AlbumEditor: View {
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         toolbar
-                        onlineBar
                     }
                     trackTable
                 }
@@ -264,6 +261,7 @@ private struct AlbumEditor: View {
         draft = original
         newCover = nil
         removeCover = false
+        notFound = false
     }
 
     // MARK: Cover
@@ -288,7 +286,8 @@ private struct AlbumEditor: View {
             ManagerNote(text: coverCaption, accent: newCover != nil || removeCover)
             ManagerSegmentBar(items: [
                 .init(glyph: "folder.badge.plus", help: "Choose an image file…", id: "library-cover-choose", action: chooseCover),
-                .init(glyph: "magnifyingglass", enabled: false, help: "Search for covers online…", id: "library-cover-search", action: {}),
+                .init(glyph: "magnifyingglass", enabled: !searching && settings?.data.onlineLookups != false,
+                      help: searching ? "Searching…" : "Find a cover online", id: "library-cover-search", action: searchCover),
                 .init(glyph: "doc.on.doc", help: "Paste an image", id: "library-cover-paste", action: pasteCover),
                 .init(glyph: "trash", enabled: hasCover, help: "Remove the cover", id: "library-cover-remove", action: { newCover = nil; removeCover = true }),
             ])
@@ -297,7 +296,23 @@ private struct AlbumEditor: View {
         .frame(width: 168)
     }
 
+    /// The found cover is a change like any other: Save keeps it.
+    private func searchCover() {
+        guard let first = draft.first, OnlineLookup.allowed else { return }
+        searching = true
+        let key = albumKey, artist = first.displayArtist, album = first.album, title = first.title
+        Task {
+            let bytes = await OnlineLookup.fetchCover(artist: artist, album: album, title: title)
+            searching = false
+            guard albumKey == key else { return }
+            notFound = bytes == nil
+            if let bytes { newCover = bytes; removeCover = false }
+        }
+    }
+
     private var coverCaption: String {
+        if searching { return "Searching…" }
+        if notFound { return "No cover found online" }
         if let newCover { return "New cover · " + Self.pixelSize(newCover) }
         if removeCover { return "Cover will be removed" }
         guard let key = draft.first?.coverKey, let bytes = manager.library.artwork.load(key) else { return "No cover" }
@@ -410,18 +425,6 @@ private struct AlbumEditor: View {
         .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.12))
     }
 
-    /// Online lookups on their own bar (meimei's narrow layout); phase 2, so disabled.
-    private var onlineBar: some View {
-        HStack(spacing: 0) {
-            ManagerToolbarAction(title: "Lyrics", enabled: false, help: "Find lyrics for every track", id: "library-album-lyrics") {}
-            ManagerToolbarDivider()
-            ManagerToolbarAction(title: "Look Up…", enabled: false, help: "Compare with album details online", id: "library-album-lookup") {}
-            ManagerToolbarDivider()
-            Spacer(minLength: 0)
-        }
-        .frame(height: 32)
-        .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.12))
-    }
 
     // MARK: Tracks
 
@@ -772,153 +775,84 @@ struct CleanupRulesEditor: View {
     }
 }
 
-// MARK: - Sources & saving
-
-extension OnlineSource {
-    var detail: String {
-        switch self {
-        case .appleMusic: "iTunes Search. Large covers (up to 3000 px), tracklists, genres."
-        case .musicBrainz: "The open music encyclopedia, with the Cover Art Archive. Exact editions and originals."
-        case .deezer: "Deezer's catalog. Covers up to 1000 px, tracklists."
-        }
-    }
-
-    var hosts: String {
-        switch self {
-        case .appleMusic: "itunes.apple.com, is*-ssl.mzstatic.com"
-        case .musicBrainz: "musicbrainz.org, coverartarchive.org"
-        case .deezer: "api.deezer.com, cdn-images.dzcdn.net"
-        }
-    }
-}
-
-extension LyricsSource {
-    var detail: String { self == .lrclib ? "Community lyrics database, including synced lyrics." : "Plain lyrics (no timing)." }
-}
-
-/// The phase 2 note under online controls: lookups need networking, which i2s doesn't do yet.
-private let onlineLater = "Online lookups come in a later version; nothing leaves this Mac."
-
-private struct SourcesMode: View {
-    let manager: LibraryManager
-    var settings: AppSettings?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SettingsCard(title: "Online lookups") {
-                SettingsToggleRow(title: "Allow online lookups", isOn: .constant(false), id: "library-sources-online").disabled(true).opacity(0.5)
-                SettingsNote(text: "Requests go directly from this Mac to the sources below and include only the names you search for.")
-                SettingsNote(text: onlineLater)
-            }
-            SettingsCard(title: "Sources, in order") {
-                ForEach(OnlineSource.allCases) { source in
-                    let index = (settings?.data.metadataSources ?? OnlineSource.allCases).firstIndex(of: source)
-                    HStack(alignment: .top, spacing: 10) {
-                        SettingsToggleSwitch(isOn: .constant(index != nil))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.label + (index.map { "  [\($0 + 1)]" } ?? "")).styledFont(SettingsType.font(12))
-                            ManagerNote(text: source.detail, secondary: true)
-                            ManagerNote(text: "contacts " + source.hosts, size: 10)
-                        }
-                        Spacer()
-                    }
-                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .accessibilityIdentifier("library-source-\(source.rawValue)")
-                }
-            }
-            .disabled(true)
-            .opacity(0.5)
-            SettingsCard(title: "Saving") {
-                SettingsToggleRow(title: "Write changes into the files", subtitle: "FLAC, MP3, and M4A/ALAC files.",
-                                  isOn: writeTagsBinding(manager, settings), id: "library-write-tags",
-                                  reset: settings.map { s in { s.reset(\.writeTagsToFiles) } })
-            }
-        }
-    }
-}
-
 // MARK: - Lyrics
 
 private struct LyricsMode: View {
     let manager: LibraryManager
     var settings: AppSettings?
-    @State private var coverage: (have: Int, synced: Int, checked: Int)?
+    @State private var coverage: (have: Int, synced: Int, without: Set<UUID>)?
     @Environment(\.skin) private var skin
 
     var body: some View {
-        let tracks = manager.library.tracks
-        let missing = coverage.map { $0.checked - $0.have } ?? 0
-        VStack(alignment: .leading, spacing: 14) {
-            SettingsCard(title: "Coverage") {
-                HStack(alignment: .bottom, spacing: 14) {
-                    stat("\(coverage?.have ?? 0)", "with lyrics")
-                    stat("\(coverage?.synced ?? 0)", "synced")
-                    stat("\(missing)", "without", accent: missing > 0)
-                    stat("\(tracks.count - (coverage?.checked ?? 0))", "not checked")
-                    Spacer()
-                    PillButton(title: "Check Again", compact: true, id: "library-lyrics-check") { check() }
-                }
+        let finder = manager.lyrics, online = settings?.data.onlineLookups ?? true
+        let without = coverage?.without.count ?? 0
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .bottom, spacing: 28) {
+                stat(coverage.map { "\($0.have)" } ?? "–", "with lyrics")
+                stat(coverage.map { "\($0.synced)" } ?? "–", "synced")
+                stat(coverage.map { "\($0.without.count)" } ?? "–", "without")
+                Spacer()
             }
-            SettingsCard(title: "Find") {
-                HStack(spacing: 10) {
-                    PillButton(title: "Find Missing Lyrics", prominent: true, enabled: false, id: "library-lyrics-find") {}
-                    ManagerNote(text: "\(missing + tracks.count - (coverage?.checked ?? 0)) tracks without lyrics.")
-                }
-                ManagerNote(text: "Online lookups are off (Sources & Saving).", accent: true)
-            }
-            if let settings {
-                SettingsCard(title: "Saving") {
-                    Text("Keep found lyrics as").styledFont(SettingsType.font(12)).padding(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
-                    SettingsSegmented(options: LyricsSaveMode.allCases, selection: settings.binding(\.lyricsSaveMode), label: \.label,
-                                      id: "library-lyrics-save-mode", reset: { settings.reset(\.lyricsSaveMode) })
-                    SettingsRowDivider()
-                    SettingsToggleRow(title: "Synced lyrics only", subtitle: nil, isOn: settings.binding(\.lyricsSyncedOnly),
+            SettingsCard(title: "Find missing lyrics") {
+                ManagerNote(text: "Asks LRCLIB and lyrics.ovh, one song at a time, and keeps each find as a .lrc file beside the song.", size: 11)
+                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                if let settings {
+                    SettingsToggleRow(title: "Synced lyrics only", subtitle: "Passes over lyrics without timing.", isOn: settings.binding(\.lyricsSyncedOnly),
                                       id: "library-lyrics-synced-only", reset: { settings.reset(\.lyricsSyncedOnly) })
-                    SettingsToggleRow(title: "Replace lyrics tracks already have", isOn: settings.binding(\.lyricsReplaceExisting),
-                                      id: "library-lyrics-replace", reset: { settings.reset(\.lyricsReplaceExisting) })
+                    SettingsRowDivider()
                 }
-            }
-            SettingsCard(title: "Sources, in order") {
-                ForEach(LyricsSource.allCases) { source in
-                    let index = (settings?.data.lyricsSources ?? LyricsSource.allCases).firstIndex(of: source)
-                    HStack(alignment: .top, spacing: 10) {
-                        SettingsToggleSwitch(isOn: .constant(index != nil))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.label + (index.map { "  [\($0 + 1)]" } ?? "")).styledFont(SettingsType.font(12))
-                            ManagerNote(text: source.detail, secondary: true)
-                        }
+                if let p = finder.progress {
+                    HStack(spacing: 10) {
+                        Text("\(p.done) of \(p.total) · \(p.found) found").styledFont(SettingsType.font(11)).foregroundStyle(skin.textSecondary)
+                        ManagerProgress(fraction: Double(p.done) / Double(max(1, p.total)))
+                        PillButton(title: "Stop", compact: true, id: "library-lyrics-stop") { finder.stop() }
+                    }
+                    .frame(minHeight: SettingsType.rowHeight)
+                } else {
+                    HStack(spacing: 10) {
+                        PillButton(title: without == 0 ? "Find Lyrics" : "Find Lyrics for \(LibraryFormat.count(without, "Song"))", glyph: "magnifyingglass",
+                                   prominent: true, enabled: online && without > 0, id: "library-lyrics-find") { find() }
+                        if !online {
+                            ManagerNote(text: "Online lookups are off in Settings, General.")
+                        } else if let outcome = finder.outcome { ManagerNote(text: outcome) }
                         Spacer()
                     }
-                    .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .frame(minHeight: SettingsType.rowHeight)
                 }
-                SettingsNote(text: onlineLater, top: 4)
             }
-            .disabled(true)
         }
         .onChange(of: manager.library.tracksRevision, initial: true) { _, _ in check() }
     }
 
+    private func find() {
+        let manager = manager, ids = coverage?.without ?? [], synced = settings?.data.lyricsSyncedOnly ?? false
+        Task {
+            await manager.lyrics.run(manager.library.tracks.filter { ids.contains($0.id) }, syncedOnly: synced, files: manager.library.files)
+            check()
+        }
+    }
+
     private func stat(_ value: String, _ label: String, accent: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(value).styledFont(SettingsType.font(16, bold: true)).foregroundStyle(accent ? skin.accent : skin.textPrimary)
-            Text(label).styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
+            Text(value).styledFont(SettingsType.font(20, bold: true)).foregroundStyle(accent ? skin.accent : skin.textPrimary)
+            Text(label.capitalizedFirst).styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
         }
         .accessibilityIdentifier("library-lyrics-" + settingsSlug(label))
     }
 
     /// Which tracks have lyrics: a `.lrc` beside the file, or lyrics in its tags (read off the main actor).
     private func check() {
-        let paths = manager.library.tracks.map { ($0.path, LyricsStore.lrcPath(for: $0.path)) }, files = manager.library.files
+        let paths = manager.library.tracks.map { ($0.id, $0.path, LyricsStore.lrcPath(for: $0.path)) }, files = manager.library.files
         Task {
-            coverage = await Task.detached { () -> (Int, Int, Int) in
-                var have = 0, synced = 0
-                for (path, lrc) in paths {
+            coverage = await Task.detached { () -> (Int, Int, Set<UUID>) in
+                var have = 0, synced = 0, without = Set<UUID>()
+                for (id, path, lrc) in paths {
                     let raw = files.exists(lrc) ? (try? files.read(lrc)).map(Lyrics.decode) : LyricsStore.embedded(path, files: files)
-                    guard let raw, !raw.trimmingSpaces.isEmpty else { continue }
+                    guard let raw, !raw.trimmingSpaces.isEmpty else { without.insert(id); continue }
                     have += 1
                     if Lyrics.read(raw).synced { synced += 1 }
                 }
-                return (have, synced, paths.count)
+                return (have, synced, without)
             }.value
         }
     }

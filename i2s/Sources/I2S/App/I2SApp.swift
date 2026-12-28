@@ -27,6 +27,8 @@ struct I2S: PolymerApplication {
     let history = ListenHistory()
     /// Library folders, metadata saving, duplicates, Get Info (`<data>/library-folders.json`).
     let manager: LibraryManager
+    /// Brings back the queue, the level and the page (`<data>/session.json`, `queue.json`).
+    let session: SessionKeeper
 
     init() {
         library = MusicLibrary()
@@ -42,14 +44,23 @@ struct I2S: PolymerApplication {
         if !Self.isHeadless { history.open(dataFolder: library.dataFolder) }
         manager = LibraryManager(library: library, dataFolder: Self.isHeadless ? nil : library.dataFolder)
         LibraryManager.shared = manager
-        PlayerCommands.register(in: commands, player: player)
-        LibraryCommands.register(in: commands, browser: browser)
+        session = SessionKeeper(player: player, browser: browser, settings: settings, folder: library.dataFolder)
+        let player = player
+        PlayerCommands.register(in: commands, player: player) { player.sleep.usual }
+        LibraryCommands.register(in: commands, browser: browser, ui: ui)
         ui.register(in: commands)
         customize.register(in: commands)
         customize.link(themes: themes, settings: settings)
         IconTheme.shared.apply(settings.data)
         Motion.apply(settings.data)
-        settings.onChange = { IconTheme.shared.apply($0); Motion.apply($0) }
+        func apply(_ d: AppSettingsData) {
+            player.apply(PlayerOptions(d))
+            player.sleep.fade = d.sleepFade
+            player.sleep.usual = Int(d.sleepMinutes)
+            OnlineLookup.allowed = d.onlineLookups
+        }
+        apply(settings.data)
+        settings.onChange = { IconTheme.shared.apply($0); Motion.apply($0); apply($0) }
         let artwork = library.artwork
         themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? artwork.load(key).flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
     }
@@ -59,7 +70,7 @@ struct I2S: PolymerApplication {
         [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize, themes: themes),
          AppWindows.miniWindow(player, fonts: fonts, customize: customize, themes: themes),
          AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
-                                                  player: player, ui: ui), fonts: fonts),
+                                                  player: player, ui: ui, commands: commands), fonts: fonts),
          AppWindows.libraryWindow(manager, settings: settings, themes: themes, fonts: fonts, customize: customize)]
     }
 
@@ -83,6 +94,8 @@ struct I2S: PolymerApplication {
     func makeBody() -> some View {
         library.open(headless: Self.isHeadless)
         if !Self.isHeadless {
+            session.start()
+            player.followDevices()
             let themes = themes, settings = settings
             SystemLook.shared.follow { if settings.data.matchSystemAppearance { themes.setLight($0.colorScheme == .light, undoable: false) } }
         }
@@ -189,6 +202,14 @@ struct I2S: PolymerApplication {
                 return window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), theme: look, ui: ui)
             }
         }
+        for (name, width) in [("main-sleep", size.width), ("main-sleep-narrow", 930.0)] {
+            screens.register(name: name, description: "As main-playing, the sleep timer running", defaultSize: Size(width: width, height: size.height)) {
+                let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+                let player = Player.preview(library: library, current: 0, position: 2, playing: true)
+                player.sleep.set(.minutes(45))
+                return window(library, player)
+            }
+        }
         screens.register(name: "main-artbackdrop", description: "As main-playing: the art backdrop, cover accent", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
@@ -254,7 +275,7 @@ struct I2S: PolymerApplication {
         },
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             PerfSelfTests.main(fonts: fonts)
-        }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
+        }] + AppSelfTests.all(fonts: fonts) + PlayerFeatureSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + LookSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
             + FeelSelfTests.all(fonts: fonts)

@@ -700,3 +700,119 @@ import PolymerPlatform
         c.expectClose(Double(last), expected, tolerance: 1.0, "file-frame position after seeking mid-way and playing")
     },
 ]
+
+// Crossfades at any sample rate, joined tracks, fading pauses and pausing at the end of a track.
+
+@MainActor public let playbackFadeChecks: [Check] = [
+    Check("audio.engine-fades") { c in
+        let out = AudioFormat(sampleRate: 48_000, channelCount: 2, bitDepth: 64)
+        let cb = 256
+        let storage = AudioBufferStorage(frameCapacity: cb, channelCount: 2)
+        /// A constant level on one channel, so each track's share of the mix can be read off.
+        func level(_ id: String, rate: Double, seconds: Double, left: Bool, joins: Bool = false) -> AudioTrackSource {
+            let n = Int(rate * seconds)
+            var s = [Double](repeating: 0, count: n * 2)
+            for i in 0..<n { s[i * 2 + (left ? 0 : 1)] = 0.5 }
+            var t = AudioTrackSource(id: id, format: AudioFormat(sampleRate: rate, channelCount: 2, bitDepth: 64), samples: s)
+            t.joinsPrevious = joins
+            return t
+        }
+        func make(_ queue: [AudioTrackSource], fade: Double) -> GaplessPlaybackEngine {
+            let e = GaplessPlaybackEngine(outputFormat: out, readAheadFrames: 4096, maxCallbackFrames: cb)
+            e.crossfadeSeconds = fade
+            e.setQueue(queue)
+            e.play()
+            return e
+        }
+        func pull(_ e: GaplessPlaybackEngine, _ callbacks: Int) -> [Double] {
+            var got: [Double] = []
+            for _ in 0..<callbacks {
+                e.pumpReadAhead()
+                e.renderOutput(into: storage.view, frameCount: cb)
+                got += storage.toArray(frameCount: cb)
+            }
+            return got
+        }
+
+        // 1. Every pair of rates crossfades: constant power, no gap, and the right total length.
+        for (ra, rb) in [(44_100.0, 44_100.0), (44_100, 48_000), (48_000, 44_100), (96_000, 44_100), (44_100, 96_000)] {
+            let e = make([level("a", rate: ra, seconds: 0.5, left: true), level("b", rate: rb, seconds: 0.5, left: false)], fade: 0.1)
+            let got = pull(e, 165), name = "\(Int(ra)) to \(Int(rb))"          // 0.88 of 0.9 s
+            var worst = 0.0, falls = true, last = 1.0
+            for f in 19_400..<23_800 {
+                let l = got[f * 2] * 2, r = got[f * 2 + 1] * 2
+                worst = max(worst, abs(l * l + r * r - 1))
+                if l > last + 1e-6 { falls = false }
+                last = l
+            }
+            c.expect(worst < 0.02, "\(name): the power stays even (off by \(worst))")
+            c.expect(falls, "\(name): the old track only gets quieter")
+            c.expectClose(got[19_000 * 2] * 2, 1, tolerance: 1e-3, "\(name): the old track is whole before the fade")
+            c.expectClose(got[24_600 * 2 + 1] * 2, 1, tolerance: 1e-3, "\(name): the new track is whole after it")
+            c.expectClose(got[21_600 * 2] * 2, 0.7071, tolerance: 0.02, "\(name): both are equal in the middle")
+            let s = e.snapshot()
+            c.expectEqual(s.trackIndex, 1, "\(name): the new track is the current one")
+            c.expectEqual(s.underrunCount, 0, "\(name): no underruns")
+            let place = 165.0 * Double(cb) / 48_000 - 0.4
+            c.expectClose(Double(s.framePosition) / rb, place, tolerance: 0.001, "\(name): the new track's position counts from its start")
+            _ = pull(e, 6)
+            c.expectEqual(e.state, .ended, "\(name): ends after 0.9 s")
+        }
+
+        // 2. Tracks that belong together stay gapless, unless asked.
+        let whole = [level("a", rate: 44_100, seconds: 0.3, left: true), level("b", rate: 44_100, seconds: 0.3, left: true, joins: true)]
+        let joined = pull(make(whole, fade: 0.1), 100)
+        let steady = (1000..<25_000).allSatisfy { abs(joined[$0 * 2] - 0.5) < 1e-3 }
+        c.expect(steady, "joined tracks play through at one level")
+        let faded = make(whole, fade: 0.1)
+        faded.fadesJoinedTracks = true
+        _ = pull(faded, 98)
+        c.expectEqual(faded.state, .ended, "fadesJoinedTracks shortens the pair by the fade")
+
+        // 3. Three short tracks with a fade longer than they are: half of the shorter one.
+        let short = make([level("a", rate: 44_100, seconds: 0.1, left: true), level("b", rate: 44_100, seconds: 0.1, left: false),
+                          level("c", rate: 48_000, seconds: 0.1, left: true)], fade: 12)
+        let peak = pull(short, 60).reduce(0) { max($0, abs($1)) }
+        c.expect(peak <= 0.75 && peak > 0.45, "short tracks: level in range (\(peak))")
+        c.expectEqual(short.trackChangeCount, 2, "short tracks: both changes seen")
+        c.expectEqual(short.state, .ended, "short tracks: the queue ends")
+
+        // 4. A fading pause: down to nothing, paused there, and up again from the same place.
+        let p = make([level("a", rate: 48_000, seconds: 2, left: true)], fade: 0)
+        _ = pull(p, 10)
+        p.pause(fadingOver: 0.05)                                                  // 2400 frames
+        c.expectEqual(p.state, .playing, "still playing while it fades")
+        let down = pull(p, 10)
+        c.expectEqual(p.state, .paused, "paused when the fade is over")
+        c.expect(zip(stride(from: 0, to: 2300, by: 100), stride(from: 100, to: 2400, by: 100)).allSatisfy { down[$0 * 2] > down[$1 * 2] }, "the level falls all the way")
+        c.expectEqual(down[2500 * 2], 0, "silent after the fade")
+        let place = p.snapshot().framePosition
+        _ = pull(p, 5)
+        c.expectEqual(p.snapshot().framePosition, place, "the position stays while paused")
+        p.play(fadingOver: 0.05)
+        let up = pull(p, 12)
+        c.expect(up[0] < 0.01 && abs(up[2500 * 2] - 0.5) < 1e-12, "comes up to the exact level")
+        p.pause(fadingOver: 0.05); _ = pull(p, 3); p.play(fadingOver: 0.01)
+        let back = pull(p, 20)
+        c.expect(p.state == .playing && abs(back[back.count - 2] - 0.5) < 1e-12, "play during a fade-out turns it around")
+
+        // 5. Pausing at the end of a track: every frame of it, none of the next.
+        let e = make([level("a", rate: 48_000, seconds: 0.1, left: true), level("b", rate: 48_000, seconds: 0.5, left: false)], fade: 0.05)
+        e.pausesAtTrackEnd = true
+        let ended = pull(e, 40)
+        c.expectEqual(ended.indices.filter { $0 % 2 == 0 && ended[$0] == 0.5 }.count, 4800, "the whole track, without a fade")
+        c.expect(!ended.indices.contains { $0 % 2 == 1 && ended[$0] != 0 }, "nothing of the next track")
+        c.expect(e.state == .paused && !e.pausesAtTrackEnd, "paused, and the request is used up")
+        let s = e.snapshot()
+        c.expect(s.trackIndex == 1 && s.framePosition == 0 && s.underrunCount == 0, "the next track stands at its start (\(s))")
+        e.play()
+        c.expectEqual(pull(e, 1)[1], 0.5, "and plays from its first frame")
+
+        // 6. Asked for while the crossfade runs: the fade finishes and the new track fades out.
+        let late = make([level("a", rate: 44_100, seconds: 1, left: true), level("b", rate: 44_100, seconds: 6, left: false)], fade: 0.4)
+        _ = pull(late, 130)
+        late.pausesAtTrackEnd = true
+        _ = pull(late, 500)
+        c.expect(late.state == .paused && late.currentTrackIndex == 1, "paused in the new track")
+    },
+]
