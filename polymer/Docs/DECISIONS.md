@@ -536,3 +536,7 @@ Shortcuts are written the way the keyboard in front of the user has them (`KeySh
 "Ctrl+Shift+D" on Windows and Linux, symbols on the Mac. The symbols were also missing from some
 icon sets, which drew an empty box. The handoff had left this wording to the owner; it was taken as
 part of the usability request and is easy to undo.
+
+A frame with both a minimum and a maximum now shrinks to its minimum when space is short, as in
+SwiftUI. It used to stop at its content's size, so the library pane was laid out wider than the window
+gave it and its toolbar never switched to icons. Without a minimum, content size is still the floor.
