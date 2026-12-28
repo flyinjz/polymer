@@ -9,6 +9,8 @@ APP="$(cd "$1" && pwd)"
 mkdir -p "$2"
 OUT="$(cd "$2" && pwd)"
 ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
+# No step may hang the run: each gets a time limit (macOS has no `timeout`).
+limit() { local s="$1"; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@"; }
 
 # The newest iPhone the Simulator has.
 DEV="$(xcrun simctl list devices available -j | python3 -c '
@@ -26,8 +28,8 @@ print(best[1] if best else "")')"
 [ -n "$DEV" ] || { echo "error: no iPhone simulator" >&2; xcrun simctl list devices available; exit 1; }
 echo "Simulator: $DEV"
 xcrun simctl boot "$DEV" 2>/dev/null || true
-xcrun simctl bootstatus "$DEV" -b >/dev/null
-xcrun simctl install "$DEV" "$APP"
+limit 300 xcrun simctl bootstatus "$DEV" -b >/dev/null || echo "warning: the Simulator did not report booted"
+limit 180 xcrun simctl install "$DEV" "$APP"
 APPDIR="$(xcrun simctl get_app_container "$DEV" "$ID" app)"
 DATA="$(xcrun simctl get_app_container "$DEV" "$ID" data)"
 
@@ -50,20 +52,21 @@ for n, hz in [("01 Glass", 220.0), ("02 Ink", 330.0), ("03 Ember", 440.0)]:
 PY
 
 # The phone screens, drawn headless by the iOS build (the same code as the live app).
-xcrun simctl spawn "$DEV" "$APPDIR/I2S" --list-screens > "$OUT/screens.txt" 2>&1 || true
-for s in $(awk '$1 ~ /^phone-/ {print $1}' "$OUT/screens.txt" | sort -u); do
-    xcrun simctl spawn "$DEV" "$APPDIR/I2S" --screen "$s" --size 393x852 --scale 3 --headless-render "$OUT/headless-$s.png" \
+limit 120 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --list-screens > "$OUT/screens.txt" 2>&1 || echo "listing screens failed or timed out"
+for s in $(awk '$1 ~ /^phone-/ && $1 !~ /preset/ {print $1}' "$OUT/screens.txt" | sort -u); do
+    echo "drawing $s"
+    limit 180 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --screen "$s" --size 393x852 --scale 3 --headless-render "$OUT/headless-$s.png" \
         > "$OUT/headless-$s.txt" 2>&1 || echo "headless $s failed: $(tail -3 "$OUT/headless-$s.txt")"
 done
 
 # The live app: UIKit, the display link, Metal and the audio session.
 START="$(date -u +%Y-%m-%dT%H:%M:%S)"
-xcrun simctl launch "$DEV" "$ID" | tee "$OUT/launch.txt"
+limit 120 xcrun simctl launch "$DEV" "$ID" | tee "$OUT/launch.txt"
 sleep 12
-xcrun simctl io "$DEV" screenshot "$OUT/live.png" || true
+limit 60 xcrun simctl io "$DEV" screenshot "$OUT/live.png" || true
 PID="$(awk -F': ' '{print $2}' "$OUT/launch.txt" | tr -d ' ')"
 if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then echo "i2s is running (pid $PID)" | tee "$OUT/status.txt"
 else echo "i2s is not running after launch" | tee "$OUT/status.txt"; fi
-xcrun simctl spawn "$DEV" log show --start "${START/T/ }" --predicate 'process == "I2S"' --style compact > "$OUT/log.txt" 2>&1 || true
+limit 120 xcrun simctl spawn "$DEV" log show --start "${START/T/ }" --predicate 'process == "I2S"' --style compact > "$OUT/log.txt" 2>&1 || true
 cp ~/Library/Logs/DiagnosticReports/I2S* "$OUT/" 2>/dev/null || true
 grep -q "is running" "$OUT/status.txt"

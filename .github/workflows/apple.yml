@@ -36,6 +36,7 @@ jobs:
         working-directory: i2s
         run: bash Tools/build_ios_app.sh simulator debug
       - name: Run in the Simulator
+        timeout-minutes: 25
         working-directory: i2s
         run: bash Tools/simulator_run.sh dist/ios-simulator/i2s.app out/simulator
       - uses: actions/upload-artifact@v4
