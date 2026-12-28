@@ -78,6 +78,12 @@ final class TextNode: Node, AnimatableTicking {
     /// Lines for a width and a line limit; recent answers are kept.
     private func layout(_ font: Font, width: Double?, limit: Int?) -> [TextLine] {
         for l in layouts where l.width == width && l.limit == limit { return l.lines }
+        // Lines that wrapped no tighter than this width allows are its answer too.
+        if let width {
+            for l in layouts where l.limit == limit && l.width ?? .infinity >= width && TextLayout.holds(l.lines, in: width) {
+                return l.lines
+            }
+        }
         let l: [TextLine]
         let resolved = resolvedRuns(font)
         if resolved.count == 1 && resolved[0].font.face === font.face && resolved[0].font.size == font.size {

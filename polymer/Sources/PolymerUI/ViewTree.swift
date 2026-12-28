@@ -203,32 +203,18 @@ public final class ViewTree {
         return true
     }
 
-    /// Draws the tree into an image of the root's size at the display scale.
-    ///
-    /// The tree is recorded as a display list and compared with the last
-    /// frame's; only the pixels that can differ (`damage`) are drawn again
-    /// into the kept image. The result is identical to drawing everything.
     /// Records the current tree into a `DisplayList` without touching the CPU canvas.
     /// Used by GPU window presentation so no CPU framebuffer is allocated or rasterised.
     public func recordDisplayList() -> DisplayList {
         update()
-        let scale = environment.displayScale
-        let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
-        var list = spareList.flatMap { $0.width == w && $0.height == h && $0.scale == scale ? $0 : nil }
-            ?? DisplayList(width: w, height: h, scale: scale)
-        spareList = nil
-        list.removeAll()
-        root?.draw(&list)
-        if !state.leaving.isEmpty || state.drag != nil { state.drawOverlays(&list) }
-        for m in menuParents { m.root.draw(&list) }
-        contextMenuRoot?.draw(&list)
+        let list = record()
         spareList = lastList
         lastList = list
         return list
     }
 
-    public func render(background: Color = .clear) -> Bitmap {
-        update()
+    /// The tree as a display list; the caller makes it `lastList` when done.
+    private func record() -> DisplayList {
         let scale = environment.displayScale
         let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
         var list = spareList.flatMap { $0.width == w && $0.height == h && $0.scale == scale ? $0 : nil }
@@ -239,6 +225,18 @@ public final class ViewTree {
         if !state.leaving.isEmpty || state.drag != nil { state.drawOverlays(&list) }
         for m in menuParents { m.root.draw(&list) }
         contextMenuRoot?.draw(&list)
+        return list
+    }
+
+    /// Draws the tree into an image of the root's size at the display scale.
+    ///
+    /// The tree is recorded as a display list and compared with the last
+    /// frame's; only the pixels that can differ (`damage`) are drawn again
+    /// into the kept image. The result is identical to drawing everything.
+    public func render(background: Color = .clear) -> Bitmap {
+        update()
+        let list = record()
+        let w = list.width, h = list.height, scale = list.scale
         if var canvas = frameCanvas, canvas.width == w, canvas.height == h, canvas.scale == scale,
            frameBackground == background, let old = lastList {
             frameCanvas = nil   // the only reference, so drawing doesn't copy the pixels

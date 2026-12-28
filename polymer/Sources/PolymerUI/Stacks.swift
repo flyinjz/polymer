@@ -76,14 +76,53 @@ public struct ZStack<Content: View>: View, PrimitiveView {
     }
 }
 
-/// HStack and VStack. Its one child is the content; layout works on the
-/// content's flattened list, so groups, `ForEach` and views with a body
-/// contribute their children directly.
-final class StackNode: Node {
+/// A stack. Its one child is the content; layout works on the content's
+/// flattened list, so groups, `ForEach` and views with a body contribute
+/// their children directly.
+class FlatNode: Node {
+    private var flatCache: [Node]?
+
+    /// The views the stack arranges.
+    final var flat: [Node] {
+        if let f = flatCache { return f }
+        let f = children.first?.flattened ?? []
+        flatCache = f
+        return f
+    }
+
+    override func invalidateLayout() {
+        flatCache = nil
+        super.invalidateLayout()
+    }
+
+    /// `items` in drawing order when some have a `zIndex`.
+    final func backToFront(_ items: [Node]) -> [Node] {
+        items.enumerated().sorted {
+            if $0.element.zIndex != $1.element.zIndex { return $0.element.zIndex < $1.element.zIndex }
+            return $0.offset < $1.offset
+        }.map(\.element)
+    }
+
+    override func hitTest(_ p: Point) -> Node? {
+        let items = flat
+        guard items.contains(where: { $0.zIndex != 0 }) else { return super.hitTest(p) }
+        for item in backToFront(items).reversed() {
+            if let h = item.hitTest(p) { return h }
+            var anc = item.parent
+            while let a = anc, a !== self {
+                if let t = a as? TapNode, t.isButton, t.contentFrame.contains(p) { return t }
+                anc = a.parent
+            }
+        }
+        return nil
+    }
+}
+
+/// HStack and VStack.
+final class StackNode: FlatNode {
     var axis: Axis = .vertical
     var alignment: Alignment = .center
     var spacing = defaultSpacing
-    private var flatCache: [Node]?
 
     static func resolve<Content: View>(_ existing: Node?, axis: Axis, alignment: Alignment, spacing: Double?,
                                        content: Content, _ c: ResolveContext) -> Node {
@@ -98,19 +137,6 @@ final class StackNode: Node {
     }
 
     override var role: String { axis == .horizontal ? "HStack" : "VStack" }
-
-    /// The views the stack arranges.
-    var flat: [Node] {
-        if let f = flatCache { return f }
-        let f = children.first?.flattened ?? []
-        flatCache = f
-        return f
-    }
-
-    override func invalidateLayout() {
-        flatCache = nil
-        super.invalidateLayout()
-    }
 
     func main(_ s: Size) -> Double { axis == .horizontal ? s.width : s.height }
     func cross(_ s: Size) -> Double { axis == .horizontal ? s.height : s.width }
@@ -129,23 +155,39 @@ final class StackNode: Node {
         guard let total = mainP else {
             return items.map { $0.measure(proposal(main: nil, cross: crossP)) }
         }
-        // Flexibility: how much a child can grow between its smallest and largest size.
-        let loSizes = items.map { main($0.measure(proposal(main: 0, cross: crossP))) }
-        let hiSizes = items.map { main($0.measure(proposal(main: .infinity, cross: crossP))) }
-        let flex = items.indices.map { hiSizes[$0] - loSizes[$0] }
         var remaining = max(0, total - gaps)
+        // One child is offered everything, whatever its flexibility.
+        if n == 1 { return [items[0].measure(proposal(main: remaining, cross: crossP))] }
+        // Flexibility: how much a child can grow between its smallest and largest size.
+        var range: [(lo: Double, hi: Double)] = []
+        range.reserveCapacity(n)
+        var widest = 0.0
+        for c in items {
+            let lo = main(c.measure(proposal(main: 0, cross: crossP)))
+            let hi = main(c.measure(proposal(main: .infinity, cross: crossP)))
+            range.append((lo, hi))
+            widest += hi
+        }
+        func lessFlexible(_ a: Int, _ b: Int) -> Bool {
+            let fa = range[a].hi - range[a].lo, fb = range[b].hi - range[b].lo
+            return fa < fb || (fa == fb && a < b)
+        }
+        var sizes = [Size](repeating: .zero, count: n)
         // Room for every child at its largest, and none takes more when offered all of it (a
         // field or a filling frame does): each gets its largest. Equal shares would cut a wide
         // child that happens to be less flexible than a narrow one.
-        if hiSizes.allSatisfy(\.isFinite), hiSizes.reduce(0, +) <= remaining + 0.001 {
-            let all = items.map { $0.measure(proposal(main: remaining, cross: crossP)) }
-            if items.indices.allSatisfy({ abs(main(all[$0]) - hiSizes[$0]) < 0.001 }) { return all }
+        if widest.isFinite, widest <= remaining + 0.001 {
+            var all = true
+            for i in 0..<n where all {
+                sizes[i] = items[i].measure(proposal(main: remaining, cross: crossP))
+                all = abs(main(sizes[i]) - range[i].hi) < 0.001
+            }
+            if all { return sizes }
         }
-        var sizes = [Size](repeating: .zero, count: n)
 
         let hasPriorities = items.contains { $0.layoutPriority != 0 }
         if !hasPriorities {
-            let order = (0..<n).sorted { flex[$0] < flex[$1] || (flex[$0] == flex[$1] && $0 < $1) }
+            let order = (0..<n).sorted(by: lessFlexible)
             for (k, i) in order.enumerated() {
                 let share = remaining / Double(n - k)
                 let s = items[i].measure(proposal(main: share, cross: crossP))
@@ -167,9 +209,9 @@ final class StackNode: Node {
             let group = (0..<n).filter { items[$0].layoutPriority == prio }
             let lowerMinSum = (0..<n)
                 .filter { items[$0].layoutPriority < prio }
-                .reduce(0.0) { $0 + loSizes[$1] }
+                .reduce(0.0) { $0 + range[$1].lo }
             var budget = max(0, remaining - lowerMinSum)
-            let order = group.sorted { flex[$0] < flex[$1] || (flex[$0] == flex[$1] && $0 < $1) }
+            let order = group.sorted(by: lessFlexible)
             for (k, i) in order.enumerated() {
                 let share = budget / Double(order.count - k)
                 let s = items[i].measure(proposal(main: share, cross: crossP))
@@ -194,32 +236,10 @@ final class StackNode: Node {
     override func draw(_ list: inout DisplayList) {
         let items = flat
         if items.contains(where: { $0.zIndex != 0 }) {
-            let ordered = items.enumerated().sorted {
-                if $0.element.zIndex != $1.element.zIndex { return $0.element.zIndex < $1.element.zIndex }
-                return $0.offset < $1.offset
-            }
-            for entry in ordered where list.isVisible(entry.element.frame) { entry.element.draw(&list) }
+            for c in backToFront(items) where list.isVisible(c.frame) { c.draw(&list) }
             return
         }
         for c in items where list.isVisible(c.frame) { c.draw(&list) }
-    }
-
-    override func hitTest(_ p: Point) -> Node? {
-        let items = flat
-        guard items.contains(where: { $0.zIndex != 0 }) else { return super.hitTest(p) }
-        let ordered = items.enumerated().sorted {
-            if $0.element.zIndex != $1.element.zIndex { return $0.element.zIndex < $1.element.zIndex }
-            return $0.offset < $1.offset
-        }
-        for entry in ordered.reversed() {
-            if let h = entry.element.hitTest(p) { return h }
-            var anc = entry.element.parent
-            while let a = anc, a !== self {
-                if let t = a as? TapNode, t.isButton, t.contentFrame.contains(p) { return t }
-                anc = a.parent
-            }
-        }
-        return nil
     }
 
     override func placeChildren(in r: Rect) {
@@ -236,10 +256,9 @@ final class StackNode: Node {
     }
 }
 
-final class ZStackNode: Node {
+final class ZStackNode: FlatNode {
     var alignment: Alignment = .center
     override var role: String { "ZStack" }
-    var flat: [Node] { children.first?.flattened ?? [] }
     override func sizeThatFits(_ p: ProposedViewSize) -> Size {
         var w = 0.0, h = 0.0
         for c in flat { let s = c.measure(p); w = max(w, s.width); h = max(h, s.height) }
@@ -254,30 +273,9 @@ final class ZStackNode: Node {
     override func draw(_ list: inout DisplayList) {
         let items = flat
         if items.contains(where: { $0.zIndex != 0 }) {
-            let ordered = items.enumerated().sorted {
-                if $0.element.zIndex != $1.element.zIndex { return $0.element.zIndex < $1.element.zIndex }
-                return $0.offset < $1.offset
-            }
-            for entry in ordered { entry.element.draw(&list) }
+            for c in backToFront(items) { c.draw(&list) }
             return
         }
         super.draw(&list)
-    }
-    override func hitTest(_ p: Point) -> Node? {
-        let items = flat
-        guard items.contains(where: { $0.zIndex != 0 }) else { return super.hitTest(p) }
-        let ordered = items.enumerated().sorted {
-            if $0.element.zIndex != $1.element.zIndex { return $0.element.zIndex < $1.element.zIndex }
-            return $0.offset < $1.offset
-        }
-        for entry in ordered.reversed() {
-            if let h = entry.element.hitTest(p) { return h }
-            var anc = entry.element.parent
-            while let a = anc, a !== self {
-                if let t = a as? TapNode, t.isButton, t.contentFrame.contains(p) { return t }
-                anc = a.parent
-            }
-        }
-        return nil
     }
 }

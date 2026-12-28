@@ -248,7 +248,6 @@ protocol ViewHost: AnyObject {
     func reevaluate()
 }
 
-/// Whether views of each type have properties to link, so views without any skip the search.
 /// Views that hold another value whose `@State` and `@Environment` are
 /// linked too (a button style, inside the view that draws it).
 @MainActor protocol LinksNestedProperties { var nestedProperties: Any { get } }
@@ -265,10 +264,21 @@ protocol ViewHost: AnyObject {
 /// Implemented by `@Environment`, so views that read the environment are known.
 protocol EnvironmentReading {}
 
+/// Where a property to link sits inside every value of a view type.
+struct LinkSlot {
+    let offset: Int
+    let type: LinkedProperty.Type
+}
+
 /// What the framework needs to know about a view type, worked out once per type.
 struct ViewTypeInfo {
+    /// The type's name without generic arguments.
+    var name: String
     /// Has `@State`, `@Environment` or similar properties to link before `body` runs.
     var linked: Bool
+    /// Where those properties are, so linking doesn't search the view each time. Nil when
+    /// the places aren't the same in every value (an enum, a class, an optional property).
+    var slots: [LinkSlot]?
     /// Has `@Environment` properties (or nests a value that may have them).
     var readsEnvironment: Bool
     /// Conforms to `Equatable`: its body is skipped when a new value equals the old one.
@@ -281,11 +291,50 @@ struct ViewTypeInfo {
     let type = ObjectIdentifier(V.self)
     if let known = viewTypes[type] { return known }
     let props = linkedProperties(view)
-    let info = ViewTypeInfo(linked: !props.isEmpty,
+    let info = ViewTypeInfo(name: String(String(describing: V.self).prefix { $0 != "<" }),
+                            linked: !props.isEmpty, slots: linkSlots(view),
                             readsEnvironment: view is LinksNestedProperties || props.contains { $0 is EnvironmentReading },
                             equatable: view is any Equatable)
     viewTypes[type] = info
     return info
+}
+
+/// Finds each property to link among the bytes of `view`. Every such property holds a box made
+/// for it alone, so its bytes are found in one place; anything else gives nil.
+@MainActor private func linkSlots<V: View>(_ view: V) -> [LinkSlot]? {
+    var mirrors = [Mirror(reflecting: view)]
+    if let n = view as? LinksNestedProperties { mirrors.append(Mirror(reflecting: n.nestedProperties)) }
+    var slots: [LinkSlot] = []
+    for m in mirrors {
+        guard m.displayStyle == .struct else { return nil }
+        for child in m.children {
+            guard let p = child.value as? LinkedProperty else { continue }
+            guard let type = Swift.type(of: child.value) as? LinkedProperty.Type,
+                  let offset = withUnsafeBytes(of: view, { p.offset(in: $0) }) else { return nil }
+            slots.append(LinkSlot(offset: offset, type: type))
+        }
+    }
+    return slots
+}
+
+extension LinkedProperty {
+    /// The only place in `view` holding this value's bytes.
+    func offset(in view: UnsafeRawBufferPointer) -> Int? {
+        withUnsafeBytes(of: self) { own in
+            guard own.count > 0, view.count >= own.count else { return nil }
+            var found: Int?
+            for o in stride(from: 0, through: view.count - own.count, by: MemoryLayout<Self>.alignment)
+            where own.elementsEqual(view[o..<o + own.count]) {
+                if found != nil { return nil }
+                found = o
+            }
+            return found
+        }
+    }
+
+    static func link(at place: UnsafeRawPointer, _ linker: inout PropertyLinker) {
+        place.assumingMemoryBound(to: Self.self).pointee.link(&linker)
+    }
 }
 
 /// The node of a view with a body. Keeps the view's state and its
@@ -296,7 +345,6 @@ final class HostNode<V: View>: PassthroughNode, ViewHost {
     private var storages: [AnyObject] = []
     private let invalidator: Invalidator
     private let epoch = Epoch()
-    private let name: String
     private let info: ViewTypeInfo
     /// The last body of an `Equatable` view, handed down again when only the environment changed.
     private var body: V.Body?
@@ -309,15 +357,12 @@ final class HostNode<V: View>: PassthroughNode, ViewHost {
         self.view = view
         context = c
         invalidator = Invalidator(queue: c.tree.queue)
-        // The type's name without generic arguments.
-        let full = String(describing: V.self)
-        name = String(full.prefix { $0 != "<" })
         info = viewTypeInfo(view)
         super.init()
         invalidator.host = self
     }
 
-    override var role: String { name }
+    override var role: String { info.name }
     override var isElement: Bool { !(V.self is HiddenFromElementTree.Type) }
 
     /// Called when the parent hands down a new value of the view. Returns
@@ -368,7 +413,13 @@ final class HostNode<V: View>: PassthroughNode, ViewHost {
         epoch.bump()
         if info.linked {
             var linker = PropertyLinker(storages: storages, environment: context.environment)
-            for p in linkedProperties(view) { p.link(&linker) }
+            if let slots = info.slots {
+                withUnsafePointer(to: &view) { v in
+                    for s in slots { s.type.link(at: UnsafeRawPointer(v) + s.offset, &linker) }
+                }
+            } else {
+                for p in linkedProperties(view) { p.link(&linker) }
+            }
             storages = linker.storages
         }
         context.tree.bodyEvaluations += 1

@@ -97,7 +97,13 @@ class Node {
     }
 
     /// Children as seen by stacks: groups and views with a body are replaced by what they contain.
-    var flattened: [Node] { [self] }
+    final var flattened: [Node] {
+        var list: [Node] = []
+        flatten(into: &list)
+        return list
+    }
+
+    func flatten(into list: inout [Node]) { list.append(self) }
 
     /// Children as seen by lazy stacks: like `flattened`, but a lazy `ForEach`
     /// stays one segment so its elements are not built.
@@ -245,7 +251,7 @@ class Node {
 /// children as theirs; anywhere else it overlays them like a ZStack.
 class ContainerNode: Node {
     override var isElement: Bool { false }
-    override var flattened: [Node] { children.flatMap { $0.flattened } }
+    override func flatten(into list: inout [Node]) { for c in children { c.flatten(into: &list) } }
     override var lazySegments: [LazySegment] { children.flatMap { $0.lazySegments } }
     override func childrenAreLazy(_ inherited: Bool) -> Bool { inherited }
 
@@ -270,7 +276,7 @@ final class GroupNode: ContainerNode {}
 /// what it contains, so it may never be placed itself.
 class PassthroughNode: Node {
     override var isElement: Bool { false }
-    override var flattened: [Node] { children.first?.flattened ?? [] }
+    override func flatten(into list: inout [Node]) { children.first?.flatten(into: &list) }
     override var lazySegments: [LazySegment] { children.first?.lazySegments ?? [] }
     override func childrenAreLazy(_ inherited: Bool) -> Bool { inherited }
     override func sizeThatFits(_ p: ProposedViewSize) -> Size { children.first?.measure(p) ?? .zero }
