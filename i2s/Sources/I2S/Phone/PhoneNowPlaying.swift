@@ -1,211 +1,225 @@
 import Polymer
 
-/// The playing song as a floating glass bar over the library: cover, title and artist, play and
-/// next. A tap anywhere else on it raises Now Playing.
+// The dock (the mini player over the tabs and the search button) and Now Playing.
+
+/// The floating glass dock: the playing song above the tab bar and the round search button.
+struct PhoneDock: View {
+    let player: Player
+    let tab: PhoneTab
+    let width: Double
+    let playing: Bool
+    let nav: PhoneNav
+    let open: () -> Void
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if playing {
+                PhoneMiniPlayer(player: player, width: width - 32, open: open)
+            }
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    tabButton(.library, "Library", Glyph.role("music.note.house"))
+                    tabButton(.playlists, "Playlists", PanelGlyph.playlist)
+                }
+                .padding(horizontal: 5)
+                .frame(height: 62)
+                .background(PhoneGlass(radius: 31))
+                Spacer(minLength: 0)
+                Button { nav.tab(.search) } label: {
+                    Text(Glyph.search).styledFont(type!.icon(23)).foregroundStyle(tab == .search ? ink!.accent : ink!.ink)
+                        .frame(width: 62, height: 62)
+                        .background(PhoneGlass(radius: 31))
+                }
+                .accessibilityIdentifier("phone-tab-search")
+            }
+            .frame(width: width - 32)
+        }
+    }
+
+    private func tabButton(_ t: PhoneTab, _ title: String, _ glyph: String) -> some View {
+        let on = tab == t
+        return Button { nav.tab(t) } label: {
+            VStack(spacing: 3) {
+                Text(glyph).styledFont(type!.icon(22))
+                Text(title).styledFont(type!.strong(10.5))
+            }
+            .foregroundStyle(on ? ink!.accent : ink!.ink)
+            .frame(width: 92, height: 52)
+            .background(RoundedRectangle(cornerRadius: 26).foregroundStyle(on ? ink!.fill2 : Color.clear))
+        }
+        .accessibilityIdentifier("phone-tab-\(title.lowercased())")
+    }
+}
+
+/// The playing song as a glass capsule: round cover, title and artist, play and next, and a
+/// thin line of how far it has played. A tap anywhere else raises Now Playing.
 struct PhoneMiniPlayer: View {
     let player: Player
-    let type: PhoneType
-    let skin: Skin
     let width: Double
     let open: () -> Void
-    @Environment(\.theme) private var theme
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
 
     var body: some View {
         let track = player.current
-        HStack(spacing: 12) {
-            CoverView(library: player.library, key: track?.coverKey, size: 44, type: PanelType(fonts: type.fonts))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(track?.title ?? "").styledFont(type.strong(15)).lineLimit(1)
-                Text(track?.displayArtist ?? "").styledFont(type.text(13)).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
+        let progress = player.duration > 0 ? min(1, max(0, player.position / player.duration)) : 0
+        ZStack(alignment: .bottomLeading) {
+            HStack(spacing: 10) {
+                PhoneCover(library: player.library, key: track?.coverKey, size: 40, round: true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track?.title ?? "").styledFont(type!.strong(14.5)).lineLimit(1)
+                    Text(track?.displayArtist ?? "").styledFont(type!.text(13)).foregroundStyle(ink!.ink2).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                PhoneIconButton(glyph: player.isPlaying ? Glyph.pause : Glyph.play, size: 21, box: 42, id: "phone-mini-play") { player.toggle() }
+                PhoneIconButton(glyph: Glyph.next, size: 19, box: 42, id: "phone-mini-next") { player.next() }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            PhoneIconButton(glyph: player.isPlaying ? Glyph.pause : Glyph.play, size: 22, id: "phone-mini-play") { player.toggle() }
-            PhoneIconButton(glyph: Glyph.next, size: 20, id: "phone-mini-next") { player.next() }
+            .padding(EdgeInsets(top: 0, leading: 7, bottom: 0, trailing: 6))
+            .frame(width: width, height: 56)
+            ink!.accent.opacity(0.9).frame(width: max(0, (width - 52) * progress), height: 2)
+                .padding(EdgeInsets(top: 0, leading: 26, bottom: 0, trailing: 0))
         }
-        .padding(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 6))
-        .frame(width: width, height: 64)
-        .background(PhoneGlass(skin: skin, radius: 18))
+        .frame(width: width, height: 56)
+        .background(PhoneGlass(radius: 28))
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .accessibilityIdentifier("phone-mini-player")
-        .environment(\.phoneType, type)
     }
 }
 
-/// The bar's glass: the theme's raised surface on its solid background, so what scrolls under it
-/// never shows through, a faint lift and one hairline.
-struct PhoneGlass: View {
-    let skin: Skin
-    let radius: Double
-    var body: some View {
-        ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: radius).foregroundStyle(Self.solid(skin.bgVoid))
-            RoundedRectangle(cornerRadius: radius).foregroundStyle(skin.bgRaised)
-            RoundedRectangle(cornerRadius: radius).foregroundStyle(skin.lift(max(0.04, skin.topHighlight * 0.5)))
-        }
-        .overlay(Color.clear.border(skin.hairline, width: 1, cornerRadius: radius))
-        .allowsHitTesting(false)
-    }
-
-    static func solid(_ c: Color) -> Color { Color(red: c.red, green: c.green, blue: c.blue) }
-}
-
-private enum PhoneTypeKey: EnvironmentKey {
-    static var defaultValue: PhoneType? { nil }
-}
-
-extension EnvironmentValues {
-    /// The phone's type, for its small parts.
-    var phoneType: PhoneType? {
-        get { self[PhoneTypeKey.self] }
-        set { self[PhoneTypeKey.self] = newValue }
-    }
-}
-
-/// A bare glyph with a finger-sized target (44 pt).
-struct PhoneIconButton: View {
-    let glyph: String
-    let size: Double
-    var tint: Color? = nil
-    let id: String
-    let action: () -> Void
-    @Environment(\.phoneType) private var type
-    @Environment(\.theme) private var theme
-    var body: some View {
-        Button(action: action) {
-            Text(glyph).styledFont(type?.icon(size) ?? Font.icon(size))
-                .foregroundStyle(tint ?? theme.colors.textPrimary)
-                .frame(width: max(44, size * 1.8), height: max(44, size * 1.8))
-        }
-        .accessibilityIdentifier(id)
-    }
-}
-
-/// Now Playing: the cover large on the glass, the song, a seek bar that follows the finger, the
-/// format line, the transport, then shuffle, repeat and the queue. Swiping down puts it away.
+/// Now Playing: the blurred cover behind everything, the cover large (or the lyrics, or the
+/// queue in its place), the song, a seek bar that follows the finger, the format, the transport,
+/// the volume, and lyrics and queue toggles. Swiping down on the top half puts it away.
 struct PhoneNowPlaying: View {
     let player: Player
-    let type: PhoneType
-    let skin: Skin
     let backdrop: WindowBackdrop
     let size: Size
-    /// The downward pull while the finger is on it, then (pull, speed) when lifted.
+    let mode: PhoneNowPlayingMode
+    let setMode: (PhoneNowPlayingMode) -> Void
     let pulled: (Double) -> Void
     let released: (Double, Double) -> Void
     let dismiss: () -> Void
-    let showAlbum: (String) -> Void
+    let show: (PhoneRoute) -> Void
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
     @Environment(\.safeAreaInsets) private var safe
-    @Environment(\.theme) private var theme
 
     var body: some View {
         let track = player.current
-        let side = max(160, min(size.width - 48, size.height - safe.top - safe.bottom - 380)).rounded(.down)
+        let inner = size.width - 56
+        // What the transport and the bars below the song take: the cover gets the rest.
+        let side = max(150, min(inner, size.height - safe.top - safe.bottom - 410)).rounded(.down)
         VStack(spacing: 0) {
-            // The handle and the cover take the swipe down.
             VStack(spacing: 0) {
-                HStack {
-                    PhoneIconButton(glyph: PanelGlyph.chevronDown, size: 18, tint: theme.colors.textSecondary, id: "phone-np-close", action: dismiss)
-                    Spacer(minLength: 0)
-                    skin.lift(0.3).frame(width: 36, height: 5).clipShape(RoundedRectangle(cornerRadius: 2.5))
-                    Spacer(minLength: 0)
-                    Color.clear.frame(width: 44, height: 44)
+                ZStack {
+                    HStack {
+                        PhoneIconButton(glyph: PanelGlyph.chevronDown, size: 17, tint: ink!.ink2, id: "phone-np-close", action: dismiss)
+                        Spacer(minLength: 0)
+                    }
+                    ink!.ink.opacity(0.35).frame(width: 38, height: 5).clipShape(RoundedRectangle(cornerRadius: 2.5))
                 }
-                .padding(EdgeInsets(top: safe.top, leading: 10, bottom: 10, trailing: 10))
-                CoverView(library: player.library, key: track?.coverKey, size: side, type: PanelType(fonts: type.fonts), pixels: Int(side * 3))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .frame(width: size.width, height: side)
-                    .onTapGesture { if let key = track?.albumKey { showAlbum(key) } }
-                    .accessibilityIdentifier("phone-np-cover")
+                .padding(EdgeInsets(top: safe.top - 4, leading: 14, bottom: 6, trailing: 14))
+                Group {
+                    switch mode {
+                    case .art:
+                        PhoneCover(library: player.library, key: track?.coverKey, size: side, radius: 16)
+                            .onTapGesture { if let k = track?.albumKey { show(.album(k)) } }
+                            .accessibilityIdentifier("phone-np-cover")
+                            .frame(width: size.width, height: side)
+                    case .lyrics:
+                        PhoneLyrics(player: player, width: inner).frame(width: size.width, height: side)
+                    case .queue:
+                        PhoneQueue(player: player, width: size.width).frame(width: size.width, height: side)
+                    }
+                }
+                .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
             }
             .gesture(DragGesture(minimumDistance: 8)
                 .onChanged { pulled($0.translation.height) }
-                .onEnded { v in
-                    released(v.translation.height, (v.predictedEndLocation.y - v.location.y) * 15)
-                })
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track?.title ?? "Nothing playing").styledFont(type.strong(22)).lineLimit(1)
-                    Text(track?.displayArtist ?? "").styledFont(type.text(18)).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
+                .onEnded { v in released(v.translation.height, (v.predictedEndLocation.y - v.location.y) * 15) })
+            Spacer(minLength: 22)
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track?.title ?? "Nothing playing").styledFont(type!.strong(22)).lineLimit(1)
+                    Text(track.map { $0.album.isEmpty ? $0.displayArtist : "\($0.displayArtist) \u{2014} \($0.album)" } ?? "")
+                        .styledFont(type!.text(18)).foregroundStyle(ink!.ink2).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let track {
-                    PhoneIconButton(glyph: track.liked ? PanelGlyph.heartFilled : PanelGlyph.heart, size: 20,
-                                    tint: track.liked ? skin.accent : theme.colors.textSecondary, id: "phone-np-like") {
-                        player.library.setLiked([track.id], !track.liked)
+                    Button { player.library.setLiked([track.id], !track.liked) } label: {
+                        Text(track.liked ? PanelGlyph.heartFilled : PanelGlyph.heart).styledFont(type!.icon(18))
+                            .foregroundStyle(track.liked ? ink!.accent : ink!.ink)
+                            .frame(width: 38, height: 38)
+                            .background(RoundedRectangle(cornerRadius: 19).foregroundStyle(ink!.fill))
                     }
+                    .accessibilityIdentifier("phone-np-like")
                 }
             }
-            .padding(EdgeInsets(top: 28, leading: 28, bottom: 16, trailing: 18))
-            PhoneSeekBar(player: player, type: type, skin: skin, width: size.width - 56)
-                .padding(horizontal: 28)
-            if let track {
-                PhoneFormatLine(track: track, type: type, skin: skin).padding(EdgeInsets(top: 10, leading: 28, bottom: 0, trailing: 28))
-            }
+            .padding(EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 28))
+            PhoneSeekBar(player: player, width: inner)
+                .padding(EdgeInsets(top: 16, leading: 28, bottom: 0, trailing: 28))
+            if let track { PhoneFormatBadge(track: track).padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0)) }
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                PhoneIconButton(glyph: Glyph.previous, size: 30, id: "phone-np-previous") { player.previous() }
+                PhoneIconButton(glyph: Glyph.previous, size: 36, box: 78, id: "phone-np-previous") { player.previous() }
                 Spacer(minLength: 0)
-                PhoneIconButton(glyph: player.isPlaying ? Glyph.pause : Glyph.play, size: 44, id: "phone-np-play") { player.toggle() }
+                PhoneIconButton(glyph: player.isPlaying ? Glyph.pause : Glyph.play, size: 46, box: 78, id: "phone-np-play") { player.toggle() }
                 Spacer(minLength: 0)
-                PhoneIconButton(glyph: Glyph.next, size: 30, id: "phone-np-next") { player.next() }
+                PhoneIconButton(glyph: Glyph.next, size: 36, box: 78, id: "phone-np-next") { player.next() }
                 Spacer(minLength: 0)
             }
-            .padding(EdgeInsets(top: 18, leading: 20, bottom: 10, trailing: 20))
+            .padding(EdgeInsets(top: 6, leading: 22, bottom: 0, trailing: 22))
+            PhoneVolume(player: player, width: inner).padding(horizontal: 28)
             HStack(spacing: 0) {
-                PhoneIconButton(glyph: Glyph.shuffle, size: 18, tint: player.shuffle ? skin.accent : theme.colors.textSecondary,
-                                id: "phone-np-shuffle") { player.toggleShuffle() }
+                toggle(Glyph.lyrics, "lyrics", on: mode == .lyrics) { setMode(.lyrics) }
                 Spacer(minLength: 0)
-                PhoneIconButton(glyph: player.repeatMode == .one ? Glyph.repeatOne : Glyph.repeatAll, size: 18,
-                                tint: player.repeatMode == .off ? theme.colors.textSecondary : skin.accent, id: "phone-np-repeat") { player.cycleRepeat() }
+                toggle(Glyph.shuffle, "shuffle", on: player.shuffle) { player.toggleShuffle() }
+                Spacer(minLength: 0)
+                toggle(player.repeatMode == .one ? Glyph.repeatOne : Glyph.repeatAll, "repeat", on: player.repeatMode != .off) { player.cycleRepeat() }
+                Spacer(minLength: 0)
+                toggle(Glyph.queue, "queue", on: mode == .queue) { setMode(.queue) }
             }
-            .padding(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
-            Spacer(minLength: 0)
+            .padding(EdgeInsets(top: 14, leading: 36, bottom: 0, trailing: 36))
+            Spacer(minLength: 8)
         }
         .padding(EdgeInsets(top: 0, leading: 0, bottom: safe.bottom, trailing: 0))
         .frame(width: size.width, height: size.height)
-        .background(PhoneNowPlayingBackdrop(skin: skin, backdrop: backdrop))
-        .environment(\.phoneType, type)
+        .background(ZStack { ink!.ground; backdrop; ink!.ground.opacity(0.18) }.contentShape(Rectangle()).onTapGesture {})
     }
-}
 
-/// The glass Now Playing lies on: its own copy of the blurred cover, a little darker than the library's.
-private struct PhoneNowPlayingBackdrop: View {
-    let skin: Skin
-    let backdrop: WindowBackdrop
-    var body: some View {
-        ZStack {
-            backdrop
-            skin.glassTint.opacity(skin.panelOpacity * 0.5)
+    private func toggle(_ glyph: String, _ id: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(glyph).styledFont(type!.icon(20)).foregroundStyle(on ? ink!.ground : ink!.ink2)
+                .frame(width: 48, height: 40)
+                .background(RoundedRectangle(cornerRadius: 12).foregroundStyle(on ? ink!.ink : Color.clear))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture {}
+        .accessibilityIdentifier("phone-np-\(id)")
     }
 }
 
-/// The seek bar: a thin line that thickens under the finger, the time played and the time left.
+/// The seek bar: a line that grows under the finger, the time played and the time left.
 private struct PhoneSeekBar: View {
     let player: Player
-    let type: PhoneType
-    let skin: Skin
     let width: Double
     /// Where the finger is, as a fraction, while seeking.
     @State private var scrub: Double?
-    @Environment(\.theme) private var theme
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
 
     var body: some View {
         let duration = player.duration
         let fraction = scrub ?? (duration > 0 ? min(1, max(0, player.position / duration)) : 0)
         let shown = fraction * duration
-        let thick = scrub == nil ? 4.0 : 8.0
+        let thick = scrub == nil ? 6.0 : 12.0
         VStack(spacing: 8) {
             ZStack(alignment: .leading) {
-                skin.lift(0.18).frame(width: width, height: thick)
-                theme.colors.textPrimary.frame(width: max(0, width * fraction), height: thick)
+                ink!.fill2.frame(width: width, height: thick)
+                ink!.ink.opacity(0.88).frame(width: max(0, width * fraction), height: thick)
             }
             .clipShape(RoundedRectangle(cornerRadius: thick / 2))
-            .frame(width: width, height: 24)
+            .frame(width: width, height: 26)
             .contentShape(Rectangle())
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: thick)
             .gesture(DragGesture(minimumDistance: 0)
@@ -217,28 +231,132 @@ private struct PhoneSeekBar: View {
                 })
             .accessibilityIdentifier("phone-np-seek")
             HStack {
-                Text(PhoneTime.clock(shown)).styledFont(type.mono(12)).foregroundStyle(theme.colors.textSecondary)
+                Text(PhoneTime.clock(shown)).styledFont(type!.mono(12)).foregroundStyle(ink!.ink3)
                 Spacer(minLength: 0)
-                Text("-" + PhoneTime.clock(max(0, duration - shown))).styledFont(type.mono(12)).foregroundStyle(theme.colors.textSecondary)
+                Text("-" + PhoneTime.clock(max(0, duration - shown))).styledFont(type!.mono(12)).foregroundStyle(ink!.ink3)
             }
         }
     }
 }
 
-/// "FLAC · 24-bit · 96 kHz", Hi-Res in the accent.
-private struct PhoneFormatLine: View {
+/// The format as a quiet capsule: "Hi-Res · FLAC 24/96", the Hi-Res word in the accent.
+private struct PhoneFormatBadge: View {
     let track: MusicTrack
-    let type: PhoneType
-    let skin: Skin
-    @Environment(\.theme) private var theme
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
     var body: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            Text(FormatStrip.details(track)).styledFont(type.mono(12)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
-            if FormatStrip.isHiRes(track) {
-                Text("Hi-Res").styledFont(type.mono(12)).foregroundStyle(skin.accent).lineLimit(1)
-            }
-            Spacer(minLength: 0)
+        HStack(spacing: 6) {
+            if FormatStrip.isHiRes(track) { Text("Hi-Res").styledFont(type!.mono(11)).foregroundStyle(ink!.accent) }
+            Text(PhoneLibraryText.format(track)).styledFont(type!.mono(11)).foregroundStyle(ink!.ink2)
         }
+        .padding(horizontal: 10)
+        .frame(height: 22)
+        .background(ZStack { RoundedRectangle(cornerRadius: 11).foregroundStyle(ink!.fill); Color.clear.border(ink!.line, width: 1, cornerRadius: 11) })
+    }
+}
+
+/// The volume: a quiet line with the speaker on each side, set by dragging.
+private struct PhoneVolume: View {
+    let player: Player
+    let width: Double
+    @State private var dragging = false
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
+    var body: some View {
+        let line = width - 64
+        let thick = dragging ? 12.0 : 6.0
+        HStack(spacing: 12) {
+            Text(Glyph.volumeOff).styledFont(type!.icon(13)).foregroundStyle(ink!.ink3).frame(width: 20)
+            ZStack(alignment: .leading) {
+                ink!.fill2.frame(width: line, height: thick)
+                ink!.ink.opacity(0.85).frame(width: line * min(1, max(0, player.volume)), height: thick)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: thick / 2))
+            .frame(width: line, height: 30)
+            .contentShape(Rectangle())
+            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: thick)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in dragging = true; player.setVolume(min(1, max(0, v.location.x / max(1, line)))) }
+                .onEnded { _ in dragging = false })
+            .accessibilityIdentifier("phone-np-volume")
+            Text(Glyph.volume).styledFont(type!.icon(13)).foregroundStyle(ink!.ink3).frame(width: 20)
+        }
+    }
+}
+
+/// The lyrics in large type: the sung line bright, the rest faint; a tap on a line seeks to it.
+private struct PhoneLyrics: View {
+    let player: Player
+    let width: Double
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
+    var body: some View {
+        let store = player.lyrics
+        let current = store.current
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if store.lines.isEmpty {
+                    Text(store.hasTrack ? "No lyrics for this song" : "Nothing playing").styledFont(type!.text(18)).foregroundStyle(ink!.ink3)
+                        .frame(width: width).padding(EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 0))
+                }
+                ForEach(store.lines) { line in
+                    let on = line.id == current
+                    let past = current.map { line.id < $0 } ?? false
+                    Text(line.text.isEmpty ? " " : line.text).styledFont(type!.strong(27))
+                        .foregroundStyle(ink!.ink.opacity(on ? 1 : past ? 0.38 : 0.28))
+                        .frame(width: width, alignment: .leading)
+                        .onTapGesture { if store.isSynced { player.seek(line.time) } }
+                }
+            }
+            .padding(EdgeInsets(top: 10, leading: 28, bottom: 120, trailing: 28))
+        }
+        .accessibilityIdentifier("phone-np-lyrics-pane")
+    }
+}
+
+/// Up next: what plays after this song, in order; a tap jumps to one.
+private struct PhoneQueue: View {
+    let player: Player
+    let width: Double
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
+    var body: some View {
+        let next = player.upNext
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Up next").styledFont(type!.strong(17))
+                        Text(next.isEmpty ? "Nothing after this song" : "\(next.count) songs · \(PhoneTime.span(next.reduce(0) { $0 + $1.duration }))")
+                            .styledFont(type!.text(13)).foregroundStyle(ink!.ink3)
+                    }
+                    Spacer(minLength: 0)
+                    if !next.isEmpty {
+                        Button { player.clearUpNext() } label: {
+                            Text("Clear").styledFont(type!.text(15)).foregroundStyle(ink!.accent)
+                        }
+                        .accessibilityIdentifier("phone-queue-clear")
+                    }
+                }
+                .padding(EdgeInsets(top: 4, leading: 28, bottom: 10, trailing: 28))
+                ForEach(Array(next.prefix(60).enumerated()), id: \.offset) { i, t in
+                    Button { player.jumpUpNext(to: i) } label: {
+                        HStack(spacing: 12) {
+                            PhoneCover(library: player.library, key: t.coverKey, size: 44, radius: 6)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(t.title).styledFont(type!.text(15)).lineLimit(1)
+                                Text(t.displayArtist).styledFont(type!.text(13)).foregroundStyle(ink!.ink2).lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(PhoneTime.clock(t.duration)).styledFont(type!.mono(12)).foregroundStyle(ink!.ink3)
+                        }
+                        .padding(EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 24))
+                        .frame(width: width, height: 60)
+                    }
+                    .polymerContextMenu { [MenuEntry.action("Remove from Up Next", icon: "minus.circle") { player.removeUpNext(at: i) }] }
+                }
+            }
+        }
+        .accessibilityIdentifier("phone-np-queue-pane")
     }
 }

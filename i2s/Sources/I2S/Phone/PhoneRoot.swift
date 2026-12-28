@@ -1,17 +1,21 @@
 import Polymer
 
 // i2s on iPhone: the same library, player, themes and settings as the desktop app, laid out for
-// one hand. The library scrolls under a floating mini player; tapping it raises Now Playing,
-// glass over the playing cover, which a downward swipe puts away. Taps, scrolls, flings and long
-// presses come from Polymer's touch input (`TouchTracker`); the safe area pads the edges.
+// one hand. Pages scroll under a floating glass dock (the tabs, search, and the mini player);
+// tapping the mini player raises Now Playing over the playing cover, which a swipe down puts
+// away. Taps, scrolls, flings and long presses come from Polymer's touch input (`TouchTracker`).
 
-/// Where the phone's library is.
-enum PhonePage: Equatable {
-    case albums, songs
+enum PhoneTab: Equatable { case library, playlists, search }
+enum PhoneLibraryView: Equatable { case albums, artists, songs }
+/// A page pushed over a tab's root.
+enum PhoneRoute: Equatable {
     case album(String)
+    case artist(String)
+    case playlist(UUID)
 }
+enum PhoneNowPlayingMode: Equatable { case art, lyrics, queue }
 
-/// The type the phone draws in: the theme's typeface, larger than on the desktop.
+/// The type the phone draws in: the theme's typeface at phone sizes.
 @MainActor
 struct PhoneType {
     let regular: FontFace, bold: FontFace, fonts: UIFonts
@@ -26,6 +30,33 @@ struct PhoneType {
     func mono(_ size: Double) -> Font { Font(Fonts.face(.geistMono, .regular), size: size, fallbacks: Fonts.fallbacks) }
 }
 
+/// The phone's colours, all from the theme and the playing cover.
+struct PhoneInk {
+    let ink: Color, ink2: Color, ink3: Color
+    let fill: Color, fill2: Color, line: Color, sheen: Color
+    let accent: Color, onAccent: Color, ground: Color
+    init(_ theme: Theme, _ skin: Skin) {
+        ink = theme.colors.textPrimary; ink2 = theme.colors.textSecondary; ink3 = theme.colors.textMuted
+        fill = skin.lift(0.07); fill2 = skin.lift(0.13); line = skin.lift(0.1); sheen = skin.lift(0.16)
+        accent = skin.accent; onAccent = skin.textOnAccent
+        ground = Color(red: skin.bgVoid.red, green: skin.bgVoid.green, blue: skin.bgVoid.blue)
+    }
+}
+
+private enum PhoneTypeKey: EnvironmentKey { static var defaultValue: PhoneType? { nil } }
+private enum PhoneInkKey: EnvironmentKey { static var defaultValue: PhoneInk? { nil } }
+
+extension EnvironmentValues {
+    var phoneType: PhoneType? {
+        get { self[PhoneTypeKey.self] }
+        set { self[PhoneTypeKey.self] = newValue }
+    }
+    var phoneInk: PhoneInk? {
+        get { self[PhoneInkKey.self] }
+        set { self[PhoneInkKey.self] = newValue }
+    }
+}
+
 /// The phone's whole screen, themed as the main window is.
 struct PhoneRoot: View {
     let player: Player
@@ -34,92 +65,121 @@ struct PhoneRoot: View {
     var customize = CustomizeStore()
     var themes = ThemeManager()
     var settings = AppSettings()
-    var page: PhonePage = .albums
-    var nowPlaying = false
+    var start = PhoneStart()
 
     var body: some View {
         let t = customize.tokens
         let skin = themes.skin(tokens: t)
         let theme = Theme.i2s(skin)
         let type = PhoneType(t.typeface ?? .plexSans, t.variant)
+        let ink = PhoneInk(theme, skin)
         let backdrop = WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey,
                                       fade: settings.data.coverFade)
-        PhoneShell(player: player, library: browser.library, type: type, skin: skin, backdrop: backdrop, page: page, nowPlaying: nowPlaying)
-            .font(type.text(15))
-            .foregroundStyle(theme.colors.textPrimary)
+        PhoneShell(player: player, library: browser.library, type: type, ink: ink, backdrop: backdrop, start: start)
+            .font(type.text(16))
+            .foregroundStyle(ink.ink)
+            .environment(\.phoneType, type)
+            .environment(\.phoneInk, ink)
             .environment(\.skin, skin)
             .environment(\.appActions, AppActions(player: player, browser: browser))
             .environment(\.appSettings, settings)
             .environment(\.menuLook, WindowRoot<EmptyView>.menuLook(t.typeface ?? .plexSans, t.variant))
             .environment(\.accessibilityReduceMotion, SystemLook.shared.reducesMotion(settings.data.motion))
             .environment(\.coverInk, settings.data.coverInk)
-            .background(backdrop)
+            .background(ZStack { ink.ground; backdrop })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .theme(theme)
     }
 }
 
-/// The library, the mini player and Now Playing over it.
+/// Where the phone opens (the headless screens start on other pages).
+struct PhoneStart: Equatable {
+    var tab = PhoneTab.library
+    var view = PhoneLibraryView.albums
+    var route: PhoneRoute? = nil
+    var nowPlaying = false
+    var mode = PhoneNowPlayingMode.art
+    var query = ""
+}
+
+/// The tabs, the pages pushed over them, the dock and Now Playing.
 private struct PhoneShell: View {
     let player: Player
     let library: MusicLibrary
     let type: PhoneType
-    let skin: Skin
+    let ink: PhoneInk
     let backdrop: WindowBackdrop
-    @State var page: PhonePage
+    @State var tab: PhoneTab
+    @State var view: PhoneLibraryView
+    @State var route: PhoneRoute?
     @State var nowPlaying: Bool
+    @State var mode: PhoneNowPlayingMode
+    @State var query: String
     /// How far a downward swipe has pulled Now Playing, in points.
     @State private var pull = 0.0
     @Environment(\.safeAreaInsets) private var safe
 
-    init(player: Player, library: MusicLibrary, type: PhoneType, skin: Skin, backdrop: WindowBackdrop, page: PhonePage, nowPlaying: Bool) {
-        self.player = player; self.library = library; self.type = type; self.skin = skin; self.backdrop = backdrop
-        _page = State(initialValue: page)
-        _nowPlaying = State(initialValue: nowPlaying)
+    init(player: Player, library: MusicLibrary, type: PhoneType, ink: PhoneInk, backdrop: WindowBackdrop, start: PhoneStart) {
+        self.player = player; self.library = library; self.type = type; self.ink = ink; self.backdrop = backdrop
+        _tab = State(initialValue: start.tab); _view = State(initialValue: start.view); _route = State(initialValue: start.route)
+        _nowPlaying = State(initialValue: start.nowPlaying); _mode = State(initialValue: start.mode); _query = State(initialValue: start.query)
     }
 
     static let open = Animation.spring(response: 0.5, dampingFraction: 0.86)
     static let close = Animation.spring(response: 0.42, dampingFraction: 1)
+    static let push = Animation.spring(response: 0.38, dampingFraction: 0.92)
 
     var body: some View {
         // Read here, not inside the reader, so a change re-evaluates this view.
-        let page = page, nowPlaying = nowPlaying, pull = pull, playing = player.hasTrack
+        let tab = tab, view = view, route = route, nowPlaying = nowPlaying, mode = mode, pull = pull, query = query
+        let playing = player.hasTrack
         return GeometryReader { proxy in
             let size = proxy.size
+            let nav = PhoneNav(
+                go: { r in withAnimation(Self.push) { self.route = r } },
+                back: { withAnimation(Self.push) { self.route = nil } },
+                tab: { t in withAnimation(Self.push) { if self.tab == t { self.route = nil } else { self.tab = t; self.route = nil } } })
             ZStack(alignment: .bottom) {
                 Group {
-                    switch page {
-                    case .album(let key):
-                        PhoneAlbumPage(player: player, library: library, key: key, type: type, skin: skin, width: size.width) {
-                            withAnimation(Self.close) { self.page = .albums }
+                    if let route {
+                        PhoneRoutePage(player: player, library: library, route: route, width: size.width, nav: nav)
+                            .transition(.move(edge: .trailing).animation(Self.push))
+                    } else {
+                        switch tab {
+                        case .library:
+                            PhoneLibraryPage(player: player, library: library, width: size.width, view: view, nav: nav,
+                                             choose: { v in withAnimation(Self.push) { self.view = v } })
+                                .transition(.opacity.animation(.easeOut(duration: 0.16)))
+                        case .playlists:
+                            PhonePlaylistsPage(player: player, library: library, width: size.width, nav: nav)
+                                .transition(.opacity.animation(.easeOut(duration: 0.16)))
+                        case .search:
+                            PhoneSearchPage(player: player, library: library, width: size.width, query: $query, nav: nav)
+                                .transition(.opacity.animation(.easeOut(duration: 0.16)))
                         }
-                        .transition(.opacity.animation(.easeOut(duration: 0.18)))
-                    case .albums, .songs:
-                        PhoneLibraryPage(player: player, library: library, type: type, skin: skin, width: size.width, page: page,
-                                         choose: { p in withAnimation(Self.close) { self.page = p } })
-                            .transition(.opacity.animation(.easeOut(duration: 0.18)))
                     }
                 }
                 .frame(width: size.width, height: size.height)
-                if playing && !nowPlaying {
-                    PhoneMiniPlayer(player: player, type: type, skin: skin, width: size.width - 20) {
+                if !nowPlaying {
+                    PhoneDock(player: player, tab: tab, width: size.width, playing: playing, nav: nav) {
                         withAnimation(Self.open) { self.nowPlaying = true; self.pull = 0 }
                     }
-                    .padding(EdgeInsets(top: 0, leading: 10, bottom: max(10, safe.bottom), trailing: 10))
+                    .padding(EdgeInsets(top: 0, leading: 0, bottom: max(8, safe.bottom - 6), trailing: 0))
                     .transition(.opacity.animation(.easeOut(duration: 0.15)))
                 }
                 if nowPlaying {
-                    PhoneNowPlaying(player: player, type: type, skin: skin, backdrop: backdrop, size: size,
+                    PhoneNowPlaying(player: player, backdrop: backdrop, size: size, mode: mode,
+                                    setMode: { m in withAnimation(Self.push) { self.mode = self.mode == m ? .art : m } },
                                     pulled: { dy in self.pull = max(0, dy) },
                                     released: { dy, speed in
-                                        if dy > size.height * 0.22 || speed > 900 {
+                                        if dy > size.height * 0.2 || speed > 900 {
                                             withAnimation(Self.close) { self.nowPlaying = false; self.pull = 0 }
                                         } else {
                                             withAnimation(Self.open) { self.pull = 0 }
                                         }
                                     },
                                     dismiss: { withAnimation(Self.close) { self.nowPlaying = false; self.pull = 0 } },
-                                    showAlbum: { key in withAnimation(Self.close) { self.nowPlaying = false; self.pull = 0; self.page = .album(key) } })
+                                    show: { r in withAnimation(Self.close) { self.nowPlaying = false; self.pull = 0; self.tab = .library; self.route = r } })
                         .offset(y: pull)
                         .transition(.move(edge: .bottom).animation(Self.open))
                 }
@@ -128,254 +188,119 @@ private struct PhoneShell: View {
     }
 }
 
-// MARK: Library
+/// Moving between pages.
+struct PhoneNav {
+    let go: (PhoneRoute) -> Void
+    let back: () -> Void
+    let tab: (PhoneTab) -> Void
+}
 
-private struct PhoneLibraryPage: View {
-    let player: Player
-    let library: MusicLibrary
-    let type: PhoneType
-    let skin: Skin
-    let width: Double
-    let page: PhonePage
-    let choose: (PhonePage) -> Void
+// MARK: Shared parts
+
+/// A page's large title, as iOS draws it.
+struct PhoneTitle: View {
+    let text: String
+    @Environment(\.phoneType) private var type
     @Environment(\.safeAreaInsets) private var safe
-    @Environment(\.theme) private var theme
-
-    static let margin = 20.0, gap = 16.0
-
     var body: some View {
-        let side = ((width - Self.margin * 2 - Self.gap) / 2).rounded(.down)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Library").styledFont(type.strong(34)).lineLimit(1)
-                    .padding(EdgeInsets(top: safe.top + 14, leading: Self.margin, bottom: 14, trailing: Self.margin))
-                HStack(spacing: 8) {
-                    PhonePill(title: "Albums", on: page == .albums, type: type, skin: skin) { choose(.albums) }
-                    PhonePill(title: "Songs", on: page == .songs, type: type, skin: skin) { choose(.songs) }
-                    Spacer(minLength: 0)
-                    Text(Self.count(library)).styledFont(type.mono(12)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
-                }
-                .padding(EdgeInsets(top: 0, leading: Self.margin, bottom: 18, trailing: Self.margin))
-                if library.tracks.isEmpty {
-                    PhoneEmptyLibrary(type: type)
-                } else if page == .songs {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(library.tracks) { track in
-                            PhoneSongRow(player: player, library: library, track: track, list: library.tracks, type: type, skin: skin, cover: true)
-                        }
-                    }
-                } else {
-                    LazyVGrid(columns: [GridItem(.fixed(side), spacing: Self.gap), GridItem(.fixed(side))], alignment: .leading, spacing: 22) {
-                        ForEach(library.albums) { album in
-                            PhoneAlbumTile(player: player, library: library, album: album, side: side, type: type) { choose(.album(album.key)) }
-                        }
-                    }
-                    .padding(horizontal: Self.margin)
-                }
-                Color.clear.frame(height: safe.bottom + 96)
+        Text(text).styledFont(type!.strong(34)).lineLimit(1)
+            .padding(EdgeInsets(top: safe.top + 10, leading: 20, bottom: 14, trailing: 20))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A section's heading, with a quiet note or an action on the right.
+struct PhoneSection: View {
+    let title: String
+    var note: String = ""
+    var action: (title: String, run: () -> Void)? = nil
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
+    var body: some View {
+        HStack(alignment: .bottom) {
+            Text(title).styledFont(type!.strong(21)).lineLimit(1)
+            Spacer(minLength: 8)
+            if let action {
+                Button(action: action.run) { Text(action.title).styledFont(type!.text(15)).foregroundStyle(ink!.accent) }
+            } else if !note.isEmpty {
+                Text(note).styledFont(type!.mono(12)).foregroundStyle(ink!.ink3).lineLimit(1)
             }
-            .frame(width: width, alignment: .leading)
         }
-    }
-
-    static func count(_ l: MusicLibrary) -> String {
-        "\(l.albums.count) albums · \(l.tracks.count) songs"
+        .padding(EdgeInsets(top: 26, leading: 20, bottom: 12, trailing: 20))
     }
 }
 
-private struct PhoneEmptyLibrary: View {
-    let type: PhoneType
-    @Environment(\.theme) private var theme
+/// A cover with the phone's rounding and a hairline round it.
+struct PhoneCover: View {
+    let library: MusicLibrary
+    let key: String?
+    let size: Double
+    var radius = 10.0
+    var round = false
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("No music yet").styledFont(type.strong(20))
-            Text("Copy music into the i2s folder in the Files app, under On My iPhone. i2s finds it the next time it opens.")
-                .styledFont(type.text(15)).foregroundStyle(theme.colors.textSecondary)
-        }
-        .padding(horizontal: PhoneLibraryPage.margin)
+        let r = round ? size / 2 : radius
+        CoverView(library: library, key: key, size: size, type: PanelType(fonts: type!.fonts))
+            .clipShape(RoundedRectangle(cornerRadius: r))
+            .overlay(Color.clear.border(ink!.line, width: 1, cornerRadius: r).allowsHitTesting(false))
     }
 }
 
-/// A rounded segment, filled when chosen.
-private struct PhonePill: View {
+/// A bare glyph with a finger-sized target (44 pt).
+struct PhoneIconButton: View {
+    let glyph: String
+    let size: Double
+    var tint: Color? = nil
+    var box = 44.0
+    let id: String
+    let action: () -> Void
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
+    var body: some View {
+        Button(action: action) {
+            Text(glyph).styledFont(type!.icon(size))
+                .foregroundStyle(tint ?? ink!.ink)
+                .frame(width: max(44, box), height: max(44, box))
+        }
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// A capsule that reads as one choice among a few; filled in the ink when chosen.
+struct PhoneChip: View {
     let title: String
     let on: Bool
-    let type: PhoneType
-    let skin: Skin
     let action: () -> Void
-    @Environment(\.theme) private var theme
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
     var body: some View {
         Button(action: action) {
-            Text(title).styledFont(type.strong(14))
-                .foregroundStyle(on ? skin.textOnAccent : theme.colors.textPrimary)
-                .padding(horizontal: 16, vertical: 8)
-                .background(RoundedRectangle(cornerRadius: 17).foregroundStyle(on ? skin.accent : skin.lift(0.1)))
+            Text(title).styledFont(type!.strong(14))
+                .foregroundStyle(on ? ink!.ground : ink!.ink)
+                .padding(horizontal: 15, vertical: 0)
+                .frame(height: 34)
+                .background(ZStack {
+                    RoundedRectangle(cornerRadius: 17).foregroundStyle(on ? ink!.ink : ink!.fill)
+                    if !on { Color.clear.border(ink!.line, width: 1, cornerRadius: 17) }
+                })
         }
-        .accessibilityIdentifier("phone-tab-\(title.lowercased())")
+        .accessibilityIdentifier("phone-chip-\(title.lowercased())")
     }
 }
 
-private struct PhoneAlbumTile: View {
-    let player: Player
-    let library: MusicLibrary
-    let album: MusicAlbum
-    let side: Double
-    let type: PhoneType
-    let open: () -> Void
-    @Environment(\.theme) private var theme
+/// Glass of our own making: the solid ground, lifted, a hairline round it and a sheen on top.
+struct PhoneGlass: View {
+    let radius: Double
+    @Environment(\.phoneInk) private var ink
     var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 0) {
-                CoverView(library: library, key: album.coverKey, size: side, type: PanelType(fonts: type.fonts))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                Text(album.title).styledFont(type.strong(14)).lineLimit(1)
-                    .frame(width: side, alignment: .leading).padding(EdgeInsets(top: 8, leading: 0, bottom: 1, trailing: 0))
-                Text(album.artist).styledFont(type.text(13)).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
-                    .frame(width: side, alignment: .leading)
-            }
+        ZStack(alignment: .top) {
+            BackdropBlur(radius: 28).clipShape(RoundedRectangle(cornerRadius: radius))
+            RoundedRectangle(cornerRadius: radius).foregroundStyle(ink!.ground.opacity(0.62))
+            RoundedRectangle(cornerRadius: radius).foregroundStyle(ink!.fill)
+            Color.clear.border(ink!.line, width: 1, cornerRadius: radius)
         }
-        .polymerContextMenu {
-            let tracks = library.tracks(inAlbum: album.key)
-            return [MenuEntry.action("Play", icon: "play.fill") { if let first = tracks.first { player.play(first, in: tracks) } },
-                    MenuEntry.action("Shuffle", icon: "shuffle") { player.playShuffled(tracks) },
-                    MenuEntry.action("Play Next", icon: "text.line.first.and.arrowtriangle.forward") { player.playNext(tracks) }]
-        }
-        .accessibilityIdentifier("phone-album-\(album.key)")
-    }
-}
-
-/// One song: its cover or number, title and artist, the time; the playing one in the accent.
-private struct PhoneSongRow: View {
-    let player: Player
-    let library: MusicLibrary
-    let track: MusicTrack
-    let list: [MusicTrack]
-    let type: PhoneType
-    let skin: Skin
-    let cover: Bool
-    @Environment(\.theme) private var theme
-    var body: some View {
-        let playing = player.current?.id == track.id
-        Button { player.play(track, in: list) } label: {
-            HStack(spacing: 12) {
-                if cover {
-                    CoverView(library: library, key: track.coverKey, size: 44, type: PanelType(fonts: type.fonts))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                } else {
-                    Text(track.trackNumber.map { "\($0)" } ?? "").styledFont(type.mono(13))
-                        .foregroundStyle(playing ? skin.accent : theme.colors.textMuted).frame(width: 24, alignment: .trailing)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).styledFont(type.text(16)).foregroundStyle(playing ? skin.accent : theme.colors.textPrimary).lineLimit(1)
-                    if cover {
-                        Text(track.displayArtist).styledFont(type.text(13)).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Text(PhoneTime.clock(track.duration)).styledFont(type.mono(12)).foregroundStyle(theme.colors.textMuted)
-            }
-            .padding(horizontal: PhoneLibraryPage.margin, vertical: 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .polymerContextMenu {
-            [MenuEntry.action("Play Next", icon: "text.line.first.and.arrowtriangle.forward", enabled: true) { player.playNext([track]) },
-             MenuEntry.action("Add to Queue", icon: "text.line.last.and.arrowtriangle.forward", enabled: true) { player.addToQueue([track]) }]
-        }
-        .accessibilityIdentifier("phone-song-\(track.id)")
-    }
-}
-
-// MARK: Album
-
-private struct PhoneAlbumPage: View {
-    let player: Player
-    let library: MusicLibrary
-    let key: String
-    let type: PhoneType
-    let skin: Skin
-    let width: Double
-    let back: () -> Void
-    @Environment(\.safeAreaInsets) private var safe
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let album = library.albums.first { $0.key == key }
-        let tracks = library.tracks(inAlbum: key)
-        let side = (width - 80).rounded(.down)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Button(action: back) {
-                    HStack(spacing: 4) {
-                        Text(IconTheme.shared.glyph("chevron.left", 0xF0141)).styledFont(type.icon(17))
-                        Text("Library").styledFont(type.text(17))
-                    }
-                    .foregroundStyle(skin.accent)
-                    .padding(EdgeInsets(top: safe.top + 8, leading: 14, bottom: 14, trailing: 14))
-                }
-                .accessibilityIdentifier("phone-back")
-                CoverView(library: library, key: album?.coverKey, size: side, type: PanelType(fonts: type.fonts))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .frame(width: width)
-                VStack(spacing: 3) {
-                    Text(album?.title ?? "").styledFont(type.strong(22)).lineLimit(2).multilineTextAlignment(.center)
-                    Text(album?.artist ?? "").styledFont(type.text(18)).foregroundStyle(skin.accent).lineLimit(1)
-                    Text(Self.details(album, tracks)).styledFont(type.mono(12)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
-                        .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
-                }
-                .frame(width: width - 40)
-                .padding(EdgeInsets(top: 16, leading: 20, bottom: 18, trailing: 20))
-                HStack(spacing: 12) {
-                    PhoneWideButton(glyph: Glyph.play, title: "Play", filled: true, type: type, skin: skin) {
-                        if let first = tracks.first { player.play(first, in: tracks) }
-                    }
-                    PhoneWideButton(glyph: Glyph.shuffle, title: "Shuffle", filled: false, type: type, skin: skin) {
-                        player.playShuffled(tracks)
-                    }
-                }
-                .padding(EdgeInsets(top: 0, leading: 20, bottom: 14, trailing: 20))
-                skin.hairline.frame(height: 1).padding(horizontal: 20)
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(tracks) { track in
-                        PhoneSongRow(player: player, library: library, track: track, list: tracks, type: type, skin: skin, cover: false)
-                    }
-                }
-                Color.clear.frame(height: safe.bottom + 96)
-            }
-            .frame(width: width, alignment: .leading)
-        }
-    }
-
-    /// "2019 · 12 songs · 48 min".
-    static func details(_ album: MusicAlbum?, _ tracks: [MusicTrack]) -> String {
-        var parts: [String] = []
-        if let y = album?.year { parts.append("\(y)") }
-        parts.append(tracks.count == 1 ? "1 song" : "\(tracks.count) songs")
-        let minutes = Int(((album?.duration ?? 0) / 60).rounded())
-        if minutes > 0 { parts.append("\(minutes) min") }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// Half-width Play and Shuffle: the accent filled, or a quiet fill.
-private struct PhoneWideButton: View {
-    let glyph: String
-    let title: String
-    let filled: Bool
-    let type: PhoneType
-    let skin: Skin
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(glyph).styledFont(type.icon(15))
-                Text(title).styledFont(type.strong(16))
-            }
-            .foregroundStyle(filled ? skin.textOnAccent : skin.accent)
-            .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .background(RoundedRectangle(cornerRadius: 12).foregroundStyle(filled ? skin.accent : skin.lift(0.1)))
-        }
-        .accessibilityIdentifier("phone-\(title.lowercased())")
+        .allowsHitTesting(false)
     }
 }
 
@@ -387,5 +312,11 @@ enum PhoneTime {
         let ss = r < 10 ? "0\(r)" : "\(r)"
         if h > 0 { return "\(h):" + (m < 10 ? "0\(m)" : "\(m)") + ":" + ss }
         return "\(m):" + ss
+    }
+
+    /// "2 hr 14 min" or "48 min".
+    static func span(_ seconds: Double) -> String {
+        let m = Int((seconds / 60).rounded())
+        return m >= 60 ? "\(m / 60) hr \(m % 60) min" : "\(m) min"
     }
 }
