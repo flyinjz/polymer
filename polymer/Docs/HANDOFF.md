@@ -19,6 +19,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
 - The Linux backend compiles; i2s builds and renders headless there (2026-12-28, Swift 6.1.3, with the tools version lowered and
   three actor-isolation lines adapted in a scratch copy only). 82 i2s self-tests pass in debug. No window or audio was tried.
 - The overview, settings, About, icon and typeface work of 2026-12-28 was built only on Linux: build and check it on Windows and macOS.
+- iOS (2026-12-28): an iOS backend and i2s phone screens, built and run in the Simulator by GitHub, never on a phone (`IOS.md`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
 - 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that
   holds everything about how the app looks, animations included. Every theme and flavor has a light side.
@@ -144,6 +145,6 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 
 ## Map of the docs
 
-`DESIGN.md` signed-off design · `ARCHITECTURE.md` how each module works · `DECISIONS.md` decisions
+`IOS.md` the iPhone app, its builds and TestFlight · `DESIGN.md` signed-off design · `ARCHITECTURE.md` how each module works · `DECISIONS.md` decisions
 with reasons · `DIFFERENCES.md` differences from SwiftUI · `APP_GUIDE.md` writing an app ·
 `I2S_PORT.md` the port: owner's rules, inventory, plan.

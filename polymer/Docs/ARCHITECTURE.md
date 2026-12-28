@@ -593,3 +593,15 @@ reset on reactivation). `AudioEndpointRenderer` encodes integer device formats s
 (`AudioRenderBridge.render(doubles:)`). Each `AudioOutputStream` reports an `AudioOutputPath`; `PlaybackSignal` reports the
 engine's side. Checked by `audio.bit-perfect` (graph, engine rate breaks, encodings) and i2s `play-bit-perfect` (rate
 choice, status wording).
+
+## iOS (PolymerPlatformIOS, TouchTracker)
+
+`IOSWindowRunner.openWindow` keeps each window as an `IOSWindowSession` (UIKit is not running yet);
+`runEventLoop` calls `UIApplicationMain`, and the scene delegate shows the first session in a full-screen
+`IOSPolymerView` (a `CAMetalLayer`). The view sends `.resized`, `.safeAreaChanged`, `.focusChanged` (scene active)
+and one finger's `.touch` (coalesced samples, the OS timestamp). Its display link runs only while something changed or
+`needsAnimation`: the GPU surface first, else the CPU frame through `IOSFramePresenter` (three shared BGRA textures,
+damage from `PresentDamage`, a blit to the drawable). `WindowHost` hands touches to `TouchTracker`, which drives the
+tree's existing pointer, scroll, fling and secondary-click entry points, plus `ViewTree.pressHasDrag` and `cancelPress()`.
+Audio: `IOSAudioOutputStream` is the Mac stream's RemoteIO twin; route changes and the end of an interruption reach the
+player as `.devicesChanged` and `.streamLost`. Files, process and `MetalGPUDevice` are the Mac's, built for iOS too.

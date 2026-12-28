@@ -51,7 +51,7 @@ PY
 
 # The phone screens, drawn headless by the iOS build (the same code as the live app).
 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --list-screens > "$OUT/screens.txt" 2>&1 || true
-for s in $(grep -o '^phone-[a-z0-9-]*' "$OUT/screens.txt" | sort -u); do
+for s in $(awk '$1 ~ /^phone-/ {print $1}' "$OUT/screens.txt" | sort -u); do
     xcrun simctl spawn "$DEV" "$APPDIR/I2S" --screen "$s" --size 393x852 --scale 3 --headless-render "$OUT/headless-$s.png" \
         > "$OUT/headless-$s.txt" 2>&1 || echo "headless $s failed: $(tail -3 "$OUT/headless-$s.txt")"
 done

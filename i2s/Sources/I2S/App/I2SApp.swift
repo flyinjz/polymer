@@ -105,7 +105,10 @@ struct I2S: PolymerApplication {
             let themes = themes, settings = settings
             SystemLook.shared.follow { if settings.data.matchSystemAppearance { themes.setLight($0.colorScheme == .light, undoable: false) } }
         }
-        return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
+        // On iPhone and iPad the same app shows its phone screens (Phone/).
+        return AppRoot(phone: Platform.operatingSystem == .iOS,
+                       desktop: MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui),
+                       mobile: PhoneRoot(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings))
     }
 
     /// Fixture screens for headless captures; they never read or write a real folder.
@@ -132,6 +135,7 @@ struct I2S: PolymerApplication {
             browser.settings = settings
             return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
         }
+        PhoneScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
             window(ScratchLibrary.musicLibrary([]))
         }

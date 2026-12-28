@@ -904,3 +904,30 @@ only its movie box. Each block then reads just its own bytes. A playing song hol
 for stereo) and the index, whatever the file's size. Decoding is unchanged, so the samples are the same, and gapless and
 seeking work as before (`music-decode` compares every block with a whole-file decode, also with a 4 kB window so frame
 headers fall across its edges). A FLAC picture block is stepped over without being read.
+
+## 2026-12-28: i2s on iPhone, on Polymer
+
+The owner chose Polymer itself on iOS over SwiftUI, so the themes, look and motion carry over.
+
+- **One app, not a split.** The iPhone app is the same `I2S` target built for iOS; `makeBody` shows `PhoneRoot`
+  (`i2s/Sources/I2S/Phone/`) when `Platform.operatingSystem == .iOS`, else `MainWindow`. The library, player, engine,
+  themes and settings are the same code by construction. A separate shared module would have needed `public` on most
+  of the app's 30k lines and moved files other sessions were editing; the cost of one target is the other platform's
+  screens in each binary. Split later if that size matters.
+- **Touch is shared code.** A finger arrives as `WindowEvent.touch`; `TouchTracker` (PolymerApp) turns it into what the
+  views know: a tap is a press and release, past 10 pt it scrolls the list under where it went down and flings with
+  the release speed, a drag gesture under the finger takes it from the start, and 0.5 s at rest opens the context menu
+  (lifting then runs nothing). One finger only. Checked headless by `ui.touch`.
+- **Safe area** reaches views as `EnvironmentValues.safeAreaInsets` (`WindowEvent.safeAreaChanged`), not as SwiftUI's
+  automatic padding: the phone screens pad themselves and the backdrop draws to the edges.
+- **The iOS backend** (`PolymerPlatformIOS`) reuses the Mac's POSIX file system and process, and the Metal device
+  (`PolymerGPUMetal` now builds for iOS). A CADisplayLink paces frames up to 120 Hz; the GPU path draws first, as on the
+  Mac; CPU frames upload only their damaged rectangles into one of three textures and blit to the drawable.
+  Audio is RemoteIO under a playback session that asks the route for the stream's rate; iOS mixes every app, so
+  `path` never claims exclusive.
+- **Builds without a Mac.** `.github/workflows/apple.yml` builds the Mac packages and checks, the unsigned iPhone app
+  (`i2s/Tools/build_ios_app.sh`, SwiftPM with the iOS SDK, then a hand-made bundle like `build_app.sh`), and runs a
+  Simulator build: the phone screens drawn headless inside the Simulator, then the live app with a screenshot. The repo
+  is public, so the hosted Mac minutes cost nothing. Signing and TestFlight are the owner's (`Docs/IOS.md`).
+- Found on the way: `GeometryReader`'s content is rebuilt only when its size changes (`DIFFERENCES.md`), so state a
+  screen switches on is read before the reader (`PhoneShell`).
