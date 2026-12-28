@@ -4,6 +4,22 @@ Survey of `~/meimei` (read-only) on 2026-12-02, for rebuilding i2s as a pure
 Polymer app: one `Package.swift`, only `import Polymer`, no `#if os`, the
 same source on every OS (DESIGN §9, `Docs/APP_GUIDE.md`).
 
+**Owner's rules (2026-12-09).**
+
+- The source of truth is `meimei/macOS` and `meimei/Core`, read-only. Port line by line, 1:1:
+  constants, spacing, colours, strings, behaviours, shortcuts, menus, defaults. The reference
+  images are only the check, never the source.
+- The default look is the owner's own: a theme derived from the album cover (accent, and the
+  tinted, blurred cover behind the whole window); lyrics above the sidebar on the left, the table
+  in the middle, big cover, now playing, profile and playlists on the right; glass panes, 1px lines.
+- The old skins are dropped. The theme creator lives in Customize.
+- Performance is first-class: nothing allocated per frame, only damage redrawn. The limits of
+  `--self-test perf` are never loosened. Measure headless.
+- Every element has an id, `.customizable` and a right-click menu.
+
+**Status.** Every phase 1 wave is done. The app is one target, `i2s/Sources/I2S`; where the plan
+below says `I2SCore`, that code is in `I2S/Core` and the folder of its area.
+
 **Scope (owner, 2026-12-02).** Phase 1: the new app looks and behaves
 **identically** to the SwiftUI Mac app for everything local: library,
 Albums/Artists/Profile pages, player bar, now playing, mini player, local
@@ -175,7 +191,7 @@ mistake). Polymer gaps are done in the Polymer repo by separate packages
 
 | WP | Gaps | Files (new unless noted) |
 |---|---|---|
-| P-base | G29, G30, G26, G34 | `PolymerBase/Codable.swift`, `Time.swift`, `UUID.swift`, `Format.swift`, `Collation.swift`, `SHA256.swift`, `PropertyList.swift` |
+| P-base | G29, G30, G26, G34 | `PolymerBase/Codable.swift`, `Time.swift`, `StableID.swift`, `Format.swift`, `Collation.swift`, `SHA256.swift`, `PropertyList.swift` |
 | P-files | G24, G27, G28, G32, G19, G31 | `PolymerPlatform/Platform.swift` (edit), `FileWatch.swift`, `Clock.swift`, `Workspace.swift`; per-OS backend files |
 | P-windows | G4, G5, G17, G18 (platform half) | `PolymerApp/Scene.swift`, `Application.swift` (edit), `PolymerPlatform/Window.swift` (edit), Mac/Win32 window files |
 | P-ui | G9, G10, G11, G12, G15, G16, G18 (view half), G6 | `PolymerUI/Canvas.swift`, `Timeline.swift`, `GeometryReader.swift`, `Transition.swift`, `ScrollReader.swift`, `DragDrop.swift` |

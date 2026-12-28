@@ -57,27 +57,6 @@ extension View {
     }
 }
 
-/// The four ticks: two 1px bars per corner.
-struct FUICorners: View {
-    var color: Color
-    var length: Double
-
-    var body: some View {
-        ZStack {
-            tick(.topLeading); tick(.topTrailing); tick(.bottomLeading); tick(.bottomTrailing)
-        }
-    }
-
-    private func tick(_ corner: Alignment) -> some View {
-        ZStack(alignment: corner) {
-            color.frame(width: length, height: 1)
-            color.frame(width: 1, height: length)
-        }
-        .frame(width: length, height: length)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner)
-    }
-}
-
 /// What fills the window behind the panes: the theme's background, and in art mode the playing
 /// cover, blurred once per track at 72 px (`ThemeManager`), scaled up to fill and veiled.
 /// Reads the playing cover and its image itself, so a track change or a new backdrop

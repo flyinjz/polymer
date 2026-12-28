@@ -74,12 +74,6 @@ final class Browser {
     func goBack() { move(-1) }
     func goForward() { move(1) }
 
-    /// Starts the history afresh from where the pane is.
-    func resetNavigationHistory() {
-        backPlaces.removeAll(); forwardPlaces.removeAll()
-        updateHistoryFlags()
-    }
-
     /// Every visit lands on the back list, as in a browser; a new visit clears what was ahead.
     private func noteNavigation(from old: LibrarySection) {
         guard !movingThroughHistory else { return }

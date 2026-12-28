@@ -13,7 +13,6 @@ struct InspectorUI: Equatable {
     var bold: Font { Font(Fonts.face("IBMPlexSans-Bold.otf"), size: 12, fallbacks: Fonts.fallbacks) }
     var label: Font { Font(fonts.mono.face, size: 10) }
     var field: Font { Font(fonts.mono.face, size: 12) }
-    static let fieldFill = Color(hex: 0x111111)
     static let width = 280.0
 
     /// A property: its name in the label column, its control beside it.
@@ -107,14 +106,6 @@ struct InspectorUI: Equatable {
         .accessibilityIdentifier("menu-\(id)")
     }
 
-    /// The bundled families, each in its own face.
-    func fontEntries(_ current: AppFontFamily?, design: String = "design", _ pick: @escaping @MainActor (AppFontFamily?) -> Void) -> [MenuEntry] {
-        [.action(design.capitalizedFirst, checked: current == nil) { pick(nil) }, .divider]
-            + AppFontFamily.allCases.map { f in
-                .action(f.label, shortcut: f.isMono ? "mono" : "sans", checked: current == f,
-                        font: Font(Fonts.face(f, .regular), size: 12)) { pick(f) }
-            }
-    }
 }
 
 /// A colour: a field with its swatch and hex that opens a palette, a hex field and "none".

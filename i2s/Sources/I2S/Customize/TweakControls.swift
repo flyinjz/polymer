@@ -13,7 +13,7 @@ enum TweakIcon {
     static let alignLeft = "\u{F0262}", alignCenter = "\u{F0260}", alignRight = "\u{F0263}"
     static let tracking = "\u{F1956}", lines = "\u{F0278}", size = "\u{F027F}", shadow = "\u{F0637}"
     static let fill = "\u{F0266}", opacity = "\u{F05CC}", padding = "\u{F0EBB}", height = "\u{F084F}", width = "\u{F084E}"
-    static let borderAll = "\u{F08A1}", borderBottom = "\u{F08A2}", borderLeft = "\u{F08A3}"
+    static let borderBottom = "\u{F08A2}", borderLeft = "\u{F08A3}"
     static let borderRight = "\u{F08A5}", borderTop = "\u{F08A6}"
     static let text = "\u{F0B34}", panel = "\u{F0574}", controls = "\u{F12A8}", table = "\u{F04EB}", plus = "\u{F0415}"
     static let chevron = "\u{F0140}", chevronRight = "\u{F0142}", chevronLeft = "\u{F0141}", image = "\u{F02E9}"
@@ -120,15 +120,7 @@ extension InspectorUI {
     }
 
     // The earlier names, kept for the popovers that use them.
-    func iconSlider(_ glyph: String, _ name: String, _ value: Double, _ range: ClosedRange<Double>, step: Double? = nil, text: String,
-                    id: String, width: Double = LookPanel.sliderWidth, _ set: @escaping @MainActor (Double) -> Void,
-                    ended: @escaping @MainActor () -> Void) -> some View {
-        propSlider(name, value, range, step: step, text: text, id: id, width: width, set, ended: ended)
-    }
 
-    func switchLine(_ glyph: String?, _ name: String, _ on: Bool, id: String, help: String? = nil, _ set: @escaping @MainActor (Bool) -> Void) -> some View {
-        propSwitch(name, on, id: id, help: help, set)
-    }
 }
 
 /// A segmented choice (icons or short text), the chosen one lit; `many:` lets several be on.

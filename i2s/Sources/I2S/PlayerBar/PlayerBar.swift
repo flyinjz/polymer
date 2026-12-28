@@ -272,3 +272,110 @@ struct PressDip: ButtonStyle {
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
+
+/// The player's scrubber and volume: a thin rounded line that thickens by a point under the
+/// pointer or while dragged, when a round knob shows at the value. Settings and Customize use
+/// Polymer's `PolymerSlider`, which always shows its thumb.
+/// Press or drag anywhere on it to set the value; Left and Right step it by a twentieth.
+/// `editing` reports a drag's start and end; `commit` gets the value the drag ended on.
+struct BarSlider: View, Equatable {
+    let value: Double
+    let range: ClosedRange<Double>
+    let width: Double
+    /// The played part's colour; nil draws it in white.
+    var tint: Color? = nil
+    var editing: (@MainActor (Bool) -> Void)? = nil
+    let set: @MainActor (Double) -> Void
+    var commit: (@MainActor (Double) -> Void)? = nil
+    @State private var anchor = FrameAnchor()
+    @State private var hovering = false
+    @State private var dragging = false
+    @State private var last = 0.0
+
+    /// Compared without its actions (each slider's actions are fixed).
+    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width && a.tint == b.tint }
+
+    private var fraction: Double {
+        let span = range.upperBound - range.lowerBound
+        return span > 0 ? min(max((value - range.lowerBound) / span, 0), 1) : 0
+    }
+
+    var body: some View {
+        let active = hovering || dragging
+        let thickness = active ? 4.0 : 3.0, x = width * fraction
+        ZStack(alignment: .leading) {
+            Capsule().foregroundStyle(Color(white: 1, opacity: 0.16)).frame(width: width, height: thickness)
+            Capsule().foregroundStyle(tint ?? Color(white: 1, opacity: active ? 0.92 : 0.66)).frame(width: max(thickness, x), height: thickness)
+            if active {
+                Circle().foregroundStyle(Color(white: 1)).frame(width: 12, height: 12)
+                    .shadow(color: Color(white: 0, opacity: 0.35), radius: 2, x: 0, y: 1)
+                    .offset(x: min(max(x - 6, -2), width - 10))
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: active)
+        .frame(width: width, height: 14, alignment: .leading)
+        .background(Color(white: 0, opacity: 0.0001))
+        .frameAnchor(anchor)
+        .onHover { hovering = $0 }
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { drag in
+                guard let f = anchor.frame, f.width > 0 else { return }
+                if !dragging { dragging = true; editing?(true) }
+                let t = min(max((drag.location.x - f.minX) / f.width, 0), 1)
+                last = range.lowerBound + t * (range.upperBound - range.lowerBound)
+                set(last)
+            }
+            .onEnded { _ in
+                dragging = false
+                commit?(last)
+                editing?(false)
+            })
+        .focusable()
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            let step = (range.upperBound - range.lowerBound) / 20
+            set(min(max(value + (press.key == .rightArrow ? step : -step), range.lowerBound), range.upperBound))
+            return .handled
+        }
+    }
+}
+
+/// meimei's Playback menu as commands, with its shortcuts: ⌘→ / ⌘← next and previous, ⌘. stop,
+/// ⌘↑ / ⌘↓ volume by 5 %, ⌥⌘S shuffle, ⌥⌘R repeat; the media keys run the same commands. Space
+/// (play / pause) is not a shortcut here: as one it would take the key from text fields.
+@MainActor
+enum PlayerCommands {
+    static let group = "playback"
+
+    static func register(in registry: CommandRegistry, player: Player) {
+        let commands = [
+            Command(id: .mediaPlayPause, title: "Play / Pause", category: "Playback") { player.toggle() },
+            Command(id: .mediaNext, title: "Next Track", category: "Playback", shortcut: KeyShortcut(.rightArrow, modifiers: .command),
+                    isEnabled: { player.current != nil }) { player.next() },
+            Command(id: .mediaPrevious, title: "Previous Track", category: "Playback", shortcut: KeyShortcut(.leftArrow, modifiers: .command),
+                    isEnabled: { player.current != nil }) { player.previous() },
+            Command(id: .mediaStop, title: "Stop", category: "Playback", shortcut: KeyShortcut(".", modifiers: .command),
+                    isEnabled: { player.current != nil }) { player.stop() },
+            Command(id: "playback.volumeUp", title: "Volume Up", category: "Playback", shortcut: KeyShortcut(.upArrow, modifiers: .command)) {
+                player.setVolume(player.volume + 0.05)
+            },
+            Command(id: "playback.volumeDown", title: "Volume Down", category: "Playback", shortcut: KeyShortcut(.downArrow, modifiers: .command)) {
+                player.setVolume(player.volume - 0.05)
+            },
+            Command(id: "playback.shuffle", title: "Shuffle", category: "Playback", shortcut: KeyShortcut("s", modifiers: [.command, .option]),
+                    isChecked: { player.shuffle }) { player.toggleShuffle() },
+            Command(id: "playback.repeat", title: "Cycle Repeat Mode", category: "Playback", shortcut: KeyShortcut("r", modifiers: [.command, .option])) {
+                player.cycleRepeat()
+            },
+            Command(id: "playback.upNext", title: "Up Next", category: "Playback", isEnabled: { player.current != nil }) {
+                player.showsUpNext = true
+            },
+        ]
+        registry.register(commands)
+        registry.registerGroup(CommandGroup(id: group, title: "Playback", items: [
+            .command(.mediaPlayPause), .command(.mediaNext), .command(.mediaPrevious), .command(.mediaStop), .separator,
+            .command("playback.volumeUp"), .command("playback.volumeDown"), .separator,
+            .command("playback.shuffle"), .command("playback.repeat"), .separator, .command("playback.upNext"),
+        ]))
+    }
+}

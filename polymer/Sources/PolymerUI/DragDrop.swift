@@ -2,7 +2,7 @@
 // the pointer moves 4 points (on the drag-gesture machinery), draws a
 // preview under the pointer, and `.dropDestination(for:)` views of a
 // matching payload type are told when the drag is over them and receive the
-// drop. Files dropped from the OS go to `.dropDestination(action:)` (Drop.swift).
+// drop. Files dropped from the OS go to `.dropDestination(action:)` (Gestures.swift).
 import PolymerBase
 import PolymerRender
 

@@ -1,10 +1,104 @@
+#if os(Linux)
+import Glibc
+import PolymerBase
+import PolymerPlatform
+import Synchronization
+
+// Installs every Linux backend; called by `PolymerBackends.installDefault()`.
+
+public enum LinuxBackend {
+    public static func install() {
+        Platform.install(files: LinuxFileSystem(), process: LinuxProcess())
+        Platform.installDesktop(windowRunner: LinuxWindowRunner(), clipboard: LinuxClipboard(), audioOutput: HeadlessAudioOutputBackend())
+        // Real folders; the other services keep their headless defaults (see below).
+        Platform.installServices(
+            paths: LinuxAppPaths.current(), workspace: LinuxWorkspace(), fileWatcher: LinuxFileWatcher(),
+            clock: LinuxClock.make(), operatingSystem: .linux,
+            resourcesPath: LinuxAppLocation.resourcesPath(files: Platform.files))
+    }
+}
+
+// Linux backend: files and process through POSIX (Glibc).
+
+public struct LinuxFileSystem: FileSystem {
+    public init() {}
+
+    func failure(_ path: String, _ what: String) -> FileError {
+        FileError(path: path, message: "\(what): \(String(cString: strerror(errno)))")
+    }
+
+    public func read(_ path: String) throws(FileError) -> [UInt8] {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { throw failure(path, "cannot open") }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0 else { throw failure(path, "cannot read size") }
+        let n = Int(st.st_size)
+        var out = [UInt8](repeating: 0, count: n)
+        var done = 0
+        while done < n {
+            let got = out.withUnsafeMutableBytes { Glibc.read(fd, $0.baseAddress! + done, n - done) }
+            guard got > 0 else { throw failure(path, "cannot read") }
+            done += got
+        }
+        return out
+    }
+
+    public func write(_ bytes: [UInt8], to path: String) throws(FileError) {
+        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        guard fd >= 0 else { throw failure(path, "cannot create") }
+        defer { close(fd) }
+        var done = 0
+        while done < bytes.count {
+            let put = bytes.withUnsafeBytes { Glibc.write(fd, $0.baseAddress! + done, bytes.count - done) }
+            guard put > 0 else { throw failure(path, "cannot write") }
+            done += put
+        }
+    }
+
+    public func exists(_ path: String) -> Bool { access(path, F_OK) == 0 }
+
+    public func createDirectory(_ path: String) throws(FileError) {
+        if path.isEmpty || exists(path) { return }
+        let parent = Path.parent(path)
+        if !parent.isEmpty { try createDirectory(parent) }
+        if mkdir(path, 0o755) != 0, errno != EEXIST { throw failure(path, "cannot create folder") }
+    }
+
+    public func list(_ path: String) throws(FileError) -> [String] {
+        guard let dir = opendir(path) else { throw failure(path, "cannot list") }
+        defer { closedir(dir) }
+        var names: [String] = []
+        while let e = readdir(dir) {
+            let name = withUnsafeBytes(of: e.pointee.d_name) { raw in
+                String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        return names.sorted()
+    }
+}
+
+public struct LinuxProcess: Process {
+    public init() {}
+    public var arguments: [String] { CommandLine.arguments }
+    public func environment(_ name: String) -> String? {
+        guard let v = getenv(name) else { return nil }
+        return String(cString: v)
+    }
+    public func writeStandardError(_ text: String) {
+        let bytes = Array(text.utf8)
+        bytes.withUnsafeBytes { _ = Glibc.write(STDERR_FILENO, $0.baseAddress, $0.count) }
+    }
+    public func exit(_ code: Int32) -> Never {
+        fflush(nil)
+        Glibc.exit(code)
+    }
+}
+
 // Linux backend: the rest of `FileSystem`, child processes, xdg-open,
 // inotify folder watching, the clock and the executable's location.
 // UNVERIFIED: not yet compiled (no Linux toolchain on the machine that wrote it).
-#if os(Linux)
-import Glibc
-import PolymerPlatform
-import Synchronization
 
 extension LinuxFileSystem {
     public func info(_ path: String) throws(FileError) -> FileInfo {
@@ -299,6 +393,101 @@ private final class LinuxInotifyWatch: @unchecked Sendable {
         close(fd)
         close(stopRead)
         close(stopWrite)
+    }
+}
+
+// Linux OS services. Folders follow the XDG base directory and user-dirs
+// specs; dialogs, media keys, menus, notifications and sleep inhibition stay
+// headless (they need D-Bus portals and a display server, which the Linux
+// backend does not drive yet).
+
+public enum LinuxAppPaths {
+    /// `$XDG_DATA_HOME`, `$XDG_CACHE_HOME`, the XDG music and documents
+    /// folders from `~/.config/user-dirs.dirs`, and `$TMPDIR`, with the spec's defaults.
+    public static func current(files: any FileSystem = LinuxFileSystem()) -> AppPaths {
+        func env(_ name: String) -> String? {
+            guard let v = getenv(name) else { return nil }
+            let s = String(cString: v)
+            return s.isEmpty ? nil : s
+        }
+        let home = env("HOME") ?? "/"
+        let config = env("XDG_CONFIG_HOME") ?? Path.join(home, ".config")
+        let userDirs = (try? files.readText(Path.join(config, "user-dirs.dirs"))) ?? ""
+        return AppPaths(
+            appData: env("XDG_DATA_HOME") ?? Path.join(home, ".local/share"),
+            cache: env("XDG_CACHE_HOME") ?? Path.join(home, ".cache"),
+            music: userDir("XDG_MUSIC_DIR", in: userDirs, home: home) ?? Path.join(home, "Music"),
+            documents: userDir("XDG_DOCUMENTS_DIR", in: userDirs, home: home) ?? Path.join(home, "Documents"),
+            temp: env("TMPDIR") ?? "/tmp",
+            fallbackFontPaths: [
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ].filter { files.exists($0) }
+        )
+    }
+
+    /// Reads `NAME="$HOME/Music"` lines (the only form the spec allows).
+    static func userDir(_ name: String, in text: String, home: String) -> String? {
+        for line in text.split(separator: "\n") where line.hasPrefix(name + "=") {
+            var value = line.dropFirst(name.count + 1)
+            if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 { value = value.dropFirst().dropLast() }
+            var s = String(value)
+            if s.hasPrefix("$HOME") { s = home + s.dropFirst(5) }
+            while s.count > 1, s.hasSuffix("/") { s.removeLast() }
+            return s.isEmpty ? nil : s
+        }
+        return nil
+    }
+}
+
+// Linux desktop backend: headless-first window runner and in-memory clipboard.
+
+public final class LinuxClipboard: Clipboard {
+    private let backing = InMemoryClipboard()
+
+    public init() {}
+
+    public func getString() -> String? {
+        backing.getString()
+    }
+
+    public func setString(_ text: String) {
+        backing.setString(text)
+    }
+}
+
+public struct LinuxWindowRunner: WindowRunner {
+    private let headlessEvents: [WindowEvent]?
+
+    /// Creates a Linux window runner. Supply `headlessEvents` to drive a deterministic
+    /// scripted session headlessly; omitting it returns an actionable error explaining
+    /// that interactive display windows require Windows (Win32) or macOS (AppKit).
+    public init(headlessEvents: [WindowEvent]? = nil) {
+        self.headlessEvents = headlessEvents
+    }
+
+    @MainActor
+    public func runWindow(
+        options: WindowOptions,
+        onEvent: @escaping @MainActor (WindowEvent) -> Void,
+        renderFrame: @escaping @MainActor () -> FrameBuffer,
+        needsAnimation: @escaping @MainActor () -> Bool
+    ) throws {
+        if let headlessEvents {
+            let runner = HeadlessWindowRunner(events: headlessEvents)
+            try runner.runWindow(
+                options: options,
+                onEvent: onEvent,
+                renderFrame: renderFrame,
+                needsAnimation: needsAnimation
+            )
+            return
+        }
+        throw WindowError(
+            "interactive native windows require Windows (Win32) or macOS (AppKit); "
+                + "on Linux, use HeadlessWindowRunner or LinuxWindowRunner(headlessEvents:) for deterministic headless execution"
+        )
     }
 }
 #endif

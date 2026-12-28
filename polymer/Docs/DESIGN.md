@@ -126,7 +126,7 @@ PolymerAudio       real-time engine, decoders, DSP, output (backends per OS)
 PolymerTools       the `polymer` command: build, check, render, dump, drive, describe
 PolymerBackends    picks this OS's backends; `import Polymer` includes it
 ---
-i2s (own repo)     I2SCore (today's Core/, shared Swift) + I2S, only `import Polymer`
+i2s (`i2s/`)       the app: one target, I2S, only `import Polymer`
 ```
 
 Per-OS code lives only in the platform, GPU and audio output backends:

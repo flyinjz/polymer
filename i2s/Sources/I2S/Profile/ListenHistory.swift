@@ -49,12 +49,6 @@ final class ListenHistory {
         }
     }
 
-    /// `open` on the calling actor at once (checks).
-    func openNow(dataFolder: String, files: any FileSystem, now: Date) {
-        do { opened(.success(try ListenLog(dir: Path.join(dataFolder, Self.folderName), files: files, now: now))) }
-        catch { opened(.failure(error)) }
-    }
-
     private func opened(_ result: Result<ListenLog, any Error>) {
         switch result {
         case .success(let log):

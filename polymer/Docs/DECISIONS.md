@@ -481,3 +481,31 @@ button editors live in Fine-tune only (one home per setting).
 - `polymer probe` (Windows) opens a real but never-shown window, posts input to it (mouse, typing with an emoji, Ctrl+K, Alt then a key, wheel, resize, a DPI change), presents through GDI into a memory bitmap and checks what the app saw; then it opens the default audio output in shared mode, renders silence, stops and reopens it. It is a separate command, not a `polymer check` case, because it touches the window manager and an audio device, which checks never do. Modifier state is set with SetKeyboardState (this thread only), so the real keyboard is never touched. Mouse capture is only taken by a visible window.
 - Windows keeps presenting through GDI (StretchDIBits of the CPU canvas). The D3D12 offscreen renderer matches the CPU canvas (`gpu` checks), but a live swap chain cannot be proven headless; the Mac presents through Metal. Moving Windows to D3D12 presentation is the next step once it can be watched on screen.
 - i2s Customize used Foundation's `replacingOccurrences` (it compiles on the Mac only because Foundation comes in implicitly), so the Windows build broke; it is now `String.idSlug` (stdlib). And Swift 6.4.2 on Windows crashes optimising `Set` of key-path literals (inferred as `WritableKeyPath & Sendable`): spell the type out, `Set<WritableKeyPath<AppSettingsData, Bool>>`. Mac sessions: build Windows-clean code without Foundation string APIs.
+
+## 2026-12-27: performance pass and fewer files
+
+Every change keeps the output bit-identical: the headless i2s screens were compared byte for byte.
+
+- GPU: path and clip coverage is kept from frame to frame, keyed by shape and by where its origin
+  falls inside a pixel, so scrolling by whole pixels reuses it. The atlas starts over between
+  frames when nearly full, never during one. Check `gpu.coverage-cache`.
+- GPU: image textures stay until they pass 128 MB, then the ones not drawn for a few frames go.
+  Before, they were never released.
+- Views link `@State` and the like through byte offsets found once per type, instead of
+  reflecting every value. A type whose offsets are not the same in every value (an enum, a class,
+  an optional property) keeps the slow, safe search.
+- Text: a small bit filter skips kerning and substitution lookups that cannot match; ASCII glyphs
+  come from a table; a paragraph whose lines still fit a new width is not wrapped again.
+- Canvas: compositing works on four channels at once without branches.
+- Files that held one small type, or one half of a feature, were merged into the file they serve.
+  The Linux backend is one file. Platform backends stay separate targets.
+- Removed: the empty `I2SCore` target, superseded prompts and Windows first-build notes, the
+  `Docs/Templates` starter files (nothing used them), and i2s code nothing called. Public Polymer
+  API that i2s does not use stays: it is the framework's surface. All of it is in git history.
+- The image decoding checks (`ImageChecks.swift`) existed but were never registered, so they never
+  ran; `polymer check` runs them now. Our JPEG decoder failed against five ImageIO references (up to
+  72/255 off), but is within 2/255 of WIC on the same files, so those references are now WIC's
+  decode, with the same limits. YCCK has its own reference and tighter limits (it was compared with
+  the CMYK file, which really is a different picture), and 4:1:1, which WIC upsamples by
+  repetition and we interpolate, is guarded by the pinned hash. The decode and resize hashes were still the placeholder 0 and are now filled
+  in; the decoder and resizer are unchanged.

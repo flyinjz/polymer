@@ -113,8 +113,6 @@ struct SettingsToggleRow: View {
 
 /// Title, current value, and the app's own slider.
 struct SettingsSliderRow: View {
-    /// The slider and its value: the column every editor row's control takes.
-    static let controlWidth = 168.0 + 12 + 46
     var title: String
     @Binding var value: Double
     var range: ClosedRange<Double>
@@ -225,25 +223,6 @@ struct SettingsLabel: View {
     @Environment(\.skin) private var skin
     var body: some View {
         Text(text).styledFont(SettingsType.font(size)).foregroundStyle(secondary ? skin.textSecondary : skin.textPrimary)
-    }
-}
-
-/// The icon + title + description header (Panels master-detail).
-struct SettingsPageHeader: View {
-    var icon: String
-    var title: String
-    var subtitle: String
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(Glyph.role(icon)).font(SettingsType.icon(18)).foregroundStyle(skin.accent)
-                .frame(width: 38, height: 38)
-                .background(skin.accentDim.opacity(0.28))
-                .border(skin.accent.opacity(0.35), width: 1)
-            Text(title).styledFont(SettingsType.font(15, bold: true)).foregroundStyle(skin.textPrimary)
-            Spacer()
-        }
     }
 }
 

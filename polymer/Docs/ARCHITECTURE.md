@@ -57,7 +57,7 @@ Images.
     RegisterHotKey(VK_MEDIA_*), the Shell_NotifyIconW tray icon (quick
     actions menu, balloon notifications, now-playing tooltip), and
     SetThreadExecutionState. Drops: DragAcceptFiles + WM_DROPFILES.
-  - Linux (`LinuxServices.swift`): XDG folders (`user-dirs.dirs` parsed);
+  - Linux (`Linux.swift`): XDG folders (`user-dirs.dirs` parsed);
     everything else stays headless.
 - `PolymerText`:
   - OpenType parser (`FontFace`): table directory and collections, cmap
@@ -128,6 +128,11 @@ Images.
   - `GPUQuadInstance` is 88 bytes of 4-byte fields; `kind` is stored as
     `kindRaw: UInt32` (a Swift enum field was 1 byte plus undefined
     padding). `validateLayouts()` checks offsets and the actual kind word.
+  - Coverage is kept between frames (`BatchCompiler`): a path by its shape
+    and sub-pixel origin, a clip by its paths and the window size. The
+    path atlas starts over between frames when nearly full; masks too big
+    for it get their own texture while drawn. Images not drawn for a few
+    frames are dropped once image textures pass 128 MB.
   - Clip paths: per run of items with the same `clipPaths`, the compiler
     takes `Canvas.clipCoverageMask` (same analytic mask as the CPU),
     crops it to the target, packs it in the path atlas (or its own texture
@@ -247,8 +252,8 @@ Read this before changing `PolymerUI`.
   `node.setChild(index, view, context)` and `removeChildren(from:)`.
 - **Views with a body** get a `HostNode<V>` (`State.swift`). It keeps the
   view's `@State` storage, links `@State`/`@Environment` properties of
-  each new view value to it (found with `Mirror`, only for view types that
-  have such properties; the answer is cached per type), and evaluates
+  each new view value to it (`Mirror` finds their byte offsets once per type; later values are
+  linked through the offsets, unless they differ between values), and evaluates
   `body` inside `withObservationTracking`.
 - **Invalidation.** When something a body read changes, its host is put
   on the tree's queue (safe from any thread). `ViewTree.update()` drains
@@ -568,11 +573,12 @@ mitred offset.
   (colour clamped to alpha), so transparent pixels never bleed; opaque
   images skip both. Filtering is on sRGB-encoded values, as CoreGraphics
   does.
-- Checks (`render.image`): fixtures in `Tests/Fixtures/Images` from
-  `Tools/Reference/image_fixtures.py` (Mac: Pillow writes the JPEGs, a small
-  Python encoder writes 4:4:0, 4:1:1 and YCCK, `sips` gives ImageIO's
-  decode as the reference PNG). Our decode must be within mean 0.6/255 and
-  max 6/255 of ImageIO; decode and resize outputs are pinned by hash (same
+- Checks (`render.image`): fixtures in `Tests/Fixtures/Images`: JPEGs
+  written by Pillow and a small encoder (4:4:0, 4:1:1, YCCK), and reference
+  PNGs from another decoder (ImageIO, or WIC for the files the check names).
+  Our decode must be within mean 0.6/255 and max 6/255 of the reference;
+  4:1:1 is pinned by hash only, since we interpolate its chroma and WIC
+  repeats it; decode and resize outputs are pinned by hash (same
   bits on every OS); corrupt and truncated inputs must throw or decode,
   never crash.
 

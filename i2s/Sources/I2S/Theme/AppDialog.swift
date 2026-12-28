@@ -92,34 +92,6 @@ struct DialogMenu<T: Hashable>: View {
     }
 }
 
-struct ConfirmDialog: View {
-    var title: String
-    var message: String
-    var confirmTitle: String
-    var onConfirm: @MainActor () -> Void
-    var onCancel: @MainActor () -> Void
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DialogHeader(title: title)
-            Text(message)
-                .styledFont(DialogType.font(12.5))
-                .foregroundStyle(skin.textSecondary)
-                .padding(EdgeInsets(top: 0, leading: 18, bottom: 18, trailing: 18))
-            HStack(spacing: 8) {
-                Spacer()
-                DialogButton(title: "Cancel", action: onCancel)
-                DialogButton(title: confirmTitle, prominent: true, action: onConfirm)
-            }
-            .padding(EdgeInsets(top: 0, leading: 18, bottom: 16, trailing: 18))
-        }
-        .frame(width: 420)
-        .background(Color(white: 0, opacity: min(0.85, skin.contentOpacity + 0.22)))
-        .border(Color(white: 1, opacity: 0.11), width: 1)
-    }
-}
-
 /// The dialogs' type: the bundled mono at meimei's sizes, bold for titles.
 @MainActor
 enum DialogType {

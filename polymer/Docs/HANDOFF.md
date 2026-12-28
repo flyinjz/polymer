@@ -1,140 +1,99 @@
 # Handoff
 
-Keep this file short and current (no session essays; history lives in git log).
-Design: `Docs/DESIGN.md`. SwiftUI deltas: `Docs/DIFFERENCES.md`.
+Read `AGENTS.md` first. This file says where work stands and what is next; history is in
+`git log`, reasons in `DECISIONS.md`, how things work in `ARCHITECTURE.md`. Keep it under 150 lines.
 
-## Status (2026-11-24, session 6c)
+## State (2026-12-27)
 
-- Builds cleanly in debug and release with zero warnings (`swift build -Xswiftc -warnings-as-errors`, `bash Tools/check.sh release`).
-- **67 checks pass** across `base`, `text`, `render`, `ui`, `app`, `design`, `audio`, `gpu`, and `platform`. CoreText reference match: mean error **1.122/255**, worst **1.930/255** (regression bound 1.2) — identical on Windows and Linux.
-- PR #2 (branch `cursor/polymer-core-design-audio-gpu-ea0b`) is merged into the Mac working tree but NOT committed or pushed: GPG signing needs the owner's cached passphrase (`echo x | gpg --pinentry-mode error --clearsign -u 8FDBF5E546CF3D68` fails with "Pas de pinentry"). Owner: cache it, then commit the merge as xpgr (no attribution) and push. Debug and release `check.sh` pass 69/69 on the Mac. The debug `text` "hang" was debug-only slowness (unspecialised `for in` ranges and array subscripts over ~25 MB of reference PNGs, 122 s CPU) plus the Mac sleeping during runs; pixel loops are now pointer loops (19 s CPU, identical output). See DECISIONS.
-- Modules in `Package.swift`: `PolymerBase`, `PolymerPlatform` (`…Windows`, `…Mac`, `…Linux`), `PolymerText`, `PolymerRender`, `PolymerGPU`, `PolymerUI`, `PolymerApp`, `PolymerDesign`, `PolymerAudio`, `PolymerBackends`, `Polymer`, `PolymerChecks`, `PolymerTools` (`polymer` CLI). Polymer stays strictly framework-only (zero app-specific code).
+- The engine (`polymer/`) and i2s (`i2s/`) build and run on Windows and macOS from the same source.
+  i2s is one target, `I2S`, that imports only `Polymer`. Every phase 1 wave of the port is done;
+  phase 2 (networking, Soulseek, online metadata, the crypto seal) has not started.
+- Windows: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
+  never shown window plus a silent audio stream) passes.
+- Not compiled since the changes of 2026-12-16 and later: the Mac backends. Never compiled: the Linux
+  backend (`PolymerPlatformLinux/Linux.swift`).
+- 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
 
-## Implemented
+## Layout and commands
 
-- **`PolymerBase`**: `Point`, `Size`, `Rect`, `EdgeInsets`, `PixelRect`, `AffineTransform`, `Path` (rect, roundedRect, ellipseIn, flattening), `Color` (exact sRGB + pure-Swift `Math.log/exp/sin/cos`), `StableID`/`StableHasher` (pinned), `Logger`, `ByteReader`, strict deterministic `JSON`, zlib inflate/deflate, CRC-32, Adler-32.
-- **`PolymerPlatform`**: `FileSystem`, `Process`, `WindowRunner` (`WindowEvent`, `WindowOptions`, `FrameBuffer`, `HeadlessWindowRunner`), `Clipboard`, and `AudioOutputBackend` installed via `Platform.install(...)` + `Platform.installDesktop(...)`.
-  - `…Windows`: Win32 UTF-16 files/process, `WindowsWindowRunner` (`CreateWindowExW`, DPI scaling, DWM dark title bar, `StretchDIBits` BGRA presentation, mouse/right-click/wheel/keyboard/resize/timer), `WindowsClipboard`, `WindowsAudioOutputBackend` (written, ready to compile/test on Windows PC).
-  - `…Mac`: POSIX files/process, `MacWindowRunner` (`NSWindow` + `NSView`/`CGImage` presentation + input loop), `MacClipboard`, `MacAudioOutputBackend` (CoreAudio HAL enumeration + `MacAudioOutputStream`, an AUHAL float32 stream fed by `AudioRenderBridge`; compiled, not yet heard on a real device).
-  - `…Linux`: POSIX Glibc files/process, `LinuxWindowRunner` (headless scripted mode), `LinuxClipboard` (verified on Linux).
-- **`PolymerText`**: OpenType (`glyf`, CFF Type 2/subrs/flex/CID), `GDEFTable` (`GlyphClassDef`, `MarkAttachClassDef`, `MarkGlyphSetsDef`) wired into GSUB `LookupFlag` mark-skipping, GPOS pair kerning + `kern`, GSUB (`ccmp locl rlig liga clig calt rclt`), pure-Swift UAX #14 `UnicodeLineBreak` integrated into `TextLayout.lines`, `FontFallbackChain`, variable fonts (`fvar`/`avar`/`gvar` + IUP interpolation), `COLR`/`CPAL` v0 color glyph layers (`ColorGlyphTable`), exact analytic rasteriser with Mac-style stem darkening, `GlyphCache`, and `TextBuffer`/`TextEditorState` (grapheme cursor, directional selection, word/line nav, coalescing undo/redo, IME `MarkedText`, caret hit-testing).
-- **`PolymerRender`**: `Bitmap`, `RenderImage` (O(1) atomic-token identity), own PNG codec, CPU `Canvas` (rects, paths, glyphs, nearest/premultiplied-bilinear images, 3-pass separable Gaussian `backdropBlur`, in-place `scroll` blit, rectangular clipping, and analytical anti-aliased `clipPaths` masking across all operations with bit-exact partial damage parity), `DisplayList` with `withOpacity`, blur-safe damage expansion, and `damagePlan` scroll-blit diffing.
-- **`PolymerGPU`**: Backend-agnostic `GPUDevice`/`GPUBuffer`/`GPUTexture`/`GPUPipeline`/`GPUCommandEncoder` + headless `RecordingGPUDevice`, skyline `GlyphAtlas` packer (`r8Unorm`, 1px padding), `DisplayListCompiler`, unified Metal MSL & D3D12 HLSL shader sources (`GPUShaderSources`), `SoftwareGPURasterizer` verified at `0.04/255` mean error against CPU `Canvas`, `GPUBackends` registry (nil = CPU path), clip-path masks and backdrop blur on GPU. `PolymerGPUMetal` passes parity incl. blur, clip paths and 3 frames in flight; `PolymerGPUD3D12` written, unverified. See ARCHITECTURE.
-- **`PolymerUI`**: Retained `Node` tree, `HostNode` (`@State`, `@Binding`, `@Bindable`, `@Environment`, `@Observable`, `Equatable` skipping, `Epoch` cleanup), `ViewBuilder`/`Group`/`ForEach`/`.id(_:)`, `Text`, `TextField`, `TextEditor`, `Color`, `Shape` (`Rectangle`, `RoundedRectangle`, `Circle`, `Capsule`, `Path`), `Image`, `BackdropBlur`, `Spacer`, `Divider`, `HStack`/`VStack`/`ZStack`, `Button`/`ButtonStyle`, `ScrollView`, `LazyVStack`/`LazyHStack`, `LazyVGrid`/`LazyHGrid` (`GridItem`), `DragGesture`, focus (`@FocusState`, `.focusable()`, `.onKeyPress`, Tab/Shift-Tab), pointer/hover/`.disabled(_:)`, modifiers (`padding`, `frame`, `aspectRatio`, `background`, `overlay`, `border`, `clipped`, analytical pixel-masked `clipShape`, `zIndex`, `layoutPriority`, `contextMenu`, `opacity`, `offset`, `font`, `foregroundStyle`, `lineLimit`, `multilineTextAlignment`, `environment`, `onTapGesture`, `onChange`, `accessibilityIdentifier`, `animation(_:value:)`), deterministic `Animation` + `ScrollPhysics` (`ViewTree.tick(_:)`, `fling`), `ViewTree.rightClick`/`secondaryClick`, `AccessibilityNode` export, `Node.stablePath`/`stableID`, `ImageRenderer`.
-- **`PolymerApp`**: `PolymerApplication` protocol + `WindowHost` runtime (auto-injects `CommandRegistry`/`SettingsStore`, dispatches keyboard shortcuts before view keys, drives native/headless `WindowRunner`), unified `Command`/`CommandRegistry`, deterministic JSON `SettingsStore` on `PolymerPlatform.FileSystem`, `WindowConfig`/`Scene`/`WindowGroup`, and `ScreenRegistry`.
-- **`PolymerDesign`**: Style-agnostic swappable `Theme` tokens (`Theme.pgr`, `Theme.dark`, `Theme.light`); opt-in `DesignLint`; themed controls (`PolymerButtonStyle`, regular pill-shaped `PolymerToggle`, drag+click `PolymerSlider`, `PolymerTextField`, `PolymerSegmentedControl`, `PolymerProgressBar`, `PolymerBadge`, `PolymerTabs`, `PolymerPopover` / `.polymerPopover`, `PolymerScrollBar`, `PolymerPanel`, `FocusRingModifier`, `PolymerContextMenu`, `HairlineDivider`); `CustomizeState` keyed by `#id` / `Node.stablePath`. P-design (2026-12-08, uncommitted): Customize engine G35 (selection/multi-select, hover, drag-move, scroll-to-scale, app JSON style payload, sections, layouts, undo/redo, workspaces, lenient import; every control is `polymer.<kind>`-customizable), `PolymerTable` G1, `PolymerMenu`/`.polymerContextMenu` G2, `.polymerSheet` G3, `.help` G13; PolymerUI hooks `.onClick`, `.onScrollWheel`, `.allowsHitTesting`, `.contentShape`, `.onSizeChange`, `.popupMenu`, `\.dismiss`. Screens `customize table menu sheet tooltip`; checks `design.customize.engine`, `design.table(.perf)`, `design.menu`, `design.sheet`, `design.tooltip`. Left: hosts must pass modifiers/click count to `pointerDown(at:modifiers:clickCount:)` and set `ViewTree.modifierFlags`; menus leaving the window (popup windows); table group headers, type-select, drag rows out/drop between; G7 slider styles. See DECISIONS 2026-12-08.
-- **`PolymerAudio`**: Lock-free power-of-two `SPSCRingBuffer` (`Atomic`), 64-bit float zero-allocation `AudioGraph` + metering, pure-Swift WAV, AIFF (80-bit extended rate), FLAC (FIXED/LPC/mid-side/Rice + CRC-8/16), ALAC/M4A (adaptive Golomb-Rice + dynamic FIR LPC + stereo decorrelation, verified bit-exact against FFmpeg), and MPEG-1/2 Layer III MP3 decoders, generic `AudioMetadataParser` (FLAC/ID3v2.3/ID3v2.4/MP4-ALAC/WAV/AIFF tags, ReplayGain, artwork), Kaiser-windowed polyphase `SincResampler` (< -117 dB THD+N), `TPDFDither`, RBJ `BiquadFilter`/`ParametricEQ`, EBU R128 `LoudnessMeter`/ReplayGain, 4x oversampled `TruePeakLimiter`, `Crossfader`, `HeadphoneCrossfeed`, `GaplessPlaybackEngine` (`-200 dB` gapless boundary null), and `AudioMetrics`.
-- **`PolymerTools`**: `polymer check`, `render`, `preview <screen>` (live Win32/AppKit interactive window), `tree [--a11y]` (steps: `--click`, `--click-id`, `--right-click`, `--right-click-id`, `--scroll`, `--key`, `--hover`, `--press`, `--scale`), `describe [section] [--json]`, `zoom`. Screens: `albums`, `counter`, `list`, `library`, `design`.
+- `polymer/` engine, `i2s/` app (`Package.swift` points at `../polymer`), `meimei/` the old app:
+  read-only, its own repository, ignored here, the source of truth for i2s behaviour.
+- `cd polymer && bash Tools/check.sh [debug|release] [filter]` builds the engine and
+  `Examples/MiniApp` and runs the checks. `polymer probe` runs the live window checks (Windows).
+- `cd i2s && swift run -c release I2S`: the app. `--music <dir>` chooses the library,
+  `--list-screens` lists the headless screens and self-tests, `--self-test <name>` runs one.
+  `--data <dir>` only applies to headless runs; a windowed run uses the real app data folder.
+- `polymer check app.purity --path ../i2s` checks that i2s is pure Polymer.
+- One build per package folder at a time (SwiftPM locks its database).
+- Commit as `xpgr`, no AI attribution, and push after every batch (`git push origin main`).
 
-## Next Agent Log (Resume Here)
+## Performance reference
 
-1. **Windows PC live verification & native GPU/audio streaming backends:**
-   - Pull `main`, run `swift build -c release`, test `polymer preview design` on Windows (`Win32Window.swift` + `WASAPIOutput.swift`), fix any WinSDK Swift 6 signature quirks if encountered.
-   - Build `PolymerGPUD3D12` and run `polymer check gpu` (see "Needs first Windows build").
-2. **Mac session (deferred until on macOS):**
-   - Compile `PolymerPlatformMac` (`MacPlatform.swift`, `MacWindow.swift`, `CoreAudioOutput.swift`), test `polymer preview design`.
-   - Wire Metal/D3D12 presentation into the window runners (renderer uses `GPUBackends.makeDevice()`, falls back to Canvas). Listen to `MacAudioOutputStream` once by hand (checks never open a device); verify bit-identical headless PNGs vs Windows/Linux; add mid-grey/coloured/no-`liga`/wrapped cases to `Tools/Reference/coretext_reference.swift`.
-3. **`PolymerText` & `PolymerGPU` remaining extras:**
-   - `CFF2` variable charstrings, bitmap color emoji (`sbix`/`CBDT`), `COLR` v1 gradients, and optional HarfBuzz adapter behind Polymer's interface for complex scripts (Arabic/Indic/Thai).
-   - GPU efficiency: path atlas `reset()` re-uploads the whole 1024² page each frame; instance buffers are allocated per frame.
-4. **External app integration (in separate repos, not inside Polymer):**
-   - Rebuild i2s ground-up as a pure Polymer app in its own repo (DESIGN §9, `Docs/APP_GUIDE.md`, template `Examples/MiniApp`).
-   - `MiniApp` builds and renders headless on the Mac; not yet built on Windows (`bash Tools/check.sh` now builds it). Polymer still lacks a bundled default font (MiniApp reads a test fixture).
+`I2S --self-test perf`, release, Windows, CPU canvas, milliseconds per frame, best of three
+interleaved runs, before and after the 2026-12-27 pass. Compare on one machine only.
 
-## Needs first Windows build
+| Frame | Before | After |
+|---|---|---|
+| First frame | 129.7 | 116.0 |
+| Scroll | 11.1 | 9.1 |
+| Click a row | 2.8 | 2.2 |
+| Filter typing | 9.2 | 7.5 |
+| Filter clear | 29.6 | 19.2 |
+| Open albums page | 37.0 | 28.5 |
+| Open all music | 33.9 | 22.9 |
 
-**2026-12-16: everything below compiles on Windows; `check.sh` passes, i2s builds and its 72 self-tests pass (release). `polymer probe` (DECISIONS "Windows input, DPI and the live probe") now proves headless: Win32 input (typing once per key, Ctrl as Command, Alt, wheel), resize, DPI change, GDI present, close, the main-queue pump, and WASAPI shared streams (silent open/render/stop/reopen). `polymer check gpu` proves D3D12 offscreen and HLSL. Still never run by hand: a visible window, audible or exclusive audio, a D3D12 swap chain (Windows presents through GDI), dialogs, tray, media hotkeys. Owner decision pending: shortcut labels read "Cmd+K" on Windows.** WASAPI headers come from the C shim target `PolymerWindowsC`; D3D12 imports the explicit `WinSDK.DirectX.*` submodules. Win32 window procs fall back to `DefWindowProcW` off the message thread; F1-F12 map to "f1"..."f12" (Alt+F4 still closes); `WM_CHAR` joins surrogate pairs; identical `WM_MOUSEMOVE`s are skipped. i2s: all 72 self-tests pass headless on Windows (debug); its executable links with an 8 MB stack on Windows (a debug view-tree update overflowed the 1 MB default). Hostile-input fuzz checks: `check.sh debug fuzz` (PNG, JPEG, GIF, zlib, colour emoji, audio metadata and decoders); see DECISIONS 2026-12-16.
+Resizing (about 50 ms) is the slowest frame left. The perf limits are never loosened.
 
-- `Sources/PolymerGPUD3D12/*` (UNVERIFIED): compile, then `polymer check gpu.d3d12` (offscreen parity incl. blur and clip paths) and present a frame by hand via `D3D12SwapChain`. Likely fixes: WinSDK import of `GetCPUDescriptorHandleForHeapStart` (RetVal form), `WindowsBool` conversions, union member names, HLSL compile errors (reported with the compiler message).
-- `Sources/PolymerPlatformWindows/WASAPIOutput.swift` (marked UNVERIFIED): WASAPI endpoints, event-driven shared/exclusive streams, MMCSS "Pro Audio" thread, IMMNotificationClient. Shared logic is checked (`platform.wasapi-logic`); the COM vtable calls are not. Likely fixes: Optional vs IUO on `lpVtbl`/methods, `PROPVARIANT`/`WAVEFORMATEX` import names, whether `WinSDK` exposes `mmdeviceapi.h`/`audioclient.h`. Then play a sine once by hand in shared and exclusive mode. Device-change handlers are delivered with `Task { @MainActor }`: check the Win32 `GetMessageW` loop lets main-actor jobs run, or pump them there.
+## Needs a person (cannot be proven headless)
 
-- `Sources/PolymerPlatformWindows/WindowsServices.swift` (whole file UNVERIFIED) plus the WM_DROPFILES/DragAcceptFiles lines in `Win32Window.swift` and the `installServices` line in `Backend.swift`: known folders, IFileOpenDialog/IFileSaveDialog vtable calls (IUO vs Optional on `lpVtbl` members, `CLSID_*`/`IID_*` link to uuid.lib, `SIGDN_FILESYSPATH` type), tray icon (`NOTIFYICONDATAW` field names), RegisterHotKey media keys, SetThreadExecutionState. Then by hand: open/save/folder dialogs, media keys, tray menu, a balloon, `powercfg /requests` while preventing sleep, drop a file from Explorer. Windows has no SMTC (now playing) or jump list yet.
-- `Sources/PolymerPlatformLinux/LinuxServices.swift`: not compiled (no Linux here); XDG paths only.
+- Windows: the look and feel in a visible window, audible output, file dialogs, media keys, the
+  tray, notifications, moving between monitors of different scale.
+- Mac: media keys, Control Center, menu bar, Dock, notifications, `pmset` while playing, Finder
+  drop, unplugging headphones; several windows (equalizer, mini player, `WindowDragArea`,
+  minimise, zoom, full screen, frames restored); the partial present path of the Mac view.
 
-- `Win32Window.swift` per-batch render (UNVERIFIED, DECISIONS 2026-12-07): `runWindow(…onOpen:)`, PeekMessage drain then one render, InvalidateRect per damage rect, main-queue pump via libdispatch's `_dispatch_get_main_queue_handle_4CF`/`_dispatch_main_queue_callback_4CF` (`@_silgen_name`) in `MsgWaitForMultipleObjectsEx`. Check: hover is cheap, playback time advances (proves main-actor tasks run), resize repaints.
-- `Win32Window.swift` multi-window (UNVERIFIED, DECISIONS 2026-12-08): `openWindow`/`runLoop` split, hidden title bar (`WM_NCCALCSIZE`, `WM_NCHITTEST` edges), `WS_EX_TOPMOST`, saved origin via `MonitorFromRect`, minimise/zoom/full screen (style + placement swap), `beginDrag` (`WM_NCLBUTTONDOWN`), `WM_XBUTTON*`, `WM_LBUTTONDBLCLK` (`CS_DBLCLKS`), `WM_ACTIVATE`, `WM_EXITSIZEMOVE`. By hand: open two windows, drag a `WindowDragArea`, close one, reopen where it was.
-- `WindowsFiles.swift` (UNVERIFIED): the `FileSystem` methods Windows lacked (info, remove, move, copy, writeAtomically, append, ranged/streaming reads), `WindowsProcess.run` (CreateProcessW), `WindowsClock`, `WindowsAppLocation` (resources path); `Backend.swift` installs clock, `.windows`, resources path; manifest links `uuid`. Windows still has no FileWatcher or Workspace (headless no-ops). i2s steps: `~/i2s/Docs/WINDOWS.md`.
+## Known gaps on Windows
 
-## Mac side (OS services)
+- No `FileWatcher`: the library does not update by itself; restart or choose the folder again.
+- No `Workspace`: reveal and open in Explorer do nothing.
+- Now playing appears only in the tray tooltip, not in the Windows media overlay (SMTC).
+- Main-actor tasks pause during a live resize and while the tray menu is open; playback goes on.
+- Windows present through GDI; the D3D12 swap chain exists but was never shown to work live.
 
-- 2026-12-16, written on Windows, NOT compiled on a Mac: `MacWindow.swift` delegate holds the view weakly (no crash on late notifications), last-window close posts a wake event so `run()` returns at once, legacy draw premultiplies into sRGB (`premultipliedLast`), F1-F12 key codes, dead/private-use keys dropped, single-character lowercasing, timer hops to main instead of trapping; `MacPlatform.list` bounds `d_name` by `d_namlen`. Build on a Mac and run `check.sh`.
+## Mac side
 
-- `MacServices.swift` compiles; never run for real (checks use fakes). Try once by hand in a bundled app: media keys and Control Center now playing, menu bar and Dock menu, a notification (needs a bundle id), `pmset -g assertions` while playing, a Finder drop, unplugging headphones (device-change handler).
+For the next Mac session, in order:
 
-- Mac view present path (`MacWindow.swift`, 2026-12-04: render once per run-loop pass, partial `setNeedsDisplay`, draw only dirty pixels) is built but not yet watched in a real window: check by hand that frames are upright, nothing is left stale after scroll/resize, and the seek bar moves while playing without touching the mouse.
+1. Build both packages and run every check and self-test. `MacWindow`, the shared performance work
+   and the merged files have not been compiled there since 2026-12-16.
+2. Go through the Mac list under "Needs a person".
+3. Refresh the CoreText reference images only if a case is added
+   (`Tools/Reference/coretext_reference.swift`).
 
-- Multi-window `MacWindow.swift` (2026-12-08) builds but no real window was opened: by hand, open equalizer + mini player (floating, hidden title bar and buttons), drag by `WindowDragArea`, minimise/zoom/full screen squares, side mouse buttons, quit and relaunch (frames restored).
+## Open questions and debts
 
-## Key Architectural Invariants & Decisions
+- Look: gradients under glass are dimmed in the sidebar and panels; icon and button tint; table
+  column insets and the # column about 5 pt off `main-default`; pill hover fades; the cover
+  backdrop crossfade. A screen-by-screen pixel comparison with `meimei`'s references is not done.
+- Text: wrapped `text.coretext` cases are judged against single-line ones (owner to decide); CFF2
+  variable charstrings, bitmap emoji and COLR v1 are missing; no default font is bundled.
+- Shortcut labels on Windows read "Cmd" though Ctrl is the key (owner to decide).
 
-- **Framework purity:** Polymer ships zero app-specific code (i2s and other apps depend on Polymer as a Swift package).
-- **Controls UX (owner directive, 2026-11-24):** `PolymerToggle` switches are always regular rounded pill switches (`Capsule` track + `Circle` thumb) across all themes including `Theme.pgr` (never square switches).
-- **Style & versatility:** Polymer core is style-agnostic; `Theme.pgr` is a built-in `PolymerDesign` preset and `DesignLint` rules are strictly opt-in.
-- **Standard library only:** Zero `Foundation` anywhere; `#if os(...)` and OS imports live only inside `PolymerPlatform*` / GPU & audio backends and `PolymerBackends` (`installDefault()`, used by `PolymerApplication.main()` and `polymer`).
-- **Apps are 100% Polymer (owner, 2026-11-30):** one identical `Package.swift`, only `import Polymer`, no `#if os` / `.when(platforms:)`; `@main struct App: PolymerApplication` is the entry point. Enforced by `polymer check app.purity` on `Examples/*`. See DECISIONS.
-- **Real-time audio:** Zero allocations, zero locks, and zero I/O on `SPSCRingBuffer` read/write, `AudioGraph.render`, `AudioNode.process`, and `GaplessPlaybackEngine.renderOutput`.
-- **Drawing & damage:** `ViewTree.render()` applies `ScrollBlit`s in-place and redraws only `damage` rects (bit-identical to full draws, including under analytical `clipPaths`); `DisplayListCompiler` + `SoftwareGPURasterizer` verify GPU batch parity against CPU `Canvas`.
+## Invariants
 
-## Resume here: i2s as a pure Polymer app (2026-12-02)
+- Shared modules use the standard library only; `#if os` only in backends; apps are 100% Polymer.
+- Real-time audio never allocates, locks or does I/O. Damage redraws are bit-identical to full ones.
+- `PolymerToggle` is always a rounded pill (owner).
+- Never loosen a check to make it pass. If a tool or safety check refuses a step, stop and report.
 
-- Owner decision: the whole i2s app (repo `~/meimei`, SwiftUI) is rewritten as a pure
-  Polymer app, one Package.swift, only `import Polymer`, same source on every OS.
-  Phase 1 = identical local app. Networking, crypto, Soulseek, tunnel, extra formats = Phase 2.
-- The full plan, gap list (G1..G35) and work packages (P-*, A..S) are in `Docs/I2S_PORT.md`.
-  New app goes in a new local repo `~/i2s` (not created yet; no remote). `~/meimei` is read-only.
-- Stopped unfinished (usage limit), set aside in `/private/tmp/polymer-quarantine` (may be gone):
-  AAC decoder (did not compile), SHA256/UUID (P-base), `polymer diff` tool (`ImageDiff.swift`,
-  `DiffCommand.swift`, `AppToolsChecks.swift`: type-checker timeout in the pixel loop). Redo these.
-- Kept, builds, checks pass (83): JPEG decoder + `ImageDecode.swift`, Clock/FileWatch/Workspace.
-- P-base: Codable (`JSONEncoder/Decoder`), `Date`/`Calendar`, SHA-256, UUID, `Format`, binary plist reader are in with Foundation-golden checks (`base.*`, commit 30f31fb); Collation (`Collation.compare/fold`, generated table via `Tools/GenCollation.py`, `collation.*` checks) is in. Known mismatches vs Foundation (ß+letter, ẞ/ſ, Greek/Cyrillic accents, kana variants, rare symbols) are not in the checks.
-- Not started: P-windows, P-ui, P-design (Table, Menu, Sheet), P-audio, then i2s packages B..S.
-- P-ui in, uncommitted (2026-12-08): Canvas, TimelineView, GeometryReader, transitions, matched geometry, ScrollViewReader, scroll geometry, draggable/dropDestination; checks `ui.*`, demo `polymer render motion`. Left out and why: DECISIONS.md "Canvas, TimelineView...".
-- Text debt: `text.coretext` wrapped cases are judged against single-line cases, not the 1.2
-  bound (see DECISIONS.md). Owner to decide: tune the rasteriser or accept.
+## Next
 
-## i2s app state (2026-12-07, `~/i2s`, local repo, signed commits)
+1. The Mac session above.
+2. The Windows gaps: `FileWatcher` and `Workspace` first.
+3. The look items, then phase 2 when the owner asks (`I2S_PORT.md` §6).
 
-Owner runs it (agents never open windows or audio): `cd ~/i2s && swift run -c release I2S` (debug is ~7x slower; `--music <dir>` picks the folder, default the user's Music folder; `--data <dir>` moves the app data). Layout matches `Tests/Reference/main-default.png` (NOT main-playing: captured mid-fade).
-**The live app runs on the real music library** (`Sources/I2S/Music/`: scan, tags, covers, Collation sort, persisted `library.json` under `<appData>/i2s-polymer`, FileWatch, chunked decode of WAV/AIFF/FLAC/ALAC/MP3). Player, table (header sort, Filter, Group, Shuffle/Play), sidebar (Albums/Artists/Liked/Recently Added/Played), right panel, status bar read it; launch shows the saved library, rescans in the background ("Scanning… N files"); empty state with Choose Folder. Fixtures (`ScratchLibrary`) only feed headless `--screen` captures. 18 self-tests (`I2S --list-screens`), all pass, incl. `perf` (position tick re-evaluates 2 bodies, limit 6; never loosen) and end-to-end tests on generated files (`App/AppSelfTests.swift`). Polymer: engine fixes (resample overflow, late queue append, `snapshot().framePosition` now always in file frames), cheap exact blur (`render.blur-downscale`, max err 0.17/255), `--music` parser option + check.
-**Owner must try in a real window (never verified): CoreAudio output, sound, the native folder dialog, folder watch, the new Mac window drawing (per-batch render, damage), scroll feel in release.** Perf per frame (release/debug): position tick 0.4/2 ms, hover 0.1/0.9, scroll 7.5/52, row click 2.9/14, 120 pt blur 5.7/77.
-**Next:** (1) fix whatever the owner finds in the real run (audio, lag, look vs main-default); (2) Table + Menu (P-design G1, G2) replace the plain LazyVStack rows; right-click menus, Customize; (3) the unwired icons/squares (lyrics, queue, EQ, downloads, library window, brush, window controls): Polymer lacks multi-window, sheets, window controls from views; (4) I2SCore port (B) and the other screens in `I2S_PORT.md` order; `polymer check app.purity` rejects `import I2SCore` (the empty I2SCore target is unused): rule must allow an app's own modules first (owner decision); (5) AAC/ogg files are skipped and counted (no AAC decoder); Windows per-batch rendering is written, unverified (see "Needs first Windows build").
+## Map of the docs
 
-**2026-12-09 (i2s, uncommitted):** track table is `PolymerTable` (`Library/TrackTable.swift`; columns saved in the Customize layout), menus in `App/AppMenus.swift` (Play Next / Add to Queue / Get Info disabled: Player has no queue editing, no sheet), user playlists in library.json (drop rows on them or on Liked Songs), Remove from Library (paths excluded from scans), tooltips on icon buttons; self-tests `table`, `table-scroll-20k`. Owner: try in a real window.
-
-**2026-12-08 update (i2s):** Customize works in the app (`Sources/I2S/Customize/`, notes in `CustomizeStore.swift` header): ids on every main-window element, brush toggle, 4-tab inspector, pane resize/snap, `customize.v2.json` (meimei import), 7 `customize-*` self-tests; screens `main-customize*`, `main-layout`. Not done there: letter spacing and legibility shadow saved but not drawn (Polymer text features now exist: wire them), gray tone, table columns in narrow panes, Global icons/buttons/window-buttons sections. Perf regression FIXED (2026-12-09, uncommitted): optional class environment values (`CustomizeStore?`) compared as always changed, so every Equatable view re-ran; plus layout kept for size-stable re-evaluations (DECISIONS 2026-12-09). Row click 179 → 5 bodies, play 43 (new i2s limit 40 not yet met: PlayerBar re-evaluates whole on a track change), tick update 0.5 → 0.13 ms. Polymer now has Customize engine, Table/Menu/Sheet/Tooltip, multi-window scenes, Canvas/Timeline/transitions/drag-drop, text tnum/tracking/shadow/truncation/text-field extras, FFT, live EQ (`setBandsLive`), window always-on-top (126 checks). NEXT (in order): Equalizer + Mini Player windows (plan: Player adds GainNode preamp + 10-band ParametricEQ via setBandsLive + tap into a ring buffer; presets from EqualizerData; `<data>/equalizer.json`; windows via `var windows`), Now Playing + Lyrics, command palette, Settings (7 pages), library manager, sheets (new playlist, up next, get info). Owner has not yet tried Customize/Table in a real window.
-
-**2026-12-10 wave 5a (i2s, committed b98ed95..b44fa87):** Settings window (`Settings/`, 7 pages from meimei, `AppWindows.settings`, ⌘,; every control edits the shared `AppSettings` live, row right-click = Reset to Default; Appearance = Theme card on `AppTheme` + buttons, window buttons, icons, typeface), command palette (`CommandPalette/`, ⌘K or the title search, index + search off the main actor, `AppUI`), FontMenu, CustomColorPicker, DialogMenu, IconRoles/IconPackTables + `IconTheme` (Glyph lookup). Polymer: `.interceptKeyPress` (ui.focus). Not done: the table's columns/density/grouping/grid lines from Settings need TrackTable (library agent); Get Info / Library commands wait for wave 6; Soulseek says phase 2. Self-tests `settings-* palette-* icons-packs color-picker`, screens `settings-*-1 palette-overlay icons-icons`.
-**2026-12-09 wave 3 (i2s, uncommitted):** PlayerBar split (perf passes, 39/40), `LyricsPanel` (synced follow, click seeks, offset, copy, local `.lrc`/tags), `NowPlayingPanel`, Up Next sheet + Player queue editing (Play Next / Add to Queue in the track menu), spectrum view (off by default), Playback commands, EQ/mini review; self-tests `lyrics-parse lyrics-sync queue transport up-next`, screens `pane-lyrics pane-now-playing sheet-up-next`. MainWindow must add `.upNextSheet(player:)` at its root. See DECISIONS "i2s wave 3".
-
-**2026-12-10 wave 2 (i2s, committed):** library UI from meimei: `LibrarySection` + navigation hooks (`Browser.open/goBack/goForward`, ⌘[ ⌘] ⌘N), Core LibraryRules/LibraryRow/Duplicates, live smart playlists (starters once), genres, header (eyebrow, summary, Filter, Rules, Group menu), table group headings / type-select / Delete / reorder / badges / speaker, playlist + smart playlist sheets, removal confirmations, status bar, LibraryChrome, PageParts menus. Polymer: Table headings, markers, column lines, activate on click; Sheet subtitle/status/disabled buttons. Self-tests `core-models core-rules library-sidebar library-sheets`; screens `main-liked main-album main-grouped sheet-new-playlist sheet-edit-smart-playlist`. See DECISIONS "i2s wave 2".
-
-**2026-12-09 update (READ FIRST): the plan is `~/i2s/Docs/PORT_PLAN.md`: port `~/meimei` (macOS/ + Core/, READ-ONLY, the latest pre-Polymer i2s) 1:1, line by line (constants, spacing, strings, behaviours); reference PNGs are only the check (main-default for brightness; playing refs are dimmed). Owner directives: old skins DROPPED (a theme creator will live in the Customize menu, to be overhauled later; theme = plain serialisable `AppTheme` in `Sources/I2S/Theme`, cover-derived accent + blurred art backdrop kept); Opus subagents (`model: opus`) write the features, max 2 at once; performance is first-class (damage-only redraw, cached covers/text, virtualised lists, `--self-test perf` limits never loosened).** Committed: wave 1 theme (9e27f22), wave 3 player bar/Now Playing/Lyrics/Up Next (703748e), table on PolymerTable + Equalizer/Mini windows (a3006cc), Customize (96feb94). Waves 2 (library UI: table review, sidebar sections/genres/smart playlists, sheets, Core rules) and 4 (pages, profile, listen history without seal) were stopped by the usage limit: check `git status` in `~/i2s`, read the status header comments they left (Library/, Pages/Profile), make the tree build and every self-test pass, commit, then continue the wave. Remaining waves: 5 command palette, Settings (7 pages), Customize editor parity + theme creator; 6 library manager/metadata/duplicates/tag writer; 7 Downloads UI on fake network + Core leftovers (114 core checks; app.purity must allow the app's own I2SCore module first: owner decision). Not yet seen by the owner in a real window: Customize, table, EQ, mini player, lyrics, Up Next, theme/backdrop; ask them to run `cd ~/i2s && swift run -c release I2S` and fix what they report first. Wave 4 was read but not started; its plan: new files in `Library/` and `Profile/`; listen log = unsealed append-only `listens.jsonl` + identity file keeping the `ListenRules` checks; album keys via `Collation.fold` like `MusicTrack.albumKey`; play tracker hooks where `Player.refresh()` calls `recordPlay` (keep it, self-tests check plays); page sections become `CustomElement` cases (kind `.controls`) ordered by `CustomizeState.sectionOrder/visibleSections`; no `rotationEffect` in Polymer (fanned cover stack by offsets); use `LazyVGrid` and `Canvas`. Perf ideas not done: animations (page slide, row hover) exist in Polymer (Transition/Timeline) but are only partly used in i2s; the 0.16 s wheel glide; Windows build still uncompiled (`~/i2s/Docs/WINDOWS.md`).
-
-**2026-12-10 LAYOUT (one repo, push after EVERY commit batch):** a single repo `Polymer` (github.com/flyinjz/polymer) in the folder `/Users/quatredeux/Polymer ` (trailing space: quote paths) holds `polymer/` (this engine), `i2s/` (the app port, `Package.swift` depends on `../polymer`) and the repo files README/AGENTS/CLAUDE. `meimei/` (legacy app, read-only source) sits in the same folder but is its own encrypted repo (flyinjz/meimei), ignored here: never commit it into this repo (plaintext leak); never touch its uncommitted edits. The old separate repos (`i2s-polymer`, the standalone `polymer` layout) are retired. Moving the folder breaks `.build`: delete `.build` in polymer, polymer/Examples/MiniApp and i2s, then rebuild. Another session (Windows) removed its i2s port from polymer (befdf01, 742c86e): that work is in git history; the live app is `i2s/`.
-
-**2026-12-12 feel pass (i2s + engine, branch i2s-feel fast-forwarded into main, not pushed):** Canvas fast paths (scroll over the cover 16.5 -> 9 ms, hover 2.1 -> 0.8 ms at 2x), colour animation, meimei motion (hover/press/slider/menu/palette/page slide), now-playing card sizing and quiet table header; status and next steps in the header of `i2s/Sources/I2S/App/FeelSelfTests.swift`, decisions in DECISIONS.md "Feel pass". Self-tests `feel`, `parity`; `perf` prints damage area and more interactions.
-
-## Brief for the next agent (read this, then work)
-
-**Goal:** a working pure-Polymer i2s on the Mac that matches the SwiftUI app (`~/meimei`, read-only) screen for screen. Local features only; networking/crypto/extra formats are Phase 2. Plan: `Docs/I2S_PORT.md` §3 (gaps) and §4 (packages). New app: `~/i2s`, local git repo, no remote, `import Polymer` only, no `#if os`.
-
-**Do first, in order (stop at the first thing that is not working end to end):**
-1. DONE (2026-12-04, commit 76ecf41 in `~/i2s`, signed with `-c user.signingkey=8FDBF5E546CF3D68`): skeleton (package A). `@main I2S`, screen `main-empty` (placeholder text), self-test `fixtures`, `Resources/Fonts` (31 faces) and `Tests/Reference` (90 PNGs) copied from meimei; `I2S --screen main-empty --data /tmp/x --size 1240x780 --scale 2 --headless-render out.png` renders 2480x1560; `polymer check app.purity --path ~/i2s` passes (verified it fails on a planted `#if os`). Not yet in A: generated cover images in `Fixtures/`, per-screen masks; fonts are found relative to the repo root (cwd).
-2. DONE: real music library, playback and UI wiring, see "i2s app state". Fix what the owner reports from a real run first.
-3. Then the I2SCore port (B, 114 checks; P-base is done), Table + Menu (P-design G1, G2) to replace the plain LazyVStack rows.
-4. Everything else follows `Docs/I2S_PORT.md` order. Redo `polymer diff` (fix the pixel-loop type-check timeout: split the closure into a plain function over `UnsafeBufferPointer`s).
-
-**Efficiency rules (these are requirements, not tips):**
-- Context is the budget. Read the handoff and only the `I2S_PORT.md` rows for your package. Never read whole large files: `grep -n` first, then `Read` with offset/limit. Never re-read a file after editing it.
-- Owner directive: code that builds a feature is written by an Opus agent (`model: opus`), you coordinate and review. Never mistake a reference screenshot for the goal: the app is a functional player on the user's real files. Run one package at a time yourself. Spawn a subagent only for a wide search or an independent package with disjoint files; at most 2 running at once; give each a brief under 15 lines with file paths, the done-check, and "report in 5 lines". Prefer a cheaper model for read-only work.
-- Build and test with `bash Tools/check.sh debug <filter>` (quiet: errors and summary only) or `swift build --scratch-path` + filtered `polymer check <filter>`. Never run the unfiltered suite until before a commit. Never paste raw logs; `| grep -E "error:|passed|failed" | head`.
-- Text before images: `polymer tree`, then one cropped `polymer zoom`; never view full screenshots unless a region differs.
-- Karpathy rules: state assumptions, least code that works, surgical edits, define the check first, loop until it passes. No speculative abstractions.
-- Keep the tree building at all times; commit small, unsigned, author `xpgr`, no attribution.
-- Never loosen a check or tolerance to pass it, and if a tool is refused by a safety check, stop and report instead of routing around it.
-- Update this file (keep under 150 lines) when you stop: what works, what is next. Move finished notes to `ARCHITECTURE.md`/`DECISIONS.md`.
-- Watch usage: after each package, say how far into the 5-hour budget you are in one line; at ~70% stop starting new work, make the tree build, commit, update this file.
-
-## Apps live outside Polymer
-
-Polymer is only the framework. i2s (Meimei) is built on it from its own repository, `meimei/i2s`, which depends on this one by path. Nothing i2s-specific belongs here. For apps, Polymer exports the `Polymer` umbrella, `PolymerChecks` (with `Checks.run(_:filter:root:verbose:)` for an app's own check list) and the per-OS platform backends as library products.
+`DESIGN.md` signed-off design · `ARCHITECTURE.md` how each module works · `DECISIONS.md` decisions
+with reasons · `DIFFERENCES.md` differences from SwiftUI · `APP_GUIDE.md` writing an app ·
+`I2S_PORT.md` the port: owner's rules, inventory, plan.

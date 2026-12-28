@@ -202,32 +202,6 @@ extension ButtonContent {
     }
 }
 
-/// Starting points for the window's tokens.
-enum TokenPreset: CaseIterable, Sendable {
-    case standard, compact, large
-
-    var title: String {
-        switch self {
-        case .standard: "Standard"
-        case .compact: "Compact"
-        case .large: "Large"
-        }
-    }
-
-    /// `t` with this preset's values (the accent and typeface stay).
-    func tokens(_ t: DesignTokens) -> DesignTokens {
-        var n = DesignTokens()
-        n.accent = t.accent
-        n.typeface = t.typeface
-        switch self {
-        case .standard: break
-        case .compact: n.gap = 2; n.textScale = 0.9
-        case .large: n.gap = 10; n.textScale = 1.2
-        }
-        return n
-    }
-}
-
 // MARK: Files
 
 /// Workspaces, style and theme files, reset everything.

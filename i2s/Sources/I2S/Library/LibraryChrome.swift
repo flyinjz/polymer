@@ -1,10 +1,10 @@
 import Polymer
 
 // Ported from meimei macOS/Views/Library/LibraryChrome.swift: the Library pages' and editors'
-// shared parts (titles, boxed groups, tags, joined buttons, form fields, toolbar buttons, editor
+// shared parts (titles, boxed groups, tags, joined buttons, form fields, editor
 // table headers and cells). Sizes and copy as meimei; colours from the skin in the environment.
 // meimei's `LibrarySection` view is `LibraryGroupBox` here (`LibrarySection` is what the
-// centre column shows). `ToolbarMenu` takes Polymer menu entries instead of PopUpMenuButton items.
+// centre column shows).
 
 /// A Library page's title: plain text on the grid, no icon tile.
 struct LibraryHeader<Trailing: View>: View {
@@ -184,92 +184,3 @@ extension FormField where Accessory == EmptyView {
     }
 }
 
-/// A toolbar button: text, no box of its own (the toolbar is the box).
-struct ToolbarAction: View {
-    var title: String
-    var action: @MainActor () -> Void
-    @Environment(\.skin) private var skin
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title).styledFont(DialogType.font(11.5)).lineLimit(1)
-                .foregroundStyle(hovering && isEnabled ? skin.textPrimary : skin.textSecondary)
-                .padding(horizontal: 12)
-                .frame(maxHeight: .infinity)
-                .background(hovering && isEnabled ? skin.textPrimary.opacity(0.06) : Color(white: 0, opacity: 0.0001))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.35)
-        .onHover { hovering = $0 }
-    }
-}
-
-/// A toolbar button that opens a menu of actions.
-struct ToolbarMenu: View {
-    var title: String
-    var entries: [MenuEntry]
-    @Environment(\.skin) private var skin
-    @State private var hovering = false
-
-    var body: some View {
-        let entries = entries
-        HStack(spacing: 6) {
-            Text(title).styledFont(DialogType.font(11.5)).lineLimit(1)
-            Text(PanelGlyph.chevronDown).font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 7)).opacity(0.7)
-        }
-        .foregroundStyle(hovering ? skin.textPrimary : skin.textSecondary)
-        .padding(horizontal: 12)
-        .frame(maxHeight: .infinity)
-        .background(hovering ? skin.textPrimary.opacity(0.06) : Color(white: 0, opacity: 0.0001))
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .popupMenu { PolymerMenuPanel(entries, width: 220) }
-        .environment(\.drawsMenuSurface, false)
-    }
-}
-
-struct ToolbarDivider: View {
-    @Environment(\.skin) private var skin
-    var body: some View { skin.textPrimary.opacity(0.12).frame(width: 1) }
-}
-
-/// A column title in an editor table.
-struct TrackColumnHeader: View {
-    var title: String
-    var width: Double? = nil
-    var trailing = false
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        Text(title).styledFont(DialogType.font(10.5)).foregroundStyle(skin.textTertiary).lineLimit(1)
-            .padding(horizontal: width == nil ? 10 : 6)
-            .frame(width: width, alignment: trailing ? .trailing : .leading)
-            .frame(maxWidth: width == nil ? .infinity : nil, alignment: trailing ? .trailing : .leading)
-    }
-}
-
-/// A borderless cell editor for tables; boxed in the accent while editing.
-struct InlineField: View {
-    @Binding var text: String
-    var trailing = false
-    var inset = 10.0
-    @Environment(\.skin) private var skin
-    @FocusState private var focused: Bool
-    @State private var hovering = false
-
-    var body: some View {
-        TextField("", text: $text)
-            .styledFont(DialogType.font(12))
-            .foregroundStyle(skin.textPrimary)
-            .multilineTextAlignment(trailing ? .trailing : .leading)
-            .focused($focused)
-            .padding(horizontal: inset)
-            .frame(maxHeight: .infinity)
-            .background(focused ? skin.textPrimary.opacity(0.07) : hovering ? skin.textPrimary.opacity(0.035) : Color(white: 0, opacity: 0.0001))
-            .border(focused ? skin.accent.opacity(0.8) : Color.clear, width: 1)
-            .onHover { hovering = $0 }
-    }
-}
