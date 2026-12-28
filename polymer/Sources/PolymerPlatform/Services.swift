@@ -513,6 +513,7 @@ public enum PlatformServices {
         var operatingSystem: OperatingSystem = .headless
         var resourcesPath = "/headless/Resources"
         var http: any HTTPClient = HeadlessHTTPClient()
+        var parallel: any ParallelWork = SerialWork()
     }
     static let storage = Mutex(Storage())
 }
@@ -533,6 +534,8 @@ extension Platform {
     public static var resourcesPath: String { PlatformServices.storage.withLock { $0.resourcesPath } }
     /// On-demand HTTP client (headless fake in tests; native TLS client on desktop).
     public static var http: any HTTPClient { PlatformServices.storage.withLock { $0.http } }
+    /// The OS's thread pool, for work that splits into independent pieces (drawing a frame's strips).
+    public static var parallel: any ParallelWork { PlatformServices.storage.withLock { $0.parallel } }
 
     /// Path of the resource `name` ('/'-separated, relative to `resourcesPath`),
     /// or nil when it is not there.
@@ -555,7 +558,8 @@ extension Platform {
         systemPreferences: (any SystemPreferencesSource)? = nil,
         operatingSystem: OperatingSystem? = nil,
         resourcesPath: String? = nil,
-        http: (any HTTPClient)? = nil
+        http: (any HTTPClient)? = nil,
+        parallel: (any ParallelWork)? = nil
     ) {
         PlatformServices.storage.withLock { s in
             if let paths { s.paths = paths }
@@ -571,6 +575,7 @@ extension Platform {
             if let operatingSystem { s.operatingSystem = operatingSystem }
             if let resourcesPath { s.resourcesPath = resourcesPath }
             if let http { s.http = http }
+            if let parallel { s.parallel = parallel }
         }
     }
 }

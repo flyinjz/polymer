@@ -1,5 +1,7 @@
 // The entry point every Polymer app gets from `@main struct MyApp: PolymerApplication`.
 import PolymerBackends
+import PolymerPlatform
+import PolymerUI
 
 extension PolymerApplication {
     /// Installs this OS's backends, makes the app and runs its window.
@@ -12,6 +14,7 @@ extension PolymerApplication {
     /// `--data <dir>` also works for a window run.
     public static func main() {
         PolymerBackends.installDefault()
+        ViewTree.parallelWork = Platform.parallel
         let cl: AppCommandLine
         do { cl = try AppCommandLine.parse(Array(Platform.process.arguments.dropFirst())) } catch {
             Platform.process.writeStandardError("\(error)\n")

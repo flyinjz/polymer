@@ -974,3 +974,31 @@ reads the store, and that rebuilt the title strip (the window drag area, back, u
 tooltip). The strip is its own `Equatable` view now (`LookPanelHeader`) that takes what it shows (a part selected, undo
 and redo available) as values and reads the store only in its actions, so it is skipped while those stay the same: 45
 bodies. Every i2s self-test passes and the screens are unchanged.
+
+## 2026-12-28: A frame's strips are drawn on every core
+
+The strips of a frame do not share pixels, so `ViewTree.render` now hands them to the OS's thread pool: `ParallelWork`
+(PolymerBase, standard library only) with `SerialWork` by default; each backend installs libdispatch's
+`concurrentPerform` as `Platform.parallel` (Linux, macOS and iOS: one thread per online core; Windows: per active
+logical processor, written without a Windows compiler), and `PolymerApplication.main` and the `polymer` command give it
+to `ViewTree.parallelWork`. Each thread has a strip canvas of its own (`StripLane`), with its own glyph and mask caches,
+and takes the next strip from an atomic counter; it writes only its strip's rows of the frame (`Canvas.copy(_:into:)`
+over a raw pointer). Every blur a frame needs is made before the strips (`prepareBlurs`), and strips never make one
+(`Canvas.makesBlurs = false`), so the threads only read the kept blurs. Strips that would share a pixel (a moved glass
+region over the damage) are drawn one after another.
+
+The 158 checks pass with four threads, and all 170 i2s screens are byte-identical (one, the profile page, shows the
+time, so it changes from run to run). `I2S --self-test perf` on the same 4-core Linux machine, milliseconds per frame,
+best of three, with the strips of the entry before (one thread) and now (four):
+
+| Frame | One thread | Four |
+|---|---|---|
+| Scroll | 17.9 | 8.2 |
+| Resize by 1 px | 52.6 | 28.9 |
+| Filter clear | 36.3 | 27.2 |
+| Open albums page | 57.3 | 44.9 |
+| First frame | 202 | 180 |
+
+What is left in those frames is mostly layout and body updates on the main thread (`update` in the perf lines). Peak
+memory is 72 MB (each thread's 1.3 MB strip and caches). Still to do on Windows: `bgraScratch` is a second copy of the
+frame that GDI reads; presenting from a DIB section the frame is converted into directly would drop it.

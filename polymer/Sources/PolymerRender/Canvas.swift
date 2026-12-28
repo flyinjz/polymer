@@ -21,6 +21,9 @@ public struct Canvas {
     /// that covers only part of a blur whose backdrop did not change copies it
     /// instead of blurring again (`DisplayList.damage(since:)` says when that holds).
     public var keepsBlurs = false
+    /// False: a blur is never made while drawing, only its kept result used (a frame drawn in strips
+    /// on several threads makes every blur it needs first). True by default.
+    public var makesBlurs = true
     private var keptBlurs: [DisplayItem: [Float]] = [:]
     /// Keep the composite of a list's leading whole-canvas items (a window's backdrop: the
     /// background, a cover image, a dim) and copy it into damaged regions instead of drawing
@@ -135,6 +138,12 @@ public struct Canvas {
 
     /// Keeps `buffer` (from `backdropBlur(of:at:blurs:background:)`) as `item`'s blur.
     public mutating func keep(_ buffer: [Float], asBlurOf item: DisplayItem) { keptBlurs[item] = buffer }
+
+    /// Uses `other`'s kept blurs (shared, not copied) until `dropBlurs()`.
+    public mutating func adoptBlurs(from other: Canvas) { keptBlurs = other.keptBlurs }
+
+    /// Forgets every kept blur.
+    public mutating func dropBlurs() { keptBlurs = [:] }
 
     /// The blurred backdrop of item `index` of `list` (a backdrop blur) over its whole bounds, as
     /// `draw` would make and keep it: the items before it drawn alone over its bounds into this
@@ -839,7 +848,7 @@ public struct Canvas {
     private mutating func keptBlur(_ item: DisplayItem, radius: Double, region: PixelRect) -> [Float]? {
         guard keepsBlurs else { return nil }
         let box = item.bounds.clamped(to: PixelRect(x: 0, y: 0, width: width, height: height))
-        if region.contains(box) {
+        if makesBlurs, region.contains(box) {
             var buf = keptBlurs.removeValue(forKey: item) ?? []
             guard blurred(box, radius: radius, into: &buf) else { return nil }
             keptBlurs[item] = buf
@@ -1473,13 +1482,25 @@ public struct Canvas {
     /// 8-bit straight alpha, leaving the rest of `out` as it was. A window
     /// keeps one `Bitmap` and converts only what changed each frame.
     public func copy(_ region: PixelRect, into out: inout Bitmap) {
+        guard out.width == width, out.height == height else { return }
+        out.pixels.withUnsafeMutableBytes { dst in
+            guard let base = dst.baseAddress else { return }
+            copy(region, into: base)
+        }
+    }
+
+    /// `copy(_:into:)` into the pixels of an RGBA8 image of the canvas's size at `base`. Each call
+    /// writes only the rows and columns of `region`, so calls for regions that do not overlap can
+    /// run at the same time (a frame's strips on several threads).
+    public func copy(_ region: PixelRect, into base: UnsafeMutableRawPointer) {
         let r = region.clamped(to: stored)
-        guard !r.isEmpty, out.width == width, out.height == height else { return }
+        guard !r.isEmpty else { return }
         let w = stored.width, stX = stored.x, stY = stored.y, ow = width
+        let o = base.assumingMemoryBound(to: UInt8.self)
         // Pointer loop: runs over every pixel; ranges and array subscripts are slow in debug builds.
         pixels.withUnsafeBufferPointer { src in
-            out.pixels.withUnsafeMutableBufferPointer { dst in
-                guard let p = src.baseAddress, let o = dst.baseAddress else { return }
+            do {
+                guard let p = src.baseAddress else { return }
                 for y in r.y..<(r.y + r.height) {
                     let n = r.width * 4
                     let src = p + ((y - stY) * w + r.x - stX) * 4, dst = o + (y * ow + r.x) * 4

@@ -8,6 +8,7 @@ import PolymerApp
 import PolymerBackends
 
 PolymerBackends.installDefault()
+ViewTree.parallelWork = Platform.parallel
 
 let usage = """
     polymer <command> [options]

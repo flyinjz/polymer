@@ -2,6 +2,7 @@
 #if os(macOS)
 import PolymerPlatform
 import Darwin
+import Dispatch
 
 public enum MacBackend {
     public static func install() {
@@ -14,7 +15,17 @@ public enum MacBackend {
             workspace: MacWorkspace(), fileWatcher: MacFileWatcher(), clock: MacClock.make(),
             systemPreferences: MacSystemPreferences(), operatingSystem: .macOS,
             resourcesPath: MacAppLocation.resourcesPath(files: Platform.files),
-            http: MacHTTPClient())
+            http: MacHTTPClient(), parallel: DarwinParallelWork())
+    }
+}
+
+/// libdispatch's pool, one thread per core (iOS uses it too).
+public struct DarwinParallelWork: ParallelWork {
+    public let width: Int
+    public init() { width = max(1, sysconf(_SC_NPROCESSORS_ONLN)) }
+    public func run(_ count: Int, _ body: @Sendable (Int) -> Void) {
+        if count <= 1 || width <= 1 { for i in 0..<count { body(i) }; return }
+        DispatchQueue.concurrentPerform(iterations: count, execute: body)
     }
 }
 

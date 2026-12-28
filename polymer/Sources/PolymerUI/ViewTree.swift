@@ -4,6 +4,7 @@
 import PolymerBase
 import PolymerText
 import PolymerRender
+import Synchronization
 
 @MainActor
 public final class ViewTree {
@@ -44,6 +45,8 @@ public final class ViewTree {
     private var strip: PolymerRender.Canvas?
     /// Where blurs taller than a strip are made; kept while they are being made frame after frame.
     private var blurStrip: PolymerRender.Canvas?
+    /// The strip canvases of the other threads a frame is drawn on (`drawStrips`).
+    private var stripLanes: [StripLane] = []
     /// The last frame as 8-bit pixels; only the parts that changed are drawn again.
     private var frameBitmap: Bitmap?
     private var frameBackground: Color?
@@ -249,6 +252,7 @@ public final class ViewTree {
             c.glyphCache = glyphCache
             c.keepsBlurs = true
             c.cachesMasks = true
+            c.makesBlurs = false   // `prepareBlurs` makes every blur a frame needs
             return c
         }()
         strip = nil
@@ -280,18 +284,26 @@ public final class ViewTree {
         }
         if !regions.isEmpty {
             prepareBlurs(list, regions: regions, canvas: &canvas, background: background)
-            canvas.forgetMasks()
+            var strips: [PixelRect] = []
             for r in regions {
                 var y = r.y
                 while y < r.y + r.height {
-                    let band = PixelRect(x: r.x, y: y, width: r.width, height: min(Self.stripRows, r.y + r.height - y))
-                    canvas.store(only: band, background: background)
-                    canvas.draw(list, in: band)
-                    canvas.copy(band, into: &bitmap)
+                    strips.append(PixelRect(x: r.x, y: y, width: r.width, height: min(Self.stripRows, r.y + r.height - y)))
                     y += Self.stripRows
                 }
             }
-            canvas.forgetMasks()
+            let lanes = min(Self.parallelWork.width, strips.count)
+            if lanes > 1, !Self.overlap(strips) {
+                drawStrips(strips, lanes: lanes, list: list, canvas: &canvas, bitmap: &bitmap, background: background)
+            } else {
+                canvas.forgetMasks()
+                for band in strips {
+                    canvas.store(only: band, background: background)
+                    canvas.draw(list, in: band)
+                    canvas.copy(band, into: &bitmap)
+                }
+                canvas.forgetMasks()
+            }
         }
         canvas.keepBlurs(of: list)
         strip = canvas
@@ -306,8 +318,57 @@ public final class ViewTree {
     /// Rows of the float strip a frame is drawn in.
     static let stripRows = 32
 
-    /// Makes the blurs that `regions` need and a strip cannot: a blur whose bounds a region covers
-    /// (what is under it changed) but no single strip does, or one with no kept result yet.
+    /// Where frames draw their strips at the same time; one after another until an app installs the
+    /// OS's pool (`PolymerApplication.main` and the `polymer` command set `Platform.parallel`).
+    nonisolated(unsafe) public static var parallelWork: any ParallelWork = SerialWork()
+
+    /// True when two of `strips` share a pixel (then they are drawn one after another, since two
+    /// threads would write the same bytes).
+    private static func overlap(_ strips: [PixelRect]) -> Bool {
+        for i in strips.indices {
+            for j in strips.indices where j > i && !strips[i].clamped(to: strips[j]).isEmpty { return true }
+        }
+        return false
+    }
+
+    /// Draws `strips` on `lanes` threads, each with a strip canvas of its own (lane 0 uses the tree's),
+    /// taking the next strip as it finishes one. Every blur is made already (`prepareBlurs`), so the
+    /// lanes only read the kept ones; each has its own glyph and mask caches; each writes only its
+    /// strips' rows of the frame. Same pixels as drawing them one after another.
+    private func drawStrips(_ strips: [PixelRect], lanes: Int, list: DisplayList, canvas: inout PolymerRender.Canvas,
+                            bitmap: inout Bitmap, background: Color) {
+        while stripLanes.count < lanes - 1 {
+            var c = PolymerRender.Canvas(width: 0, height: 0, scale: list.scale)
+            c.glyphCache = GlyphCache()
+            stripLanes.append(StripLane(canvas: c))
+        }
+        let first = StripLane(canvas: canvas)
+        canvas = PolymerRender.Canvas(width: 0, height: 0, scale: list.scale)   // the lane holds the only copy
+        let workers = [first] + stripLanes.prefix(lanes - 1)
+        for (k, lane) in workers.enumerated() {
+            lane.canvas.resize(width: list.width, height: list.height, scale: list.scale)
+            lane.canvas.keepsBlurs = true
+            lane.canvas.cachesMasks = true
+            lane.canvas.makesBlurs = false
+            if k > 0 { lane.canvas.adoptBlurs(from: first.canvas) }
+            lane.canvas.ditherGlass(of: list)
+            lane.canvas.forgetMasks()
+        }
+        bitmap.pixels.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            let job = StripJob(list: list, strips: strips, lanes: workers, background: background, base: base)
+            Self.parallelWork.run(lanes) { lane in job.draw(lane: lane) }
+        }
+        for (k, lane) in workers.enumerated() {
+            lane.canvas.forgetMasks()
+            if k > 0 { lane.canvas.dropBlurs() }
+        }
+        canvas = first.canvas
+        first.canvas = PolymerRender.Canvas(width: 0, height: 0, scale: list.scale)
+    }
+
+    /// Makes every blur `regions` need before any strip is drawn: a blur whose bounds a region covers
+    /// (what is under it changed), or one with no kept result yet. Strips then only use kept blurs.
     private func prepareBlurs(_ list: DisplayList, regions: [PixelRect], canvas: inout PolymerRender.Canvas, background: Color) {
         let full = list.fullRect
         var made = false
@@ -316,15 +377,10 @@ public final class ViewTree {
             guard case .backdropBlur = item.operation else { continue }
             let box = item.bounds.clamped(to: full)
             guard !box.isEmpty else { continue }
+            // Made again when a region covers it (what is under it changed), else when none is kept.
             var needed = false
             for r in regions where !r.clamped(to: box).isEmpty {
-                if r.clamped(to: box) == box {
-                    // The strip of `r` holding the blur's top row, if it holds the whole blur, makes it.
-                    let bandTop = r.y + (box.y - r.y) / Self.stripRows * Self.stripRows
-                    if box.y + box.height > bandTop + Self.stripRows { needed = true }
-                } else if !canvas.keepsBlur(of: item) {
-                    needed = true
-                }
+                if r.clamped(to: box) == box || !canvas.keepsBlur(of: item) { needed = true }
             }
             guard needed else { continue }
             var scratch = blurStrip ?? {
@@ -988,4 +1044,36 @@ public struct ImageRenderer<Content: View> {
 
     /// The element tree as text: role, frame in points, and details, one element per line.
     public var elementTree: String { tree().elementTree }
+}
+
+/// One thread's strip canvas, in a class so each thread mutates only its own.
+private final class StripLane: @unchecked Sendable {
+    var canvas: PolymerRender.Canvas
+    init(canvas: PolymerRender.Canvas) { self.canvas = canvas }
+}
+
+/// What the threads drawing a frame's strips share: read only, but for the next strip's number.
+private final class StripJob: @unchecked Sendable {
+    let list: DisplayList
+    let strips: [PixelRect]
+    let lanes: [StripLane]
+    let background: Color
+    let base: UnsafeMutableRawPointer
+    let next = Atomic<Int>(0)
+
+    init(list: DisplayList, strips: [PixelRect], lanes: [StripLane], background: Color, base: UnsafeMutableRawPointer) {
+        self.list = list; self.strips = strips; self.lanes = lanes; self.background = background; self.base = base
+    }
+
+    func draw(lane: Int) {
+        let worker = lanes[lane]
+        while true {
+            let k = next.add(1, ordering: .relaxed).oldValue
+            guard k < strips.count else { return }
+            let band = strips[k]
+            worker.canvas.store(only: band, background: background)
+            worker.canvas.draw(list, in: band)
+            worker.canvas.copy(band, into: base)
+        }
+    }
 }

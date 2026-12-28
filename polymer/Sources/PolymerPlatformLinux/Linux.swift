@@ -1,4 +1,5 @@
 #if os(Linux)
+import Dispatch
 import Glibc
 import PolymerBase
 import PolymerPlatform
@@ -14,7 +15,18 @@ public enum LinuxBackend {
         Platform.installServices(
             paths: LinuxAppPaths.current(), workspace: LinuxWorkspace(), fileWatcher: LinuxFileWatcher(),
             clock: LinuxClock.make(), operatingSystem: .linux,
-            resourcesPath: LinuxAppLocation.resourcesPath(files: Platform.files))
+            resourcesPath: LinuxAppLocation.resourcesPath(files: Platform.files),
+            parallel: LinuxParallelWork())
+    }
+}
+
+/// libdispatch's pool, one thread per core.
+public struct LinuxParallelWork: ParallelWork {
+    public let width: Int
+    public init() { width = max(1, sysconf(Int32(_SC_NPROCESSORS_ONLN))) }
+    public func run(_ count: Int, _ body: @Sendable (Int) -> Void) {
+        if count <= 1 || width <= 1 { for i in 0..<count { body(i) }; return }
+        DispatchQueue.concurrentPerform(iterations: count, execute: body)
     }
 }
 
