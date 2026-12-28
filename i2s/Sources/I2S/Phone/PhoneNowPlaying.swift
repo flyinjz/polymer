@@ -291,24 +291,33 @@ private struct PhoneLyrics: View {
     @Environment(\.phoneType) private var type
     @Environment(\.phoneInk) private var ink
     var body: some View {
-        let store = player.lyrics
-        let current = store.current
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if store.lines.isEmpty {
-                    Text(store.hasTrack ? "No lyrics for this song" : "Nothing playing").styledFont(type!.text(18)).foregroundStyle(ink!.ink3)
-                        .frame(width: width).padding(EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 0))
+        let store = player.lyrics, current = store.current, player = player
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if store.lines.isEmpty {
+                        Text(store.hasTrack ? "No lyrics for this song" : "Nothing playing").styledFont(type!.text(18)).foregroundStyle(ink!.ink3)
+                            .frame(width: width).padding(EdgeInsets(top: 60, leading: 0, bottom: 0, trailing: 0))
+                    }
+                    ForEach(store.lines) { line in
+                        let on = line.id == current
+                        let past = current.map { line.id < $0 } ?? false
+                        Text(line.text.isEmpty ? " " : line.text).styledFont(type!.strong(27))
+                            .foregroundStyle(ink!.ink.opacity(on ? 1 : past ? 0.34 : 0.22))
+                            .frame(width: width, alignment: .leading)
+                            .animation(.easeInOut(duration: 0.35), value: on)
+                            .onTapGesture { if store.isSynced { player.seek(max(0, line.time - store.offset)) } }
+                            .id(line.id)
+                    }
                 }
-                ForEach(store.lines) { line in
-                    let on = line.id == current
-                    let past = current.map { line.id < $0 } ?? false
-                    Text(line.text.isEmpty ? " " : line.text).styledFont(type!.strong(27))
-                        .foregroundStyle(ink!.ink.opacity(on ? 1 : past ? 0.38 : 0.28))
-                        .frame(width: width, alignment: .leading)
-                        .onTapGesture { if store.isSynced { player.seek(line.time) } }
+                .padding(EdgeInsets(top: 10, leading: 28, bottom: 220, trailing: 28))
+            }
+            // The sung line a third of the way down, gliding there with a spring.
+            .onChange(of: current, initial: true) { _, line in
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) {
+                    if let line { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.3)) } else { proxy.scrollTo(0, anchor: .top) }
                 }
             }
-            .padding(EdgeInsets(top: 10, leading: 28, bottom: 120, trailing: 28))
         }
         .accessibilityIdentifier("phone-np-lyrics-pane")
     }
