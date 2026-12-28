@@ -12,7 +12,7 @@ public enum IOSBackend {
     public static func install() {
         Platform.install(files: MacFileSystem(), process: MacProcess())
         Platform.installDesktop(windowRunner: IOSWindowRunner(), clipboard: IOSClipboard(), audioOutput: IOSAudioOutputBackend())
-        Platform.installServices(paths: IOSAppPaths.current(), clock: IOSClock.make(), operatingSystem: .iOS,
+        Platform.installServices(paths: IOSAppPaths.current(), mediaControls: IOSMediaControls(), clock: IOSClock.make(), operatingSystem: .iOS,
                                  resourcesPath: Bundle.main.bundlePath, parallel: DarwinParallelWork())
     }
 }
