@@ -27,8 +27,6 @@ struct I2S: PolymerApplication {
     let history = ListenHistory()
     /// Library folders, metadata saving, duplicates, Get Info (`<data>/library-folders.json`).
     let manager: LibraryManager
-    /// Soulseek on the in-process network (`<data>/soulseek.json`; downloads in `<data>/Downloads`).
-    let soulseek: SoulseekStore
 
     init() {
         library = MusicLibrary()
@@ -44,11 +42,6 @@ struct I2S: PolymerApplication {
         if !Self.isHeadless { history.open(dataFolder: library.dataFolder) }
         manager = LibraryManager(library: library, dataFolder: Self.isHeadless ? nil : library.dataFolder)
         LibraryManager.shared = manager
-        soulseek = SoulseekStore(dataFolder: Self.isHeadless ? nil : library.dataFolder)
-        SoulseekStore.shared = soulseek
-        let lib = library
-        soulseek.libraryRoots = { lib.roots }
-        soulseek.start()
         PlayerCommands.register(in: commands, player: player)
         LibraryCommands.register(in: commands, browser: browser)
         ui.register(in: commands)
@@ -67,9 +60,7 @@ struct I2S: PolymerApplication {
          AppWindows.miniWindow(player, fonts: fonts, customize: customize, themes: themes),
          AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
                                                   player: player, ui: ui), fonts: fonts),
-         AppWindows.libraryWindow(manager, settings: settings, themes: themes, fonts: fonts, customize: customize),
-         AppWindows.downloadsWindow(soulseek, settings: settings, themes: themes, fonts: fonts, customize: customize),
-         AppWindows.legalWindow(settings: settings, themes: themes, fonts: fonts, customize: customize)]
+         AppWindows.libraryWindow(manager, settings: settings, themes: themes, fonts: fonts, customize: customize)]
     }
 
     /// A headless run (render, tree, self-test): no audio device, no folder watch.
@@ -244,7 +235,6 @@ struct I2S: PolymerApplication {
         PageScreens.register(in: screens, fonts: fonts, size: size)
         SettingsScreens.register(in: screens, fonts: fonts)
         LibraryManagerScreens.register(in: screens, fonts: fonts)
-        DownloadsScreens.register(in: screens, fonts: fonts)
         screens.register(name: "main-layout", description: "Four columns: now playing, browse, library, lyrics over playlists", defaultSize: size) {
             window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.layoutStore())
         }
@@ -267,7 +257,7 @@ struct I2S: PolymerApplication {
         }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + LookSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
-            + DownloadsSelfTests.all(fonts: fonts) + FeelSelfTests.all(fonts: fonts)
+            + FeelSelfTests.all(fonts: fonts)
             + MonkeySelfTests.all { let r = ScreenRegistry(); registerScreens(in: r); return r }
     }
 }

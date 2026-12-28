@@ -908,7 +908,7 @@ struct ChangeScreen: View {
     Check("ui.fixed-size") { c in
         // A wrapping text beside something that fills the height keeps all its lines.
         let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
-        let words = "Soulseek has no encryption, so use a password that you use nowhere else at all."
+        let words = "A long note under a setting, which has to keep every one of its lines to be read."
         @MainActor func height(fixed: Bool) -> Double? {
             let tree = ViewTree(VStack(spacing: 0) {
                 if fixed { Text(words).fixedSize(horizontal: false, vertical: true) } else { Text(words) }

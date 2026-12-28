@@ -7,7 +7,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
 
 - The engine (`polymer/`) and i2s (`i2s/`) build and run on Windows and macOS from the same source.
   i2s is one target, `I2S`, that imports only `Polymer`. Every phase 1 wave of the port is done;
-  phase 2 (networking, Soulseek, online metadata, the crypto seal) has not started.
+  phase 2 (online metadata, the crypto seal) has not started.
 - Windows: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
 - macOS (2026-12-28, Swift 6.2.3, arm64): both packages build, 155 polymer checks and 83 i2s

@@ -22,8 +22,6 @@ enum CustomElement: String, CaseIterable, Sendable {
     case commandPalette, paletteRows, settingsNav, settingsPage
     // The Library window and the metadata sheets (i2s only): section rail, page, editor, Get Info, duplicate review.
     case libraryNav, libraryPage, metadataEditor, getInfoSheet, duplicatesSheet
-    // The Downloads window (i2s only): section rail, page, log panel.
-    case downloadsNav, downloadsPage, downloadsLog
     // Page text (Albums, Artists, Profile; meimei's).
     case pageHeadings, pageTitles, pageArtists, pageDetails, pageTracks, pageFigures
     // Page sections (meimei's): each can be scaled, moved within its page, and hidden.
@@ -39,8 +37,7 @@ enum CustomElement: String, CaseIterable, Sendable {
         switch self {
         case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader,
              .eqGraph, .eqPanels, .commandPalette, .settingsNav, .settingsPage,
-             .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet,
-             .downloadsNav, .downloadsPage, .downloadsLog: .panel
+             .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet: .panel
         case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
              .eqToolbar, .miniCover, .miniTransport, .nowPlayingCover, .upNextList: .controls
         default: page == nil ? .text : .controls
@@ -115,9 +112,6 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .metadataEditor: "metadata editor"
         case .getInfoSheet: "get info"
         case .duplicatesSheet: "duplicates"
-        case .downloadsNav: "downloads sections"
-        case .downloadsPage: "downloads page"
-        case .downloadsLog: "downloads log"
         case .pageHeadings: "page headings"
         case .pageTitles: "page titles"
         case .pageArtists: "page artists"
@@ -153,7 +147,6 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .commandPalette, .paletteRows: return "command palette"
         case .settingsNav, .settingsPage: return "settings"
         case .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet: return "library window"
-        case .downloadsNav, .downloadsPage, .downloadsLog: return "downloads"
         default: break
         }
         switch kind {
@@ -167,7 +160,7 @@ enum CustomElement: String, CaseIterable, Sendable {
     static let panes = Set(PaneID.allCases.map(\.element))
 
     static let groups = ["panels", "text", "controls", "page sections", "equalizer", "mini player", "command palette",
-                         "settings", "library window", "downloads"]
+                         "settings", "library window"]
 
     /// Elements whose label or name contains `query` (case-insensitive), in the list's order.
     static func search(_ query: String) -> [CustomElement] {

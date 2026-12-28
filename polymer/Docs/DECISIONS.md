@@ -567,11 +567,10 @@ next real step is drawing rows on several cores, which needs a thread interface 
 Found by comparing screens with `meimei`:
 
 - A stack offers its `Spacer`s room last, as SwiftUI does; until then they only keep their minimum. An
-  equal share cut texts that fitted ("Fo…", "Qu…" over the search results) and wrapped descriptions at half
+  equal share cut texts that fitted ("Fo…", "Qu…") and wrapped descriptions at half
   the width. Check `ui.spacer-yields`.
-- `fixedSize(horizontal:vertical:)` exists now. The port had dropped it, so the security notes on the first
-  downloads setup page were cut in mid-sentence, at the real window size too. Check `ui.fixed-size`.
-- The Transfers column header no longer stretches (a `Color.clear` with a width but no height).
+- `fixedSize(horizontal:vertical:)` exists now. The port had dropped it, so the notes on one setup page
+  were cut in mid-sentence, at the real window size too. Check `ui.fixed-size`.
 
 Fonts, sentence case, accent, corners and the Settings cards differ from the references on purpose.
 
@@ -640,3 +639,9 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
   on a card, takes the accent, or lights word by word (`.lrc` times lines, so words share the line's time by
   length). Hover is bright, step, card or none. No style moves another line. Check `look-lyrics`.
 - **Dragging a pane** shows shapes without names.
+
+## 2026-12-28: Downloads removed (owner's request)
+
+- The peer-to-peer client, its tunnel, the Downloads and legal windows, their Settings page, commands,
+  icons, screens and tests are gone, and will not be ported. i2s plays the owner's own files only.
+- What it left in the data folder is not read, changed or deleted.

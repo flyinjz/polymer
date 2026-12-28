@@ -1,7 +1,7 @@
 import Polymer
 
 /// The window's top strip: window squares and the sidebar toggle on the left, the search field
-/// centred on the window, and the download / library / Customize icons on the right.
+/// centred on the window, and the library / Customize icons on the right.
 struct TopBar: View {
     let fonts: UIFonts
     @Binding var sidebarVisible: Bool
@@ -24,13 +24,8 @@ struct TopBar: View {
                     .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 0))
                 Spacer()
                 HStack(spacing: 6) {
-                    // meimei: Downloads with Soulseek off opens Settings → Sources, which explains it.
                     // meimei `TitleStrip`: bare glyph buttons (`TransportButton`) that brighten under
                     // the pointer and dip while pressed.
-                    TransportButton(glyph: Glyph.download, font: fonts.icon, width: 28, help: "Downloads (⇧⌘D)") {
-                        AppWindows.openDownloads(ui: ui, openWindow: openWindow)
-                    }
-                    .accessibilityIdentifier("downloads")
                     TransportButton(glyph: Glyph.library, font: fonts.icon, width: 28, help: "Library") {
                         openWindow(id: AppWindows.library)
                     }

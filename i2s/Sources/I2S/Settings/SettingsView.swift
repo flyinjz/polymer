@@ -7,14 +7,13 @@ import Polymer
 // and lands in settings.json.
 
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case behavior, equalizer, sources
+    case behavior, equalizer
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .equalizer: "Equalizer"
         case .behavior: "Behavior"
-        case .sources: "Sources"
         }
     }
 
@@ -22,7 +21,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .equalizer: "slider.vertical.3"
         case .behavior: "switch.2"
-        case .sources: "dot.radiowaves.up.forward"
         }
     }
 
@@ -31,7 +29,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .equalizer: "Where your music goes on its way to the speakers."
         case .behavior: "What clicks do, and when i2s asks first."
-        case .sources: "Where music comes from besides your own folders."
         }
     }
 }
@@ -137,7 +134,6 @@ struct SettingsView: View {
         switch section {
         case .equalizer: EqualizerPage(equalizer: models.equalizer, player: models.player)
         case .behavior: BehaviorPage(settings: models.settings)
-        case .sources: SourcesSettingsPage(ui: models.ui)
         }
     }
 }
@@ -221,73 +217,6 @@ private struct BehaviorPage: View {
                 r.toggle("Confirm before removing tracks from library", nil, \.confirmBeforeRemovingFromLibrary)
             }
         }
-    }
-}
-
-// MARK: - Sources page
-
-struct SourcesSettingsPage: View {
-    let ui: AppUI
-    /// The Soulseek store (the app's; screens pass their own).
-    var store: SoulseekStore? = SoulseekStore.shared
-    @State private var devFirstRun = false
-    @Environment(\.skin) private var skin
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        let enabled = store?.settings.enabled == true
-        return VStack(alignment: .leading, spacing: 22) {
-            if !enabled { offNotice }
-            SettingsCard(title: "Soulseek") {
-                SettingsToggleRow(title: "Soulseek", subtitle: nil,
-                                  isOn: Binding(get: { enabled }, set: { on in
-                                      if on { enable() } else { store?.turnOff() }
-                                  }))
-                if enabled, let store {
-                    SettingsRowDivider()
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(store.settings.setupComplete ? store.settings.username : "Setup incomplete")
-                                .styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary)
-                            Text(store.settings.setupComplete ? "Status: \(store.status.label)" : "Complete setup in the Downloads window.")
-                                .styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
-                        }
-                        Spacer()
-                        PillButton(title: "Open Downloads", compact: true, id: "open-downloads") { openWindow(id: AppWindows.downloads) }
-                    }
-                    .accessibilityIdentifier("settings-soulseek-account")
-                    .polymerContextMenu { [.action("Open Downloads") { openWindow(id: AppWindows.downloads) },
-                                           .action("Disable Soulseek", destructive: true) { store.turnOff() }] }
-                }
-            }
-            SettingsCard(title: "Developer") {
-                SettingsToggleRow(title: "Reset Soulseek at launch",
-                                  subtitle: "Clears the account and setup state each time i2s opens. Downloaded files are kept.",
-                                  isOn: $devFirstRun)
-            }
-        }
-    }
-
-    private func enable() {
-        store?.settings.enabled = true
-        openWindow(id: AppWindows.downloads)
-    }
-
-    /// Shown while Soulseek is off; in the accent when the Downloads button sent the user here.
-    private var offNotice: some View {
-        let prompted = ui.soulseekPrompted
-        return HStack(alignment: .center, spacing: 14) {
-            Text(Glyph.role("downloads")).font(SettingsType.icon(16)).foregroundStyle(prompted ? skin.accent : skin.textTertiary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Soulseek is off").styledFont(SettingsType.font(13, bold: true)).foregroundStyle(skin.textPrimary)
-            }
-            Spacer(minLength: 12)
-            PillButton(title: "Enable Soulseek", prominent: true) { enable() }
-        }
-        .padding(14)
-        .box(prompted ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.045), line: prompted ? skin.accent.opacity(0.6) : nil,
-             radius: min(14, skin.radius))
-        .accessibilityIdentifier("settings-soulseek-notice")
     }
 }
 

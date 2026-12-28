@@ -25,14 +25,13 @@ below says `I2SCore`, that code is in `I2S/Core` and the folder of its area.
 Albums/Artists/Profile pages, player bar, now playing, mini player, local
 lyrics, equalizer, settings, Customize, command palette, themes and fonts,
 audio playback, and today's data read unchanged. Phase 2 (deferred, §6):
-networking (Soulseek, Raven tunnel, online covers/lyrics/metadata), crypto
+networking (online covers/lyrics/metadata), crypto
 (listening history seal, Keychain secrets) and the formats the Mac app
-doesn't play (wv, ape, dsf, wma, ogg, opus). The Downloads UI may be ported
-in Phase 1 against a fake network so its screens match `Reference/`.
+doesn't play (wv, ape, dsf, wma, ogg, opus).
 
 Source sizes (verified with `wc -l`): `macOS/` 84 files, 34,414 lines;
 `Core/` 23 files, 6,214 lines (+ `Core/include/i2s_core.h` 179);
-`RavenTunnel/` Go 589 lines; `Reference/` 90 PNGs (index: handbook §9).
+`Reference/` 90 PNGs (index: handbook §9).
 Locally played formats (`LibraryStore.audioExtensions`): mp3, m4a, m4b,
 aac, flac, wav, aiff, aif, aifc, caf, alac.
 
@@ -45,7 +44,7 @@ construct maps to; **bold** = missing in Polymer (see §3 for the gap).
 
 | Area | i2s files (lines) | What it does | SwiftUI/AppKit used → Polymer |
 |---|---|---|---|
-| App | `App/MeimeiPlayerApp` 264, `AppSession` 92, `DebugHooks` 1619, `Bench` 179, `FakeSlskNetwork` 312 (Phase-1 fake for Downloads) | Scenes: main `WindowGroup` + `Window`s equalizer, settings, library, downloads, legal, mini-player; menus Playback, Go, view toggles, window list (`.commands`); self-test, `--snapshot --open <state>` fixtures | `WindowGroup`/`Window(id:)` → `WindowGroup` (**multi-window G4**); `.commands`/`CommandMenu` → `CommandRegistry` + system menu; DebugHooks → app screens registry + `polymer render` (**G33**) |
+| App | `App/MeimeiPlayerApp` 264, `AppSession` 92, `DebugHooks` 1619, `Bench` 179 | Scenes: main `WindowGroup` + `Window`s equalizer, settings, library, mini-player; menus Playback, Go, view toggles, window list (`.commands`); self-test, `--snapshot --open <state>` fixtures | `WindowGroup`/`Window(id:)` → `WindowGroup` (**multi-window G4**); `.commands`/`CommandMenu` → `CommandRegistry` + system menu; DebugHooks → app screens registry + `polymer render` (**G33**) |
 | Chrome | `Views/MainWindowView` 621, `Chrome/WindowChrome` 480, `Glass` 372, `AppDialog` 121, `PaneLayouts` 68 | Borderless window, 46 pt title band, configurable window buttons, backdrop (art blur/wallpaper/solid/grid), glass veils, pane grid (columns, stacks, weighted heights), square sheets, file drop | `NSViewRepresentable`/`NSWindow` → `WindowRunner` (**G5 chrome**); `NSVisualEffectView` → `BackdropBlur`, `WindowBackdrop.darkGlass`; `.sheet` → **G3**; `.onDrop` files → `.dropDestination`; `.onDrag` panes → **G6**; `NSCursor` → `CursorShape` |
 | Sidebar | `Sidebar/SidebarView` 137, `SmartPlaylistEditor` 186 | Browse list (views, collections, genres + counts), smart playlist editor sheet (17 fields, any/all, order, limit) | `LazyVStack`, `TextField`, `Menu` (**G2**), `Toggle` → `PolymerToggle` |
 | Library views | `Views/Library/*` 14 files 6,303: `TrackTableView` 1059, `LibraryPages` 792, `ProfilePage` 581, `LibraryManagerView` 749, `MetadataPage` 1168, `MetadataSheets` 369, `MetadataEditorView` 330, `LibraryChrome` 279, `LibraryHeaderView` 263, `CollectionRailView` 203, `PageParts` 176, `DuplicateReviewView` 163, `ArtistGridView` 94, `AlbumDetailView` 77 | Virtualized track table (columns, sort, group, stripes, hi-res badge, multi-select, drag to playlist / reorder, keyboard); Albums/Artists/Profile pages with sections; album detail; playlists rail; Library window (folders, scan, missing, upkeep, metadata editor, duplicates); Get Info | `NSTableView` (20 refs) → **G1 Table**; `LazyVGrid`/`LazyVStack` → same; `.help` (35) → **G13**; `GeometryReader` (6) → **G11**; `NSOpenPanel` → `Platform.fileDialogs`; `NSPasteboard` → `Clipboard`; `activateFileViewerSelecting` → **G27**; back/forward slide → **G16**, mouse side buttons **G17** |
@@ -56,14 +55,13 @@ construct maps to; **bold** = missing in Polymer (see §3 for the gap).
 | Equalizer | `Equalizer/EqualizerView` 995, `Settings/SignalPathView` 72, `Audio/Equalizer` 267, `Core/EqualizerData` 395 | Up to 48 bands, response graph with draggable nodes over live analyzer, knobs, typed values, presets, A/B, undo, APO/AutoEQ import/export, output peak meter | `Canvas` (5) → **G9**; `TimelineView` → **G10**; `DragGesture` → same; `NSOpenPanel/NSSavePanel` → `fileDialogs`; `AVAudioUnitEQ` → `ParametricEQ` |
 | CommandPalette | `CommandPalette/CommandPaletteView` 412 | ⌘K overlay: songs, albums, artists, commands; keyboard driven | `NSViewRepresentable` key monitor → `.onKeyPress`, `@FocusState`; commands → `CommandRegistry` |
 | StatusBar | `StatusBar/StatusBarView` 81 | Totals, selection, scan progress | `TimelineView` → **G10** |
-| Settings | `Settings/SettingsView` 1184, `SettingsComponents` 216, `SettingsPreviews` 240, `IconSettings` 272, `ThemeGeneratorSheet` 207 | Seven pages (Layout, Panels, Table, Equalizer, Appearance, Behavior, Sources) with live previews, theme library editor + generator, icon editor, window-button editor | `Slider` (22) → `PolymerSlider`; `Toggle` (40) → `PolymerToggle`; `Picker`/`Menu` → **G2**; `.sheet` → **G3**; `Canvas` → **G9** |
+| Settings | `Settings/SettingsView` 1184, `SettingsComponents` 216, `SettingsPreviews` 240, `IconSettings` 272, `ThemeGeneratorSheet` 207 | Six pages (Layout, Panels, Table, Equalizer, Appearance, Behavior) with live previews, theme library editor + generator, icon editor, window-button editor | `Slider` (22) → `PolymerSlider`; `Toggle` (40) → `PolymerToggle`; `Picker`/`Menu` → **G2**; `.sheet` → **G3**; `Canvas` → **G9** |
 | Customize | `Customize/CustomizeStore` 416, `CustomizeInspector` 754, `CustomizeOverlay` 775, `CustomizeModifiers` 153, `PaneResize` 197 | Live editor: outlines, hover/select, inspector (Element, Layers, Global, Spaces), pane drag/resize with snapping, undo, workspaces, import/export | `.customizable` + `CustomizeState` (**G35 style payload**); `DragGesture` → same; `NSEvent` scroll/arrow monitors → `.onKeyPress` + **G18 scroll/modifiers**; `NSCursor` → `CursorShape` |
 | Controls | `Controls/AppMenu` 636, `GlassControls` 514, `CustomColorPicker` 441, `FontMenu` 109, `SpectrumView` 136, `TransportButton` 88, `MinimalSlider` 76, `ArtworkView` 51 | Own menus (popup panels, submenus, type-select), glass buttons, colour picker with saved colours, font menu previewed in itself, spectrum bars/LED/mirror | `NSPanel` menus → **G2**; `NSViewRepresentable` → Polymer views; `Canvas`/`TimelineView` → **G9/G10** |
 | Theme | `Theme/Theme` 311, `AlbumTheme` 266, `Typography` 242, `AppSettings` 130, `ThemeCatalog` 55 (+ Core `CustomTheme` 215, `Palettes` 182, `SkinRules` 200, `ThemeGenerator` 124, `IconPackTables` 467, `IconRoles` 126) | 15 themes + live "From Cover", tonal gray skin, 10 bundled families + Nerd symbols, face rule, 8 icon packs × 116 roles | `NSColor` → `Color`; `CTFontManager` registration → `FontFace` from files (**G19 resources**); `CIImage` cover colour → app pixel code on `Bitmap`; `.monospacedDigit()` → **G20 tnum** |
 | Audio engine | `Audio/AudioEngine` 494, `PlayerController` 466, `Spectrum` 223, `MetadataReader` 246, `MetadataWriter` 450; Phase 2: `MetadataLookup` 168, `OnlineMetadata` 372 | Two-deck gapless + crossfade, queue/shuffle/repeat, session restore, sleep timer, media keys, spectrum FFT, tag read, tag write (FLAC Vorbis, ID3v2.4, MP4) | `AVAudioEngine`/`AVAudioFile` → `GaplessPlaybackEngine` + decoders + `AudioOutputBackend`; `vDSP` → **G21 FFT**; `AVMetadata*` → `AudioMetadataParser`; writer → **G22**; `MPRemoteCommandCenter`/`MPNowPlayingInfoCenter` → `Platform.mediaControls` |
 | Models | `Models/LibraryStore` 923, `LibraryScanner` 523, `ListenHistory` 229, `LyricsFinder` 233, `ArtworkStore` 129, `MetadataSaver` 81, `LyricsStore` 86 | Library load/save (coalesced), import, FSEvents watching, artwork cache, history tracker (Phase 2 for the sealed log) | `Combine`/`@Published` (109) → `@Observable`; `FileManager` → `Platform.files` (**G24**); FSEvents → **G28**; `CGImageSource/Destination` → **G23** |
 | Core | `Core/*` 23 files 6,214 | Models, rules, settings/customize/EQ data, profile stats, lyrics parse, icon tables; `CInterface` 609 + `CoreChecks` 523 | Foundation only: see §2.2. `CInterface` is not needed (no Qt): drop it |
-| Downloads (Phase 1 UI on fake, network Phase 2) | `Views/Downloads/*` 5,581: `SearchPage` 1613, `DownloadsView` 1420, `SoulseekOverview` 697, `SearchSyntax` 555, `MessagesPage` 442, `SoulseekSetupView` 460, `LogConsole` 394; `Soulseek/*` 2,969 | Setup wizard, search with typed syntax/autocomplete, results, transfers, browse, messages, sharing, network, log console, legal window | `.popover` → `.polymerPopover`; `TimelineView` → **G10**; `SecureField` → **G8**; `NWConnection` etc. → Phase 2 |
 
 ---
 
@@ -85,11 +83,8 @@ construct maps to; **bold** = missing in Polymer (see §3 for the gap).
 | UniformTypeIdentifiers (8) | file type filters | `FileTypeFilter` (extensions) | 1 |
 | Combine (AppSession, LibraryStore, ListenHistory) | `@Published`, sinks | `@Observable` + `.onChange` | 1 |
 | CryptoKit (ArtworkStore SHA256 names; ListenHistory/ListenLog P256, ChaChaPoly) | cover file names; sealed history | SHA-256 for new cover names: **G26**; history: PolymerCrypto | 1 (hash) / 2 |
-| Security (SoulseekStore Keychain; ListenHistory Keychain + Secure Enclave) | secrets | secure storage service (PolymerPlatform, per OS) | 2 |
-| Network (SlskClient, SoulseekStore, FakeSlskNetwork) | TCP, listener, DoT resolver | PolymerNet sockets | 2 |
-| Compression (SlskWire) | zlib for shared-file lists | PolymerBase inflate/deflate (exists) | 2 |
+| Security (ListenHistory Keychain + Secure Enclave) | secrets | secure storage service (PolymerPlatform, per OS) | 2 |
 | `URLSession` (MetadataLookup, OnlineMetadata): itunes.apple.com, musicbrainz.org, coverartarchive.org, api.deezer.com, lrclib.net, api.lyrics.ovh | online covers/lyrics/tags | PolymerNet HTTPClient + TLS | 2 |
-| RavenTunnelC + Go `RavenTunnel/` (wireguard-go c-archive, SOCKS5 on loopback) | WireGuard route | owner decision (§6) | 2 |
 
 ### 2.2 Foundation (45 files; Core and app)
 
@@ -98,7 +93,7 @@ construct maps to; **bold** = missing in Polymer (see §3 for the gap).
 | `JSONEncoder/JSONDecoder` + `Codable` (49 refs; Core: CInterface, ListenLog, Persistence, EqualizerData, SkinRules, LibraryRules; app 10 files), `JSONSerialization` (lenient merge in `Persistence.swift`) | stdlib `Codable` stays; **G29** `JSONEncoder/JSONDecoder` over `PolymerBase.JSON` (lenient merge works on `JSON` values directly) |
 | `UUID` (12 Core files, 79 refs) | **G30** `UUID` in PolymerBase (parse/format uppercase, v4 from `SystemRandomNumberGenerator`, stdlib) |
 | `Date`, `Calendar` (ProfileStats, ListenLog), `DateFormatter` (ProfileStats + 6 view files), `ISO8601` (1) | **G30** `Date` (seconds since 2001-01-01, as Foundation), civil calendar maths, local UTC offset from **G32 clock**, a small `format` set (no ICU; app is English only) |
-| `NumberFormatter` (ProfileStats, DownloadsView), `ByteCountFormatter` (3), `String(format:)` (Core 4 files) | **G30** `Format.decimal(_:places:)`, grouping, bytes, durations |
+| `NumberFormatter` (ProfileStats), `ByteCountFormatter` (3), `String(format:)` (Core 4 files) | **G30** `Format.decimal(_:places:)`, grouping, bytes, durations |
 | `NSRegularExpression` (Lyrics, Duplicates, ThemeGenerator, MetadataTools) | Swift `Regex` (stdlib `_StringProcessing`, macOS 13+, Windows toolchain) |
 | `localizedStandardCompare` / `folding(.caseInsensitive, .diacriticInsensitive)` (Core 6 files: Track, LibraryRules, LibraryRow, Duplicates, MetadataTools, SmartPlaylist) | **G30** `Collation` (natural numeric order, case + diacritic folding via a Unicode decomposition table). Track-table order must equal Finder order: check against fixtures |
 | `components(separatedBy:)`, `trimmingCharacters`, `replacingOccurrences`, `range(of:)`, `CharacterSet` (Core 8 files) | stdlib `split`, `Regex`, small string helpers in I2SCore |
@@ -123,7 +118,7 @@ module the code belongs in. Each gap lands with a `polymer check` case.
 | G1 | `Table`: virtualized rows over indices, column set/order/width (drag resize, reorder), header click sort with indicator, group headers, striping, row selection (click, ⇧ range, ⌘ toggle), keyboard (arrows, ⇧arrows, Return, type-select), double-click action, drag rows out, drop between rows | TrackTable, Downloads results, Metadata page, Library window | 1,500 | PolymerDesign (on `LazyVStack`) |
 | G2 | Menus: `Menu { }` button, nested submenus, checkmarks, disabled, shortcut hints, keyboard nav + type-select, popup that may leave the window (own top-level popup window), `Picker` as menu; `contextMenu` from `CommandRegistry` items with submenus | AppMenu 636, every page's right-click menus, Settings | 700 + 150/OS | PolymerDesign + PolymerPlatform (popup window) |
 | G3 | `.sheet` (modal overlay, square frame, dim, focus trap, Esc/Return), `.alert`-style confirm (`AppDialog`) | 19 sheet uses (10 files) | 300 | PolymerDesign |
-| G4 | Multiple windows: `Window(id:)` scenes, `@Environment(\.openWindow)`, per-window config (min size, borderless, child glass, always on top for mini player), close/focus/resize events, saved frames | Settings, Library, Equalizer, Downloads, Legal, Mini Player | 600 + 250/OS | PolymerApp + PolymerPlatform |
+| G4 | Multiple windows: `Window(id:)` scenes, `@Environment(\.openWindow)`, per-window config (min size, borderless, child glass, always on top for mini player), close/focus/resize events, saved frames | Settings, Library, Equalizer, Mini Player | 600 + 250/OS | PolymerApp + PolymerPlatform |
 | G5 | Window chrome: borderless window, drag region (`.windowDragArea()`), app-drawn minimize/zoom/close actions, resize edges, Windows snap layouts, double-click title to zoom | WindowChrome 480 | 200 + 200/OS | PolymerPlatform `WindowSession` + PolymerApp |
 | G6 | In-app drag and drop: `.draggable(payload)`, `.dropDestination(for:)` typed, drop indicator, list reorder; drag preview | tracks → playlists, playlist reorder, pane moves, EQ preset files | 500 | PolymerUI |
 | G7 | Slider styles: thin line thickening on hover, knob on hover/always, vertical, custom track drawing | PlayerBar, Settings, Mini, EQ | 120 | PolymerDesign (`PolymerSlider`) |
@@ -174,8 +169,8 @@ Sources/I2SCore/              port of Core/ (no UI) + Models + Audio logic
 Sources/I2S/App/              @main struct I2S: PolymerApplication, commands, windows, screens
 Sources/I2S/Chrome/  Sidebar/  Library/  PlayerBar/  NowPlaying/  MiniPlayer/
 Sources/I2S/Lyrics/  Equalizer/  Palette/  StatusBar/  Settings/  Customize/
-Sources/I2S/Controls/  Theme/  Downloads/
-Sources/I2S/Fixtures/         scratch library + fake Soulseek (from DebugHooks/FakeSlskNetwork)
+Sources/I2S/Controls/  Theme/
+Sources/I2S/Fixtures/         scratch library (from DebugHooks)
 Resources/Fonts/              copied from meimei Assets/Fonts (with Licenses/)
 Tests/Reference/              the 90 Reference/ PNGs + per-screen masks
 ```
@@ -214,7 +209,7 @@ above it (and the P-* packages named).
 | 1 | **D. Playback** | `I2SCore/Playback/` (PlayerController 466, AudioEngine 494 → Polymer engine, Equalizer 267, Spectrum 223, listen tracker logic from ListenHistory 229 without the seal) | B, P-audio, P-files | gapless null test over two fixture tracks, crossfade curve, shuffle/repeat/session round trip, EQ response = `EqualizerResponse.gain`, media command → transport |
 | 1 | **E. Theme + skin + fonts** | `Theme/` (Theme 311, AlbumTheme 266, Typography 242, AppSettings 130, ThemeCatalog 55) | B, P-text | font registry loads 30 faces + symbols; skin RGBA equals Core `SkinRules` for all 15 themes; cover accent equals Mac on fixture covers |
 | 2 | **F. Controls + Customize plumbing** | `Controls/` (GlassControls, AppMenu, TransportButton, MinimalSlider, ArtworkView, FontMenu, CustomColorPicker, SpectrumView) + `Customize/CustomizeModifiers` + `CustomizeStore` | E, P-design, P-ui | `buttons-*.png`, `menu-menu.png`, `icons-icons.png` |
-| 3 | **G. Main window shell** | `Chrome/` (MainWindowView, WindowChrome, Glass, PaneLayouts, AppDialog), `StatusBar/` | F, P-windows | `main-empty`, `main-default`, `main-solid`, `main-artbackdrop`, `downloads-window-buttons*` |
+| 3 | **G. Main window shell** | `Chrome/` (MainWindowView, WindowChrome, Glass, PaneLayouts, AppDialog), `StatusBar/` | F, P-windows | `main-empty`, `main-default`, `main-solid`, `main-artbackdrop`, `window-buttons*` |
 | 4 | **H. Track table + library header** | `Library/TrackTableView`, `LibraryHeaderView`, `LibraryChrome`, `AlbumDetailView` | G, C | `main-playing`, `main-liked`, `main-album`, `menu-menu` |
 | 4 | **I. Pages** | `Library/LibraryPages`, `ProfilePage`, `ArtistGridView`, `PageParts` | G, C | `main-albums(-wide)`, `main-artists(-wide)`, `main-artist`, `main-profile(-wide)` (profile from fixture listens) |
 | 4 | **J. Sidebar + rails** | `Sidebar/`, `Library/CollectionRailView` | G, C | sidebar/rail regions of `main-default`; `sheets-sheet-new-playlist`, `-edit-smart-playlist` |
@@ -225,7 +220,6 @@ above it (and the P-* packages named).
 | 5 | **O. Customize editor** | `Customize/CustomizeInspector`, `CustomizeOverlay`, `PaneResize` | H–N | `main-customize*` (4 inspector tabs), `main-layout` |
 | 5 | **Q. Settings window** | `Settings/` (SettingsView, Components, Previews, IconSettings, ThemeGeneratorSheet) | H–N | `settings-*-1` (7 pages), `sheets-sheet-theme-generator`, `icons-icons` |
 | 5 | **R. Library window + metadata** | `Library/LibraryManagerView`, `MetadataPage`, `MetadataSheets`, `MetadataEditorView`, `DuplicateReviewView` (online parts stubbed: Phase 2) | H, C, P-audio (writer) | `library-window-*` (11), `sheets-sheet-get-info`, `sheets-sheet-duplicates`; tag write round trip keeps unknown frames |
-| 5 | **S. Downloads UI on fake network** | `Downloads/` + `Fixtures/FakeSlskNetwork` + SearchSyntax (pure logic) | G, F | the 31 `downloads-*` images, `window-downloads-1`, `downloads-settings-sources` |
 
 The heavy pieces are G1 Table (H), G35 Customize (F/O) and G4 windows (G);
 start them first.
@@ -236,7 +230,7 @@ start them first.
    --headless-render out.png`. States are the DebugHooks names: settings:
    <page>, window:<name>, sheets, menu, buttons, albums, artists, profile,
    customize, layout, lyrics, cover, solid, artbackdrop, npwide, library,
-   downloads, eqwindow, palette, icons, album, artist, liked. Sizes from
+   eqwindow, palette, icons, album, artist, liked. Sizes from
    handbook §9 at 2× (e.g. `main-*` 2480×1560 → 1240×780 pt).
 2. Compare: `polymer diff out.png Tests/Reference/<file>.png --mask
    <file>.mask.png`, then `polymer zoom` on regions over the limit.
@@ -271,7 +265,6 @@ then copy those files into `Tests/Fixtures/`.
 | Listening history | `…/MeimeiPlayer/History/listens.i2s` (+ `listens-unverifiable-<t>.i2s`); keys in Keychain service `i2s.history` (debug `i2s.history.debug`, dir `History-debug`), signing key in the Secure Enclave | "I2SH" v1 sealed log (`Core/ListenLog.swift` §header) — Phase 2 |
 | Lyrics | `<audio file stem>.lrc` beside the audio file, or embedded tags | text |
 | Settings | `UserDefaults` domain `com.meimei.player` (release, `~/Library/Preferences/com.meimei.player.plist`); debug builds `MeimeiPlayer` | binary plist; most values are JSON `Data` blobs |
-| Soulseek | key `com.meimei.player.soulseek.v1`; password Keychain service `i2s.soulseek`, account = user name | Phase 2 |
 | Windows (Qt port) | `%APPDATA%\MeimeiPlayer\defaults\<key>.json`, library/History/Artwork relative to the same support folder | same JSON |
 
 UserDefaults keys (all found by grep):
@@ -288,7 +281,6 @@ UserDefaults keys (all found by grep):
 | `com.meimei.player.savedColors.v1` | saved colours | CustomColorPicker |
 | `com.meimei.player.ignoredDuplicateKeys` | string array | LibraryStore |
 | `com.meimei.player.smartPlaylistsSeeded.v1`, `losslessBitDepthRepaired.v1`, `windowGlassMigration.v3`, `liquidGlassMigration.v1`, `neutralBackdropMigration.v2` | Bool one-time flags | keep their meaning: a set flag means "already done" |
-| `com.meimei.player.dev.soulseekFirstRunEveryLaunch` | dev flag | drop |
 
 ### 5.2 Rules for the new app
 
@@ -329,9 +321,7 @@ UserDefaults keys (all found by grep):
 
 | Item | Today | Plan |
 |---|---|---|
-| Soulseek client | `SlskClient` 1128 (`NWConnection`/`NWListener`, SOCKS5 RFC 1928/1929, DoT resolvers port 853), `SlskWire` 471 (zlib), `SoulseekStore` 1310 | PolymerNet sockets (+ listener) and a TLS client for DoT; wire + store logic into I2SCore; UI already ported (S) |
-| Raven tunnel | `RavenTunnel/` Go wireguard-go + netstack c-archive, 5 exports (`RavenTunnelStart/Stop/LastHandshake/Describe/Free`) | owner decision: Swift WireGuard (Noise IK, X25519, ChaCha20-Poly1305, BLAKE2s) + userspace TCP for SOCKS, or listed as allowed outside code (DESIGN §2) behind a Polymer interface. Can't be `import Polymer`-only otherwise |
 | Online metadata | `OnlineMetadata` 372, `MetadataLookup` 168, `LyricsFinder` 233 (iTunes, MusicBrainz, Cover Art Archive, Deezer, LRCLIB, lyrics.ovh) | PolymerNet HTTPClient + TLS; only on user request, as now |
 | Listening history seal | `Core/ListenLog` 568, `Models/ListenHistory` 229 | PolymerCrypto (ChaCha20-Poly1305, P-256 ECDSA, SHA-256) + secure storage service (Keychain/Secure Enclave, DPAPI/TPM) |
-| Secrets | Keychain `i2s.history`, `i2s.soulseek` | secure storage service in PolymerPlatform |
+| Secrets | Keychain `i2s.history` | secure storage service in PolymerPlatform |
 | Formats not played today | wv, ape, dsf, wma, ogg, opus | decoders being added by other agents; enable in `audioExtensions` once checked |

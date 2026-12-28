@@ -11,7 +11,6 @@ enum SettingsScreens {
                              defaultSize: SettingsView.size) {
                 let m = models()
                 m.ui.settingsSection = section
-                m.ui.soulseekPrompted = section == .sources
                 return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
             }
         }
@@ -92,7 +91,7 @@ enum SettingsSelfTests {
         let tree = tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, SettingsView.size)
         // Each page: a known row is on screen after clicking its rail row.
         let marks: [(SettingsSection, String)] = [(.equalizer, "settings-signal-path"),
-            (.behavior, "settings-play-on-single-click"), (.sources, "settings-soulseek-notice")]
+            (.behavior, "settings-play-on-single-click")]
         p.expect(Set(marks.map(\.0)) == Set(SettingsSection.allCases), "a page is not checked")
         for (section, id) in marks {
             p.expect(tree.click(id: "settings-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")
@@ -259,7 +258,7 @@ enum SettingsSelfTests {
         model.synchronous = true
         model.prepare(library)
         let player = Player(library: library, outputEnabled: false), browser = Browser(library: library)
-        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 14, "empty query rows (with Downloads)")
+        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 13, "empty query rows")
         model.query = "equal"
         let rows = CommandPaletteView.items(model, player: player, browser: browser) { _ in }
         p.expect(rows.map(\.title) == ["Equalizer"], "\"equal\" rows: \(rows.map(\.title))")
@@ -295,7 +294,7 @@ enum SettingsSelfTests {
         _ = registry.execute(AppUI.paletteCommand)
         tree.update()
         p.expect(ui.paletteOpen && tree.point(ofID: "palette-field") != nil, "⌘K did not open the palette")
-        p.expect(tree.point(ofText: "14 results") != nil, "footer does not say 14 results (13 plus the Downloads command)")
+        p.expect(tree.point(ofText: "13 results") != nil, "footer does not say 13 results")
         // Typing: only the palette re-evaluates.
         tree.bodyLog = []
         for c in "echo 2" { _ = tree.key(c == " " ? "space" : String(c)) }
