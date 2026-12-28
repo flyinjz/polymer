@@ -103,56 +103,7 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
 extension AppTheme {
     /// Starting points for the theme creator. The first is the design.
     static let presets: [AppTheme] = {
-        var graphite = AppTheme()
-        graphite.name = "Graphite"
-        graphite.accentMode = .fixed
-        graphite.backdrop = .solid
-        graphite.colors.background = ThemeColor(0x111111)
-        graphite.colors.accent = ThemeColor(0xD8D8D8)
-        graphite.colors.accentText = ThemeColor(0x111111)
-        graphite.colors.line = ThemeColor(0x303030)
-
-        var midnight = AppTheme()
-        midnight.name = "Midnight"
-        midnight.accentMode = .fixed
-        midnight.colors.background = ThemeColor(0x070B14)
-        midnight.colors.surface = ThemeColor(0x0E1422)
-        midnight.colors.surfaceElevated = ThemeColor(0x131A2B)
-        midnight.colors.accent = ThemeColor(0x4F7CFF)
-        midnight.colors.line = ThemeColor(0x1F2840)
-        midnight.colors.tick = ThemeColor(0x6F7FA8)
-        midnight.colors.textSecondary = ThemeColor(0x8C96AD)
-        midnight.glass.coverTint = 0.12
-
-        var ember = AppTheme()
-        ember.name = "Ember"
-        ember.accentMode = .fixed
-        ember.colors.background = ThemeColor(0x0E0A08)
-        ember.colors.accent = ThemeColor(0xE5793A)
-        ember.colors.line = ThemeColor(0x2E241E)
-        ember.colors.tick = ThemeColor(0x9A8676)
-        ember.colors.textPrimary = ThemeColor(0xEFE6DE)
-        ember.glass.coverTint = 0.08
-
-        var glass = AppTheme()
-        glass.name = "Clear Glass"
-        glass.glass.panelOpacity = 0.32
-        glass.glass.contentOpacity = 0.42
-        glass.glass.backdropBlur = 10
-        glass.glass.backdropVeil = 0.3
-        glass.glass.coverTint = 0.18
-
-        var mono = AppTheme()
-        mono.name = "Monochrome"
-        mono.accentMode = .fixed
-        mono.backdrop = .solid
-        mono.colors.background = ThemeColor(0x000000)
-        mono.colors.accent = ThemeColor(0xFFFFFF)
-        mono.colors.accentText = ThemeColor(0x000000)
-        mono.colors.tick = ThemeColor(0xFFFFFF)
-        mono.glass.topHighlight = 0
-
-        // The looks below also change shape, type and controls (`LookStyle`), each its own way.
+        // Each look also changes shape, type and controls (`LookStyle`), each its own way.
 
         // Tonal: borderless rounded surfaces in the cover's own hue, filled controls.
         var tonal = AppTheme()
@@ -264,7 +215,7 @@ extension AppTheme {
             $0.typeface = .geist; $0.gap = 8; $0.sliderStyle = .knob; $0.accentProgress = true
             $0.windowControlStyle = .filled; $0.windowControlShape = .rounded
         }
-        return [AppTheme(), graphite, midnight, ember, glass, mono, tonal, text, pebble, noir, wine].map { look in
+        return [AppTheme(), tonal, text, pebble, noir, wine].map { look in
             var look = look
             if look.style == nil { look.style = LookStyle() }
             return look

@@ -256,19 +256,19 @@ enum StudioSelfTests {
         p.expect(m.theme.colors.accent.hex == 0x4F7CFF, "redo gives \(m.theme.colors.accent)")
 
         // Presets, save, duplicate, rename, delete.
-        m.apply(AppTheme.presets[2])
-        p.expect(m.theme.name == "Midnight" && m.theme.accentMode == .fixed, "preset not applied: \(m.theme.name)")
+        m.apply(AppTheme.presets[4])
+        p.expect(m.theme.name == "Noir" && m.theme.accentMode == .fixed, "preset not applied: \(m.theme.name)")
         m.edit { $0.radius = 4 }
         m.saveCurrent()
-        p.expect(m.saved.map(\.name) == ["Midnight"] && m.saved[0].radius == 4, "save gives \(m.saved.map(\.name))")
+        p.expect(m.saved.map(\.name) == ["Noir"] && m.saved[0].radius == 4, "save gives \(m.saved.map(\.name))")
         m.duplicateCurrent()
-        p.expect(m.theme.name == "Midnight copy" && m.saved.map(\.name) == ["Midnight", "Midnight copy"], "duplicate gives \(m.saved.map(\.name))")
+        p.expect(m.theme.name == "Noir copy" && m.saved.map(\.name) == ["Noir", "Noir copy"], "duplicate gives \(m.saved.map(\.name))")
         m.renameCurrent("Night")
-        p.expect(m.theme.name == "Night" && m.saved.map(\.name) == ["Midnight", "Night"], "rename gives \(m.saved.map(\.name))")
-        m.renameCurrent("Midnight")
-        p.expect(m.theme.name == "Midnight 2", "renaming onto a taken name gives \(m.theme.name)")
-        m.deleteSaved("Midnight 2")
-        p.expect(m.saved.map(\.name) == ["Midnight"], "delete gives \(m.saved.map(\.name))")
+        p.expect(m.theme.name == "Night" && m.saved.map(\.name) == ["Noir", "Night"], "rename gives \(m.saved.map(\.name))")
+        m.renameCurrent("Noir")
+        p.expect(m.theme.name == "Noir 2", "renaming onto a taken name gives \(m.theme.name)")
+        m.deleteSaved("Noir 2")
+        p.expect(m.saved.map(\.name) == ["Noir"], "delete gives \(m.saved.map(\.name))")
 
         // A look brings its type, spacing and controls; one undo takes everything back.
         let styles = CustomizeStore(), settings = AppSettings(), looks = ThemeManager(theme: AppTheme())
@@ -392,11 +392,11 @@ extension CustomizeScreens {
         screens.register(name: "studio-search", description: "Studio: searching \"title\"", defaultSize: size) {
             window(store(.style, search: "title"))
         }
-        screens.register(name: "studio-theme", description: "Studio, Looks tab: the Midnight preset over the playing cover", defaultSize: size) {
-            window(store(.looks), theme: AppTheme.presets[2], playing: true)
-        }
-        screens.register(name: "studio-theme-glass", description: "Studio, Looks tab: the Clear Glass preset, cover tint, playing", defaultSize: size) {
+        screens.register(name: "studio-theme", description: "Studio, Looks tab: the Noir look over the playing cover", defaultSize: size) {
             window(store(.looks), theme: AppTheme.presets[4], playing: true)
+        }
+        screens.register(name: "studio-theme-glass", description: "Studio, Looks tab: the Pebble look (glass), cover tint, playing", defaultSize: size) {
+            window(store(.looks), theme: AppTheme.presets[3], playing: true)
         }
         screens.register(name: "studio-window", description: "Studio, Style tab: the dials", defaultSize: size) {
             window(store(.style))

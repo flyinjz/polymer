@@ -540,3 +540,8 @@ part of the usability request and is easy to undo.
 A frame with both a minimum and a maximum now shrinks to its minimum when space is short, as in
 SwiftUI. It used to stop at its content's size, so the library pane was laid out wider than the window
 gave it and its toolbar never switched to icons. Without a minimum, content size is still the floor.
+
+The earlier alternates (Graphite, Midnight, Ember, Clear Glass, Monochrome) are removed at the owner's
+request: they only changed colours and glass on the default. The default itself (`AppTheme()`, "i2s") stays: it is the
+design, what each dial resets to and what a theme file falls back to. A theme file stores the whole
+theme, so someone already using a removed look keeps it until they pick another.

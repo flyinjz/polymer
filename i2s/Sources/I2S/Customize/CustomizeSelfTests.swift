@@ -408,7 +408,7 @@ enum CustomizeSelfTests {
             if let f = tree.frame(ofID: id) { p.expect(f.maxX <= panel.minX, "\(id) at \(f) lies under the panel \(panel)") }
         }
         // Looks: a tile applies the whole theme and is marked.
-        p.expect(tree.click(id: "look-graphite") && themes.theme.name == "Graphite", "the Graphite tile gives \(themes.theme.name)")
+        p.expect(tree.click(id: "look-noir") && themes.theme.name == "Noir", "the Noir tile gives \(themes.theme.name)")
         p.expect(tree.click(id: "look-i2s") && themes.theme.sameTheme(as: AppTheme()), "the i2s tile does not restore the design")
         // Colour: a fixed accent, then the cover again.
         p.expect(tree.click(id: "tab-style"), "no Style tab")

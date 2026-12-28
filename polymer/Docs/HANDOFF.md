@@ -13,7 +13,8 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
 - Not compiled since the changes of 2026-12-16 and later: the Mac backends. Never compiled: the Linux
   backend (`PolymerPlatformLinux/Linux.swift`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
-- 2026-12-28: five new looks, a tabbed Customize panel, softer Settings; see `DECISIONS.md`.
+- 2026-12-28: five new looks, a tabbed Customize panel, softer Settings; see `DECISIONS.md`. The
+  gallery is i2s (the default), Tonal, Plain Text, Pebble, Noir and Bordeaux; the earlier looks are gone.
 
 ## Layout and commands
 
@@ -63,15 +64,21 @@ Resizing (about 50 ms) is the slowest frame left. The perf limits are never loos
 
 ## Mac side
 
-For the next Mac session, in order:
+For the next Mac session, in order. A real Mac is needed only for this; other work stays on Windows.
 
-1. Build both packages and run every check and self-test. `MacWindow`, the shared performance work
-   and the merged files have not been compiled there since 2026-12-16. The `render.image` hashes
-   were pinned on Windows x86_64: if only a hash differs there, look for a last-bit rounding
-   difference before suspecting the decoder.
+1. `git pull --ff-only` on `main`, then build both packages and run every check
+   and self-test. `MacWindow`, the shared performance work and the merged files have not been
+   compiled there since 2026-12-16. The `render.image` hashes were pinned on Windows x86_64: if only
+   a hash differs there, look for a last-bit rounding difference before suspecting the decoder.
    `PolymerPlatformLinux/Linux.swift` (four files merged) has only been parsed, not compiled.
-2. Go through the Mac list under "Needs a person".
-3. Refresh the CoreText reference images only if a case is added
+   `Tools/check.sh` expects `.build/release/polymer` on the Mac; newer toolchains may put it elsewhere
+   (`swift build -c release --show-bin-path`).
+2. Render the screens (`--list-screens`, `--screen <name> --headless-render <png>`), above all
+   `main-preset-0` to `5` and `look-1` to `5`, which no Mac has drawn yet.
+3. `cd i2s && bash Tools/build_app.sh release` makes `i2s/dist/i2s.app`. The owner opens it and goes
+   through the Mac list under "Needs a person"; agents stay headless.
+4. Record `I2S --self-test perf` on the Mac as its own table; do not compare it with Windows.
+5. Refresh the CoreText reference images only if a case is added
    (`Tools/Reference/coretext_reference.swift`).
 
 ## Open questions and debts
@@ -95,8 +102,14 @@ For the next Mac session, in order:
 ## Next
 
 1. The Mac session above.
-2. The Windows gaps: `FileWatcher` and `Workspace` first.
-3. The look items, then phase 2 when the owner asks (`I2S_PORT.md` §6).
+2. The Windows gaps: `FileWatcher` and `Workspace` first (the library should update by itself), then
+   the media overlay (SMTC) and work that pauses during a live resize.
+3. Resize speed, the slowest frame left, and the cost of the rounded looks (Tonal, Pebble), which has
+   not been measured.
+4. A light look, after a pass over the views that assume light text on dark.
+5. The screen-by-screen comparison with `meimei`, then the other look items above.
+6. Decide the `app.purity` question above.
+7. Phase 2 when the owner asks (`I2S_PORT.md` §6).
 
 ## Map of the docs
 

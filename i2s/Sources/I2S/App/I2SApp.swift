@@ -129,8 +129,8 @@ struct I2S: PolymerApplication {
                 return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: preset)
             }
         }
-        // Every other surface in each look that is not the default family: a look must hold everywhere.
-        for (k, look) in AppTheme.presets.enumerated().dropFirst(6) {
+        // Every other surface in each look but the default: a look must hold everywhere.
+        for (k, look) in AppTheme.presets.enumerated().dropFirst() {
             func themed(_ content: @escaping (CustomizeStore, ThemeManager, Player) -> some View) -> some View {
                 let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
                 let player = Player.preview(library: library, current: 0, position: 2, playing: true)
@@ -162,10 +162,10 @@ struct I2S: PolymerApplication {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
         }
-        screens.register(name: "main-bright-cover", description: "As main-playing: Clear Glass over a near-white cover", defaultSize: size) {
+        screens.register(name: "main-bright-cover", description: "As main-playing: Pebble (glass) over a near-white cover", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true),
-                          theme: AppTheme.presets[4], cover: { _ in BackdropArtwork.brightFixtureCover() })
+                          theme: AppTheme.presets[3], cover: { _ in BackdropArtwork.brightFixtureCover() })
         }
         screens.register(name: "main-solid",description: "As main-playing with the solid backdrop", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
