@@ -966,3 +966,11 @@ Measured with `I2S --self-test perf` on Linux (heap high-water mark; millisecond
 Idle and playback frames got cheaper because keeping the backdrop compared and copied the leading items on every frame,
 damage or not. Scrolling over the cover now draws the cover, its dim and the rows again instead of copying a kept
 backdrop; winning that back without a whole-window buffer is the next step.
+
+## 2026-12-28: Customize's title strip is skipped when it shows the same
+
+Scaling one part ran 51 view bodies (the limit is 50, `customize-perf`): every edit runs `LookPanel`'s body, since it
+reads the store, and that rebuilt the title strip (the window drag area, back, undo, redo and Done, each with its
+tooltip). The strip is its own `Equatable` view now (`LookPanelHeader`) that takes what it shows (a part selected, undo
+and redo available) as values and reads the store only in its actions, so it is skipped while those stay the same: 45
+bodies. Every i2s self-test passes and the screens are unchanged.

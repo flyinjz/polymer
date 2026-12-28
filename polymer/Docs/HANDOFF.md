@@ -20,8 +20,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   three actor-isolation lines adapted in a scratch copy only). 82 i2s self-tests pass in debug. No window or audio was tried.
 - The overview, settings, About, icon and typeface work of 2026-12-28 was built only on Linux: build and check it on Windows and macOS.
 - iOS (2026-12-28): an iOS backend and i2s phone screens, built and run in the Simulator by GitHub, never on a phone (`IOS.md`).
-- 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
-- 2026-12-28: frames are drawn in 32-row float strips into the kept 8-bit frame: peak memory 235 to 65 MB (`DECISIONS.md`).
+- 2026-12-27: performance pass and file consolidation; 2026-12-28: frames drawn in 32-row float strips, peak memory 235 to 65 MB (`DECISIONS.md`).
 - 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that
   holds everything about how the app looks, animations included. Every theme and flavor has a light side.
   A crash in the playback engine is fixed. See the last entries of `DECISIONS.md`.

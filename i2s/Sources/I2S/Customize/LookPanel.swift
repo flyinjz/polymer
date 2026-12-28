@@ -27,7 +27,7 @@ struct LookPanel: View {
         let ui = InspectorUI(fonts: fonts, theme: theme)
         let c = theme.colors
         VStack(spacing: 0) {
-            header(ui)
+            LookPanelHeader(store: store, ui: ui, hasPart: store.primary != nil, canUndo: store.canUndoAll, canRedo: store.canRedoAll)
             ui.hairline.frame(height: 1)
             HStack(spacing: 0) {
                 PanelRail(store: store, ui: ui)
@@ -60,53 +60,6 @@ struct LookPanel: View {
         .accessibilityIdentifier("look-panel")
     }
 
-    private func header(_ ui: InspectorUI) -> some View {
-        let c = theme.colors
-        return ZStack {
-            WindowDragArea { Color(white: 0, opacity: 0.0001).frame(maxWidth: .infinity, maxHeight: .infinity) }
-            HStack(spacing: 2) {
-                if store.primary != nil {
-                    HStack(spacing: 2) {
-                        Text(TweakIcon.chevronLeft).font(ui.icon)
-                        Text("Customize").font(ui.text)
-                    }
-                    .foregroundStyle(c.textSecondary)
-                    .frame(width: 96, height: 24, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.engine.clearSelection() }
-                    .help("Back to everything (esc)")
-                    .accessibilityIdentifier("look-back")
-                } else {
-                    Text("Customize").font(Font(Fonts.face("IBMPlexSans-Bold.otf"), size: 13, fallbacks: Fonts.fallbacks))
-                        .foregroundStyle(c.textPrimary)
-                        .accessibilityIdentifier("look-title")
-                }
-                Spacer(minLength: 0)
-                square(ui, TweakIcon.undo, "Undo (⌘Z)", enabled: store.canUndoAll, id: "customize-undo") { store.undoAll() }
-                square(ui, TweakIcon.redo, "Redo (⇧⌘Z)", enabled: store.canRedoAll, id: "customize-redo") { store.redoAll() }
-                Button { store.isCustomizing = false } label: {
-                    Text("Done").font(ui.text).foregroundStyle(c.accentText)
-                        .frame(width: 58, height: 24).box(c.accent)
-                }
-                .help("Finish customizing (esc)")
-                .padding(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 0))
-                .accessibilityIdentifier("customize-done")
-            }
-            .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 0, trailing: InspectorUI.inset))
-        }
-        .frame(height: Self.headerHeight - 1)
-    }
-
-    private func square(_ ui: InspectorUI, _ glyph: String, _ help: String, enabled: Bool, id: String,
-                        _ action: @escaping @MainActor () -> Void) -> some View {
-        Button(action: action) {
-            Text(glyph).font(ui.icon).foregroundStyle(enabled ? theme.colors.textSecondary : theme.colors.textMuted.opacity(0.45))
-                .frame(width: 26, height: 24)
-        }
-        .disabled(!enabled)
-        .help(help)
-        .accessibilityIdentifier(id)
-    }
 }
 
 // MARK: - Sections
@@ -760,4 +713,67 @@ enum PanelFillChoice: CaseIterable {
 extension String {
     /// Lowercased with spaces as hyphens, for accessibility identifiers ("Window buttons" -> "window-buttons").
     var idSlug: String { String(lowercased().map { $0 == " " ? "-" : $0 }) }
+}
+
+/// The panel's title strip, apart from the panel so an edit, which runs the panel's body (it reads the
+/// store), rebuilds the strip's buttons only when what they show changes. It reads nothing of the store
+/// in its body, only in its actions, so it is skipped while its values stay equal.
+private struct LookPanelHeader: View, Equatable {
+    let store: CustomizeStore
+    let ui: InspectorUI
+    let hasPart: Bool
+    let canUndo: Bool
+    let canRedo: Bool
+
+    nonisolated static func == (a: LookPanelHeader, b: LookPanelHeader) -> Bool {
+        a.store === b.store && a.ui == b.ui && a.hasPart == b.hasPart && a.canUndo == b.canUndo && a.canRedo == b.canRedo
+    }
+
+    var body: some View {
+        let c = ui.theme.colors
+        return ZStack {
+            WindowDragArea { Color(white: 0, opacity: 0.0001).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            HStack(spacing: 2) {
+                if hasPart {
+                    HStack(spacing: 2) {
+                        Text(TweakIcon.chevronLeft).font(ui.icon)
+                        Text("Customize").font(ui.text)
+                    }
+                    .foregroundStyle(c.textSecondary)
+                    .frame(width: 96, height: 24, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.engine.clearSelection() }
+                    .help("Back to everything (esc)")
+                    .accessibilityIdentifier("look-back")
+                } else {
+                    Text("Customize").font(Font(Fonts.face("IBMPlexSans-Bold.otf"), size: 13, fallbacks: Fonts.fallbacks))
+                        .foregroundStyle(c.textPrimary)
+                        .accessibilityIdentifier("look-title")
+                }
+                Spacer(minLength: 0)
+                square(ui, TweakIcon.undo, "Undo (⌘Z)", enabled: canUndo, id: "customize-undo") { store.undoAll() }
+                square(ui, TweakIcon.redo, "Redo (⇧⌘Z)", enabled: canRedo, id: "customize-redo") { store.redoAll() }
+                Button { store.isCustomizing = false } label: {
+                    Text("Done").font(ui.text).foregroundStyle(c.accentText)
+                        .frame(width: 58, height: 24).box(c.accent)
+                }
+                .help("Finish customizing (esc)")
+                .padding(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 0))
+                .accessibilityIdentifier("customize-done")
+            }
+            .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 0, trailing: InspectorUI.inset))
+        }
+        .frame(height: LookPanel.headerHeight - 1)
+    }
+
+    private func square(_ ui: InspectorUI, _ glyph: String, _ help: String, enabled: Bool, id: String,
+                        _ action: @escaping @MainActor () -> Void) -> some View {
+        Button(action: action) {
+            Text(glyph).font(ui.icon).foregroundStyle(enabled ? ui.theme.colors.textSecondary : ui.theme.colors.textMuted.opacity(0.45))
+                .frame(width: 26, height: 24)
+        }
+        .disabled(!enabled)
+        .help(help)
+        .accessibilityIdentifier(id)
+    }
 }
