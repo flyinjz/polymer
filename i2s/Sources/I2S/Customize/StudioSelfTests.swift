@@ -353,6 +353,7 @@ enum StudioSelfTests {
         p.expect(tree.click(text: "Save as New Theme") && themes.saved.count == 1, "Save as New Theme does not add the theme: \(themes.saved.map(\.name))")
         tree.dismissAllContextMenus()
         tree.update()
+        LookSelfTests.reveal(tree, "look-i2s-copy", height: 780)
         p.expect(tree.point(ofID: "look-i2s-copy") != nil, "the saved look has no tile")
         return p.list
     }

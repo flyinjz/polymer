@@ -64,6 +64,18 @@ enum LookSelfTests {
         return p.list
     }
 
+    /// Scrolls the Customize panel until the element `id` is in the window (`height` points tall). The panel builds only
+    /// what shows, and with nine themes the flavors and the saved looks start below the fold.
+    @MainActor static func reveal(_ tree: ViewTree, _ id: String, height: Double) {
+        for _ in 0..<30 {
+            let f = tree.frame(ofID: id)
+            if let f, f.minY >= 60, f.maxY <= height - 10 { return }
+            guard let x = (f ?? tree.frame(ofID: "look-i2s") ?? tree.frame(ofID: "appearance-light"))?.midX else { return }
+            _ = tree.scroll(at: Point(x: x, y: height / 2), dy: f.map { $0.minY < 60 ? -90 : 90 } ?? 90)
+            tree.update()
+        }
+    }
+
     @MainActor static func light(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
         // Colours of one's own turn over and come back.
@@ -72,7 +84,9 @@ enum LookSelfTests {
         let turned = own.lit(true)
         p.expect(turned.isLight && Flavor.of(turned) == nil && turned.colors.accent == own.colors.accent, "own colors do not turn over: \(turned.colors.background)")
         p.expect(AppTheme.luma(turned.colors.background.color.turnedOver()) < 0.2 && !turned.lit(false).isLight, "own colors do not turn back")
-        for preset in AppTheme.presets { p.expect(preset.lit(true).lit(false) == preset, "\(preset.name) light and back is another theme") }
+        for preset in AppTheme.presets {
+            p.expect(preset.lit(!preset.isLight).lit(preset.isLight) == preset, "\(preset.name) turned over and back is another theme")
+        }
         // The panel: Light recolors the window in one undo step; System follows the system.
         let store = CustomizeStore(), settings = AppSettings(), themes = ThemeManager(theme: AppTheme())
         let library = ScratchLibrary.musicLibrary(ScratchLibrary.library(songs: 40))
@@ -86,8 +100,10 @@ enum LookSelfTests {
         p.expect(tree.click(id: "appearance-light") && themes.theme.isLight, "Light does nothing")
         tree.update()
         p.expect(tree.render(background: .black) != dark, "the light window looks the same")
+        reveal(tree, "flavor-forest", height: 780)
         p.expect(tree.click(id: "flavor-forest") && Flavor.of(themes.theme) == .forest && themes.theme.isLight, "a flavor leaves the light side")
         tree.update()
+        reveal(tree, "look-tonal", height: 780)
         p.expect(tree.click(id: "look-tonal") && themes.theme.name == "Tonal" && themes.theme.isLight, "a theme leaves the light side")
         store.undoAll(); store.undoAll()
         p.expect(themes.theme.isLight, "undo goes too far")
@@ -100,6 +116,7 @@ enum LookSelfTests {
         system.set(SystemPreferences(colorScheme: .light))
         p.expect(!themes.theme.isLight, "follows the system without being asked")
         tree.update()
+        reveal(tree, "appearance-system", height: 780)
         p.expect(tree.click(id: "appearance-system") && themes.theme.isLight, "System does not take the system's appearance")
         system.set(SystemPreferences(reduceMotion: true, colorScheme: .dark))
         p.expect(!themes.theme.isLight && SystemLook.shared.reducesMotion(.full), "a change of the system's appearance is missed")

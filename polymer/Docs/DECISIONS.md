@@ -748,6 +748,14 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
   - Dot-matrix times take the secondary ink: dots cover less of their cell than strokes, so muted dots read as faint.
 - The earlier previews drew their own rough icons; the app's icons come from `I2SIcons.ttf` and were never missing.
   Previews now draw with that font, the real labels and the real sizes.
+- **Built and checked on Linux** (Swift 6.2.3, debug): i2s builds; the theme work passes `look-light`, `look-contrast`,
+  `customize-theme`, `customize-studio`, `theme-model`, `up-next` and `settings-pages`, and 84 of the 88 self-tests run
+  pass (perf, player, eq-audible, play-crossfade and monkey 2 to 5 were not run). `customize-perf` fails by one body
+  (51 for 50 when scaling a part) at 2915890 too, before this work. A light preset turns over and back (the check no
+  longer assumes presets are dark); the checks scroll the Customize panel to tiles below the fold; a theme without album
+  grouping turns album grouping off (other groupings stay), so undo comes back exactly.
+- Fixture covers (`rec:`) are inked too under Ink covers, so headless screens show the look; screens' browsers follow
+  their settings, so a look's grouping shows.
 
 ## 2026-12-28: Frame pacing on Windows and faster clipped drawing (owner's request; not yet built or checked)
 

@@ -71,7 +71,8 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     var flipDigits = false
     var playerFormat = false
     var idleFade = 0.0
-    // Lists: true groups the table by album; false leaves the grouping as the user set it.
+    // Lists: true groups the table by album; false turns album grouping off and leaves the other groupings (artist,
+    // genre, year) as the user set them, so undo and a change of theme come back exactly.
     var groupByAlbum = false
     // Covers
     var coverInk = false
@@ -149,7 +150,7 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
         d.flipDigits = flipDigits
         d.playerFormat = playerFormat
         d.idleFade = idleFade
-        if groupByAlbum { d.groupBy = .album }
+        if groupByAlbum { d.groupBy = .album } else if d.groupBy == .album { d.groupBy = .none }
         d.coverInk = coverInk
         d.pageMotion = pageMotion
         d.lyricsHighlight = lyrics

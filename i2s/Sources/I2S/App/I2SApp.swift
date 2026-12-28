@@ -127,7 +127,10 @@ struct I2S: PolymerApplication {
             let themes = ThemeManager(theme: theme)
             if let cover { themes.coverSource = cover }
             themes.ingestNow(key: player.current?.coverKey ?? library.ambientCoverKey)
-            return MainWindow(player: player, browser: Browser(library: library), fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
+            // The browser follows the settings, as in the app: a look's grouping shows.
+            let browser = Browser(library: library)
+            browser.settings = settings
+            return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
         }
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
             window(ScratchLibrary.musicLibrary([]))

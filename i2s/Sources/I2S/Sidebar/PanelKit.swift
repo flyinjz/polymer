@@ -128,6 +128,28 @@ struct CoverArt: View {
         }
         .frame(width: size, height: size)
     }
+
+    /// The fixture square as pixels (its circle, no label), printed in two inks like `MusicLibrary.inked`; made once
+    /// for each size and pair of inks.
+    @MainActor static func inked(_ pixels: Int, light: UInt32, dark: UInt32) -> RenderImage {
+        let n = max(1, pixels), id = "\(n) \(light) \(dark)"
+        if let made = inkedFixtures[id] { return made }
+        var b = Bitmap(width: n, height: n, fill: (0x2C, 0x17, 0x37, 0xFF))
+        let cx = Double(n) * 0.505, cy = Double(n) * 0.511, r = Double(n) * 0.2
+        for y in 0..<n {
+            for x in 0..<n {
+                let dx = Double(x) + 0.5 - cx, dy = Double(y) + 0.5 - cy
+                guard dx * dx + dy * dy <= r * r else { continue }
+                let o = (y * n + x) * 4
+                b.pixels[o] = 0x56; b.pixels[o + 1] = 0x67; b.pixels[o + 2] = 0x39
+            }
+        }
+        let made = RenderImage(MusicLibrary.inked(b, light: light, dark: dark, cell: n >= 256 ? 2 : 1))
+        if inkedFixtures.count > 64 { inkedFixtures.removeAll() }
+        inkedFixtures[id] = made
+        return made
+    }
+    @MainActor private static var inkedFixtures: [String: RenderImage] = [:]
 }
 
 extension View {
@@ -184,7 +206,13 @@ struct CoverView: View, Equatable {
 
     @ViewBuilder private var cover: some View {
         if let key, key.hasPrefix("rec:") {
-            CoverArt(index: Int(key.dropFirst(4)) ?? 0, size: size, type: type)
+            if ink {
+                // The fixture square printed like any other cover, so screens show Ink covers as they look.
+                let inks = inkColors, px = pixels ?? Int(size * max(scale, 1))
+                Image(CoverArt.inked(px, light: inks.light, dark: inks.dark)).resizable().frame(width: size, height: size)
+            } else {
+                CoverArt(index: Int(key.dropFirst(4)) ?? 0, size: size, type: type)
+            }
         } else if let image {
             Image(image).resizable().frame(width: size, height: size)
         } else {
@@ -196,10 +224,14 @@ struct CoverView: View, Equatable {
         _ = library.coverVersion                    // redraw when a decode finishes
         let decode = self.pixels ?? Int(size * max(scale, 1))
         guard ink else { return library.cover(key, pixels: decode) }
-        // Ink covers: the accent and the background, the lighter one where the picture is bright.
+        let inks = inkColors
+        return library.inkCover(key, pixels: decode, light: inks.light, dark: inks.dark)
+    }
+
+    /// Ink covers: the accent and the background, the lighter one where the picture is bright.
+    private var inkColors: (light: UInt32, dark: UInt32) {
         let accent = theme.colors.accent, paper = theme.colors.background
         let accentLighter = AppTheme.luma(accent) > AppTheme.luma(paper)
-        return library.inkCover(key, pixels: decode, light: (accentLighter ? accent : paper).toHex(),
-                                dark: (accentLighter ? paper : accent).toHex())
+        return ((accentLighter ? accent : paper).toHex(), (accentLighter ? paper : accent).toHex())
     }
 }
