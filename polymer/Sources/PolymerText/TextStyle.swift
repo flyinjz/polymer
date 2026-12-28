@@ -54,7 +54,7 @@ extension FontFace {
     /// Width every digit takes for tabular figures when the font has no `tnum`
     /// feature (the widest of 0-9); nil when `tnum` does the job.
     func tabularDigitFallback(pixelSize: Double) -> Double? {
-        if let substitution, substitution.hasFeature(data, "tnum") { return nil }
+        if substitution?.tabular != nil { return nil }
         var widest = 0
         for v in UInt32(0x30)...0x39 { widest = max(widest, Int(advance(glyph(for: Unicode.Scalar(v)!)))) }
         return Double(widest) * pixelSize / Double(unitsPerEm)

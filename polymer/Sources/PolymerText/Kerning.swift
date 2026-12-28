@@ -3,24 +3,28 @@
 import PolymerBase
 
 struct Kerning: Sendable {
-    /// Absolute offsets of PairPos subtables, in lookup order, grouped per lookup.
-    let lookups: [[Int]]
+    /// PairPos subtables (absolute offsets) with the left glyphs each covers, in lookup order, grouped per lookup.
+    let lookups: [[(table: Int, left: GlyphDigest)]]
     /// Legacy kern format 0 subtable: (pairs offset, count), or nil.
     let legacy: (offset: Int, count: Int)?
 
     init(data d: [UInt8], gpos: Int?, kern: Int?) {
-        var lookups: [[Int]] = []
+        var lookups: [[(table: Int, left: GlyphDigest)]] = []
         if let g = gpos {
             // Each lookup once, even when the feature lists it twice (Inter does).
             for lookup in OpenTypeLayout.lookups(d, table: g, features: [FontFace.tag("kern")]) {
                 let type = d.u16(at: lookup)
                 let n = Int(d.u16(at: lookup + 4))
-                var subs: [Int] = []
+                var subs: [(table: Int, left: GlyphDigest)] = []
                 for k in 0..<n {
                     var sub = lookup + Int(d.u16(at: lookup + 6 + 2 * k))
                     var t = type
                     if t == 9 { t = d.u16(at: sub + 2); sub += Int(d.u32(at: sub + 4)) }
-                    if t == 2 { subs.append(sub) }
+                    if t == 2 {
+                        var left = GlyphDigest()
+                        left.insert(d, coverage: sub + Int(d.u16(at: sub + 2)))
+                        subs.append((sub, left))
+                    }
                 }
                 if !subs.isEmpty { lookups.append(subs) }
             }
@@ -38,8 +42,8 @@ struct Kerning: Sendable {
         if !lookups.isEmpty {
             var total = 0
             for subs in lookups {
-                for sub in subs {
-                    if let v = Kerning.pairPos(d, sub, left, right) { total += v; break }
+                for sub in subs where sub.left.mayContain(left) {
+                    if let v = Kerning.pairPos(d, sub.table, left, right) { total += v; break }
                 }
             }
             return total
@@ -132,5 +136,34 @@ struct Kerning: Sendable {
             return xAdvance(d, r, vf1)
         }
         return nil
+    }
+}
+
+/// A small set of glyphs that may answer yes for a glyph it doesn't hold but
+/// never no for one it does: three 64-bit masks over different bits of the id.
+/// Lookups test it first, since nearly every glyph matches nearly none of them.
+struct GlyphDigest: Sendable {
+    private var a: UInt64 = 0, b: UInt64 = 0, c: UInt64 = 0
+
+    @inline(__always) func mayContain(_ g: GlyphID) -> Bool {
+        a >> UInt64(g & 63) & b >> UInt64(g >> 4 & 63) & c >> UInt64(g >> 9 & 63) & 1 != 0
+    }
+
+    mutating func insert(_ g: GlyphID) {
+        a |= 1 << UInt64(g & 63); b |= 1 << UInt64(g >> 4 & 63); c |= 1 << UInt64(g >> 9 & 63)
+    }
+
+    /// Adds every glyph of the coverage table at `t`.
+    mutating func insert(_ d: [UInt8], coverage t: Int) {
+        let format = d.u16(at: t), n = Int(d.u16(at: t + 2))
+        if format == 1 {
+            for k in 0..<n { insert(d.u16(at: t + 4 + 2 * k)) }
+        } else if format == 2 {
+            for k in 0..<n {
+                let lo = d.u16(at: t + 4 + 6 * k), hi = d.u16(at: t + 6 + 6 * k)
+                if a & b & c == ~0 { return }
+                if lo <= hi { for g in lo...hi { insert(g) } }
+            }
+        }
     }
 }

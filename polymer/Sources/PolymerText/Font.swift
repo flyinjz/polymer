@@ -29,8 +29,11 @@ public final class FontFace: Sendable {
 
     let indexToLocFormat: Int
     let hmtxCount: Int
+    let hmtxOffset: Int
     let cmapSubtable: Int   // absolute offset, or -1
     let cmapFormat: Int
+    /// Glyphs of U+0000 to U+007F, most of what is looked up.
+    let asciiGlyphs: [GlyphID]
     let cff: CFF?
     let kerning: Kerning
     let substitution: Substitution?
@@ -65,7 +68,7 @@ public final class FontFace: Sendable {
         }
         tables = t
         guard let head = t[FontFace.tag("head")], let hhea = t[FontFace.tag("hhea")], let maxp = t[FontFace.tag("maxp")],
-              t[FontFace.tag("hmtx")] != nil, t[FontFace.tag("cmap")] != nil else {
+              let hmtx = t[FontFace.tag("hmtx")], t[FontFace.tag("cmap")] != nil else {
             throw FontError("missing a required table (head, hhea, maxp, hmtx or cmap)")
         }
         unitsPerEm = Int(data.u16(at: head.0 + 18))
@@ -78,12 +81,15 @@ public final class FontFace: Sendable {
         descender = Int(data.i16(at: hhea.0 + 6))
         lineGap = Int(data.i16(at: hhea.0 + 8))
         hmtxCount = max(1, Int(data.u16(at: hhea.0 + 34)))
+        hmtxOffset = hmtx.0
         if let os2 = t[FontFace.tag("OS/2")], data.u16(at: os2.0) >= 2 {
             xHeight = Int(data.i16(at: os2.0 + 86)); capHeight = Int(data.i16(at: os2.0 + 88))
         } else {
             xHeight = 0; capHeight = 0
         }
-        (cmapSubtable, cmapFormat) = FontFace.pickCmap(data, t[FontFace.tag("cmap")]!.0)
+        let cmap = FontFace.pickCmap(data, t[FontFace.tag("cmap")]!.0)
+        (cmapSubtable, cmapFormat) = cmap
+        asciiGlyphs = (0..<128).map { FontFace.mappedGlyph(data, subtable: cmap.0, format: cmap.1, $0) }
         if let c = t[FontFace.tag("CFF ")] {
             cff = try CFF(data: data, offset: c.0, length: c.1)
         } else if let c = t[FontFace.tag("CFF2")] {
@@ -133,9 +139,13 @@ public final class FontFace: Sendable {
     /// The glyph for a character, or 0 (.notdef).
     public func glyph(for scalar: Unicode.Scalar) -> GlyphID {
         let c = scalar.value
-        let d = data, s = cmapSubtable
+        if c < 128 { return asciiGlyphs[Int(c)] }
+        return FontFace.mappedGlyph(data, subtable: cmapSubtable, format: cmapFormat, c)
+    }
+
+    private static func mappedGlyph(_ d: [UInt8], subtable s: Int, format: Int, _ c: UInt32) -> GlyphID {
         guard s >= 0 else { return 0 }
-        if cmapFormat == 4 {
+        if format == 4 {
             guard c <= 0xFFFF else { return 0 }
             let segX2 = Int(d.u16(at: s + 6))
             let ends = s + 14, starts = ends + segX2 + 2, deltas = starts + segX2, ranges = deltas + segX2
@@ -154,7 +164,7 @@ public final class FontFace: Sendable {
             let g = d.u16(at: ranges + lo * 2 + ro + Int(c - start) * 2)
             return g == 0 ? 0 : g &+ delta
         }
-        if cmapFormat == 12 {
+        if format == 12 {
             let n = Int(d.u32(at: s + 12))
             var lo = 0, hi = n
             while lo < hi {
@@ -175,9 +185,7 @@ public final class FontFace: Sendable {
 
     /// Advance width in font units.
     public func advance(_ g: GlyphID) -> Int {
-        guard let h = table("hmtx") else { return 0 }
-        let i = min(Int(g), hmtxCount - 1)
-        return Int(data.u16(at: h.offset + 4 * i))
+        Int(data.u16(at: hmtxOffset + 4 * min(Int(g), hmtxCount - 1)))
     }
 
     /// Horizontal kerning adjustment between two glyphs, in font units.

@@ -127,9 +127,11 @@ public enum TextLayout {
         while true {
             var end = start
             while end < scalars.count, !isHardBreak(scalars[end]) { end += 1 }
-            let para = Array(scalars[start..<end])
+            let para = start == 0 && end == scalars.count ? scalars : Array(scalars[start..<end])
             let glyphs = shapeParagraph(runs, starts: starts, scalars, start..<end)
-            let breaks = maxWidth != nil ? UnicodeLineBreak.breakOpportunities(in: para) : []
+            // Most text fits on its line: where it could break only matters when it doesn't.
+            let whole = maxWidth.map { fits(glyphs, in: $0) } ?? true
+            let breaks = whole ? [] : UnicodeLineBreak.breakOpportunities(in: para)
             var nextStart = end
             if end < scalars.count {
                 if scalars[end] == "\r", end + 1 < scalars.count, scalars[end + 1] == "\n" {
@@ -141,8 +143,8 @@ public enum TextLayout {
             let lastParagraph = end >= scalars.count
             var s = 0
             repeat {
-                let e = maxWidth.map { lineEnd(glyphs, para, breaks: breaks, from: s, maxWidth: $0) }
-                    ?? (end: glyphs.count, next: glyphs.count)
+                let e = whole ? (end: glyphs.count, next: glyphs.count)
+                    : lineEnd(glyphs, para, breaks: breaks, from: s, maxWidth: maxWidth!)
                 // The last allowed line, with text left over, is cut with an ellipsis.
                 if lines.count == limit - 1, e.next < glyphs.count || !lastParagraph {
                     lines.append(truncation == .tail
@@ -162,8 +164,22 @@ public enum TextLayout {
     }
 
     static func isHardBreak(_ s: Unicode.Scalar) -> Bool {
-        let c = UnicodeLineBreak.lineBreakClass(for: s)
-        return c == .LF || c == .CR || c == .BK
+        switch s.value {
+        case 0x0A...0x0D, 0x85, 0x2028, 0x2029: true
+        default: false
+        }
+    }
+
+    /// True when every glyph of a line that starts at `g[0]` ends within `maxWidth`.
+    static func fits(_ g: [PositionedGlyph], in maxWidth: Double) -> Bool {
+        guard let x0 = g.first?.x else { return true }
+        return g.allSatisfy { $0.x + $0.advance - x0 <= maxWidth + 1e-9 }
+    }
+
+    /// Whether `lines`, laid out for a wider line, come out the same for `maxWidth`:
+    /// nothing was cut and every line fits, so each still ends where it did.
+    public static func holds(_ lines: [TextLine], in maxWidth: Double) -> Bool {
+        lines.allSatisfy { !$0.truncated && $0.width <= maxWidth + 1e-9 && fits($0.glyphs, in: maxWidth) }
     }
 
     static func isSpace(_ s: Unicode.Scalar) -> Bool { s == " " || s == "\t" || s == "\u{200B}" }
@@ -213,6 +229,7 @@ public enum TextLayout {
     static func slice(_ g: [PositionedGlyph], _ r: Range<Int>) -> TextLine {
         guard !r.isEmpty else { return TextLine(glyphs: [], width: 0) }
         let x0 = g[r.lowerBound].x
+        if x0 == 0, r.count == g.count { return TextLine(glyphs: g, width: width(g)) }
         let glyphs = g[r].map { var q = $0; q.x -= x0; return q }
         return TextLine(glyphs: glyphs, width: width(glyphs))
     }

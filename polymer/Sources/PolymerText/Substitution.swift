@@ -85,8 +85,33 @@ public struct FontFeatures: Hashable, Sendable {
 }
 
 public struct Substitution: Sendable {
+    /// A lookup (absolute offset) with the glyphs it can start at.
+    struct Lookup: Sendable {
+        let table: Int
+        var first = GlyphDigest()
+
+        init(_ d: [UInt8], _ table: Int) {
+            self.table = table
+            let type = d.u16(at: table)
+            for k in 0..<Int(d.u16(at: table + 4)) {
+                var s = table + Int(d.u16(at: table + 6 + 2 * k))
+                var t = type
+                if t == 7 { t = d.u16(at: s + 2); s += Int(d.u32(at: s + 4)) }
+                // Where the subtable keeps the coverage of its first input glyph.
+                let at = switch (t, d.u16(at: s)) {
+                case (5, 3): s + 6
+                case (6, 3): s + 6 + 2 * Int(d.u16(at: s + 2))
+                default: s + 2
+                }
+                first.insert(d, coverage: s + Int(d.u16(at: at)))
+            }
+        }
+    }
+
     /// Lookups of the default features, in the order they apply.
-    let lookups: [Int]
+    let lookups: [Lookup]
+    /// The same with `tnum` on (tabular figures); nil when the font has no such feature.
+    let tabular: [Lookup]?
     let gsub: Int
     let lookupList: Int
     let lookupCount: Int
@@ -107,7 +132,10 @@ public struct Substitution: Sendable {
     /// Initializes GSUB substitution tables with an explicit `GDEFTable` (useful for tests or custom tables).
     public init?(data d: [UInt8], gsub g: Int, gdef: GDEFTable?) {
         // A font may have no default features but still script features (Arabic forms, Indic forms).
-        lookups = OpenTypeLayout.lookups(d, table: g, features: Substitution.defaultFeatures)
+        lookups = OpenTypeLayout.lookups(d, table: g, features: Substitution.defaultFeatures).map { Lookup(d, $0) }
+        let tnum = FontFace.tag("tnum")
+        tabular = OpenTypeLayout.lookups(d, table: g, features: [tnum]).isEmpty ? nil
+            : OpenTypeLayout.lookups(d, table: g, features: Substitution.defaultFeatures + [tnum]).map { Lookup(d, $0) }
         gsub = g
         lookupList = g + Int(d.u16(at: g + 8))
         lookupCount = Int(d.u16(at: lookupList))
@@ -190,19 +218,14 @@ public struct Substitution: Sendable {
         return indices.count == count ? indices : nil
     }
 
-    /// Lookups of the default features except the tags in `off`.
     /// Lookups of the default features except the tags in `off`, plus the features in `on`.
-    func lookups(_ d: [UInt8], without off: Set<String>, adding on: Set<String> = []) -> [Int] {
+    func lookups(_ d: [UInt8], without off: Set<String>, adding on: Set<String> = []) -> [Lookup] {
+        if off.isEmpty, on == ["tnum"] { return tabular ?? lookups }
         var tags = Substitution.defaultFeatures.filter { !off.contains(OpenTypeLayout.tagString($0)) }
         for t in on.sorted() where t.utf8.count == 4 {
             tags.append(t.utf8.reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
         }
-        return OpenTypeLayout.lookups(d, table: gsub, features: tags)
-    }
-
-    /// True when the font has the feature `tag` (for example "tnum").
-    func hasFeature(_ d: [UInt8], _ tag: String) -> Bool {
-        !OpenTypeLayout.lookups(d, table: gsub, features: [tag.utf8.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }]).isEmpty
+        return OpenTypeLayout.lookups(d, table: gsub, features: tags).map { Lookup(d, $0) }
     }
 
     func apply(_ d: [UInt8], _ g: inout [ShapedGlyph]) {
@@ -224,12 +247,14 @@ public struct Substitution: Sendable {
         }
     }
 
-    func apply(_ d: [UInt8], _ g: inout [ShapedGlyph], lookups: [Int]) {
+    func apply(_ d: [UInt8], _ g: inout [ShapedGlyph], lookups: [Lookup]) {
         for lookup in lookups {
             var i = 0
             while i < g.count {
                 // A match moves past what it produced; a deletion stays in place.
-                if let advance = applyLookup(d, lookup, &g, i, depth: 0) { i += advance } else { i += 1 }
+                if lookup.first.mayContain(g[i].glyph), let advance = applyLookup(d, lookup.table, &g, i, depth: 0) {
+                    i += advance
+                } else { i += 1 }
             }
         }
     }
