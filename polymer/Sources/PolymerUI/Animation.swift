@@ -83,6 +83,46 @@ public struct Animation: Hashable, Sendable {
         }
     }
 
+    var isSpring: Bool {
+        if case .spring = curve { return true }
+        return false
+    }
+
+    /// For a spring: the displacement from the target left `elapsed` seconds after it started
+    /// `d0` away with velocity `v0` (units per second), and whether it has settled; nil for other
+    /// curves. The closed form of the damped oscillator with both starting conditions, so a spring
+    /// that takes over a moving value carries its speed on. With `v0` 0 it is `evaluate`'s motion.
+    func springDisplacement(at elapsed: Double, from d0: Double, velocity v0: Double) -> (displacement: Double, finished: Bool)? {
+        guard case .spring(let response, let zeta) = curve else { return nil }
+        let motion = Self.motionSpeed
+        if motion == 0 { return elapsed >= delay ? (0, true) : (d0, false) }
+        let rate = speed * motion
+        let t = (elapsed - delay) * rate
+        if t <= 0 { return (d0, false) }
+        let v = v0 / rate   // per unit of the spring's own time
+        let omega0 = 2 * Double.pi / response
+        if abs(zeta - 1) < 1e-4 {
+            let decay = Math.exp(-omega0 * t)
+            if decay * (1 + omega0 * t) < 1e-4 { return (0, true) }
+            return (decay * (d0 + (v + omega0 * d0) * t), false)
+        } else if zeta < 1 {
+            let decay = Math.exp(-zeta * omega0 * t)
+            if decay < 1e-4 { return (0, true) }
+            let omegaD = omega0 * (1 - zeta * zeta).squareRoot()
+            return (decay * (d0 * Math.cos(omegaD * t) + (v + zeta * omega0 * d0) / omegaD * Math.sin(omegaD * t)), false)
+        } else {
+            let s = omega0 * (zeta * zeta - 1).squareRoot()
+            let r1 = -zeta * omega0 + s, r2 = -zeta * omega0 - s
+            let e1 = Math.exp(r1 * t), e2 = Math.exp(r2 * t)
+            if e1 < 1e-4 { return (0, true) }
+            let c1 = (v - r2 * d0) / (r1 - r2)
+            return (c1 * e1 + (d0 - c1) * e2, false)
+        }
+    }
+
+    /// The seconds a velocity is measured over when a spring takes over a moving value.
+    static let velocityWindow = 1.0 / 240
+
     private static func solveBezier(x: Double, c0x: Double, c0y: Double, c1x: Double, c1y: Double) -> Double {
         let ax = 3 * c0x - 3 * c1x + 1, bx = 3 * c1x - 6 * c0x, cx = 3 * c0x
         let ay = 3 * c0y - 3 * c1y + 1, by = 3 * c1y - 6 * c0y, cy = 3 * c0y
@@ -164,18 +204,40 @@ struct AnimatedDouble {
     var current: Double
     var animation: Animation?
     var elapsed: Double = 0
+    /// The speed (units per second) the current motion started with: a spring that interrupts
+    /// a moving value keeps its speed instead of stopping and starting again, as SwiftUI's do.
+    var startVelocity: Double = 0
 
     init(_ value: Double) { from = value; target = value; current = value }
 
     var isActive: Bool { animation != nil }
 
+    /// The value `e` seconds into the current motion.
+    private func value(at e: Double) -> Double {
+        guard let anim = animation else { return current }
+        if startVelocity != 0, let s = anim.springDisplacement(at: e, from: from - target, velocity: startVelocity) {
+            return target + s.displacement
+        }
+        return from + (target - from) * anim.evaluate(at: e).progress
+    }
+
+    /// How fast the value moves now, in units per second.
+    private var velocity: Double {
+        guard animation != nil else { return 0 }
+        guard elapsed > 0 else { return startVelocity }
+        let h = min(elapsed, Animation.velocityWindow)
+        return (value(at: elapsed) - value(at: elapsed - h)) / h
+    }
+
     mutating func set(_ newTarget: Double, animation anim: Animation?) -> Bool {
         if newTarget == target { return false }
         if let anim {
+            let v = anim.isSpring ? velocity : 0
             from = current
             target = newTarget
             animation = anim
             elapsed = 0
+            startVelocity = v
             return true
         } else {
             from = newTarget
@@ -183,6 +245,7 @@ struct AnimatedDouble {
             current = newTarget
             animation = nil
             elapsed = 0
+            startVelocity = 0
             return false
         }
     }
@@ -190,6 +253,16 @@ struct AnimatedDouble {
     mutating func step(_ dt: Double) -> Bool {
         guard let anim = animation else { return false }
         elapsed += max(0, dt)
+        if startVelocity != 0, let s = anim.springDisplacement(at: elapsed, from: from - target, velocity: startVelocity) {
+            if s.finished {
+                current = target
+                animation = nil
+                startVelocity = 0
+                return false
+            }
+            current = target + s.displacement
+            return true
+        }
         let (p, done) = anim.evaluate(at: elapsed)
         if done {
             current = target
@@ -207,18 +280,45 @@ struct AnimatedPoint {
     var current: Point
     var animation: Animation?
     var elapsed: Double = 0
+    /// The speed (points per second, per axis) the current motion started with; see `AnimatedDouble`.
+    var startVelocity = Point.zero
 
     init(_ value: Point) { from = value; target = value; current = value }
 
     var isActive: Bool { animation != nil }
 
+    private var hasStartVelocity: Bool { startVelocity.x != 0 || startVelocity.y != 0 }
+
+    /// The value `e` seconds into the current motion.
+    private func value(at e: Double) -> Point {
+        guard let anim = animation else { return current }
+        if hasStartVelocity,
+           let sx = anim.springDisplacement(at: e, from: from.x - target.x, velocity: startVelocity.x),
+           let sy = anim.springDisplacement(at: e, from: from.y - target.y, velocity: startVelocity.y) {
+            return Point(x: target.x + sx.displacement, y: target.y + sy.displacement)
+        }
+        let p = anim.evaluate(at: e).progress
+        return Point(x: from.x + (target.x - from.x) * p, y: from.y + (target.y - from.y) * p)
+    }
+
+    /// How fast the value moves now, in points per second.
+    private var velocity: Point {
+        guard animation != nil else { return .zero }
+        guard elapsed > 0 else { return startVelocity }
+        let h = min(elapsed, Animation.velocityWindow)
+        let a = value(at: elapsed), b = value(at: elapsed - h)
+        return Point(x: (a.x - b.x) / h, y: (a.y - b.y) / h)
+    }
+
     mutating func set(_ newTarget: Point, animation anim: Animation?) -> Bool {
         if newTarget == target { return false }
         if let anim {
+            let v = anim.isSpring ? velocity : .zero
             from = current
             target = newTarget
             animation = anim
             elapsed = 0
+            startVelocity = v
             return true
         } else {
             from = newTarget
@@ -226,6 +326,7 @@ struct AnimatedPoint {
             current = newTarget
             animation = nil
             elapsed = 0
+            startVelocity = .zero
             return false
         }
     }
@@ -233,6 +334,18 @@ struct AnimatedPoint {
     mutating func step(_ dt: Double) -> Bool {
         guard let anim = animation else { return false }
         elapsed += max(0, dt)
+        if hasStartVelocity,
+           let sx = anim.springDisplacement(at: elapsed, from: from.x - target.x, velocity: startVelocity.x),
+           let sy = anim.springDisplacement(at: elapsed, from: from.y - target.y, velocity: startVelocity.y) {
+            if sx.finished && sy.finished {
+                current = target
+                animation = nil
+                startVelocity = .zero
+                return false
+            }
+            current = Point(x: target.x + sx.displacement, y: target.y + sy.displacement)
+            return true
+        }
         let (p, done) = anim.evaluate(at: elapsed)
         if done {
             current = target

@@ -779,3 +779,27 @@ Not done, worth trying next (in order of expected gain):
 5. **Effects, for the owner to judge first (design-visible):** a dual-Kawase blur for glass (fewer passes than three box
    blurs at large radii, smoother falloff), blue-noise dither on blurred glass to hide 8-bit banding, and spring-based
    motion that keeps velocity when an animation is interrupted.
+
+## 2026-12-28: Springs keep their speed; fine noise on glass (owner's yes to both; not yet built or checked)
+
+Written without a compiler, as the entry above. Both change what moves or shows, on the owner's yes.
+
+- **Interrupted springs keep their speed.** A value that is moving and gets a new target under a spring used to start
+  again from rest (`from = current`, velocity 0), so a quick second tap or hover made the motion stop and restart.
+  `AnimatedDouble` and `AnimatedPoint` (opacity and offset animations) now measure the value's speed over the last 1/240 s
+  and hand it to the new spring, which follows the closed form of the damped oscillator with both a starting distance and a
+  starting speed (`Animation.springDisplacement`), as SwiftUI's springs do. Timing curves still start from rest. A motion
+  that starts from rest takes the old code path, so its frames are unchanged. The formulas were checked numerically: with no
+  speed they match the old curve to 1e-14, they start at the given speed, and they satisfy the spring's equation. Checks
+  that retarget a running spring may see different (smoother) frames.
+- **Glass has fine noise instead of bands.** A blur's soft slopes cross few 8-bit levels, so frosted glass over dark covers
+  showed steps. `ViewTree.render` now marks the frame's backdrop blurs (`Canvas.ditherGlass`), and `Canvas.copy` adds
+  interleaved gradient noise (Jimenez 2014, under half a level: -0.48 to 0.48) to their colours before rounding. A pixel
+  already on an 8-bit level never changes; others move by at most one level. The noise depends only on the pixel's place,
+  so a damage redraw still equals a whole one; glass moved by a scroll blit is converted again where it lands. Canvases
+  outside `ViewTree.render` (and the GPU path) are not dithered. Screen references with glass change by one level at most
+  inside the glass; take new ones after looking.
+- **A Kawase blur was not added.** On the CPU the glass blur already costs the same at any radius: three running box
+  passes, at a reduced resolution once the radius passes 16 pixels (`blurDownscale`), and kept between frames while what is
+  under it stays. A dual-Kawase blur pays on the GPU, where box passes cost a texture read per tap; it belongs with GPU
+  presentation (idea 2 above), and the Metal and D3D12 blur shaders would change with it.

@@ -252,10 +252,20 @@ public final class ViewTree {
             }
             canvas.keepBlurs(of: list)
             canvas.keepBackdrop(of: list)
+            canvas.ditherGlass(of: list)
             if var bitmap = frameBitmap {
                 frameBitmap = nil   // unique again once the caller let go of the last frame
                 for b in plan.blits { bitmap.scroll(b.rect, dx: b.dx, dy: b.dy) }
                 for r in plan.damage { canvas.copy(r, into: &bitmap) }
+                // Moved glass carries the noise of where it was: convert it again where it is now.
+                if !plan.blits.isEmpty {
+                    for g in canvas.ditherRects {
+                        for b in plan.blits {
+                            let moved = g.clamped(to: b.rect)
+                            if !moved.isEmpty { canvas.copy(moved, into: &bitmap) }
+                        }
+                    }
+                }
                 frameBitmap = bitmap
             } else {
                 frameBitmap = canvas.bitmap
@@ -276,6 +286,7 @@ public final class ViewTree {
             }
             canvas.draw(list)
             canvas.keepBackdrop(of: list)
+            canvas.ditherGlass(of: list)
             scrollBlits = []
             damage = w > 0 && h > 0 ? [list.fullRect] : []
             if var bitmap = frameBitmap {

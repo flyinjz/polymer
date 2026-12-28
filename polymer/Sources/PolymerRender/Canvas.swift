@@ -33,6 +33,8 @@ public struct Canvas {
     private var backdropSeen: [DisplayItem] = []
     private var blurScratch = BlurScratch()
     private var imageColumns = ImageColumns()
+    /// Where `copy` adds fine noise (the frame's glass, set by `ditherGlass(of:)`; none by default).
+    public private(set) var ditherRects: [PixelRect] = []
     /// Drawing is limited to this pixel rectangle.
     public private(set) var clip: PixelRect
     /// Added to every position drawn, in points (a scroll view moves its content this way).
@@ -1323,6 +1325,29 @@ public struct Canvas {
         }
     }
 
+    /// Marks the pixels of `list`'s backdrop blurs (glass) for fine noise in `copy`. A blur's soft
+    /// slopes span few 8-bit levels, so they show as bands; noise under half a level spreads each
+    /// step into a fine grain instead. A pixel already on an 8-bit level is never changed, and the
+    /// noise depends only on the pixel's place, so a region converted alone matches a whole frame.
+    public mutating func ditherGlass(of list: DisplayList) {
+        ditherRects.removeAll(keepingCapacity: true)
+        let canvasRect = PixelRect(x: 0, y: 0, width: width, height: height)
+        for item in list.items {
+            guard case .backdropBlur = item.operation else { continue }
+            let r = item.bounds.clamped(to: item.clip).clamped(to: canvasRect)
+            if !r.isEmpty { ditherRects.append(r) }
+        }
+    }
+
+    /// Interleaved gradient noise (Jimenez, 2014) at pixel (x, y), in levels: -0.48 ..< 0.48.
+    /// Neighbouring values differ a lot (close to blue noise), it costs a few multiplies, and it is
+    /// the same on every OS.
+    @inline(__always) static func ditherNoise(_ x: Int, _ y: Int) -> Float {
+        let f = 0.06711056 * Float(x) + 0.00583715 * Float(y)
+        let g = 52.9829189 * (f - f.rounded(.down))
+        return (g - g.rounded(.down) - 0.5) * 0.96
+    }
+
     /// 8-bit sRGB, straight alpha.
     public var bitmap: Bitmap {
         var out = Bitmap(width: width, height: height)
@@ -1364,6 +1389,25 @@ public struct Canvas {
                             dst[k] = byte(a * 255 + 0.5)
                         }
                         k &+= 4
+                    }
+                }
+                // Glass again, with noise added to each colour before it is rounded (alpha as is).
+                for g in ditherRects {
+                    let d = g.clamped(to: r)
+                    if d.isEmpty { continue }
+                    for y in d.y..<(d.y + d.height) {
+                        var i = (y * w + d.x) * 4
+                        for x in d.x..<(d.x + d.width) {
+                            let a = p[i + 3]
+                            if a > 0 {
+                                let n = Self.ditherNoise(x, y) + 0.5
+                                let inv: Float = a == 1 ? 255 : 255 / a
+                                o[i] = byte(p[i] * inv + n)
+                                o[i + 1] = byte(p[i + 1] * inv + n)
+                                o[i + 2] = byte(p[i + 2] * inv + n)
+                            }
+                            i &+= 4
+                        }
                     }
                 }
             }
