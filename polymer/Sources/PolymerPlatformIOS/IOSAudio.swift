@@ -61,7 +61,7 @@ final class IOSAudioObservers {
             MainActor.assumeIsolated { IOSAudioObservers.shared.handler?(.devicesChanged) }
         })
         tokens.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
-            let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .ended
+            let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap { AVAudioSession.InterruptionType(rawValue: $0) } == .ended
             MainActor.assumeIsolated {
                 // After a call the unit has stopped: the app opens a new stream.
                 if ended { IOSAudioObservers.shared.handler?(.streamLost(deviceID: "ios-route")) }
