@@ -225,7 +225,8 @@ private struct PlayerTimeline: View {
             time("−" + Format.clock(Int(max(duration - position, 0))), flip: flip).frame(width: timeWidth, alignment: .leading)
         }
         .font(look.font(dot ? Fonts.dot(size: font.size * 1.4) : font, scale: scale))
-        .foregroundStyle(look.color(theme.colors.textMuted, theme.colors))
+        // Dots cover less of their cell than strokes: a step stronger, so they read as strongly as plain times.
+        .foregroundStyle(look.color(dot ? theme.colors.textSecondary : theme.colors.textMuted, theme.colors))
     }
 
     @ViewBuilder private func time(_ text: String, flip: Bool) -> some View {

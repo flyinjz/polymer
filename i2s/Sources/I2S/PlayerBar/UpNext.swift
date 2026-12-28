@@ -201,10 +201,10 @@ private struct UpNextRow: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let start {
-                Text(start).font(timeFont).foregroundStyle(theme.colors.textMuted)
+                Text(start).font(timeFont).foregroundStyle(dot ? theme.colors.textSecondary : theme.colors.textMuted)
                     .help("Starts at \(start), \(Format.clock(Int(track.duration))) long")
             } else {
-                Text(Format.clock(Int(track.duration))).font(timeFont).foregroundStyle(theme.colors.textMuted)
+                Text(Format.clock(Int(track.duration))).font(timeFont).foregroundStyle(dot ? theme.colors.textSecondary : theme.colors.textMuted)
             }
         }
         .padding(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))

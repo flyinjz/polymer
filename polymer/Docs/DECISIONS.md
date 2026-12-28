@@ -737,6 +737,17 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
 - `Task.sleep(nanoseconds:)` is gone in favour of `Task.sleep(for:)`. Neither package depends on anything outside the
   repository, and the manifests are at tools version 6.2; no deprecated platform calls were found (CVDisplayLink, master
   audio elements, NSOpenGL and the like).
+- **The three themes reworked after the owner's look at the previews** ("unfinished, not high end"):
+  - Herald is one ink on cream paper (Ember's light side, now a deeper brown ink with a brighter orange accent), set in
+    Geist Mono, edge to edge with hairline seams, the playing cover large at the right, the player below, chosen rows in
+    the accent rather than filled.
+  - Blackout is set in IBM Plex Sans Condensed with bold headings, the songs in the middle and the cover over its lyrics
+    at the right; the chosen row is a bar, the buttons and search are filled so they can be seen on black.
+  - Ledger has roomy rows with no column rules, bold Inter headings, a bar for the chosen row, filled buttons and the
+    centred player below.
+  - Dot-matrix times take the secondary ink: dots cover less of their cell than strokes, so muted dots read as faint.
+- The earlier previews drew their own rough icons; the app's icons come from `I2SIcons.ttf` and were never missing.
+  Previews now draw with that font, the real labels and the real sizes.
 
 ## 2026-12-28: Frame pacing on Windows and faster clipped drawing (owner's request; not yet built or checked)
 

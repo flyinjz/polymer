@@ -205,15 +205,15 @@ enum Flavor: String, CaseIterable, Sendable {
         case (.ember, false):
             set(0x120B07, 0x170E09, 0x22150D, text: 0xF4B07A, 0xC9845A, 0x9A6847, accent: 0xE07A35, on: 0x120B07, line: ThemeColor(0xE07A35, alpha: 0.18))
         case (.ember, true):
-            set(0xF2EEE8, 0xF8F5F0, 0xE9E2D8, text: 0x74280D, 0x8E3A18, 0xA35E3A, accent: 0x8A3110, on: 0xF8F5F0, line: ThemeColor(0x8A3110, alpha: 0.2))
+            set(0xF3EEE6, 0xF3EEE6, 0xE9E1D4, text: 0x4E1C07, 0x7E3B1A, 0x9F6A4C, accent: 0xB3420F, on: 0xFBF8F3, line: ThemeColor(0x7E3B1A, alpha: 0.22))
         // True black with warm, dim type; a quiet warm white on the light side.
         case (.night, false):
-            set(0x000000, 0x000000, 0x0E0D0C, text: 0xD8D0C4, 0x8F877C, 0x6A645C, accent: 0xE0705A, on: 0x000000, line: ThemeColor(0xD8D0C4, alpha: 0.08))
+            set(0x000000, 0x000000, 0x0F0E0D, text: 0xE6DFD3, 0x9A9286, 0x6E685F, accent: 0xF2603F, on: 0x000000, line: ThemeColor(0xE6DFD3, alpha: 0.08))
         case (.night, true):
             set(0xF7F5F2, 0xF7F5F2, 0xECE9E4, text: 0x1C1A17, 0x5E5850, 0x8A847B, accent: 0xB2452F, on: 0xFFFFFF, line: ThemeColor(0x1C1A17, alpha: 0.08))
         // White paper, black type, one blue; a plain near-black on the dark side.
         case (.paper, true):
-            set(0xFFFFFF, 0xFFFFFF, 0xF4F4F4, text: 0x141414, 0x5C5C5C, 0x8A8A8A, accent: 0x2E5BFF, on: 0xFFFFFF, line: ThemeColor(0x000000, alpha: 0.09))
+            set(0xFFFFFF, 0xFFFFFF, 0xF5F5F4, text: 0x111111, 0x5B5B5B, 0x8A8A8A, accent: 0x3355FF, on: 0xFFFFFF, line: ThemeColor(0x000000, alpha: 0.08))
         case (.paper, false):
             set(0x111111, 0x111111, 0x1C1C1C, text: 0xEDEDED, 0xA3A3A3, 0x707070, accent: 0x7C9BFF, on: 0x0B0B0B, line: ThemeColor(0xFFFFFF, alpha: 0.09))
         }
@@ -330,32 +330,37 @@ extension AppTheme {
             $0.buttonFill = .outline; $0.iconPack = .remix; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
             $0.pageMotion = .fade; $0.lyrics = .step
         }),
-        // One ink on paper: covers printed in the ink, Up next as a timetable of start times.
-        AppTheme("Herald", .ember, radius: 0, line: 1, pane: .bare, style: LookStyle {
-            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.nowPlaying, .browse], width: 260), PaneColumn(panes: [.library]),
-                                             PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.playlists], width: 240)], hidden: [.lyrics])
-            $0.gap = 10; $0.typeface = .geist; $0.headingSize = 44; $0.headingWeight = .light
-            $0.alternatingRows = false; $0.buttonFill = .outline; $0.windowControlStyle = .bare
+        // One ink on paper, set in a monospace: a hairline grid edge to edge, covers printed in the ink, the
+        // playing cover large at the right, Up next as a timetable in dot-matrix figures.
+        AppTheme("Herald", .ember, light: true, radius: 0, line: 1, pane: .bare, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 224), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.nowPlaying], width: 340)], hidden: [.lyrics])
+            $0.gap = 0; $0.typeface = .geistMono; $0.headingSize = 40; $0.headingWeight = .light
+            $0.selection = .text; $0.alternatingRows = false
+            $0.playerPosition = .bottom; $0.playerBar = .compact; $0.statusBar = true
+            $0.buttonFill = .outline; $0.iconPack = .phosphor; $0.windowControlStyle = .bare
             $0.coverInk = true; $0.upNextClock = true; $0.dotNumerals = true; $0.flipDigits = true; $0.pageMotion = .fade
         }),
-        // True black, no lines, lyrics open beside the songs; the chrome stays small.
+        // True black and condensed type: the songs in the middle, the cover over its lyrics at the right, the
+        // chrome small and dimming when left alone.
         AppTheme("Blackout", .night, radius: 0, line: 0, pane: .bare, style: LookStyle {
-            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.nowPlaying, .browse], width: 260), PaneColumn(panes: [.library]),
-                                             PaneColumn(panes: [.lyrics], width: 340), PaneColumn(panes: [.playlists])], hidden: [.playlists])
-            $0.gap = 14; $0.typeface = .geist; $0.headingSize = 22; $0.headingWeight = .light
-            $0.alternatingRows = false; $0.statusBar = false
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 208), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.nowPlaying, .lyrics], width: 400)], hidden: [.playlists])
+            $0.gap = 18; $0.typeface = .plexSans; $0.variant = FontVariant(cut: "condensed")
+            $0.headingSize = 34; $0.headingWeight = .bold
+            $0.selection = .bar; $0.alternatingRows = false; $0.statusBar = false
             $0.playerBar = .compact; $0.sliderStyle = .waveform; $0.playerFormat = true; $0.idleFade = 4
-            $0.buttonFill = .text; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+            $0.buttonFill = .solid; $0.iconPack = .tabler; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
             $0.pageMotion = .fade; $0.lyrics = .spotlight
         }),
-        // Light and table first: the browse list and one wide ruled table, the player below.
-        AppTheme("Ledger", .paper, light: true, radius: 4, line: 1, pane: .bare, style: LookStyle {
-            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 210), PaneColumn(panes: [.library]),
+        // Light and table first: roomy rows with no rules between columns, bold headings, the player below.
+        AppTheme("Ledger", .paper, light: true, radius: 6, line: 1, pane: .bare, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 232), PaneColumn(panes: [.library]),
                                              PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.nowPlaying], width: 280)], hidden: [.lyrics, .nowPlaying])
-            $0.gap = 0; $0.typeface = .inter; $0.headingSize = 30; $0.headingWeight = .regular
-            $0.selection = .bar; $0.gridLines = true; $0.alternatingRows = false; $0.statusBar = false; $0.groupByAlbum = true
-            $0.playerPosition = .bottom; $0.playerBar = .compact; $0.buttonFill = .text
-            $0.windowControlStyle = .bare; $0.pageMotion = .none
+            $0.gap = 0; $0.typeface = .inter; $0.headingSize = 26; $0.headingWeight = .bold
+            $0.density = .spacious; $0.selection = .bar; $0.alternatingRows = false; $0.statusBar = false; $0.groupByAlbum = true
+            $0.playerPosition = .bottom; $0.playerBar = .centred; $0.buttonFill = .solid; $0.iconPack = .phosphor
+            $0.windowControlStyle = .bare; $0.windowControlShape = .circle; $0.pageMotion = .none
         }),
     ]
 
@@ -363,7 +368,7 @@ extension AppTheme {
     static let blurbs = ["i2s": "Square glass and hairlines", "Gallery": "The cover on stage, soft glass",
                          "Tonal": "Rounded cards, quiet surfaces", "Editorial": "Large type, no boxes",
                          "Terminal": "Monospaced, dense, ruled", "Atelier": "Edge to edge, fine lines",
-                         "Herald": "One ink, printed covers", "Blackout": "True black, lyrics beside",
+                         "Herald": "One ink, printed covers", "Blackout": "True black, condensed",
                          "Ledger": "Light, table first"]
 }
 
