@@ -137,7 +137,8 @@ public enum WindowsLiveProbe {
 
     @MainActor
     private static func presentProbe(state: Win32WindowState, notes: inout [String]) -> Bool {
-        guard let hwnd = state.hwnd, let fb = state.frameBuffer, !fb.isEmpty else {
+        guard let hwnd = state.hwnd, let fb = state.frameSize, fb.width > 0, fb.height > 0,
+              state.bgraScratch.count >= fb.width * fb.height * 4 else {
             notes.append("no frame to present"); return false
         }
         var client = RECT()
@@ -168,7 +169,8 @@ public enum WindowsLiveProbe {
         var mismatches = 0
         for (x, y) in [(w / 2, h / 2), (3, 3), (w - 4, h - 4), (w / 3, h / 4)] {
             let i = (y * w + x) * 4
-            let r = fb.pixels[i], g = fb.pixels[i + 1], b = fb.pixels[i + 2]
+            // The converted frame, BGRA like the DIB.
+            let b = state.bgraScratch[i], g = state.bgraScratch[i + 1], r = state.bgraScratch[i + 2]
             if dst[i] != b || dst[i + 1] != g || dst[i + 2] != r {
                 mismatches += 1
                 notes.append("pixel (\(x),\(y)): presented BGR \(dst[i]),\(dst[i + 1]),\(dst[i + 2]), frame RGB \(r),\(g),\(b)")

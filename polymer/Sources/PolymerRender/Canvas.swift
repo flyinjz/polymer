@@ -71,7 +71,9 @@ public struct Canvas {
         if needed < pixels.count {
             pixels.removeLast(pixels.count - needed)
         } else if needed > pixels.count {
-            if needed > pixels.capacity { pixels.reserveCapacity(needed + needed / 8) }
+            // The old pixels are drawn over, so let them go first rather than copy them into the
+            // larger buffer (two full canvases alive at once).
+            if needed > pixels.capacity { pixels = []; pixels.reserveCapacity(needed + needed / 8) }
             pixels.append(contentsOf: repeatElement(0, count: needed - pixels.count))
         }
         if let list, startsOpaque(list) { return }
@@ -870,6 +872,7 @@ public struct Canvas {
         let w = width, rowBytes = (r.width - abs(dx)) * 16, rows = r.height - abs(dy)
         let dstX = dx >= 0 ? r.x + dx : r.x, srcX = dx >= 0 ? r.x : r.x - dx
         let dstY = dy >= 0 ? r.y + dy : r.y, srcY = dy >= 0 ? r.y : r.y - dy
+        assert(max(dstY, srcY) + rows <= height && max(dstX, srcX) * 16 + rowBytes <= w * 16, "scroll outside the canvas")
         // One memmove per row, as `Bitmap.scroll` (it was a bounds-checked copy of every float):
         // bottom-up when moving down so no source row is overwritten before it is read, and
         // `copyMemory` allows the overlap within a row when moving sideways.
@@ -1028,7 +1031,11 @@ public struct Canvas {
         let savedClip = clip, savedOrigin = origin
         var frame: [Float] = []
         swap(&frame, &pixels)
-        if backdropPixels.count != frame.count { backdropPixels = [Float](repeating: 0, count: frame.count) }
+        if backdropPixels.count != frame.count {
+            // Reuse the buffer, or free it before making the new one, never both alive at once.
+            backdropPixels.removeAll(keepingCapacity: backdropPixels.capacity >= frame.count)
+            backdropPixels.append(contentsOf: repeatElement(0, count: frame.count))
+        }
         swap(&pixels, &backdropPixels)
         clear(canvasRect, to: background)
         drawItems(prefix, region: canvasRect, canvasRect: canvasRect)
@@ -1127,6 +1134,9 @@ public struct Canvas {
         // per-pixel bounds and uniqueness checks (rounded panes draw through here).
         let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
         let w = width
+        // Debug builds check the pointer loop's bounds: inside the canvas and the clip mask.
+        assert(ix0 >= 0 && iy0 >= 0 && ix1 <= w && iy1 <= height && ix0 >= clipMask.left && iy0 >= clipMask.top
+               && ix1 <= clipMask.left + clipMask.width && iy1 <= clipMask.top + clipMask.height, "clipped fill outside its mask")
         clipMask.coverage.withUnsafeBufferPointer { cc in
             pixels.withUnsafeMutableBufferPointer { buf in
                 guard let p = buf.baseAddress, let clipCoverage = cc.baseAddress else { return }
@@ -1157,6 +1167,8 @@ public struct Canvas {
         // `blend` inlined over pointers, as in `composite(_:_:)` (glyphs and paths inside rounded panes).
         let op = Float(color.opacity), cr = Float(color.red), cg = Float(color.green), cb = Float(color.blue)
         let w = width
+        assert(x0 >= 0 && y0 >= 0 && x1 <= w && y1 <= height && x0 >= clipMask.left && y0 >= clipMask.top
+               && x1 <= clipMask.left + clipMask.width && y1 <= clipMask.top + clipMask.height, "clipped mask outside its clip mask")
         m.coverage.withUnsafeBufferPointer { mc in
             clipMask.coverage.withUnsafeBufferPointer { cc in
                 pixels.withUnsafeMutableBufferPointer { buf in
@@ -1209,6 +1221,8 @@ public struct Canvas {
         let inv255: Float = 1 / 255
         let op = Float(min(max(opacity, 0), 1))
         let w = width
+        assert(ix0 >= 0 && iy0 >= 0 && ix1 <= w && iy1 <= height && ix0 >= clipMask.left && iy0 >= clipMask.top
+               && ix1 <= clipMask.left + clipMask.width && iy1 <= clipMask.top + clipMask.height, "clipped image outside its mask")
         // Pointers and `blendPremultiplied` inlined, the same arithmetic (covers in rounded panes).
         image.bitmap.pixels.withUnsafeBufferPointer { sb in
             clipMask.coverage.withUnsafeBufferPointer { cc in
@@ -1279,6 +1293,10 @@ public struct Canvas {
         defer { if kept == nil { swap(&bufA, &blurScratch.out) } }
         guard kept != nil || blurred(blurBox, radius: radius, into: &bufA) else { return }
         let bw = blurBox.width, w = width
+        assert(writeBox.x >= blurBox.x && writeBox.y >= blurBox.y && writeBox.x + writeBox.width <= blurBox.x + bw
+               && writeBox.y + writeBox.height <= blurBox.y + blurBox.height && bufA.count >= bw * blurBox.height * 4
+               && writeBox.x >= clipMask.left && writeBox.y >= clipMask.top && writeBox.x + writeBox.width <= clipMask.left + clipMask.width
+               && writeBox.y + writeBox.height <= clipMask.top + clipMask.height, "clipped blur outside its boxes")
         // Pointers, the same arithmetic: glass panes with rounded corners write every pixel here.
         bufA.withUnsafeBufferPointer { blurBuf in
             clipMask.coverage.withUnsafeBufferPointer { cc in

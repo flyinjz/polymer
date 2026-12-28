@@ -146,8 +146,11 @@ final class Win32WindowState: WindowSession {
     /// The last rendered frame as top-down BGRA, kept between frames: only damage is converted.
     var bgraScratch: [UInt8] = []
     var closedDispatched: Bool = false
-    /// The last rendered frame; nil when it must be rendered again in full (first paint, resize).
-    var frameBuffer: FrameBuffer?
+    /// The size of the last rendered frame; nil when it must be rendered again in full (first
+    /// paint, resize). Its pixels live on in `bgraScratch` only: keeping the frame itself shared its
+    /// pixels with the view tree's kept image, so the next render copied the whole image (a fresh
+    /// allocation and a full-window memcpy every frame).
+    var frameSize: (width: Int, height: Int)?
     var renderScheduled = false
 
     var title: String {
@@ -194,7 +197,7 @@ final class Win32WindowState: WindowSession {
 
     /// Drops the kept frame and repaints all of it (first paint, resize).
     func invalidateAll() {
-        frameBuffer = nil
+        frameSize = nil
         renderScheduled = false
         guard let hwnd else { return }
         _ = InvalidateRect(hwnd, nil, false)
@@ -204,9 +207,9 @@ final class Win32WindowState: WindowSession {
     func renderNow() {
         renderScheduled = false
         guard let hwnd else { return }
-        let old = frameBuffer
+        let old = frameSize
         let fb = renderFrame()
-        frameBuffer = fb
+        frameSize = (fb.width, fb.height)
         guard !fb.isEmpty else { return }
         guard let old, old.width == fb.width, old.height == fb.height, let damage = fb.damage,
               bgraScratch.count >= fb.width * fb.height * 4 else {
@@ -418,8 +421,8 @@ final class Win32WindowState: WindowSession {
     /// Blits the kept frame; BeginPaint clips this to the invalidated rects, so GDI copies
     /// only those pixels.
     func presentFrame(hdc: HDC) {
-        if frameBuffer == nil { renderNow() }
-        guard let fb = frameBuffer, !fb.isEmpty, bgraScratch.count >= fb.width * fb.height * 4 else { return }
+        if frameSize == nil { renderNow() }
+        guard let fb = frameSize, fb.width > 0, fb.height > 0, bgraScratch.count >= fb.width * fb.height * 4 else { return }
 
         var bmi = BITMAPINFO()
         bmi.bmiHeader.biSize = DWORD(MemoryLayout<BITMAPINFOHEADER>.size)

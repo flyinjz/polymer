@@ -836,3 +836,28 @@ Written without a compiler, as the entry above. Both change what moves or shows,
   passes, at a reduced resolution once the radius passes 16 pixels (`blurDownscale`), and kept between frames while what is
   under it stays. A dual-Kawase blur pays on the GPU, where box passes cost a texture read per tap; it belongs with GPU
   presentation (idea 2 above), and the Metal and D3D12 blur shaders would change with it.
+
+## 2026-12-28: Memory: no frame copy per frame on Windows, no double canvases (owner: 250 MB during playback)
+
+Built on Linux (Swift 6.2.3): 156 checks pass in debug and release. The Windows backend cannot be compiled there.
+
+- Where the memory goes (heaptrack on `I2S --self-test perf`, 1240 x 780 points at 2x): 92 % of the heap is pixel
+  buffers, each a whole window: the float canvas (62 MB, 16 bytes a pixel), the kept backdrop (62 MB), the 8-bit frame
+  (15.5 MB), and during a resize a second backdrop or canvas while the old one was still held (another 62 MB). Fonts,
+  views and caches are a few MB. Peak 235 MB.
+- **Resizing frees before it allocates.** `Canvas.reset` drops the old pixels before reserving larger ones (they are drawn
+  over), and `keepBackdrop` reuses or frees its buffer before making a new one. Peak 235 to 181 MB in the same run.
+- **Windows no longer copies the whole frame every frame.** The window kept the last `FrameBuffer`, whose pixels are the
+  same array as the view tree's kept 8-bit image, so the next render's first write copied the whole image (a fresh
+  full-window allocation and memcpy). The window now keeps only the frame's size (`frameSize`); its pixels live on in
+  `bgraScratch`. Measured on Linux by holding the frame the same way: a position tick went from 3.9 to 6.1 ms, a hover
+  from 2.0 to 4.8 ms and a row click from 5.1 to 8.2 ms, and the peak rose 27 MB; that is what Windows paid on every frame
+  (more at its larger frames). The live probe compares the screen with `bgraScratch` now.
+- Debug builds assert the bounds of the pointer loops added today (scroll rows, clipped fills, masks, images, blurs);
+  release builds are unchanged.
+- Next and largest: pixels as 4 bytes (premultiplied RGBA8) instead of 16 cuts the canvas and the kept backdrop to a
+  quarter and every pixel pass's memory traffic with them. It rounds after each layer, as CoreGraphics does, so screens
+  move by a level or two where layers stack; references need new images after a look.
+- Playback (not touched here; the audio work owns it): `AudioFileStream` keeps each compressed FLAC, MP3 or ALAC file
+  whole in memory while it plays (a hi-res album track is 100 MB or more), the waveform reads the file once more, and the
+  engine's queue keeps finished sources. Streaming those files from disk like WAV is the other large win.
