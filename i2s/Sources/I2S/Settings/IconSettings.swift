@@ -20,14 +20,17 @@ struct IconOverridesSheet: View {
     @Environment(\.skin) private var skin
 
     static let sets: [(id: String, label: String)] = [
-        ("all", "All"), ("md", "Material"), ("cod", "Codicons"), ("fa", "Font Awesome"), ("oct", "Octicons"),
+        ("all", "All"), ("md", "Material Design"), ("cod", "Codicons"), ("fa", "Font Awesome"), ("oct", "Octicons"),
+        ("ph", "Phosphor"), ("tb", "Tabler"), ("ms", "Material Symbols"), ("ri", "Remix"), ("cb", "Carbon"),
     ]
 
     /// Every code point of every pack, with a name ("md play.fill"); built once.
     static let glyphs: [(code: UInt32, name: String)] = {
         var seen = Set<UInt32>(), out: [(UInt32, String)] = []
         let packs: [(String, IconPack)] = [("md", .material), ("md", .materialOutline), ("md", .materialFilled), ("md", .materialCircle),
-                                          ("md", .materialBox), ("cod", .codicons), ("fa", .fontAwesome), ("oct", .octicons)]
+                                          ("md", .materialBox), ("cod", .codicons), ("fa", .fontAwesome), ("oct", .octicons),
+                                          ("ph", .phosphor), ("ph", .phosphorLight), ("ph", .phosphorBold), ("ph", .phosphorFill), ("tb", .tabler), ("tb", .tablerFilled),
+                                          ("ms", .materialSymbols), ("ms", .materialSymbolsFilled), ("ri", .remix), ("ri", .remixFill), ("cb", .carbon)]
         for (prefix, pack) in packs {
             for (role, code) in pack.table.sorted(by: { $0.key < $1.key }) where seen.insert(code).inserted {
                 out.append((code, prefix + " " + role))

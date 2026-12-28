@@ -94,7 +94,7 @@ struct PageText: View {
     private static let regular = Fonts.face("IBMPlexSans-Regular.otf"), heavy = Fonts.face("IBMPlexSans-Bold.otf")
 
     var body: some View {
-        let l = TextLook(style: store?.style(role) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface)
+        let l = TextLook(style: store?.style(role) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface, variant: look.variant)
         Text(text).font(l.font(Font(bold ? Self.heavy : Self.regular, size: size), scale: scale)).foregroundStyle(l.color(color, appTheme.colors))
     }
 }

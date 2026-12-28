@@ -16,6 +16,8 @@ if [ -n "${POLYMER_SCRATCH_PATH:-}" ]; then
     SWIFT_FLAGS+=(--scratch-path "$POLYMER_SCRATCH_PATH")
 fi
 
+bash "$ROOT/Tools/fetch_satoshi.sh" || echo "warning: building without Satoshi; themes that use it draw Geist." >&2
+
 echo "Building I2S ($CONFIG)..."
 (cd "$ROOT" && swift build "${SWIFT_FLAGS[@]}")
 

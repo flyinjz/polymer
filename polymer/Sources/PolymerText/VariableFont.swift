@@ -801,22 +801,86 @@ public struct VariableFontTable: Equatable, Sendable {
     }
 }
 
+/// The advance widths' part of `HVAR` (horizontal metrics variations).
+struct HVARTable {
+    private let data: [UInt8]
+    private let store: Int, map: Int
+    private let regions: [[(start: Double, peak: Double, end: Double)]]
+
+    init?(data d: [UInt8], offset: Int, length: Int) {
+        guard length >= 20, offset + length <= d.count, d.u16(at: offset) == 1 else { return nil }
+        data = d
+        store = offset + Int(d.u32(at: offset + 4))
+        let m = Int(d.u32(at: offset + 8))
+        map = m == 0 ? 0 : offset + m
+        guard store + 8 <= d.count, d.u16(at: store) == 1 else { return nil }
+        let list = store + Int(d.u32(at: store + 2))
+        guard list + 4 <= d.count else { return nil }
+        let axes = Int(d.u16(at: list)), count = Int(d.u16(at: list + 2))
+        guard list + 4 + count * axes * 6 <= d.count else { return nil }
+        regions = (0..<count).map { r in
+            (0..<axes).map { a in
+                let p = list + 4 + (r * axes + a) * 6
+                return (Double(d.i16(at: p)) / 16384, Double(d.i16(at: p + 2)) / 16384, Double(d.i16(at: p + 4)) / 16384)
+            }
+        }
+    }
+
+    /// What to add to each of the first `glyphs` advances at normalized `coordinates`.
+    func advanceDeltas(at coordinates: [Double], glyphs: Int) -> [Double] {
+        let d = data
+        let scalars = regions.map { r in
+            VariableFontTable.tupleScalar(peak: r.map(\.peak), start: r.map(\.start), end: r.map(\.end), coordinates: coordinates)
+        }
+        // Each subtable's rows: the regions they use, how many of their deltas are the wide kind.
+        let subtables = (0..<Int(d.u16(at: store + 6))).map { i -> (at: Int, items: Int, wide: Int, long: Bool, scalars: [Double]) in
+            let p = store + Int(d.u32(at: store + 8 + 4 * i))
+            let words = d.u16(at: p + 2), n = Int(d.u16(at: p + 4))
+            let used = (0..<n).map { k -> Double in let r = Int(d.u16(at: p + 6 + 2 * k)); return r < scalars.count ? scalars[r] : 0 }
+            return (p + 6 + 2 * n, Int(d.u16(at: p)), Int(words & 0x7FFF), words & 0x8000 != 0, used)
+        }
+        var entry = 0, inner = 0, mapped = 0, rows = 0
+        if map != 0 {
+            let format = d.u8(at: map), e = Int(d.u8(at: map + 1))
+            entry = ((e >> 4) & 3) + 1; inner = (e & 15) + 1
+            mapped = format == 0 ? Int(d.u16(at: map + 2)) : Int(d.u32(at: map + 2))
+            rows = map + (format == 0 ? 4 : 6)
+        }
+        return (0..<glyphs).map { g in
+            var outer = 0, item = g
+            if mapped > 0 {
+                var v = 0
+                let p = rows + min(g, mapped - 1) * entry
+                guard p + entry <= d.count else { return 0 }
+                for k in 0..<entry { v = v << 8 | Int(d.u8(at: p + k)) }
+                outer = v >> inner; item = v & ((1 << inner) - 1)
+            }
+            guard outer < subtables.count, item < subtables[outer].items else { return 0 }
+            let s = subtables[outer], big = s.long ? 4 : 2, small = s.long ? 2 : 1
+            var p = s.at + item * (s.wide * big + (s.scalars.count - s.wide) * small), sum = 0.0
+            guard p + s.wide * big + (s.scalars.count - s.wide) * small <= d.count else { return 0 }
+            for (k, scalar) in s.scalars.enumerated() {
+                let size = k < s.wide ? big : small
+                let v = size == 4 ? Double(d.i32(at: p)) : size == 2 ? Double(d.i16(at: p)) : Double(Int8(bitPattern: d.u8(at: p)))
+                sum += v * scalar
+                p += size
+            }
+            return sum
+        }
+    }
+}
+
+extension VariableFontTable {
+    /// The variation tables of a face whose table directory is `tables`.
+    init?(tables: [UInt32: (Int, Int)], data: [UInt8]) {
+        guard let fvar = tables[FontFace.tag("fvar")] else { return nil }
+        let avar = tables[FontFace.tag("avar")], gvar = tables[FontFace.tag("gvar")]
+        self.init(fvarData: data, fvarOffset: fvar.0, fvarLength: fvar.1, avarData: avar == nil ? nil : data, avarOffset: avar?.0 ?? 0,
+                  avarLength: avar?.1, gvarData: gvar == nil ? nil : data, gvarOffset: gvar?.0 ?? 0, gvarLength: gvar?.1)
+    }
+}
+
 extension FontFace {
     /// Parsed OpenType variable font tables (`fvar`, optional `avar` and `gvar`), if present.
-    public var variableFont: VariableFontTable? {
-        guard let fvar = table("fvar") else { return nil }
-        let avar = table("avar")
-        let gvar = table("gvar")
-        return VariableFontTable(
-            fvarData: data,
-            fvarOffset: fvar.offset,
-            fvarLength: fvar.length,
-            avarData: avar != nil ? data : nil,
-            avarOffset: avar?.offset ?? 0,
-            avarLength: avar?.length,
-            gvarData: gvar != nil ? data : nil,
-            gvarOffset: gvar?.offset ?? 0,
-            gvarLength: gvar?.length
-        )
-    }
+    public var variableFont: VariableFontTable? { variable ?? VariableFontTable(tables: tables, data: data) }
 }

@@ -230,7 +230,7 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var lyricsSyncedOnly = false
 
     // Icons
-    var iconPack: IconPack = .material
+    var iconPack: IconPack = .carbon
     /// Drawn size within each icon's box (0.8…1.25).
     var iconScale: Double = 1
     /// Icon role → a glyph chosen by hand.
@@ -449,18 +449,30 @@ enum HeadphoneBlend: String, Codable, CaseIterable, Identifiable, Sendable {
 // MARK: - Stored option types (meimei Core/Options.swift, LibraryRow.swift, MetadataTools.swift)
 
 enum IconPack: String, Codable, CaseIterable, Identifiable, Sendable {
+    case phosphor, phosphorLight, phosphorBold, phosphorFill, tabler, tablerFilled, materialSymbols, materialSymbolsFilled, remix, remixFill, carbon
     case material, materialOutline, materialFilled, materialCircle, materialBox, codicons, fontAwesome, octicons
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .material: return "Material"
-        case .materialOutline: return "Material Outline"
-        case .materialFilled: return "Material Filled"
-        case .materialCircle: return "Material Circle"
-        case .materialBox: return "Material Box"
-        case .codicons: return "Codicons"
-        case .fontAwesome: return "Font Awesome"
-        case .octicons: return "Octicons"
+        case .phosphor: "Phosphor"
+        case .phosphorLight: "Phosphor Light"
+        case .phosphorBold: "Phosphor Bold"
+        case .phosphorFill: "Phosphor Fill"
+        case .tabler: "Tabler"
+        case .tablerFilled: "Tabler Filled"
+        case .materialSymbols: "Material Symbols"
+        case .materialSymbolsFilled: "Material Symbols Filled"
+        case .remix: "Remix"
+        case .remixFill: "Remix Fill"
+        case .carbon: "Carbon"
+        case .material: "Material Design"
+        case .materialOutline: "Material Design Outline"
+        case .materialFilled: "Material Design Filled"
+        case .materialCircle: "Material Design Circle"
+        case .materialBox: "Material Design Box"
+        case .codicons: "Codicons"
+        case .fontAwesome: "Font Awesome"
+        case .octicons: "Octicons"
         }
     }
 }

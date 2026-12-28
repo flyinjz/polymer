@@ -18,6 +18,8 @@ extension AppFontFamily {
         case .inter: "The neutral interface sans."
         case .geist: "Geist Mono's proportional sibling."
         case .spaceGrotesk: "Geometric, with a technical edge."
+        case .snPro: "Soft and friendly, with rounded ends."
+        case .satoshi: "Modern and confident, drawn for headlines and text."
         }
     }
 }
@@ -47,8 +49,8 @@ struct FontMenu: View {
             .accessibilityIdentifier(id)
             if open {
                 VStack(alignment: .leading, spacing: 0) {
-                    group("mono", AppFontFamily.allCases.filter(\.isMono))
-                    group("sans", AppFontFamily.allCases.filter { !$0.isMono })
+                    group("mono", AppFontFamily.available.filter(\.isMono))
+                    group("sans", AppFontFamily.available.filter { !$0.isMono })
                 }
                 .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 .box(skin.isLight ? skin.bgPanel : Color(white: 0, opacity: 0.55), line: skin.textPrimary.opacity(0.16))

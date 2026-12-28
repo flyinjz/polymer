@@ -26,9 +26,17 @@ struct Attribution: Identifiable, Equatable, Sendable {
         .init(name: "JetBrains Mono", by: "JetBrains", license: "OFL 1.1", file: "JetBrainsMono"),
         .init(name: "Iosevka", by: "Renzhi Li (Belleve Invis)", license: "OFL 1.1", file: "Iosevka"),
         .init(name: "Commit Mono", by: "Eigil Nikolajsen", license: "OFL 1.1", file: "CommitMono"),
+        .init(name: "SN Pro", by: "Supernotes", license: "OFL 1.1", file: "SNPro"),
         .init(name: "Monaspice Neon", by: "GitHub, patched by Nerd Fonts", license: "OFL 1.1", file: "Monaspace"),
     ]
+    /// Listed once it is installed: its license comes with it.
+    static let satoshi = Attribution(name: "Satoshi", by: "Indian Type Foundry", license: "Fontshare FFL", file: "Satoshi")
     static let icons: [Attribution] = [
+        .init(name: "Phosphor", by: "Phosphor Icons", license: "MIT", file: "Phosphor"),
+        .init(name: "Tabler Icons", by: "Paweł Kuna", license: "MIT", file: "Tabler"),
+        .init(name: "Material Symbols", by: "Google", license: "Apache 2.0", file: "MaterialSymbols"),
+        .init(name: "Remix Icon", by: "Remix Design", license: "Remix License 1.0", file: "Remix"),
+        .init(name: "Carbon", by: "IBM", license: "Apache 2.0", file: "Carbon"),
         .init(name: "Symbols Nerd Font", by: "Ryan L McIntyre", license: "MIT", file: "NerdFontsSymbols"),
         .init(name: "Nerd Fonts", by: "Ryan L McIntyre", license: "MIT and OFL 1.1", file: "NerdFonts"),
         .init(name: "Material Design Icons", by: "Pictogrammers", license: "Apache 2.0", file: "MaterialDesignIcons"),
@@ -71,7 +79,7 @@ struct AboutPage: View {
                     SettingsNote(text: "Asked only when you look something up, and i2s is not affiliated with them. Lyrics and covers belong to their owners.", top: 4)
                         .padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 }
-                parts("Typefaces", Attribution.typefaces)
+                parts("Typefaces", Attribution.typefaces + (AppFontFamily.satoshi.isInstalled ? [Attribution.satoshi] : []))
                 parts("Icons", Attribution.icons)
                 SettingsNote(text: "Everything else, from the audio engine to the renderer, is i2s’s own code on Polymer.")
             }

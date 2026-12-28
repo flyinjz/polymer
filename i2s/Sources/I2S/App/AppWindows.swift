@@ -60,11 +60,11 @@ struct WindowRoot<Content: View>: View {
         }
             .environment(\.skin, skin ?? .stock)
             .background(SubwindowBackdrop(skin: skin, themes: backdrop ? themes : nil))
-            .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
+            .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface, variant: t.variant))
             .customizeState(customize.engine)
             .environment(\.customizeStore, customize)
             .font(Font(fonts.mono.face, size: 12))
-            .environment(\.menuLook, Self.menuLook(t.typeface ?? .plexSans))
+            .environment(\.menuLook, Self.menuLook(t.typeface ?? .plexSans, t.variant))
             .foregroundStyle(theme.colors.textPrimary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .theme(theme)
@@ -98,20 +98,21 @@ struct SubwindowBackdrop: View {
 
 extension WindowRoot {
     /// Menus in the window's typeface with the icon pack's glyphs (meimei `AppMenu`).
-    static func menuLook(_ family: AppFontFamily) -> MenuLook {
+    static func menuLook(_ family: AppFontFamily, _ variant: FontVariant = FontVariant()) -> MenuLook {
+        let key = UIFonts.Key(family: family, variant: variant)
         let scale = IconTheme.shared.drawnScale
-        if let cached = MenuLooks.cache[family], cached.scale == scale { return cached.look }
+        if let cached = MenuLooks.cache[key], cached.scale == scale { return cached.look }
         let look = MenuLook(iconFont: Font.icon(11),
-                            textFace: Fonts.face(family, .regular), boldFace: Fonts.face(family, .bold)) { role in
+                            textFace: Fonts.face(family, .regular, variant), boldFace: Fonts.face(family, .bold, variant)) { role in
             IconTheme.shared.code(for: role)?.glyphString
         }
-        MenuLooks.cache[family] = (scale, look)
+        MenuLooks.cache[key] = (scale, look)
         return look
     }
 }
 
 @MainActor private enum MenuLooks {
-    static var cache: [AppFontFamily: (scale: Double, look: MenuLook)] = [:]
+    static var cache: [UIFonts.Key: (scale: Double, look: MenuLook)] = [:]
 }
 
 /// The app's own window buttons (meimei `WindowControls`): close, minimise and (optionally) zoom,
@@ -180,7 +181,7 @@ private struct WindowControlButton: View {
                 shape.foregroundStyle(fill)
                 if width > 0 { ring(width).foregroundStyle(border) }
                 Text(Glyph.role("window." + kind.rawValue))
-                    .font(Font(Self.icons, size: side * iconScale))
+                    .font(Font(Self.icons, size: side * iconScale, fallbacks: Fonts.icons))
                     .foregroundStyle(glyphColor)
                     .opacity(showsGlyph ? 1 : 0)
             }

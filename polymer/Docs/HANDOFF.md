@@ -17,8 +17,8 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes, drag modifiers, the playback
   engine's threads and crossfade, the headphone crossfeed, `Animation.motionSpeed` and the light and dark helpers of `ThemeColors`.
 - The Linux backend compiles; i2s builds and renders headless there (2026-12-28, Swift 6.1.3, with the tools version lowered and
-  three actor-isolation lines adapted in a scratch copy only). 79 i2s self-tests pass in debug. No window or audio was tried.
-- The overview, settings and About work of 2026-12-28 was built only on Linux: build and check it on Windows and macOS.
+  three actor-isolation lines adapted in a scratch copy only). 82 i2s self-tests pass in debug. No window or audio was tried.
+- The overview, settings, About, icon and typeface work of 2026-12-28 was built only on Linux: build and check it on Windows and macOS.
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
 - 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that
   holds everything about how the app looks, animations included. Every theme and flavor has a light side.
@@ -106,7 +106,7 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 ## Open questions and debts
 
 - At 150 % scale some short labels end in "…" though they fit ("Library", "Shuffle All"); not at 100 or 200 %. Seen before this work too.
-- Icon pack and typeface: candidates were given to the owner to choose from; nothing in the app changed yet.
+- Satoshi: run `i2s/Tools/fetch_satoshi.sh` once on every machine. The script was not run against the real download yet.
 - Look: gradients under glass are dimmed in the sidebar and panels; icon and button tint; table
   column insets and the # column about 5 pt off `main-default`; pill hover fades; the cover
   backdrop crossfade. A screen-by-screen pixel comparison with `meimei`'s references is not done.

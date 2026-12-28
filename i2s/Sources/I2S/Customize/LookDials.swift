@@ -206,7 +206,7 @@ struct LookThumb: View, Equatable {
         case .library:
             let step: Double = switch style.density { case .compact: 2; case .comfortable: 3; case .spacious: 4.5 }
             VStack(alignment: .leading, spacing: step) {
-                Text("Aa").font(Font(Fonts.face(style.typeface, style.headingWeight), size: min(17, max(8, style.headingSize * 0.42)), fallbacks: Fonts.fallbacks))
+                Text("Aa").font(Font(Fonts.face(style.typeface, style.headingWeight, style.variant), size: min(17, max(8, style.headingSize * 0.42)), fallbacks: Fonts.fallbacks))
                     .foregroundStyle(c.textPrimary.color).lineLimit(1).fixedSize()
                 ForEach(0..<10) { i in
                     (i == 0 ? c.accent.color : c.textSecondary.color.opacity(0.55)).frame(width: max(1, (width - 8) * [0.9, 0.7, 0.8, 0.6][i % 4]), height: 1.5)

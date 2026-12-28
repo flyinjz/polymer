@@ -53,6 +53,7 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     var statusBar = true
     // Type
     var typeface: AppFontFamily = .plexSans
+    var variant = FontVariant()
     var headingSize = 22.0
     var headingWeight: TextWeight = .bold
     // Lists
@@ -68,7 +69,7 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     // Controls
     var buttonFill: ButtonFill = .solid
     var buttonSize: ButtonSize = .regular
-    var iconPack: IconPack = .material
+    var iconPack: IconPack = .carbon
     var windowControlStyle: WindowControlStyle = .outline
     var windowControlShape: WindowControlShape = .square
     // Motion
@@ -82,6 +83,7 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     init(tokens t: DesignTokens, layout: PaneLayout = .standard, settings d: AppSettingsData) {
         self.layout = layout
         typeface = t.typeface ?? .plexSans
+        variant = t.variant
         gap = t.gap
         statusBar = d.showStatusBar
         headingSize = d.headingSize
@@ -105,6 +107,7 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
 
     func apply(to t: inout DesignTokens) {
         t.typeface = typeface == .plexSans ? nil : typeface
+        t.variant = variant
         t.gap = gap
     }
 
@@ -242,9 +245,9 @@ extension AppTheme {
         AppTheme("Gallery", .album, radius: 18, line: 0, pane: .glass, style: LookStyle {
             $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 224), PaneColumn(panes: [.nowPlaying], width: 380),
                                              PaneColumn(panes: [.library]), PaneColumn(panes: [.lyrics])], hidden: [.lyrics])
-            $0.gap = 12; $0.typeface = .geist; $0.headingSize = 26; $0.density = .spacious; $0.alternatingRows = false
+            $0.gap = 12; $0.typeface = .satoshi; $0.headingSize = 26; $0.density = .spacious; $0.alternatingRows = false
             $0.playerPosition = .bottom; $0.playerBar = .centred; $0.sliderStyle = .knob; $0.statusBar = false
-            $0.buttonSize = .large; $0.iconPack = .materialFilled; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
+            $0.buttonSize = .large; $0.iconPack = .phosphorFill; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
             $0.pageMotion = .rise; $0.lyrics = .card
         }) {
             $0.glass.panelOpacity = 0.42
@@ -255,9 +258,9 @@ extension AppTheme {
         AppTheme("Tonal", .graphite, radius: 14, line: 0, pane: .solid, style: LookStyle {
             $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 248), PaneColumn(panes: [.library]),
                                              PaneColumn(panes: [.nowPlaying, .lyrics], width: 300)], hidden: [.lyrics])
-            $0.gap = 8; $0.typeface = .inter; $0.headingSize = 28; $0.density = .spacious; $0.alternatingRows = false
+            $0.gap = 8; $0.typeface = .snPro; $0.headingSize = 28; $0.density = .spacious; $0.alternatingRows = false
             $0.playerPosition = .bottom; $0.playerBar = .centred; $0.statusBar = false
-            $0.iconPack = .materialFilled; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
+            $0.iconPack = .materialSymbolsFilled; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
             $0.pageMotion = .rise; $0.lyrics = .card
         }),
         // No boxes and no lines: a large light heading, words for buttons, and room around them.
@@ -267,7 +270,7 @@ extension AppTheme {
             $0.gap = 16; $0.typeface = .spaceGrotesk; $0.headingSize = 40; $0.headingWeight = .light
             $0.density = .spacious; $0.selection = .text; $0.alternatingRows = false
             $0.playerPosition = .bottom; $0.playerBar = .compact; $0.statusBar = false
-            $0.buttonFill = .text; $0.iconPack = .materialOutline; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+            $0.buttonFill = .text; $0.iconPack = .phosphorLight; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
             $0.pageMotion = .fade
         }),
         // Monospaced and dense, edge to edge, every column ruled.
@@ -276,7 +279,7 @@ extension AppTheme {
                                              PaneColumn(panes: [.lyrics, .nowPlaying], width: 260)], hidden: [.lyrics, .nowPlaying])
             $0.gap = 0; $0.typeface = .jetBrainsMono; $0.headingSize = 15; $0.density = .compact; $0.gridLines = true; $0.alternatingRows = false
             $0.playerBar = .compact; $0.buttonFill = .outline; $0.buttonSize = .compact
-            $0.iconPack = .codicons; $0.windowControlStyle = .bare
+            $0.iconPack = .tabler; $0.windowControlStyle = .bare
             $0.pageMotion = .none; $0.lyrics = .accent
         }),
         // Hairlines and light type; panels meet edge to edge, the cover at the far side.
@@ -286,7 +289,7 @@ extension AppTheme {
             $0.gap = 0; $0.typeface = .geist; $0.headingSize = 30; $0.headingWeight = .light
             $0.density = .spacious; $0.selection = .bar; $0.alternatingRows = false; $0.statusBar = false
             $0.playerBar = .centred; $0.playerPosition = .top; $0.accentProgress = true
-            $0.buttonFill = .outline; $0.iconPack = .materialOutline; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+            $0.buttonFill = .outline; $0.iconPack = .remix; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
             $0.pageMotion = .fade; $0.lyrics = .step
         }),
     ]

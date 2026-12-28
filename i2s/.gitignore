@@ -4,3 +4,6 @@
 .DS_Store
 out/
 dist/
+# Satoshi may not be published: Tools/fetch_satoshi.sh gets it.
+/Resources/Fonts/Families/Satoshi-*
+/Resources/Fonts/Licenses/Satoshi.txt

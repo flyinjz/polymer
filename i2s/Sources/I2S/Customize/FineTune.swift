@@ -110,7 +110,7 @@ struct IconsEditor: View {
             HStack(spacing: 0) {
                 ForEach(IconPreview.roles, id: \.self) { role in
                     Text((d.iconPack.table[role] ?? IconPackTables.material[role] ?? 0x25A1).glyphString)
-                        .font(Font(ui.fonts.iconSmall.face, size: 14 * d.iconScale * d.iconPack.opticalScale))
+                        .font(Font(ui.fonts.iconSmall.face, size: 14 * d.iconScale * d.iconPack.opticalScale, fallbacks: Fonts.icons))
                         .foregroundStyle(c.textSecondary)
                         .frame(maxWidth: .infinity)
                 }

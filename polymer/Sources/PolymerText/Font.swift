@@ -37,6 +37,12 @@ public final class FontFace: Sendable {
     let cff: CFF?
     let kerning: Kerning
     let substitution: Substitution?
+    /// The instance of a variable font this face draws: normalized axis positions, one per `fvar`
+    /// axis. Empty at the font's default (and for fonts that don't vary).
+    public let coordinates: [Double]
+    let variable: VariableFontTable?
+    /// Advance widths of that instance; empty at the default.
+    private let variedAdvances: [UInt16]
 
     public var hasCFF: Bool { cff != nil }
 
@@ -44,8 +50,10 @@ public final class FontFace: Sendable {
         try self.init(data: data, index: 0)
     }
 
-    /// `index` picks a face inside a collection (.ttc/.otc).
-    public init(data: [UInt8], index: Int) throws(FontError) {
+    /// `index` picks a face inside a collection (.ttc/.otc). `variations` picks an instance of a
+    /// variable font by axis tag (`["wght": 600]`); axes left out stay at the font's default, and
+    /// a font that doesn't vary ignores them. Kerning is the default instance's.
+    public init(data: [UInt8], index: Int = 0, variations: [String: Double]) throws(FontError) {
         self.data = data
         var base = 0
         let tag = data.u32(at: 0)
@@ -74,8 +82,6 @@ public final class FontFace: Sendable {
         unitsPerEm = Int(data.u16(at: head.0 + 18))
         guard unitsPerEm >= 16 else { throw FontError("unitsPerEm \(unitsPerEm) is invalid") }
         indexToLocFormat = Int(data.i16(at: head.0 + 50))
-        glyphBounds = (Int(data.i16(at: head.0 + 36)), Int(data.i16(at: head.0 + 38)),
-                       Int(data.i16(at: head.0 + 40)), Int(data.i16(at: head.0 + 42)))
         glyphCount = Int(data.u16(at: maxp.0 + 4))
         ascender = Int(data.i16(at: hhea.0 + 4))
         descender = Int(data.i16(at: hhea.0 + 6))
@@ -103,6 +109,48 @@ public final class FontFace: Sendable {
         familyName = FontFace.readName(data, t[FontFace.tag("name")]?.0, id: 1)
         kerning = Kerning(data: data, gpos: t[FontFace.tag("GPOS")]?.0, kern: t[FontFace.tag("kern")]?.0)
         substitution = Substitution(data: data, gsub: t[FontFace.tag("GSUB")]?.0)
+
+        let varying = variations.isEmpty ? nil : VariableFontTable(tables: t, data: data)
+        let normalized = varying?.normalize(VariationCoordinates(variations)) ?? []
+        let box = (Int(data.i16(at: head.0 + 36)), Int(data.i16(at: head.0 + 38)), Int(data.i16(at: head.0 + 40)), Int(data.i16(at: head.0 + 42)))
+        if let varying, normalized.contains(where: { $0 != 0 }) {
+            variable = varying
+            coordinates = normalized
+            variedAdvances = FontFace.advances(data, tables: t, glyphs: glyphCount, hmtx: hmtx.0, hmtxCount: hmtxCount, variable: varying, at: normalized)
+            // `head` holds the default's box; other instances can reach a little past it.
+            let more = unitsPerEm / 8
+            glyphBounds = (box.0 - more, box.1 - more, box.2 + more, box.3 + more)
+        } else {
+            variable = nil; coordinates = []; variedAdvances = []
+            glyphBounds = box
+        }
+    }
+
+    public convenience init(data: [UInt8], index: Int) throws(FontError) {
+        try self.init(data: data, index: index, variations: [:])
+    }
+
+    /// Every glyph's advance at `coordinates`: `HVAR` when the font has it, else the glyphs' own phantom points.
+    private static func advances(_ d: [UInt8], tables t: [UInt32: (Int, Int)], glyphs: Int, hmtx: Int, hmtxCount: Int,
+                                 variable: VariableFontTable, at coordinates: [Double]) -> [UInt16] {
+        let hvar = t[tag("HVAR")].flatMap { HVARTable(data: d, offset: $0.0, length: $0.1) }
+        let deltas = hvar?.advanceDeltas(at: coordinates, glyphs: glyphs)
+        return (0..<glyphs).map { g in
+            let base = Double(d.u16(at: hmtx + 4 * min(g, hmtxCount - 1)))
+            let delta = deltas?[g] ?? variable.gvar.map { FontFace.phantomAdvance($0, g, at: coordinates) } ?? 0
+            return UInt16(min(65535, max(0, (base + delta).rounded())))
+        }
+    }
+
+    /// How far the advance of glyph `g` moves: the second phantom point's shift less the first's. They
+    /// are the first two of the four points after the outline's own, so of the last four deltas.
+    private static func phantomAdvance(_ gvar: GVARTable, _ g: Int, at coordinates: [Double]) -> Double {
+        var out = 0.0
+        for v in gvar.tupleVariations(for: GlyphID(g)) where v.pointNumbers == nil && v.xDeltas.count >= 4 {
+            let n = v.xDeltas.count - 4
+            out += (v.xDeltas[n + 1] - v.xDeltas[n]) * VariableFontTable.tupleScalar(peak: v.peak, start: v.start, end: v.end, coordinates: coordinates)
+        }
+        return out
     }
 
     /// Glyphs for a run of characters: the character map, then the font's
@@ -185,7 +233,8 @@ public final class FontFace: Sendable {
 
     /// Advance width in font units.
     public func advance(_ g: GlyphID) -> Int {
-        Int(data.u16(at: hmtxOffset + 4 * min(Int(g), hmtxCount - 1)))
+        if !variedAdvances.isEmpty { return Int(variedAdvances[min(Int(g), variedAdvances.count - 1)]) }
+        return Int(data.u16(at: hmtxOffset + 4 * min(Int(g), hmtxCount - 1)))
     }
 
     /// Horizontal kerning adjustment between two glyphs, in font units.
@@ -197,19 +246,19 @@ public final class FontFace: Sendable {
 
     /// The glyph outline in font units, y up.
     public func outline(_ g: GlyphID) -> Path {
-        outline(g, coordinates: [])
+        outline(g, coordinates: coordinates)
     }
 
     /// The glyph outline at normalized variation `coordinates` (one per `fvar`
     /// axis, -1...1; see `VariableFontTable.normalize`). CFF2 outlines vary by
-    /// their `blend` operators; other outlines are returned at the default instance.
+    /// their `blend` operators, `glyf` outlines (of a face made with `variations`) by `gvar`.
     public func outline(_ g: GlyphID, coordinates: [Double]) -> Path {
         guard Int(g) < glyphCount else { return Path() }
         var path = Path()
         if let cff {
             cff.outline(data, Int(g), coordinates: coordinates, into: &path)
         } else {
-            glyfOutline(Int(g), transform: .identity, depth: 0, into: &path)
+            glyfOutline(Int(g), transform: .identity, depth: 0, at: coordinates, into: &path)
         }
         return path
     }
@@ -226,15 +275,28 @@ public final class FontFace: Sendable {
         return glyf.offset + a..<glyf.offset + b
     }
 
-    func glyfOutline(_ g: Int, transform t: AffineTransform, depth: Int, into path: inout Path) {
+    func glyfOutline(_ g: Int, transform t: AffineTransform, depth: Int, at coordinates: [Double], into path: inout Path) {
         guard depth < 8, let r = glyphRange(g) else { return }
         let d = data
         let contours = Int(d.i16(at: r.lowerBound))
         if contours >= 0 {
-            simpleGlyph(r.lowerBound, contours: contours, end: r.upperBound, t, into: &path)
+            simpleGlyph(g, r.lowerBound, contours: contours, end: r.upperBound, t, at: coordinates, into: &path)
             return
         }
-        // Composite glyph.
+        // Composite glyph. Its points for `gvar` are its components' offsets, each on its own.
+        var moves: [Point] = []
+        if !coordinates.isEmpty, let variable {
+            var q = r.lowerBound + 10, n = 0
+            while q < r.upperBound {
+                let flags = d.u16(at: q)
+                q += 4 + (flags & 0x0001 != 0 ? 4 : 2) + (flags & 0x0008 != 0 ? 2 : flags & 0x0040 != 0 ? 4 : flags & 0x0080 != 0 ? 8 : 0)
+                n += 1
+                if flags & 0x0020 == 0 { break }
+            }
+            moves = variable.applyGlyphVariations(glyphID: GlyphID(g), to: [Point](repeating: Point(x: 0, y: 0), count: n),
+                                                  contourEndIndices: Array(0..<n), normalizedCoordinates: coordinates)
+        }
+        var part = 0
         var p = r.lowerBound + 10
         while p < r.upperBound {
             let flags = d.u16(at: p), child = Int(d.u16(at: p + 2))
@@ -251,14 +313,15 @@ public final class FontFace: Sendable {
             else if flags & 0x0040 != 0 { a = f2dot14(p); e = f2dot14(p + 2); p += 4 }
             else if flags & 0x0080 != 0 { a = f2dot14(p); b = f2dot14(p + 2); c = f2dot14(p + 4); e = f2dot14(p + 6); p += 8 }
             // ARGS_ARE_XY_VALUES assumed; point matching (rare) is treated as zero offset.
-            if flags & 0x0002 == 0 { dx = 0; dy = 0 }
+            if flags & 0x0002 == 0 { dx = 0; dy = 0 } else if part < moves.count { dx += moves[part].x; dy += moves[part].y }
+            part += 1
             let local = AffineTransform(a: a, b: b, c: c, d: e, tx: dx, ty: dy)
-            glyfOutline(child, transform: local.concatenating(t), depth: depth + 1, into: &path)
+            glyfOutline(child, transform: local.concatenating(t), depth: depth + 1, at: coordinates, into: &path)
             if flags & 0x0020 == 0 { break }
         }
     }
 
-    func simpleGlyph(_ start: Int, contours: Int, end: Int, _ t: AffineTransform, into path: inout Path) {
+    func simpleGlyph(_ g: Int, _ start: Int, contours: Int, end: Int, _ t: AffineTransform, at coordinates: [Double], into path: inout Path) {
         let d = data
         guard contours > 0 else { return }
         var endPts: [Int] = []
@@ -292,6 +355,11 @@ public final class FontFace: Sendable {
             if f & 4 != 0 { let dy = Int(d.u8(at: p)); p += 1; v += f & 32 != 0 ? dy : -dy }
             else if f & 32 == 0 { v += Int(d.i16(at: p)); p += 2 }
             ys[i] = Double(v)
+        }
+        if !coordinates.isEmpty, let variable {
+            let moved = variable.applyGlyphVariations(glyphID: GlyphID(g), to: (0..<n).map { Point(x: xs[$0], y: ys[$0]) },
+                                                      contourEndIndices: endPts, normalizedCoordinates: coordinates)
+            for i in 0..<n { xs[i] = moved[i].x; ys[i] = moved[i].y }
         }
         var s = 0
         for e in endPts {

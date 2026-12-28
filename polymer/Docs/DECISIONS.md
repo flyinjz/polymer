@@ -679,3 +679,19 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
 - **About** holds the notices and every bundled license in full (`Attribution`; `settings-pages` checks each has its text).
   The symbols font's own sets (Material Design Icons, Codicons, Font Awesome, Octicons) had no license file; they do now.
   The licenses left from the removed peer-to-peer client are not listed. The notices' wording is the owner's to confirm.
+
+## 2026-12-28: Icon packs and typefaces (owner's choice)
+
+- **Icons**: Phosphor (regular, light, bold, fill), Tabler, Material Symbols and Remix (line and filled) and Carbon join the
+  packs, in one font of our own, `I2SIcons.ttf`, last in the fallback list so an icon draws wherever it appears. Built by
+  `Tools/Icons/make_icons.py` from `roles.txt`; a new icon role needs a line there. By theme: i2s Carbon (drawn for Plex),
+  Gallery Phosphor Fill, Tonal Material Symbols Filled, Editorial Phosphor Light, Terminal Tabler, Atelier Remix. Material
+  Design (the pack before) stays, as do the others; settings already saved keep their pack.
+- **Typefaces**: SN Pro (Tonal) and Satoshi (Gallery) join. Every typeface has all its weights, italics and versions (Plex
+  Condensed and Serif, Inter Display, Iosevka Extended, five Monaspices) in `Fonts/Families`, chosen under Customize → Type →
+  Variant, for the window and for single parts (`FontVariant`). The control shows only where there is a choice. For the window
+  the weight is what regular text takes and bold stays 300 heavier; for a part it is exact.
+- **Variable fonts**: `FontFace(data:variations:)` draws any instance (`gvar`, `HVAR`); one file holds every weight. Kerning
+  stays the default instance's. `type-variable` compares outlines and advances with fontTools.
+- **Satoshi** may ship in an app but not in a public repository, so its files are git-ignored and `Tools/fetch_satoshi.sh`
+  gets them (`build_app.sh` runs it). Without them Geist draws in its place and Satoshi is not offered.

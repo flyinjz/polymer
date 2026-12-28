@@ -422,7 +422,9 @@ extension AppFontFamily {
     }
 
     /// The families offered as tiles; the rest are one menu away.
-    static let featured: [AppFontFamily] = [.plexSans, .inter, .geist, .spaceGrotesk, .geistMono, .jetBrainsMono]
+    @MainActor static var featured: [AppFontFamily] {
+        Array([.plexSans, .satoshi, .snPro, .inter, .geist, .jetBrainsMono, .spaceGrotesk].filter(\.isInstalled).prefix(6))
+    }
 }
 
 /// The window's typeface and text size.
@@ -430,18 +432,26 @@ private struct TypeSection: View {
     let store: CustomizeStore
     let ui: InspectorUI
 
+    /// Another typeface starts from its own regular: versions and weights don't carry over.
+    private func choose(_ f: AppFontFamily, _ current: AppFontFamily) {
+        store.setTokens {
+            $0.typeface = f == .plexSans ? nil : f
+            if f != current { $0.variant = FontVariant() }
+        }
+    }
+
     var body: some View {
         let t = store.tokens
         let current = t.typeface ?? .plexSans
         let c = ui.theme.colors
         VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Type", id: "type-dial", reset: ui.when(t.typeface != nil || t.textScale != 1) {
-                store.setTokens { $0.typeface = nil; $0.textScale = 1 }
+            ui.sheetSection("Type", id: "type-dial", reset: ui.when(t.typeface != nil || !t.variant.isDefault || t.textScale != 1) {
+                store.setTokens { $0.typeface = nil; $0.variant = FontVariant(); $0.textScale = 1 }
             })
             ui.tiles {
                 ForEach(AppFontFamily.featured, id: \.self) { f in
                     PictureTile(ui: ui, title: f.shortLabel, on: current == f, id: "typeface-\(f.rawValue)",
-                                action: { store.setTokens { $0.typeface = f == .plexSans ? nil : f } }) {
+                                action: { choose(f, current) }) {
                         Text("Aa").font(Font(Fonts.face(f, .regular), size: 21, fallbacks: Fonts.fallbacks)).foregroundStyle(c.textPrimary)
                     }
                 }
@@ -452,9 +462,14 @@ private struct TypeSection: View {
                         .foregroundStyle(c.textPrimary)
                 } menu: {
                     FontList(ui: ui, current: t.typeface, base: .plexSans, id: "typeface", offersDefault: false) { f in
-                        store.setTokens { $0.typeface = f == .plexSans ? nil : f }
+                        choose(f ?? .plexSans, current)
                     }
                     .frame(width: 220).padding(4)
+                }
+            }
+            if current.drawn.hasVariants {
+                ui.prop("Variant", help: "The version, weight and slant of the typeface. Bold text stays heavier than the rest.") {
+                    VariantField(ui: ui, family: current.drawn, variant: t.variant, id: "variant") { v in store.setTokens { $0.variant = v } }
                 }
             }
             ui.prop("Text size") {

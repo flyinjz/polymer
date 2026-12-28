@@ -14,6 +14,8 @@ struct TextLook: Equatable {
     var style = ElementStyle()
     var textScale = 1.0
     var typeface: AppFontFamily?
+    /// The window's version, weight and slant of it.
+    var variant = FontVariant()
     /// The text element this text belongs to, so it can note its design weight.
     var element: CustomElement?
 
@@ -75,8 +77,13 @@ struct StyledText<Content: View>: View {
     static func font(_ base: Font, _ look: TextLook, scale: Double = 1) -> Font {
         let s = look.style
         var face = base.face
-        if s.font != nil || s.weight != nil || look.typeface != nil, let (family, weight) = Fonts.style(of: base.face) {
-            face = Fonts.face(s.font ?? look.typeface ?? family, s.weight ?? weight)
+        if s.font != nil || s.weight != nil || s.variant != nil || look.typeface != nil || !look.variant.isDefault,
+           let (family, weight) = Fonts.style(of: base.face) {
+            // A variant belongs to its typeface: a part with a font of its own does not take the window's.
+            let variant = s.variant ?? (s.font == nil ? look.variant : FontVariant())
+            // A weight chosen for the part is the weight it gets, also where the design is bold.
+            let role = (s.variant?.weight ?? 0) != 0 ? TextWeight.regular : s.weight ?? weight
+            face = Fonts.face(s.font ?? look.typeface ?? (variant.isDefault ? family : .plexSans), role, variant)
         }
         let size = base.size * look.textScale * scale
         return face === base.face && size == base.size ? base : Font(face, size: size, fallbacks: base.fallbacks)
@@ -134,7 +141,7 @@ struct ElementView<Content: View>: View {
     @ViewBuilder
     private func looked(_ store: CustomizeStore) -> some View {
         if element.kind == .text {
-            content.environment(\.textLook, TextLook(style: store.style(element), textScale: look.textScale, typeface: look.typeface,
+            content.environment(\.textLook, TextLook(style: store.style(element), textScale: look.textScale, typeface: look.typeface, variant: look.variant,
                                                     element: element))
         } else {
             let s = store.style(element)

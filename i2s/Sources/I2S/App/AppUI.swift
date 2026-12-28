@@ -75,6 +75,8 @@ enum Fonts {
                 list.append(f)
             }
         }
+        // Last, the second icon font: an icon drawn anywhere finds its glyph (no text uses its codes).
+        list += icons
         cachedFallbacks = list
         // Every Font made anywhere in the app (components, tables, lyrics, panel types) inherits
         // this chain, so foreign scripts never fall back to "?" because a helper forgot to pass it.
@@ -94,10 +96,9 @@ enum Fonts {
         Platform.process.exit(1)
     }
 
-    static func face(_ family: AppFontFamily, _ weight: TextWeight) -> FontFace { face(family.file(weight)) }
-
     /// The family and weight of a bundled face (nil for the symbol font).
     static func style(of face: FontFace) -> (AppFontFamily, TextWeight)? {
+        if let varied = variantStyle(of: face) { return varied }
         guard let name = names[ObjectIdentifier(face)] else { return nil }
         for family in AppFontFamily.allCases {
             for weight in TextWeight.allCases where family.file(weight) == name { return (family, weight) }

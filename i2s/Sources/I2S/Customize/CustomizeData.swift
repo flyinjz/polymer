@@ -212,6 +212,8 @@ struct BorderSides: OptionSet, Codable, Hashable, Sendable {
 struct ElementStyle: Codable, Equatable, Sendable {
     // Text
     var font: AppFontFamily?
+    /// The version, weight and slant of `font`, or of the window's typeface without one (nil: the window's).
+    var variant: FontVariant?
     var weight: TextWeight?
     var tone: StyleTone?
     var tracking: Double?
@@ -236,6 +238,7 @@ struct ElementStyle: Codable, Equatable, Sendable {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         font = try? c.decodeIfPresent(AppFontFamily.self, forKey: .font)
+        variant = try? c.decodeIfPresent(FontVariant.self, forKey: .variant)
         weight = try? c.decodeIfPresent(TextWeight.self, forKey: .weight)
         tone = try? c.decodeIfPresent(StyleTone.self, forKey: .tone)
         tracking = try? c.decodeIfPresent(Double.self, forKey: .tracking)
@@ -272,7 +275,7 @@ struct ElementStyle: Codable, Equatable, Sendable {
 
     mutating func clear(_ section: Section) {
         switch section {
-        case .type: font = nil; weight = nil; tone = nil; tracking = nil; align = nil; lines = nil; shadow = nil
+        case .type: font = nil; variant = nil; weight = nil; tone = nil; tracking = nil; align = nil; lines = nil; shadow = nil
         case .fill: fill = nil; fillOpacity = nil
         case .border: border = nil; borderSides = nil
         case .spacing: padding = nil; height = nil
@@ -285,7 +288,7 @@ struct ElementStyle: Codable, Equatable, Sendable {
 /// The bundled type families (Resources/Fonts) and their light / regular / bold files.
 enum AppFontFamily: String, Codable, CaseIterable, Sendable {
     case geistMono, jetBrainsMono, blexMono, iosevka, commitMono, monaspiceNeon
-    case inter, geist, plexSans, spaceGrotesk
+    case inter, geist, plexSans, spaceGrotesk, snPro, satoshi
 
     var label: String {
         switch self {
@@ -299,24 +302,29 @@ enum AppFontFamily: String, Codable, CaseIterable, Sendable {
         case .geist: "Geist"
         case .plexSans: "IBM Plex Sans"
         case .spaceGrotesk: "Space Grotesk"
+        case .snPro: "SN Pro"
+        case .satoshi: "Satoshi"
         }
     }
 
     var isMono: Bool { [.geistMono, .jetBrainsMono, .blexMono, .iosevka, .commitMono, .monaspiceNeon].contains(self) }
 
-    /// File name in Resources/Fonts for `weight` (Commit Mono has no light face: regular).
-    func file(_ weight: TextWeight) -> String {
-        let (stem, ext): (String, String) = switch self {
-        case .geistMono: ("GeistMono", "otf")
-        case .jetBrainsMono: ("JetBrainsMono", "ttf")
-        case .blexMono: ("BlexMono", "ttf")
-        case .iosevka: ("Iosevka", "ttf")
-        case .commitMono: ("CommitMono", "otf")
-        case .monaspiceNeon: ("MonaspiceNe", "otf")
-        case .inter: ("Inter", "otf")
-        case .geist: ("Geist", "otf")
-        case .plexSans: ("IBMPlexSans", "otf")
-        case .spaceGrotesk: ("SpaceGrotesk", "otf")
+    /// File name in Resources/Fonts for `weight` (Commit Mono has no light face: regular); nil for a typeface
+    /// that has only the files of its variants (`cuts`).
+    func file(_ weight: TextWeight) -> String? {
+        let (stem, ext): (String, String)
+        switch self {
+        case .geistMono: (stem, ext) = ("GeistMono", "otf")
+        case .jetBrainsMono: (stem, ext) = ("JetBrainsMono", "ttf")
+        case .blexMono: (stem, ext) = ("BlexMono", "ttf")
+        case .iosevka: (stem, ext) = ("Iosevka", "ttf")
+        case .commitMono: (stem, ext) = ("CommitMono", "otf")
+        case .monaspiceNeon: (stem, ext) = ("MonaspiceNe", "otf")
+        case .inter: (stem, ext) = ("Inter", "otf")
+        case .geist: (stem, ext) = ("Geist", "otf")
+        case .plexSans: (stem, ext) = ("IBMPlexSans", "otf")
+        case .spaceGrotesk: (stem, ext) = ("SpaceGrotesk", "otf")
+        case .snPro, .satoshi: return nil
         }
         let w = weight == .light && self == .commitMono ? TextWeight.regular : weight
         return "\(stem)-\(w == .light ? "Light" : w == .bold ? "Bold" : "Regular").\(ext)"
@@ -339,6 +347,8 @@ struct DesignTokens: Codable, Equatable, Sendable {
     var tickLength: Double = 6
     /// The family text uses unless an element picks another (nil: the design's).
     var typeface: AppFontFamily?
+    /// Its version, weight and slant.
+    var variant = FontVariant()
 
     /// Holds a value of a legacy field.
     var hasLegacy: Bool {
@@ -373,6 +383,7 @@ struct DesignTokens: Codable, Equatable, Sendable {
         cornerTicks = (try? c.decodeIfPresent(Bool.self, forKey: .cornerTicks)) ?? d.cornerTicks
         tickLength = (try? c.decodeIfPresent(Double.self, forKey: .tickLength)) ?? d.tickLength
         typeface = try? c.decodeIfPresent(AppFontFamily.self, forKey: .typeface)
+        variant = (try? c.decodeIfPresent(FontVariant.self, forKey: .variant)) ?? d.variant
     }
 }
 

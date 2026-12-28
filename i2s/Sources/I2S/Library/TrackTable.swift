@@ -44,7 +44,7 @@ struct TrackTable: View {
         let icons = Font.icon(settings.density.rowFontSize)
         let columns = Self.columns(layout, visible: visible, fontSize: settings.density.rowFontSize * look.textScale).map { Self.marked($0, icons: icons, hiResBadge: settings.showHiResBadge) }
         let playing = player.current.flatMap { browser.tableRow(of: $0.id) }
-        let header = TextLook(style: store?.style(.tableHeaderText) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface)
+        let header = TextLook(style: store?.style(.tableHeaderText) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface, variant: look.variant)
         let typeColumn = browser.sort.flatMap { s in columns.first { $0.id == s.rawValue } } ?? columns.first { $0.id == "title" }
         let manual = browser.manualPlaylist
         PolymerTable(rowCount: rows.count, row: { rows[$0] },

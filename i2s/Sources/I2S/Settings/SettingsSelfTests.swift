@@ -106,7 +106,7 @@ enum SettingsSelfTests {
         p.expect(tree.point(ofID: "settings-close") != nil, "no close square")
         // Every bundled license can be read, and the way back works.
         for a in Attribution.typefaces + Attribution.icons { p.expect((a.text?.count ?? 0) > 500, "\(a.name): no license text") }
-        let faces = Set(AppFontFamily.allCases.map(\.label))
+        let faces = Set(AppFontFamily.allCases.filter { $0 != .satoshi }.map(\.label))
         p.expect(Set(Attribution.typefaces.map(\.name)).isSuperset(of: faces), "typefaces without a license: \(faces.subtracting(Attribution.typefaces.map(\.name)))")
         m.ui.settingsSection = .about
         let tall = Self.tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, Size(width: 900, height: 2400))
@@ -212,7 +212,7 @@ enum SettingsSelfTests {
     @MainActor static func icons() -> [String] {
         var p = MusicSelfTests.Problems()
         // meimei CoreChecks "interface: icon roles and packs".
-        p.expect(IconPack.allCases.count == 8 && IconTheme.roles.count > 50, "\(IconPack.allCases.count) packs, \(IconTheme.roles.count) roles")
+        p.expect(IconPack.allCases.count == 19 && IconTheme.roles.count > 50, "\(IconPack.allCases.count) packs, \(IconTheme.roles.count) roles")
         let missing = IconRoles.info.keys.filter { IconPackTables.material[$0] == nil }
         p.expect(missing.isEmpty, "roles without a Material code: \(missing.sorted())")
         for pack in IconPack.allCases where pack.table.isEmpty { p.expect(false, "\(pack.label) has no codes") }
@@ -236,7 +236,15 @@ enum SettingsSelfTests {
         }
         p.expect(IconRoles.name("play.fill") == "Play" && IconRoles.usedFor("gearshape") == "Playlists rail, palette" && IconRoles.name("x") == "x",
                  "role names")
-        // The lookup: default pack keeps the stock glyphs; another pack and an override replace them.
+        // The packs of the second icon font: every role drawn, each in its own block.
+        let drawn = Fonts.icons[0]
+        p.expect(Set(IconPackCodes.order) == Set(IconTheme.roles) && IconPackCodes.order.count == IconTheme.roles.count, "IconPackCodes and the roles differ: run Tools/Icons/make_icons.py")
+        for (pack, base) in IconPackCodes.bases {
+            let bad = IconTheme.roles.filter { r in pack.table[r].map { !(base..<base + 0x200).contains($0) || Unicode.Scalar($0).map { drawn.outline(drawn.glyph(for: $0)).isEmpty } ?? true } ?? true }
+            p.expect(bad.isEmpty, "\(pack.label) does not draw \(bad)")
+            p.expect(Unicode.Scalar(base).map { face.glyph(for: $0) == 0 } ?? false, "\(pack.label) meets the other icon font")
+        }
+        // The lookup: Material Design keeps the stock glyphs; another pack and an override replace them.
         let theme = IconTheme.shared, saved = (theme.pack, theme.scale, theme.overrides)
         defer {
             var d = AppSettingsData()
@@ -244,6 +252,7 @@ enum SettingsSelfTests {
             theme.apply(d)
         }
         var d = AppSettingsData()
+        d.iconPack = .material
         theme.apply(d)
         p.expect(Glyph.play == "\u{F040A}" && Glyph.previous == "\u{F048}", "default pack changed the stock glyphs")
         p.expect(PanelGlyph.note == "\u{F0387}" && PageGlyph.person == "\u{F0004}" && EQGlyph.power == "\u{F0425}", "default pack changed the panels' glyphs")

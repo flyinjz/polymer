@@ -42,17 +42,19 @@ extension InspectorUI {
 
 /// The weights in the part's own typeface. Compared by what it shows, so a slider leaves it alone.
 private struct WeightTiles: View, Equatable {
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.family == b.family && a.weight == b.weight && a.ui == b.ui }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.family == b.family && a.variant == b.variant && a.weight == b.weight && a.ui == b.ui }
     let ui: InspectorUI
     let family: AppFontFamily
-    let weight: TextWeight
+    let variant: FontVariant
+    /// Nil while a weight picked under Variant is in force.
+    let weight: TextWeight?
     let pick: @MainActor (TextWeight) -> Void
 
     var body: some View {
         ui.tiles {
             ForEach(TextWeight.allCases, id: \.self) { w in
                 PictureTile(ui: ui, title: w.rawValue.capitalizedFirst, on: weight == w, id: "weight-\(w.rawValue)", height: 34, action: { pick(w) }) {
-                    Text("Aa").font(Font(Fonts.face(family, w), size: 19, fallbacks: Fonts.fallbacks)).foregroundStyle(ui.theme.colors.textPrimary)
+                    Text("Aa").font(Font(Fonts.face(family, w, variant), size: 19, fallbacks: Fonts.fallbacks)).foregroundStyle(ui.theme.colors.textPrimary)
                 }
             }
         }
@@ -69,19 +71,39 @@ private struct TextTweaks: View {
     var body: some View {
         let base = store.tokens.typeface ?? .plexSans
         let weight = store.weight(e), design = store.designWeight(e)
+        let family = (s.font ?? base).drawn, inherited = s.font == nil ? store.tokens.variant : FontVariant()
+        let variant = s.variant ?? inherited, own = (s.variant?.weight ?? 0) != 0
         VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Text", id: "type", reset: ui.when(s.font != nil || s.weight != nil || s.tone != nil || scale != 1) {
-                store.edit { $0.font = nil; $0.weight = nil; $0.tone = nil }
+            ui.sheetSection("Text", id: "type", reset: ui.when(s.font != nil || s.variant != nil || s.weight != nil || s.tone != nil || scale != 1) {
+                store.edit { $0.font = nil; $0.variant = nil; $0.weight = nil; $0.tone = nil }
                 store.place { $0.scale = 1 }
             })
-            WeightTiles(ui: ui, family: s.font ?? base, weight: weight) { w in store.edit { $0.weight = w == design ? nil : w } }
+            WeightTiles(ui: ui, family: family, variant: FontVariant(cut: variant.cut, weight: own ? 0 : variant.weight, italic: variant.italic),
+                        weight: own ? nil : weight) { w in
+                store.edit {
+                    $0.weight = w == design ? nil : w
+                    // The tile takes over from a weight picked under Variant.
+                    if own, var v = $0.variant { v.weight = inherited.weight; $0.variant = v == inherited ? nil : v }
+                }
+            }
             ui.prop("Font") {
                 MenuField(ui: ui, id: "font-menu") {
-                    Text(s.font?.label ?? "Default").font(Font(Fonts.face(s.font ?? base, weight), size: 12, fallbacks: Fonts.fallbacks))
+                    Text(s.font?.label ?? "Default").font(Font(Fonts.face(s.font ?? base, own ? .regular : weight, variant), size: 12, fallbacks: Fonts.fallbacks))
                         .foregroundStyle(ui.theme.colors.textPrimary)
                 } menu: {
-                    FontList(ui: ui, current: s.font, base: base, weight: weight) { f in store.edit { $0.font = f } }
+                    FontList(ui: ui, current: s.font, base: base, weight: weight) { f in store.edit { if $0.font != f { $0.variant = nil }; $0.font = f } }
                         .frame(width: 220).padding(4)
+                }
+            }
+            if family.hasVariants {
+                ui.prop("Variant") {
+                    VariantField(ui: ui, family: family, variant: variant, id: "part-variant") { v in
+                        store.edit {
+                            // A new weight here is exact, so the tiles above let go of theirs.
+                            if v.weight != variant.weight { $0.weight = nil }
+                            $0.variant = v == inherited ? nil : v
+                        }
+                    }
                 }
             }
             ui.sizeRow(store, scale)

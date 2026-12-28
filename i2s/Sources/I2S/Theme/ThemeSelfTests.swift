@@ -134,7 +134,7 @@ enum ThemeSelfTests {
         // meimei CoreChecks.sharedData: lenient settings decode.
         let stored = #"{"density":"spacious","iconPack":"neon","crossfadeSeconds":2.5,"layoutPreset":"old"}"#
         let decoded = AppSettingsData.decodeLeniently(from: Array(stored.utf8))
-        if !(decoded.density == .spacious && decoded.crossfadeSeconds == 2.5 && decoded.iconPack == .material) {
+        if !(decoded.density == .spacious && decoded.crossfadeSeconds == 2.5 && decoded.iconPack == AppSettingsData().iconPack) {
             p.append("lenient settings decode keeps good keys, drops bad ones")
         }
         if AppSettingsData.decodeLeniently(from: Array("{}".utf8)) != AppSettingsData() { p.append("empty settings are the defaults") }

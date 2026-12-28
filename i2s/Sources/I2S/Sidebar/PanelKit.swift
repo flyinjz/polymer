@@ -44,11 +44,11 @@ struct PanelType {
     /// The page's heading, at the size and weight the theme sets.
     func heading(_ d: AppSettingsData) -> Font {
         let face = d.headingWeight == .bold ? fonts.bold.face
-            : Fonts.style(of: fonts.mono.face).map { Fonts.face($0.0, d.headingWeight) } ?? fonts.mono.face
+            : Fonts.style(of: fonts.mono.face).map { Fonts.face($0.0, d.headingWeight, fonts.variant) } ?? fonts.mono.face
         return Font(face, size: d.headingSize, fallbacks: fonts.mono.fallbacks)
     }
     func cover(_ size: Double) -> Font { Font(Self.sansBold, size: size) }
-    func icon(_ size: Double) -> Font { Font(fonts.icon.face, size: size * fonts.iconScale) }
+    func icon(_ size: Double) -> Font { Font(fonts.icon.face, size: size * fonts.iconScale, fallbacks: Fonts.icons) }
 }
 
 /// A panel's box: the theme's glass (Theme/Glass.swift: dark fill, 1px line, top highlight,

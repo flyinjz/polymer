@@ -253,7 +253,7 @@ struct FontList: View, Equatable {
     let pick: @MainActor (AppFontFamily?) -> Void
 
     var body: some View {
-        let all: [AppFontFamily?] = (offersDefault ? [nil] : []) + AppFontFamily.allCases.map { Optional($0) }
+        let all: [AppFontFamily?] = (offersDefault ? [nil] : []) + AppFontFamily.available.map { Optional($0) }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(0..<all.count) { i in row(all[i]) }
         }
@@ -277,6 +277,100 @@ struct FontList: View, Equatable {
         .contentShape(Rectangle())
         .onTapGesture { pick(f) }
         .accessibilityIdentifier("\(id)-\(f?.rawValue ?? "default")")
+    }
+}
+
+/// The styles inside a typeface, behind one button: its versions, weights and italics, each drawn as itself. Shown
+/// only where the typeface has more than one (`AppFontFamily.hasVariants`).
+struct VariantField: View {
+    let ui: InspectorUI
+    let family: AppFontFamily
+    let variant: FontVariant
+    let id: String
+    let pick: @MainActor (FontVariant) -> Void
+
+    var body: some View {
+        // Stays open: a version, a weight and italics are often picked in one go.
+        MenuField(ui: ui, id: id + "-menu", closesOnTap: false) {
+            Text(family.describe(variant)).font(face(variant, 12)).foregroundStyle(ui.theme.colors.textPrimary)
+        } menu: {
+            VariantList(ui: ui, family: family, variant: variant, id: id, pick: pick).frame(width: 220).padding(4)
+        }
+    }
+
+    private func face(_ v: FontVariant, _ size: Double) -> Font { Font(Fonts.face(family, .regular, v), size: size, fallbacks: Fonts.fallbacks) }
+}
+
+private struct VariantList: View {
+    let ui: InspectorUI
+    let family: AppFontFamily
+    let id: String
+    let pick: @MainActor (FontVariant) -> Void
+    /// Kept here while the list is open: the popover holds the view it opened with.
+    @State private var variant: FontVariant
+
+    init(ui: InspectorUI, family: AppFontFamily, variant: FontVariant, id: String, pick: @escaping @MainActor (FontVariant) -> Void) {
+        self.ui = ui; self.family = family; self.id = id; self.pick = pick
+        _variant = State(initialValue: variant)
+    }
+
+    private func choose(_ v: FontVariant) {
+        variant = v
+        pick(v)
+    }
+
+    var body: some View {
+        let cuts = family.cuts, cut = family.cut(variant.cut), now = cut.weight(for: .regular, regular: variant.weight)
+        VStack(alignment: .leading, spacing: 0) {
+            if cuts.count > 1 {
+                heading("Version")
+                ForEach(cuts) { c in
+                    // Another version keeps the weight and slant as far as it has them.
+                    row(c.label, FontVariant(cut: c.id, weight: variant.weight, italic: variant.italic && c.italics), on: c.id == cut.id,
+                        id: "version-" + (c.id.isEmpty ? "default" : c.id))
+                }
+            }
+            if cut.weights.count > 1 {
+                heading("Weight")
+                ForEach(cut.weights, id: \.self) { w in
+                    row(AppFontFamily.weightName(w), FontVariant(cut: cut.id, weight: w == 400 ? 0 : w, italic: variant.italic), on: w == now, id: "weight-\(w)")
+                }
+            }
+            if cut.italics {
+                HStack(spacing: 8) {
+                    Text("Italic").font(Font(Fonts.face(family, .regular, FontVariant(cut: cut.id, weight: variant.weight, italic: true)), size: 12.5, fallbacks: Fonts.fallbacks))
+                        .foregroundStyle(ui.theme.colors.textPrimary)
+                    Spacer(minLength: 0)
+                    ui.toggle(variant.italic, id: id + "-italic") { on in
+                        var v = variant
+                        v.italic = on
+                        choose(v)
+                    }
+                }
+                .padding(EdgeInsets(top: 4, leading: 28, bottom: 2, trailing: 6))
+                .frame(height: 32)
+            }
+        }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).font(ui.value).foregroundStyle(ui.theme.colors.textMuted).padding(EdgeInsets(top: 6, leading: 6, bottom: 2, trailing: 6))
+    }
+
+    private func row(_ title: String, _ v: FontVariant, on: Bool, id part: String) -> some View {
+        let c = ui.theme.colors
+        return HStack(spacing: 8) {
+            Text(TweakIcon.check).font(ui.smallIcon).foregroundStyle(on ? c.accent : Color(white: 0, opacity: 0)).frame(width: 14)
+            Text(title).font(Font(Fonts.face(family, .regular, v), size: 12.5, fallbacks: Fonts.fallbacks))
+                .foregroundStyle(on ? c.textPrimary : c.textSecondary).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(horizontal: 6)
+        .frame(height: 24)
+        .box(on ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
+        .contentShape(Rectangle())
+        .onTapGesture { choose(v) }
+        .accessibilityIdentifier(id + "-" + part)
     }
 }
 

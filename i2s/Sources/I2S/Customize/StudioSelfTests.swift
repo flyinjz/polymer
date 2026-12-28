@@ -424,6 +424,9 @@ extension CustomizeScreens {
         screens.register(name: "studio-style-text", description: "Studio, the track title in Inter bold, spaced, with the legibility shadow", defaultSize: size) {
             window(store(.parts, [.nowPlayingTitle]) { $0.edit { s in s.font = .inter; s.weight = .bold; s.tracking = 1.5; s.shadow = true } })
         }
+        screens.register(name: "studio-variant", description: "Customize, Type: SN Pro with its variants open", defaultSize: Size(width: size.width, height: 900)) {
+            window(store(.type) { $0.setTokens { $0.typeface = .snPro; $0.variant.weight = 500 } }, playing: true)
+        }
         screens.register(name: "studio-style-panel", description: "Studio, the status bar with a tinted fill and a top accent line", defaultSize: size) {
             window(store(.parts, [.statusBar]) { $0.edit { s in s.fill = 0x7961DE; s.fillOpacity = 0.3; s.border = .accent; s.borderSides = [.top] } })
         }

@@ -13,20 +13,24 @@ struct UIFonts: Equatable {
     let iconScale: Double
 
     /// The fonts of the window's typeface at the icon size in use, made once each.
-    @MainActor static func of(_ family: AppFontFamily) -> UIFonts {
-        let scale = IconTheme.shared.drawnScale
-        if let f = made[family], f.iconScale == scale { return f }
-        let f = UIFonts(family, iconScale: scale)
-        made[family] = f
+    @MainActor static func of(_ family: AppFontFamily, _ variant: FontVariant = FontVariant()) -> UIFonts {
+        let scale = IconTheme.shared.drawnScale, key = Key(family: family, variant: variant)
+        if let f = made[key], f.iconScale == scale { return f }
+        let f = UIFonts(family, variant, iconScale: scale)
+        made[key] = f
         return f
     }
-    @MainActor private static var made: [AppFontFamily: UIFonts] = [:]
+    @MainActor private static var made: [Key: UIFonts] = [:]
+    struct Key: Hashable { let family: AppFontFamily, variant: FontVariant }
+    /// The variant these are, for headings at a weight of their own.
+    let variant: FontVariant
 
-    @MainActor init(_ family: AppFontFamily = .plexSans, iconScale: Double = 1) {
+    @MainActor init(_ family: AppFontFamily = .plexSans, _ variant: FontVariant = FontVariant(), iconScale: Double = 1) {
+        self.variant = variant
         self.iconScale = iconScale
         let fb = Fonts.fallbacks
-        bold = Font(Fonts.face(family, .bold), size: 13, fallbacks: fb)
-        let plex = Fonts.face(family, .regular), icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
+        bold = Font(Fonts.face(family, .bold, variant), size: 13, fallbacks: fb)
+        let plex = Fonts.face(family, .regular, variant), icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
         ui = Font(plex, size: 13, fallbacks: fb)
         small = Font(plex, size: 11, fallbacks: fb)
         self.mono = Font(plex, size: 12, fallbacks: fb)
@@ -34,10 +38,10 @@ struct UIFonts: Equatable {
         search = Font(plex, size: 11.5, fallbacks: fb)
         time = Font(plex, size: 10, fallbacks: fb)
         status = Font(plex, size: 11, fallbacks: fb)
-        icon = Font(icons, size: 15 * iconScale)
-        iconSmall = Font(icons, size: 12 * iconScale)
-        step = Font(icons, size: 20 * iconScale)
-        iconLarge = Font(icons, size: 26 * iconScale)
+        icon = Font(icons, size: 15 * iconScale, fallbacks: Fonts.icons)
+        iconSmall = Font(icons, size: 12 * iconScale, fallbacks: Fonts.icons)
+        step = Font(icons, size: 20 * iconScale, fallbacks: Fonts.icons)
+        iconLarge = Font(icons, size: 26 * iconScale, fallbacks: Fonts.icons)
     }
 }
 
@@ -68,7 +72,7 @@ struct MainWindow: View {
             return s
         }()
         // The panes and bars draw in the window's typeface; Customize keeps its own.
-        let type = UIFonts.of(t.typeface ?? .plexSans)
+        let type = UIFonts.of(t.typeface ?? .plexSans, t.variant)
         let theme = Theme.i2s(skin)
         ZStack(alignment: .topTrailing) {
             let d = settings.data
@@ -102,8 +106,8 @@ struct MainWindow: View {
                 .padding(EdgeInsets(top: 0, leading: t.gap, bottom: t.gap, trailing: t.gap))
             }
             .environment(\.panelSeams, seamless)
-            .id(t.typeface ?? .plexSans)   // views that skip on equal data still take the new face
-            .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
+            .id(UIFonts.Key(family: t.typeface ?? .plexSans, variant: t.variant))   // views that skip on equal data still take the new face
+            .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface, variant: t.variant))
             .environment(\.skin, skin)
             .customizeState(customize.engine)
             .environment(\.customizeStore, customize)
@@ -127,14 +131,14 @@ struct MainWindow: View {
             if ui.paletteOpen {
                 CommandPaletteView(player: player, browser: browser, ui: ui, fonts: fonts) { run($0) }
                     .environment(\.skin, skin)
-                    .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
+                    .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface, variant: t.variant))
                     // meimei: the palette fades in and out over 0.15 s.
                     .transition(AnyTransition.opacity.animation(.easeOut(duration: 0.15)))
             }
         }
         .font(Font(fonts.mono.face, size: 12))
         .environment(\.accessibilityReduceMotion, SystemLook.shared.reducesMotion(settings.data.motion))
-        .environment(\.menuLook, WindowRoot<EmptyView>.menuLook(t.typeface ?? .plexSans))
+        .environment(\.menuLook, WindowRoot<EmptyView>.menuLook(t.typeface ?? .plexSans, t.variant))
         .foregroundStyle(theme.colors.textPrimary)
         .background(WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey,
                                    fade: settings.data.coverFade))

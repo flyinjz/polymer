@@ -55,7 +55,7 @@ enum Glyph {
 final class IconTheme {
     static let shared = IconTheme()
 
-    private(set) var pack: IconPack = .material
+    private(set) var pack = AppSettingsData().iconPack
     private(set) var scale = 1.0
     private(set) var overrides: [String: UInt32] = [:]
 
@@ -95,7 +95,15 @@ extension IconPack {
         case .codicons: IconPackTables.codicons
         case .fontAwesome: IconPackTables.fontAwesome
         case .octicons: IconPackTables.octicons
+        default: Self.drawn[self] ?? [:]
         }
+    }
+}
+
+extension IconPack {
+    /// The tables of the packs in I2SIcons.ttf.
+    private static let drawn: [IconPack: [String: UInt32]] = IconPackCodes.bases.mapValues { base in
+        Dictionary(uniqueKeysWithValues: IconPackCodes.order.enumerated().map { ($1, base + UInt32($0)) })
     }
 }
 
@@ -110,10 +118,16 @@ extension IconPack {
     }
 }
 
+extension Fonts {
+    /// The second icon font (Phosphor, Tabler, Material Symbols, Remix, Carbon), behind the first wherever icons are drawn:
+    /// their codes never meet.
+    static let icons = [face("I2SIcons.ttf")]
+}
+
 extension Font {
     /// The icon font at `size`, in the pack's and the setting's scale.
     @MainActor static func icon(_ size: Double) -> Font {
-        Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: size * IconTheme.shared.drawnScale)
+        Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: size * IconTheme.shared.drawnScale, fallbacks: Fonts.icons)
     }
 }
 
