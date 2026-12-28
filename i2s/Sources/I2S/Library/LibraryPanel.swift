@@ -73,7 +73,7 @@ struct LibraryPanel: View {
                             Text(eyebrow).styledFont(type.mono(11)).foregroundStyle(theme.colors.accent).frame(height: 15, alignment: .leading)
                                 .element(.librarySummary)
                         }
-                        Text(browser.title).styledFont(type.bold(22)).lineLimit(1).frame(height: 28, alignment: .leading).element(.libraryTitle)
+                        Text(browser.title).styledFont(type.heading(data)).lineLimit(1).frame(height: (data.headingSize * 1.28).rounded(), alignment: .leading).element(.libraryTitle)
                         Text(summary).styledFont(type.mono(11)).foregroundStyle(theme.colors.textMuted).lineLimit(1)
                             .frame(height: 17, alignment: .leading).element(.librarySummary)
                     }
@@ -149,6 +149,8 @@ struct LibraryPanel: View {
         if case .playlist(let id) = browser.section { smart = browser.library.playlist(id)?.isSmart == true }
         let field = data.showSearchField && !grid ? max(90, data.searchFieldWidth) : 0
         let group = grouped ? browser.groupBy.label : "Group"
+        let showsWords = data.buttonContent != .icon
+        let height = 25 + data.buttonSize.delta
         // The buttons' widths with their words (icon, gap, padding, 12 pt letters) and as icons.
         var titles = ["Shuffle", "Play"]
         if !grid { titles.append(group) }
@@ -157,18 +159,18 @@ struct LibraryPanel: View {
         let icons = Double(titles.count) * 46
         return GeometryReader { geo in
             // A narrow pane drops the words first, then narrows the filter.
-            let labels = field + words <= geo.size.width
+            let labels = showsWords && field + words <= geo.size.width
             HStack(spacing: 10) {
                 if field > 0 {
                     FilterField(browser: browser, type: type).frame(width: labels ? field : min(field, max(90, geo.size.width - icons)))
                 }
                 if smart, case .playlist(let id) = browser.section {
-                    toolButton(PanelGlyph.rules, labels ? "Rules" : nil, type) { browser.editPlaylist(id) }
+                    toolButton(PanelGlyph.rules, labels ? "Rules" : nil, type, data) { browser.editPlaylist(id) }
                         .help("Edit the rules")
                 }
                 if !grid {
                     PillHover { hovering in
-                        toolLabel(PanelGlyph.group, labels ? group : nil, type, filled: grouped, hovering: hovering)
+                        toolLabel(PanelGlyph.group, labels ? group : nil, type, data, filled: grouped, hovering: hovering)
                     }
                         .contentShape(Rectangle())
                         .popupMenu {
@@ -179,21 +181,21 @@ struct LibraryPanel: View {
                         .environment(\.drawsMenuSurface, false)
                         .help("Group the table")
                 }
-                toolButton(PanelGlyph.shuffle, labels ? "Shuffle" : nil, type, enabled: !empty) {
+                toolButton(PanelGlyph.shuffle, labels ? "Shuffle" : nil, type, data, enabled: !empty) {
                     let rows = Self.playable(browser)
                     guard let pick = rows.randomElement() else { return }
                     if !player.shuffle { player.toggleShuffle() }
                     player.play(pick, in: rows)
                 }
                 .help("Shuffle")
-                toolButton(PanelGlyph.play, labels ? "Play" : nil, type, accent: true, padding: 12, enabled: !empty) {
+                toolButton(PanelGlyph.play, labels ? "Play" : nil, type, data, accent: data.buttonAccentPrimary, padding: 12, enabled: !empty) {
                     let rows = Self.playable(browser)
                     if let first = rows.first { player.play(first, in: rows) }
                 }
                 .help("Play")
             }
         }
-        .frame(height: 25)
+        .frame(height: height)
     }
 
     /// What Play and Shuffle play: the shown songs, or the whole library on the grids.
@@ -201,26 +203,30 @@ struct LibraryPanel: View {
         browser.section.isGrid ? browser.library.tracks : browser.rows
     }
 
-    private func toolButton(_ glyph: String, _ title: String?, _ type: PanelType, filled: Bool = false, accent: Bool = false, padding: Double = 11,
+    private func toolButton(_ glyph: String, _ title: String?, _ type: PanelType, _ data: AppSettingsData, filled: Bool = false, accent: Bool = false, padding: Double = 11,
                             enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View {
         PillHover(enabled: enabled, action: action) { hovering in
-            toolLabel(glyph, title, type, filled: filled, accent: accent, padding: padding, hovering: hovering).opacity(enabled ? 1 : 0.4)
+            toolLabel(glyph, title, type, data, filled: filled, accent: accent, padding: padding, hovering: hovering).opacity(enabled ? 1 : 0.4)
         }
     }
 
-    private func toolLabel(_ glyph: String, _ title: String?, _ type: PanelType, filled: Bool = false, accent: Bool = false,
+    private func toolLabel(_ glyph: String, _ title: String?, _ type: PanelType, _ data: AppSettingsData, filled: Bool = false, accent: Bool = false,
                            padding: Double = 11, hovering: Bool = false) -> some View {
-        let c = theme.colors
+        let c = theme.colors, clear = Color(white: 0, opacity: 0.0001), size = data.buttonSize.delta
         // meimei `ButtonLook`: a quiet pill brightens under the pointer (the accent one is full at rest, as in main-default).
         let quiet = pillLook(hovering, primary: c.textPrimary, rest: c.textSecondary, restFill: filled ? c.hover : Color(white: 0, opacity: 0), restBorder: c.border)
+        // Filled, outlined or bare words, as the theme has its buttons.
+        let solid = data.buttonFill == .solid, bare = data.buttonFill == .text
+        let ink = accent ? (solid ? c.accentText : c.accent) : quiet.fg
         return HStack(spacing: 6) {
-            Text(glyph).font(type.icon(12))
-            if let title { Text(title).font(type.mono(12)) }
+            if data.buttonContent != .text || title == nil { Text(glyph).font(type.icon(12 + size / 5)) }
+            if let title { Text(title).font(type.mono(12 + size / 5)) }
         }
-        .foregroundStyle(accent ? c.accentText : quiet.fg)
-        .padding(horizontal: padding)
-        .frame(height: 25)
-        .box(accent ? c.accent : quiet.fill, line: accent ? c.accent : quiet.border)
+        .foregroundStyle(ink)
+        .padding(horizontal: bare ? 4 : padding)
+        .frame(height: 25 + size)
+        .box(bare ? clear : accent && solid ? c.accent : quiet.fill,
+             line: bare ? nil : accent ? c.accent : quiet.border)
     }
 }
 

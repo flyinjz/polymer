@@ -80,7 +80,7 @@ struct SettingsToggleSwitch: View {
             ZStack(alignment: .leading) {
                 Capsule().foregroundStyle(isOn ? skin.accent : skin.textPrimary.opacity(0.16))
                     .frame(width: 28, height: 16)
-                Circle().foregroundStyle(isOn ? Color.white : Color(hex: 0xB8B8BE))
+                Circle().foregroundStyle(LookArt.switchThumb(isOn, accent: skin.accent))
                     .frame(width: 12, height: 12)
                     .offset(x: isOn ? 14 : 2, y: 0)
             }
@@ -110,31 +110,6 @@ struct SettingsToggleRow: View {
         .frame(minHeight: SettingsType.rowHeight)
         .contentShape(Rectangle())
         .settingsMenu(reset)
-    }
-}
-
-/// Title, current value, and the app's own slider.
-struct SettingsSliderRow: View {
-    var title: String
-    @Binding var value: Double
-    var range: ClosedRange<Double>
-    var id: String? = nil
-    var reset: (@MainActor () -> Void)? = nil
-    var format: (Double) -> String
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        // One line: the title, the slider, the value (right-aligned, so values line up).
-        HStack(spacing: 12) {
-            Text(title).styledFont(SettingsType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            PolymerSlider(value: $value, in: range, width: 168)
-            Text(format(value)).styledFont(SettingsType.font(11)).foregroundStyle(skin.textSecondary).lineLimit(1)
-                .frame(width: 46, alignment: .trailing)
-        }
-        .frame(minHeight: SettingsType.rowHeight)
-        .contentShape(Rectangle())
-        .settingsRow(id ?? settingsSlug(title), reset: reset)
     }
 }
 
@@ -172,21 +147,6 @@ struct SettingsSegmented<T: Hashable>: View {
         .padding(2)
         .box(skin.textPrimary.opacity(0.06))
         .settingsRow(id, reset: reset)
-    }
-}
-
-/// A segmented picker on one line with its label, like every other row in a card.
-struct SettingsSegmentRow<T: Hashable>: View {
-    var title: String
-    var segments: SettingsSegmented<T>
-
-    var body: some View {
-        HStack(spacing: 12) {
-            SettingsLabel(text: title)
-            Spacer(minLength: 0)
-            segments.frame(width: min(270, Double(segments.options.count) * 96))
-        }
-        .frame(minHeight: SettingsType.rowHeight)
     }
 }
 

@@ -1,24 +1,28 @@
 // Grid-snapped pane dragging: wherever a dragged pane is released it lands on a column or a
-// stack slot of the layout grid — never at an arbitrary pixel offset. While dragging, the
-// window shows the snapped destination slot and a lifted preview of the pane.
+// stack slot of the layout grid, never at an arbitrary pixel offset. While dragging, the panes
+// go blank and the window shows only their shapes, already in the arrangement a release gives.
 import Polymer
 
-/// A pane drag in progress: which pane is lifted, where the pointer is (in the panes' area),
-/// the starting layout/frames, and the grid slot it would snap to right now.
-struct PaneDragSession: Equatable {
-    var pane: PaneID
-    var pointer: Point
-    var target: DropTarget?
-    var layout: PaneLayout
-    var frames: [PaneID: Rect]
-}
-
-/// The drag state lives in an observable model so only the preview overlay re-renders while a
-/// pane moves; the panes themselves are not re-evaluated per pointer move.
+/// A pane drag in progress. The window hides its panes while `lifted` is set; only the shapes
+/// follow `target`, so moving the pointer inside one slot evaluates nothing.
 @MainActor
 @Observable
 final class PaneDragModel {
-    var drag: PaneDragSession?
+    private(set) var lifted: PaneID?
+    private(set) var target: DropTarget?
+    @ObservationIgnored private(set) var layout = PaneLayout.standard
+    @ObservationIgnored private(set) var frames: [PaneID: Rect] = [:]
+
+    func lift(_ pane: PaneID, layout: PaneLayout, frames: [PaneID: Rect]) {
+        self.layout = layout
+        self.frames = frames
+        target = nil
+        lifted = pane
+    }
+
+    func aim(_ target: DropTarget?) { if target != self.target { self.target = target } }
+
+    func drop() { lifted = nil; target = nil }
 }
 
 /// The snapped destination of a dragged pane: the new layout, every pane's frame in it, the
@@ -107,145 +111,78 @@ extension PaneID {
     var label: String { element.label }
 }
 
-/// The live drag preview, drawn over the panes: the source slot dims, the snapped destination
-/// slot lights up in the accent with guide lines, and a small lifted card follows the pointer.
-struct PaneDragOverlay: View {
+/// What the window shows while a pane is held: every pane as a blank shape with its name, in the
+/// arrangement a release would give, the held one in the accent. The shapes glide to a new
+/// arrangement; frame sizes do not animate in the view tree, so a canvas draws them.
+struct PaneShapes: View {
     let model: PaneDragModel
     let fonts: UIFonts
     let gap: Double
     let info: Double
     let size: Size
+    @State private var motion = PaneShapesMotion()
     @Environment(\.theme) private var theme
+    @Environment(\.skin) private var skin
 
     var body: some View {
-        if let drag = model.drag, let target = drag.target,
-           let preview = PaneDrag.preview(layout: drag.layout, moving: drag.pane, target: target,
-                                          size: size, gap: gap, info: info) {
-            let slot = preview.slot
-            let source = drag.frames[drag.pane] ?? slot
-            let accent = theme.colors.accent
-            ZStack(alignment: .topLeading) {
-                // The old slot dims while the pane is lifted.
-                Color(white: 0, opacity: 0.42)
-                    .frame(width: source.width, height: source.height)
-                    .offset(x: source.minX, y: source.minY)
-                // Snap guides along the destination slot's edges.
-                ForEach(0..<4) { i in
-                    let isVertical = i < 2
-                    let position = i == 0 ? slot.minX : i == 1 ? slot.maxX : i == 2 ? slot.minY : slot.maxY
-                    accent.opacity(0.6)
-                        .frame(width: isVertical ? 1 : size.width, height: isVertical ? size.height : 1)
-                        .offset(x: isVertical ? position : 0, y: isVertical ? 0 : position)
-                }
-                // The snapped destination slot.
-                ZStack(alignment: .topLeading) {
-                    accent.opacity(0.15)
-                    Color.clear.border(accent, width: 1.5)
-                    CornerBrackets(color: accent)
-                    Text("\(drag.pane.label)  →  \(preview.label)")
-                        .font(fonts.time)
-                        .foregroundStyle(theme.colors.accentText)
-                        .lineLimit(1)
-                        .padding(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-                        .background(accent)
-                        .offset(x: 10, y: 10)
-                }
-                .frame(width: slot.width, height: slot.height)
-                .offset(x: slot.minX, y: slot.minY)
-                .accessibilityIdentifier("pane-drop-slot")
-                // A lifted preview card following the pointer.
-                let cardWidth = min(max(230, source.width * 0.62), 340)
-                let cardHeight = min(max(104, source.height * 0.42), 190)
-                let cardX = min(max(drag.pointer.x - cardWidth / 2, 0), max(0, size.width - cardWidth))
-                let cardY = min(max(drag.pointer.y - 26, 0), max(0, size.height - cardHeight))
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 7) {
-                        GripDots(color: theme.colors.textSecondary)
-                        Text(drag.pane.label).font(fonts.small).foregroundStyle(theme.colors.textPrimary)
-                        Spacer()
-                        Text("drag to snap").font(fonts.time).foregroundStyle(accent)
-                    }
-                    .padding(horizontal: 11)
-                    .frame(height: 30)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(white: 1, opacity: 0.06))
-                    Color(white: 1, opacity: 0.06).frame(height: 1)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(preview.label).font(fonts.small).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
-                        Text("\(Int(slot.width)) × \(Int(slot.height)) pt").font(fonts.time).foregroundStyle(theme.colors.textMuted)
-                    }
-                    .padding(EdgeInsets(top: 10, leading: 11, bottom: 0, trailing: 11))
-                    Spacer(minLength: 0)
-                }
-                .frame(width: cardWidth, height: cardHeight, alignment: .topLeading)
-                .background(Color(white: 0.07, opacity: 0.94))
-                .overlay(Color.clear.border(accent, width: 1.5))
-                .background(Color(white: 0, opacity: 0.35).offset(x: 0, y: 8))
-                .offset(x: cardX, y: cardY)
-                .accessibilityIdentifier("pane-drag-card")
+        if let held = model.lifted {
+            let preview = model.target.flatMap {
+                PaneDrag.preview(layout: model.layout, moving: held, target: $0, size: size, gap: gap, info: info)
             }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            let goal = preview?.frames ?? model.frames
+            let start = model.frames, motion = motion, c = theme.colors
+            let radius = gap <= 0 ? 0 : skin.radius, name = fonts.title
+            let fill = skin.pane == .bare ? c.textPrimary.opacity(0.05) : skin.glassTint.opacity(skin.panelOpacity)
+            TimelineView(.animation(minimumInterval: 1.0 / 60)) { timeline in
+                Canvas { g, _ in
+                    let now = motion.frames(toward: goal, from: start, at: timeline.time)
+                    for pane in PaneID.allCases.filter({ $0 != held }) + [held] {
+                        guard let f = now[pane] else { continue }
+                        let on = pane == held, line = on ? 2.0 : 1.0, r = min(radius, f.width / 2, f.height / 2)
+                        g.fill(Path(roundedRect: f, cornerRadius: r), with: .color(fill))
+                        if on { g.fill(Path(roundedRect: f, cornerRadius: r), with: .color(c.accent.opacity(0.16))) }
+                        let edge = Rect(x: f.minX + line / 2, y: f.minY + line / 2, width: max(0, f.width - line), height: max(0, f.height - line))
+                        g.stroke(Path(roundedRect: edge, cornerRadius: max(0, r - line / 2)),
+                                 with: .color(on ? c.accent : c.textPrimary.opacity(0.14)), lineWidth: line)
+                        g.opacity = on ? 1 : 0.5
+                        g.draw(Text(pane.label.capitalizedFirst), at: Point(x: f.midX, y: f.midY))
+                        g.opacity = 1
+                    }
+                }
+            }
+            .font(Font(name.face, size: 13, fallbacks: name.fallbacks))
+            .foregroundStyle(c.textPrimary)
+            .frame(width: size.width, height: size.height)
             .allowsHitTesting(false)
+            .accessibilityIdentifier("pane-shapes")
         }
     }
 }
 
-/// The four L-shaped marks at a slot's corners.
-private struct CornerBrackets: View {
-    let color: Color
-    var body: some View {
-        ZStack {
-            bracket(.topLeading); bracket(.topTrailing); bracket(.bottomLeading); bracket(.bottomTrailing)
+/// Eases the shapes from where they are to a new arrangement in `duration` seconds.
+@MainActor
+final class PaneShapesMotion {
+    static let duration = 0.18
+    private var from: [PaneID: Rect] = [:], to: [PaneID: Rect] = [:]
+    private var began = 0.0
+
+    func frames(toward goal: [PaneID: Rect], from start: [PaneID: Rect], at now: Double) -> [PaneID: Rect] {
+        if to.isEmpty { from = start; to = start }
+        if goal != to {
+            from = current(now)
+            to = goal
+            began = now
         }
+        return current(now)
     }
 
-    private func bracket(_ corner: Alignment) -> some View {
-        ZStack(alignment: corner) {
-            color.frame(width: 14, height: 2)
-            color.frame(width: 2, height: 14)
+    private func current(_ now: Double) -> [PaneID: Rect] {
+        let t = min(1, max(0, (now - began) / Self.duration)), e = 1 - (1 - t) * (1 - t) * (1 - t)
+        guard e < 1 else { return to }
+        return to.reduce(into: [:]) { out, item in
+            let b = item.value, a = from[item.key] ?? b
+            func mix(_ x: Double, _ y: Double) -> Double { x + (y - x) * e }
+            out[item.key] = Rect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
         }
-        .frame(width: 14, height: 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner)
-    }
-}
-
-/// Two rows of three dots: the pane's drag grip.
-struct GripDots: View {
-    var color: Color
-    var body: some View {
-        VStack(spacing: 2) {
-            ForEach(0..<2) { _ in
-                HStack(spacing: 2) {
-                    ForEach(0..<3) { _ in
-                        Circle().foregroundStyle(color).frame(width: 3, height: 3)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A pane's drag handle shown in Customize mode: a rounded glass pill with six dots that
-/// brightens in the accent under the pointer. Dragging it lifts the pane for grid snapping.
-struct PaneGrip: View {
-    let pane: PaneID
-    let drag: DragGesture
-    @Environment(\.theme) private var theme
-    @State private var hovered = false
-
-    var body: some View {
-        ZStack {
-            Capsule().foregroundStyle(Color(white: 0, opacity: hovered ? 0.82 : 0.55))
-            Capsule().foregroundStyle(Color.clear)
-                .border(hovered ? theme.colors.accent : Color(white: 1, opacity: 0.24), width: 1)
-            GripDots(color: hovered ? theme.colors.textPrimary : theme.colors.textSecondary)
-        }
-        .frame(width: 46, height: 18)
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovered)
-        .gesture(drag)
-        .accessibilityIdentifier("grip-\(pane.rawValue)")
-        .help("Drag to snap \(pane.label) onto the grid")
     }
 }

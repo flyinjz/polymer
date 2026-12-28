@@ -247,7 +247,6 @@ struct LogConsole: View {
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
         .box(Color(white: 0, opacity: 0.34), line: Color(white: 1, opacity: 0.12))
-        .fuiCorners(skin)
         .accessibilityIdentifier("dl-log")
     }
 

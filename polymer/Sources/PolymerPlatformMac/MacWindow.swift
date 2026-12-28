@@ -263,18 +263,24 @@ final class MacPolymerView: NSView, WindowSession {
     }
 
     var cursor: CursorShape = .arrow {
-        didSet {
-            switch cursor {
-            case .arrow: NSCursor.arrow.set()
-            case .iBeam: NSCursor.iBeam.set()
-            case .pointingHand: NSCursor.pointingHand.set()
-            case .resizeLeftRight: NSCursor.resizeLeftRight.set()
-            case .resizeUpDown: NSCursor.resizeUpDown.set()
-            case .openHand: NSCursor.openHand.set()
-            case .closedHand: NSCursor.closedHand.set()
-            }
+        didSet { applyCursor() }
+    }
+
+    private func applyCursor() {
+        switch cursor {
+        case .arrow: NSCursor.arrow.set()
+        case .iBeam: NSCursor.iBeam.set()
+        case .pointingHand: NSCursor.pointingHand.set()
+        case .resizeLeftRight: NSCursor.resizeLeftRight.set()
+        case .resizeUpDown: NSCursor.resizeUpDown.set()
+        case .openHand: NSCursor.openHand.set()
+        case .closedHand: NSCursor.closedHand.set()
         }
     }
+
+    /// AppKit asks when the pointer comes in or the window becomes key; without an answer it
+    /// puts the arrow back.
+    override func cursorUpdate(with event: NSEvent) { applyCursor() }
 
     init(frame: NSRect, handlers: WindowHandlers) {
         self.onEvent = handlers.onEvent
@@ -285,7 +291,7 @@ final class MacPolymerView: NSView, WindowSession {
         super.init(frame: frame)
         let tracking = NSTrackingArea(
             rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )

@@ -15,10 +15,10 @@ enum SettingsScreens {
                 return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
             }
         }
-        screens.register(name: "settings-cover", description: "Settings on Layout over the playing cover (subwindows share the main window's glass)",
+        screens.register(name: "settings-cover", description: "Settings on Behavior over the playing cover (subwindows share the main window's glass)",
                          defaultSize: SettingsView.size) {
             let m = models()
-            m.ui.settingsSection = .layout
+            m.ui.settingsSection = .behavior
             m.themes.ingestNow(key: ScratchLibrary.musicLibrary(ScratchLibrary.library()).ambientCoverKey)
             return WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }
         }
@@ -35,7 +35,7 @@ enum SettingsScreens {
             let settings = AppSettings()
             return WindowRoot(customize: CustomizeStore(), fonts: fonts) {
                 VStack(alignment: .leading, spacing: 20) {
-                    IconsEditor(settings: settings, ui: InspectorUI(fonts: fonts, theme: Theme.i2s)).frame(width: LookPanel.width - 2 * InspectorUI.inset)
+                    IconsEditor(settings: settings, ui: InspectorUI(fonts: fonts, theme: Theme.i2s)).frame(width: LookPanel.contentWidth - 2 * InspectorUI.inset)
                     HStack(spacing: 14) {
                         ForEach(["badge.lossless", "badge.hires", "music.note"], id: \.self) { role in
                             VStack {
@@ -91,9 +91,9 @@ enum SettingsSelfTests {
         let m = SettingsScreens.models()
         let tree = tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, SettingsView.size)
         // Each page: a known row is on screen after clicking its rail row.
-        let marks: [(SettingsSection, String)] = [(.layout, "settings-cover-size"), (.panels, "settings-panel-diagram"),
-            (.table, "settings-column-artist"), (.equalizer, "settings-signal-path"),
-            (.behavior, "settings-crossfade"), (.sources, "settings-soulseek-notice")]
+        let marks: [(SettingsSection, String)] = [(.equalizer, "settings-signal-path"),
+            (.behavior, "settings-play-on-single-click"), (.sources, "settings-soulseek-notice")]
+        p.expect(Set(marks.map(\.0)) == Set(SettingsSection.allCases), "a page is not checked")
         for (section, id) in marks {
             p.expect(tree.click(id: "settings-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")
             tree.update()
@@ -101,24 +101,26 @@ enum SettingsSelfTests {
             p.expect(tree.point(ofID: id) != nil, "\(section.rawValue): \(id) not drawn")
         }
         p.expect(tree.point(ofID: "settings-close") != nil, "no close square")
-        // Appearance is Customize's: the rail row opens it rather than a page.
-        p.expect(tree.click(id: "settings-nav-appearance") && m.customize.isCustomizing, "the Appearance row does not open Customize")
+        // How the app looks is Customize's: the rail row opens it rather than a page.
+        p.expect(tree.click(id: "settings-nav-customize") && m.customize.isCustomizing, "the Customize row does not open Customize")
         m.customize.isCustomizing = false
-        // Reset to Defaults puts back a changed value.
+        // Reset to Defaults puts back the preferences here and leaves what Customize set.
         m.settings.data.density = .spacious
+        m.settings.data.playOnSingleClick = true
         p.expect(tree.click(id: "settings-reset-all"), "Reset to Defaults cannot be clicked")
-        p.expect(m.settings.data == AppSettingsData(), "Reset to Defaults left \(m.settings.data.density)")
+        p.expect(!m.settings.data.playOnSingleClick, "Reset to Defaults left play on single click")
+        p.expect(m.settings.data.density == .spacious, "Reset to Defaults in Settings undid Customize's density")
         // A row's right-click menu resets just that setting.
         m.ui.settingsSection = .behavior
-        m.settings.data.crossfadeSeconds = 3
+        m.settings.data.playOnSingleClick = true
         tree.update()
-        if let at = tree.point(ofID: "settings-crossfade") {
+        if let at = tree.point(ofID: "settings-play-on-single-click") {
             _ = tree.rightClick(at: at)
             tree.update()
             p.expect(tree.click(text: "Reset to Default"), "row menu has no Reset to Default")
-            p.expect(m.settings.data.crossfadeSeconds == 0, "row reset left crossfade at \(m.settings.data.crossfadeSeconds)")
+            p.expect(!m.settings.data.playOnSingleClick, "row reset left play on single click")
         } else {
-            p.expect(false, "crossfade row not drawn")
+            p.expect(false, "play on single click row not drawn")
         }
         return p.list
     }
@@ -135,49 +137,39 @@ enum SettingsSelfTests {
         // Tall, so every row of the longest page is on screen.
         let window = tree(WindowRoot(customize: customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, Size(width: 900, height: 3600))
 
-        // Panels → Status bar: the switch hides the main window's status bar.
-        let status = main.point(ofText: "72 tracks")
-        p.expect(status != nil, "main window shows no status bar to start with")
-        m.ui.settingsSection = .panels
-        m.ui.settingsPanel = .statusBar
-        window.update()
-        p.expect(window.click(id: "settings-show-this-panel"), "Show this panel (status bar) cannot be clicked")
-        p.expect(!settings.data.showStatusBar, "status bar switch did not change the setting")
+        // Settings' Customize row opens the panel in the main window, which edits what that window draws.
+        p.expect(window.click(id: "settings-nav-customize") && customize.isCustomizing, "the Customize row does not open Customize")
+        main.update()
+        func section(_ tab: InspectorTab) {
+            p.expect(main.click(id: "tab-\(tab.rawValue)"), "no \(tab.title) section")
+            main.update()
+        }
+        // Layout: the status bar's switch hides it, the lyrics switch shows the pane.
+        p.expect(main.point(ofText: "72 tracks") != nil, "main window shows no status bar to start with")
+        section(.layout)
+        p.expect(main.click(id: "toggle-status-bar") && !settings.data.showStatusBar, "status bar switch did not change the setting")
         main.update()
         p.expect(main.point(ofText: "72 tracks") == nil, "status bar still drawn after switching it off")
-        // Transport: shuffle and repeat leave the player bar.
-        m.ui.settingsPanel = .transportButtons
-        window.update()
+        let lyricsBefore = customize.layout.hidden.contains(.lyrics)
+        p.expect(main.click(id: "toggle-pane-lyrics") && customize.layout.hidden.contains(.lyrics) != lyricsBefore, "lyrics switch did not toggle the pane")
+        // Player: shuffle and repeat leave the bar; it moves below the panes.
+        section(.player)
         p.expect(main.point(ofID: "shuffle") != nil, "no shuffle button to start with")
-        p.expect(window.click(id: "settings-shuffle-and-repeat"), "Shuffle and repeat cannot be clicked")
+        p.expect(main.click(id: "player-button-shuffle-and-repeat"), "Shuffle and repeat cannot be clicked")
         main.update()
         p.expect(main.point(ofID: "shuffle") == nil && main.point(ofID: "repeat") == nil, "shuffle / repeat still in the player bar")
-        // Player bar to the bottom: it moves below the panes.
         let top = main.point(ofID: "play-pause")?.y ?? 0
-        settings.data.playerBarPosition = .bottom
+        p.expect(main.click(id: "player-position-bottom"), "no Bottom position")
         main.update()
         p.expect((main.point(ofID: "play-pause")?.y ?? 0) > top + 300, "player bar did not move to the bottom")
-        // Lyrics: the panel switch is the Customize lyrics pane.
-        m.ui.settingsPanel = .lyrics
-        window.update()
-        let lyricsBefore = customize.layout.hidden.contains(.lyrics)
-        p.expect(window.click(id: "settings-show-lyrics-panel"), "Show lyrics panel cannot be clicked")
-        p.expect(customize.layout.hidden.contains(.lyrics) != lyricsBefore, "lyrics switch did not toggle the pane")
-        // Table: the last optional column cannot be turned off (meimei `toggleColumn`).
-        m.ui.settingsSection = .table
-        window.update()
-        p.expect(window.click(id: "settings-column-genre"), "Genre column switch cannot be clicked")
+        // Library: a column's chip.
+        section(.library)
+        p.expect(main.click(id: "shows-column-genre"), "Genre column cannot be clicked")
         p.expect(!settings.data.visibleColumns.contains(.genre), "Genre column still visible")
-        // Appearance: Settings' row opens Customize; its Surface dial and Icons edit what the main window draws.
-        p.expect(window.click(id: "settings-nav-appearance") && customize.isCustomizing, "the Appearance row does not open Customize")
-        main.update()
-        p.expect(main.click(id: "tab-style"), "no Style tab in the Look panel")
-        main.update()
+        // Color and Controls.
+        section(.color)
         p.expect(main.click(id: "surface-solid") && m.themes.theme.backdrop == .solid, "backdrop is \(m.themes.theme.backdrop)")
-        p.expect(main.click(id: "fold-fine"), "no Fine-tune in the Look panel")
-        main.update()
-        p.expect(main.click(id: "fold-fine-icons"), "no Icons in Fine-tune")
-        main.update()
+        section(.controls)
         p.expect(main.click(id: "icon-pack-menu") && main.click(id: "icon-pack-codicons"), "Codicons cannot be picked")
         p.expect(settings.data.iconPack == .codicons, "icon pack is \(settings.data.iconPack)")
         // Round trip: settings.json holds every change.

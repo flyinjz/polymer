@@ -6,27 +6,31 @@ import Polymer
 /// the accent, plays). Clicking the cover shows the album; right-click has the player's menu.
 struct NowPlayingPanel: View {
     let player: Player
-    @MainActor private static let fonts = UIFonts()
+    let fonts: UIFonts
+    @Environment(\.appSettings) private var settings
     /// Past this the cover only gets blurrier and pushes everything else away.
     nonisolated static let maxArtwork = 520.0
     /// Details under the cover, as meimei lays them out (measured against the references):
     /// playing, 8 + 19 + 17 + 16 + 6 above the format line, 16 + 7 for it; idle, 8 + 19 + 17 + 4.
-    nonisolated static func infoHeight(playing: Bool) -> Double { playing ? 89 : 48 }
+    nonisolated static func infoHeight(playing: Bool, _ d: AppSettingsData = AppSettingsData()) -> Double {
+        playing ? 89 - (d.showFormatStrip ? 0 : 16) - (d.showNowPlayingSubtitle ? 0 : 16) : 48
+    }
 
     var body: some View {
-        let playing = player.hasTrack
+        let playing = player.hasTrack, d = settings?.data ?? AppSettingsData()
         PanelBox(.nowPlayingPanel) {
             GeometryReader { proxy in
-                NowPlayingContent(player: player, type: PanelType(fonts: Self.fonts),
-                                  side: Self.side(width: proxy.size.width, height: proxy.size.height, playing: playing))
+                NowPlayingContent(player: player, type: PanelType(fonts: fonts),
+                                  side: Self.side(width: proxy.size.width, height: proxy.size.height, info: Self.infoHeight(playing: playing, d)),
+                                  strip: d.showFormatStrip, details: d.showNowPlayingSubtitle)
             }
         }
     }
 
     /// meimei's `ArtworkFitLayout`: width less 12 pt each side, capped, leaving the details room.
-    static func side(width: Double, height: Double, playing: Bool) -> Double {
+    static func side(width: Double, height: Double, info: Double) -> Double {
         var side = min(width - 24, maxArtwork)
-        if height.isFinite, height > 0 { side = min(side, height - 12 - infoHeight(playing: playing)) }
+        if height.isFinite, height > 0 { side = min(side, height - 12 - info) }
         return max(48, side.rounded(.down))
     }
 }
@@ -36,10 +40,11 @@ private struct NowPlayingContent: View, Equatable {
     let player: Player
     let type: PanelType
     let side: Double
+    let strip: Bool, details: Bool
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
 
-    nonisolated static func == (a: NowPlayingContent, b: NowPlayingContent) -> Bool { a.player === b.player && a.side == b.side }
+    nonisolated static func == (a: NowPlayingContent, b: NowPlayingContent) -> Bool { a.player === b.player && a.side == b.side && a.strip == b.strip && a.details == b.details }
 
     var body: some View {
         let track = player.current
@@ -66,7 +71,7 @@ private struct NowPlayingContent: View, Equatable {
                     Text(track.map { $0.artist.isEmpty ? $0.displayArtist : $0.artist } ?? "Pick something from your library")
                         .styledFont(type.mono(11.5)).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
                         .frame(height: 17, alignment: .leading).element(.nowPlayingArtist)
-                    if let subtitle = Self.subtitle(track) {
+                    if details, let subtitle = Self.subtitle(track) {
                         Text(subtitle).styledFont(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
                             .lineLimit(1).frame(height: 16, alignment: .leading).element(.nowPlayingDetails)
                     }
@@ -81,7 +86,7 @@ private struct NowPlayingContent: View, Equatable {
                 }
             }
             .padding(EdgeInsets(top: 8, leading: 0, bottom: track == nil ? 4 : 6, trailing: 0))
-            if let track {
+            if strip, let track {
                 FormatStrip.line(track, type: type, theme: theme).element(.nowPlayingDetails)
                     .padding(EdgeInsets(top: 0, leading: 0, bottom: 7, trailing: 0))
             }

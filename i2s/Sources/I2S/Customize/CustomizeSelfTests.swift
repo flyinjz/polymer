@@ -201,10 +201,20 @@ enum CustomizeSelfTests {
         let layout = PaneLayout.standard, size = Size(width: 1228, height: 620)
         let f = PaneGeometry.frames(layout, size: size, gap: 6)
         // The card: cover and details up to 60% of a column 1 pt shorter than this one (meimei).
-        p.expect(f[.nowPlaying] == Rect(x: 0, y: 0, width: 307, height: 371) && f[.browse]?.minY == 378 && f[.browse]?.maxY == 620,
+        p.expect(f[.nowPlaying] == Rect(x: 0, y: 0, width: 307, height: 371) && f[.browse]?.minY == 377 && f[.browse]?.maxY == 620,
                  "column 1 frames \(String(describing: f[.nowPlaying])) \(String(describing: f[.browse]))")
         p.expect(f[.library] == Rect(x: 313, y: 0, width: 659, height: 620) && f[.playlists]?.minX == 978 && f[.lyrics] == nil,
                  "library \(String(describing: f[.library])), playlists \(String(describing: f[.playlists]))")
+        // One gap everywhere, whatever the size: every column ends at the bottom edge, and the same
+        // space parts stacked panes and columns.
+        for h in [611.0, 620, 637, 702] {
+            for gap in [0.0, 6, 14] {
+                let l = Arrangement.fourColumns.layout, f = PaneGeometry.frames(l, size: Size(width: 1400, height: h), gap: gap)
+                p.expect(l.visibleColumns.allSatisfy { f[$0.panes.last!]!.maxY == h }, "columns end apart at height \(h), gap \(gap)")
+                p.expect(f[.playlists]!.minY - f[.lyrics]!.maxY == gap && f[.browse]!.minX - f[.nowPlaying]!.maxX == gap,
+                         "gaps differ at height \(h), gap \(gap)")
+            }
+        }
         // Narrow column 1 to within 8 pt of the playlists' 250: it snaps to 250, with a guide there.
         let narrow = PaneResize(pane: .browse, horizontal: .trailing, frames: f, layout: layout, gap: 6).apply(dx: -52, dy: 0)
         p.expect(narrow.layout.columns[0].width == 250 && narrow.guides == [PaneGuide(axis: .x, position: 250)],
@@ -217,7 +227,18 @@ enum CustomizeSelfTests {
         p.expect(wide.layout.columns[3].width == 250 + 659 - PaneResize.libraryMinWidth, "the library keeps its room: \(String(describing: wide.layout.columns[3].width))")
         let taller = PaneResize(pane: .nowPlaying, vertical: .bottom, frames: f, layout: layout, gap: 6).apply(dx: 0, dy: 40)
         let g = PaneGeometry.frames(taller.layout, size: size, gap: 6)
-        p.expect(g[.nowPlaying]?.height == 411 && g[.browse]?.minY == 418, "vertical resize gave \(String(describing: g[.nowPlaying]))")
+        p.expect(g[.nowPlaying]?.height == 411 && g[.browse]?.minY == 417, "vertical resize gave \(String(describing: g[.nowPlaying]))")
+        // It locks on to the design's width, equal halves, and lets go beyond their reach; a double click resets.
+        let back0 = PaneResize(pane: .browse, horizontal: .trailing, frames: PaneGeometry.frames(narrow.layout, size: size, gap: 6),
+                               layout: narrow.layout, gap: 6).apply(dx: 50, dy: 0)
+        p.expect(back0.layout.columns[0].width == 307 && back0.guides.count == 1, "no lock at the design's width: \(String(describing: back0.layout.columns[0].width))")
+        let past = PaneResize(pane: .browse, horizontal: .trailing, frames: f, layout: layout, gap: 6).apply(dx: 30, dy: 0)
+        p.expect(past.layout.columns[0].width == 337 && past.guides.isEmpty, "held too far from a lock: \(String(describing: past.layout.columns[0].width))")
+        let half = PaneResize(pane: .nowPlaying, vertical: .bottom, frames: f, layout: layout, gap: 6).apply(dx: 0, dy: -68)
+        p.expect(half.layout.columns[0].weights["nowPlaying"] == 307 && half.guides.count == 1, "no lock at equal halves: \(half.layout.columns[0].weights)")
+        let bounds = PaneBoundary.all(layout: layout, frames: f, gap: 6)
+        p.expect(bounds.map(\.id) == ["resize-nowPlaying-bottom", "resize-nowPlaying-trailing", "resize-library-trailing"], "dividers \(bounds.map(\.id))")
+        p.expect(bounds[1].reset(narrow.layout) == layout, "a double click does not put the width back")
         // Drop browse on the library's left quarter: a column of its own before it.
         let drop = PaneArea.dropTarget(Point(x: 330, y: 300), frames: f, layout: layout, moving: .browse)
         var moved = layout
@@ -263,7 +284,7 @@ enum CustomizeSelfTests {
         for i in 0..<seams.count {
             for j in (i + 1)..<seams.count where !seams[i].intersection(seams[j]).isEmpty { seamOverlap = true }
         }
-        p.expect(seams.count == 7 && !seamOverlap, "seams: \(seams.count), overlap \(seamOverlap)")
+        p.expect(seams.count == 3 && !seamOverlap, "seams: \(seams.count), overlap \(seamOverlap)")
         p.expect(seams.contains { $0.minX == zero[.library]!.minX - 1 && $0.width == 1 }
                  && seams.contains { $0.minY == zero[.browse]!.minY - 1 && $0.height == 1 },
                  "no single shared seam between touching panes")
@@ -273,7 +294,41 @@ enum CustomizeSelfTests {
         tree.update()
         p.expect(tree.point(ofID: "pane-seams") != nil, "the zero-gap seam grid is not drawn")
         p.expect(tree.click(text: "Albums"), "the sidebar takes no clicks under the zero-gap seams")
+        // Every line on screen is one point: none doubles where rows, panes and the window's edge meet.
+        let edge = tree.render(background: .black)
+        let point = edge.width / 1240, lines = [6, 1234].map { Self.thickest(edge, column: $0 * point) }
+        p.expect(lines == [point, point], "the lines at zero gap are \(lines) pixels thick, a point is \(point)")
+        // Resizing works without Customize.
+        store.setTokens { $0.gap = 6 }
+        tree.update()
+        if let at = tree.point(ofID: "resize-nowPlaying-trailing") {
+            tree.pointerMoved(to: at)
+            p.expect(tree.pointerStyle == .columnResize, "no resize pointer over the line between columns")
+            tree.pointerDown(at: at)
+            tree.pointerMoved(to: Point(x: at.x + 40, y: at.y))
+            tree.pointerUp(at: Point(x: at.x + 40, y: at.y))
+            p.expect(store.layout.columns[0].width == 347, "dragging the line gave \(String(describing: store.layout.columns[0].width))")
+            tree.update()
+            if let now = tree.point(ofID: "resize-nowPlaying-trailing") { tree.click(at: now, count: 2) }
+            p.expect(store.layout == .standard, "a double click on the line does not reset it")
+        } else {
+            p.expect(false, "no line to drag between the columns")
+        }
         return p.list
+    }
+
+    /// The most pixels in a row down `x` that are lighter than both neighbours of the run: how thick lines are.
+    static func thickest(_ b: Bitmap, column x: Int) -> Int {
+        func v(_ y: Int) -> Int { let c = b[x, y]; return Int(c.r) + Int(c.g) + Int(c.b) }
+        var best = 0, y = 1
+        while y < b.height - 1 {
+            guard v(y) > v(y - 1) + 6 else { y += 1; continue }
+            var n = 1
+            while y + n < b.height, v(y + n) == v(y) { n += 1 }
+            if n <= 4, y + n < b.height, v(y + n) < v(y) - 6 { best = max(best, n) }
+            y += n
+        }
+        return best
     }
 
     @MainActor static func snap(_ fonts: UIFonts) -> [String] {
@@ -282,18 +337,17 @@ enum CustomizeSelfTests {
         let tree = window(fonts, store)
         p.expect(tree.click(id: "customize") && store.isCustomizing, "the brush does not start Customize")
         tree.update()
-        p.expect(tree.point(ofID: "grip-browse") == nil, "a pane shows its grip before it is selected")
-        store.engine.select(CustomElement.browsePanel.rawValue)
-        tree.update()
-        guard let grip = tree.point(ofID: "grip-browse") else { return p.list + ["no grip-browse"] }
+        // Any point of the pane lifts it; an empty one below the list here.
+        guard let pane = store.engine.frame(of: CustomElement.browsePanel.rawValue) else { return p.list + ["no browse pane"] }
+        let grip = Point(x: pane.midX, y: pane.maxY - 12)
         _ = tree.pointerDown(at: grip)
         tree.pointerMoved(to: Point(x: grip.x + 6, y: grip.y + 6))
         tree.pointerMoved(to: Point(x: 340, y: 300))
         tree.update()
         p.expect(store.layout == PaneLayout.standard, "the layout changed before the drop")
-        p.expect(tree.point(ofID: "pane-drop-slot") != nil, "no snapped drop preview while dragging")
-        p.expect(tree.point(ofID: "pane-drag-card") != nil, "no lifted pane preview while dragging")
-        p.expect(tree.elementTree.contains("new column before library"), "the preview does not name its slot")
+        p.expect(tree.point(ofID: "pane-shapes") != nil, "no pane shapes while dragging")
+        p.expect(tree.point(ofID: "resize-nowPlaying-trailing") == nil, "resize lines show while a pane is held")
+        p.expect(tree.pointerStyle == .grabActive, "the pointer does not hold the pane")
         _ = tree.pointerUp(at: Point(x: 340, y: 300))
         tree.update()
         p.expect(store.layout.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists]],
@@ -378,9 +432,9 @@ enum CustomizeSelfTests {
         // The library table is a part like any other; the panel has the table's rows and columns.
         p.expect(tree.click(id: "tableText") && store.primary == .tableText, "a click on the track table selects \(store.engine.selection)")
         tree.update()
-        p.expect(tree.point(ofID: "column-genre") != nil && tree.point(ofID: "density-menu") != nil, "the table's panel lacks columns or density")
+        p.expect(tree.point(ofID: "shows-column-genre") != nil && tree.point(ofID: "density-menu") != nil, "the table's panel lacks columns or density")
         p.expect(tree.click(id: "look-back") && store.engine.selection.isEmpty && tree.point(ofID: "look-title") != nil, "‹ Customize does not step back")
-        p.expect(tree.click(id: "tab-layout"), "no Layout tab")
+        p.expect(tree.click(id: "tab-parts"), "no Parts section")
         tree.update()
         p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "a part row does not select")
         store.engine.clearSelection()
@@ -409,28 +463,34 @@ enum CustomizeSelfTests {
             if let f = tree.frame(ofID: id) { p.expect(f.maxX <= panel.minX, "\(id) at \(f) lies under the panel \(panel)") }
         }
         // Looks: a tile applies the whole theme and is marked.
-        p.expect(tree.click(id: "look-noir") && themes.theme.name == "Noir", "the Noir tile gives \(themes.theme.name)")
-        p.expect(tree.click(id: "look-i2s") && themes.theme.sameTheme(as: AppTheme()), "the i2s tile does not restore the design")
+        p.expect(tree.click(id: "look-atelier") && themes.theme.name == "Atelier" && store.layout != .standard, "the Atelier tile gives \(themes.theme.name)")
+        p.expect(tree.click(id: "look-i2s") && themes.theme.sameTheme(as: AppTheme()) && store.layout == .standard, "the i2s tile does not restore the design")
         // Colour: a fixed accent, then the cover again.
-        p.expect(tree.click(id: "tab-style"), "no Style tab")
+        p.expect(tree.click(id: "tab-color"), "no Color section")
         tree.update()
         p.expect(tree.click(id: "accent-#4F7CFF") && themes.theme.accentMode == .fixed && themes.theme.colors.accent.hex == 0x4F7CFF,
                  "a colour dot gives \(themes.theme.accentMode) \(themes.theme.colors.accent.hex)")
         p.expect(tree.click(id: "accent-#D8D8D8") && themes.theme.colors.accentText.hex == 0x111111, "a light accent keeps light text on it")
         p.expect(tree.click(id: "accent-cover") && themes.theme.accentMode == .cover, "the cover dot does not follow the cover")
         // Type.
+        p.expect(tree.click(id: "tab-type"), "no Type section")
+        tree.update()
         p.expect(tree.click(id: "typeface-inter") && store.tokens.typeface == .inter, "the Inter tile gives \(String(describing: store.tokens.typeface))")
         p.expect(tree.click(id: "typeface-plexSans") && store.tokens.typeface == nil, "the Plex tile does not restore the design's type")
         p.expect(tree.click(id: "text-scale-up") && abs(store.tokens.textScale - 1.05) < 0.001, "text size + gives \(store.tokens.textScale)")
         // Corners, density and surface.
+        p.expect(tree.click(id: "tab-shape"), "no Shape section")
+        tree.update()
         p.expect(tree.click(id: "corners-round") && themes.theme.radius == 12, "the Round tile gives a radius of \(themes.theme.radius)")
         p.expect(tree.click(id: "corners-square") && themes.theme.radius == 0, "the Square tile gives a radius of \(themes.theme.radius)")
         p.expect(tree.click(id: "density-compact") && settings.data.density == .compact, "the density tile gives \(settings.data.density)")
+        p.expect(tree.click(id: "tab-color"), "no Color section")
+        tree.update()
         p.expect(tree.click(id: "surface-dim") && themes.theme.glass.backdropVeil == SurfaceChoice.dimVeil, "Dim gives a veil of \(themes.theme.glass.backdropVeil)")
         p.expect(tree.click(id: "surface-solid") && themes.theme.backdrop == .solid, "Solid keeps the cover")
         p.expect(tree.click(id: "surface-cover") && themes.theme.backdrop == .art && themes.theme.glass.backdropVeil < 0.5, "Cover is still dim or solid")
         // Layout: arrangements and spacing.
-        p.expect(tree.click(id: "tab-layout"), "no Layout tab")
+        p.expect(tree.click(id: "tab-layout"), "no Layout section")
         tree.update()
         p.expect(tree.click(id: "arrangement-focus") && Arrangement.of(store.layout) == .focus && store.layout.hidden.contains(.nowPlaying),
                  "Focus gives \(Arrangement.shape(store.layout))")
@@ -460,15 +520,9 @@ enum CustomizeSelfTests {
         }
         p.expect(tree.click(id: "quick-fill-darker") && store.style(.libraryPanel).fill == 0x000000, "Darker does not fill the pane")
         p.expect(tree.click(id: "panel-glass") && store.style(.libraryPanel).fill == nil, "the panel's Glass tile does not clear the fill")
-        p.expect(tree.point(ofID: "grip-library") != nil, "the selected pane has no grip")
-        if let grip = tree.frame(ofID: "grip-library"), let bar = tree.frame(ofID: "quick-bar") {
-            p.expect(!grip.intersects(bar), "the pane's grip \(grip) lies under its quick bar \(bar)")
-        }
-        p.expect(tree.point(ofID: "grip-playlists") == nil, "an unselected pane shows its grip")
-        // Fine-tune keeps every raw control of the part.
-        p.expect(tree.click(id: "fold-part-fine"), "no Fine-tune for the part")
-        tree.update()
-        p.expect(tree.point(ofID: "slider-padding") != nil, "the part's Fine-tune lacks padding")
+        // The part's every control is in view, and the rail steps out of it.
+        p.expect(tree.point(ofID: "slider-padding") != nil, "the part's page lacks padding")
+        p.expect(tree.click(id: "tab-shape") && store.primary == nil && store.shownTab == .shape, "the rail does not leave the part")
         return p.list
     }
 }

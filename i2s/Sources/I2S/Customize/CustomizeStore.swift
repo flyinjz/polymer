@@ -3,20 +3,11 @@
 // `<app data>/i2s-polymer/customize.v2.json` (`--data` moves it; screens and tests keep it in
 // memory). Import is lenient and reads both Polymer's document and meimei's `customize.v2`
 // shape (`styles` / `tokens` / `layout` / `workspaces`); unknown elements are skipped.
-//
-// STATUS (studio redesign, 2026-12-12):
-// Done: the docked Look panel (LookPanel.swift: looks, dials, layout, Fine-tune; a part's own level)
-// and the quick bar on the selected part (QuickBar.swift),
-// per-element observation (StyleCell here, per-key cells in Polymer's CustomizeState), theme creator +
-// named themes + presets (Theme/ThemeLibrary.swift, theme.json v2 migrates), gradient/radius/tracking/shadow drawn.
-// 2026-12-12 gaps pass: themes/settings passed in, one ⌘Z/⇧⌘Z across style and theme edits (commands,
-// work unfocused), panel gradients over the glass, controls tint, the table no longer re-evaluates per style edit.
-// Left: wire studio screens' App registration.
 import Polymer
 
-/// The Look panel's pages while no part is selected.
+/// The panel's sections.
 enum InspectorTab: String, CaseIterable, Sendable {
-    case looks, style, layout
+    case themes, color, type, shape, layout, player, library, controls, parts, saved
 }
 
 @MainActor
@@ -26,17 +17,15 @@ final class CustomizeStore {
     static let knownIDs = Set(CustomElement.allCases.map(\.rawValue))
 
     let engine = CustomizeState()
-    var tab: InspectorTab = .looks
+    var tab: InspectorTab = .themes
     /// The page on screen: a search shows its results where the parts are.
-    var shownTab: InspectorTab { search.isEmpty ? tab : .layout }
+    var shownTab: InspectorTab { search.isEmpty ? tab : .parts }
     /// The studio's element search.
     var search = ""
     /// "Copy style" keeps it here for "Paste".
     var clipboard: ElementStyle?
     /// Keys the last import skipped.
     private(set) var skipped: [String] = []
-    /// Snap lines of the pane being resized.
-    var guides: [PaneGuide] = []
 
     @ObservationIgnored let file: String?
     @ObservationIgnored private let files: any FileSystem
@@ -142,7 +131,7 @@ final class CustomizeStore {
         isCustomizing = true
         engine.select(e.rawValue)
         search = ""
-        tab = .style
+        tab = .parts
     }
 
     /// Changes the scale, move or visibility of the selection (or `elements`): one undo step.
@@ -187,30 +176,67 @@ final class CustomizeStore {
 
     // MARK: One undo for the studio (styles and the theme, in the order they were edited)
 
-    enum UndoKind { case style, theme }
+    enum UndoKind { case style, theme, setting }
     @ObservationIgnored private var undoOrder: [UndoKind] = []
     @ObservationIgnored private var redoOrder: [UndoKind] = []
     @ObservationIgnored private weak var themes: ThemeManager?
+    /// The options' own steps (AppSettings keeps no history): what they were before each edit made
+    /// while customizing. A slider's changes of one option merge.
+    @ObservationIgnored private weak var settings: AppSettings?
+    private var settingUndo: [AppSettingsData] = []
+    private var settingRedo: [AppSettingsData] = []
+    @ObservationIgnored private var lastSetting: (names: [String], at: Duration)?
+    @ObservationIgnored private var restoresSettings = false
+
+    private func settingsChanged(from old: AppSettingsData, to new: AppSettingsData) {
+        guard isCustomizing, !restoresSettings else { return }
+        let names = zip(Mirror(reflecting: old).children, Mirror(reflecting: new).children)
+            .filter { String(describing: $0.value) != String(describing: $1.value) }.compactMap { $0.0.label }
+        let now = Platform.clock.uptime
+        defer { lastSetting = (names, now) }
+        if let last = lastSetting, last.names == names, now - last.at < .milliseconds(700), undoOrder.last == .setting { return }
+        settingUndo.append(old)
+        if settingUndo.count > 200 { settingUndo.removeFirst() }
+        settingRedo.removeAll()
+        recordStep(.setting)
+    }
+
+    /// Sets the options without making a step.
+    private func restore(_ d: AppSettingsData) {
+        restoresSettings = true
+        settings?.data = d
+        restoresSettings = false
+        lastSetting = nil
+    }
+
+    private func stepSettings(redo: Bool) {
+        guard let settings, let d = redo ? settingRedo.popLast() : settingUndo.popLast() else { return }
+        if redo { settingUndo.append(settings.data) } else { settingRedo.append(settings.data) }
+        restore(d)
+    }
 
     /// Orders the theme's undo steps with the styles' (the window's theme; called by the studio),
     /// and lets a look set the tokens and settings it carries.
     func link(themes: ThemeManager, settings: AppSettings) {
         guard self.themes !== themes else { return }
         self.themes = themes
+        self.settings = settings
+        settings.onEdit = { [weak self] old, new in self?.settingsChanged(from: old, to: new) }
         migrateTokens(into: themes)
         themes.onUndoStep = { [weak self] in self?.recordStep(.theme) }
         engine.onUndoStep = { [weak self] in self?.recordStep(.style) }
-        themes.captureStyle = { [weak self] in LookStyle(tokens: self?.tokens ?? DesignTokens(), settings: settings.data) }
+        themes.captureStyle = { [weak self] in LookStyle(tokens: self?.tokens ?? DesignTokens(), layout: self?.layout ?? .standard, settings: settings.data) }
         themes.applyStyle = { [weak self] style in
             if let self {
                 var t = self.tokens
                 style.apply(to: &t)
                 self.engine.setLayout(t == DesignTokens() ? nil : t, named: "tokens", undoable: false)
+                self.engine.setLayout(style.layout == .standard ? nil : style.layout, named: "panes", undoable: false)
                 self.changed()
             }
             var d = settings.data
             style.apply(to: &d)
-            if d != settings.data { settings.data = d }
+            if d != settings.data { if let self { self.restore(d) } else { settings.data = d } }
         }
     }
 
@@ -243,11 +269,12 @@ final class CustomizeStore {
         switch kind {
         case .style: redo ? engine.canRedo : engine.canUndo
         case .theme: redo ? themes?.canRedo ?? false : themes?.canUndo ?? false
+        case .setting: redo ? !settingRedo.isEmpty : !settingUndo.isEmpty
         }
     }
 
-    var canUndoAll: Bool { engine.canUndo || themes?.canUndo ?? false }
-    var canRedoAll: Bool { engine.canRedo || themes?.canRedo ?? false }
+    var canUndoAll: Bool { engine.canUndo || themes?.canUndo ?? false || !settingUndo.isEmpty }
+    var canRedoAll: Bool { engine.canRedo || themes?.canRedo ?? false || !settingRedo.isEmpty }
 
     /// Undoes the newest edit, style or theme (⌘Z while customizing).
     func undoAll() { step(redo: false) }
@@ -260,13 +287,14 @@ final class CustomizeStore {
             if can(k, redo: redo) { kind = k; break }
         }
         // Steps from before the link (or past its log) fall back to whichever side has one.
-        guard let k = kind ?? ([UndoKind.style, .theme].first { can($0, redo: redo) }) else { return }
+        guard let k = kind ?? ([UndoKind.style, .theme, .setting].first { can($0, redo: redo) }) else { return }
         if redo { undoOrder.append(k) } else { redoOrder.append(k) }
         switch (k, redo) {
         case (.style, false): self.undo()
         case (.style, true): self.redo()
         case (.theme, false): themes?.undo()
         case (.theme, true): themes?.redo()
+        case (.setting, _): stepSettings(redo: redo)
         }
     }
 
@@ -428,11 +456,4 @@ extension CustomizeStore {
 final class StyleCell {
     var style: ElementStyle
     init(_ style: ElementStyle) { self.style = style }
-}
-
-/// A line a resized pane's edge snapped to.
-struct PaneGuide: Equatable, Hashable, Sendable {
-    enum Axis: Sendable { case x, y }
-    var axis: Axis
-    var position: Double
 }

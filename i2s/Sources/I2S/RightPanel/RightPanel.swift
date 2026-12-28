@@ -109,6 +109,7 @@ private struct PlaylistRow: View, Equatable {
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
     @Environment(\.customizeStore) private var store
+    @Environment(\.skin) private var skin
 
     nonisolated static func == (a: PlaylistRow, b: PlaylistRow) -> Bool {
         a.browser === b.browser && a.section == b.section && a.title == b.title && a.isSmart == b.isSmart && a.count == b.count && a.cover == b.cover
@@ -127,7 +128,7 @@ private struct PlaylistRow: View, Equatable {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).styledFont(type.mono(12)).lineLimit(1).frame(height: 16, alignment: .leading)
+                Text(title).styledFont(type.mono(12)).foregroundStyle(isSelected && skin.selectionStyle == .text ? theme.colors.accent : theme.colors.textPrimary).lineLimit(1).frame(height: 16, alignment: .leading)
                 Text("\(isSmart ? "Smart · " : "")\(count) \(count == 1 ? "song" : "songs")").styledFont(type.mono(10))
                     .foregroundStyle(theme.colors.textMuted).lineLimit(1).frame(height: 15, alignment: .leading)
             }
@@ -135,7 +136,7 @@ private struct PlaylistRow: View, Equatable {
         }
         .frame(height: 42)
         .padding(EdgeInsets(top: 0, leading: 12.5, bottom: 0, trailing: 11))
-        .box(isSelected ? theme.colors.selection : Color(white: 0, opacity: 0.0001))
+        .rowSelection(isSelected, skin)
         .onTapGesture { browser.open(section) }
         .sectionMenu(section, actions: actions, store: store, element: .railRows)
     }

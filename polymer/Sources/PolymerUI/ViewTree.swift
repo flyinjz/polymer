@@ -14,7 +14,7 @@ public final class ViewTree {
     private var needsResolve = true
     private var needsLayout = true
     /// Where the pointer is (screen points), nil when outside.
-    private var pointer: Point?
+    var pointer: Point?
     /// The button or tap handler the pointer went down on.
     private weak var pressedNode: Node?
     /// Modifier keys and click count of the last `pointerDown`, given to `.onClick` handlers.
@@ -23,7 +23,7 @@ public final class ViewTree {
     /// Modifier keys the host last reported held; used by `scroll(at:dx:dy:)`.
     public var modifierFlags: EventModifiers = []
     /// Active drag gesture session (candidate or in-progress).
-    private var activeDrag: ActiveDragSession?
+    var activeDrag: ActiveDragSession?
     /// Active text control being pointer-dragged for caret/selection.
     private weak var activeTextNode: (any TextEditableNode)?
     /// Currently open context menu overlay, if any.
@@ -341,7 +341,8 @@ public final class ViewTree {
                     let value = DragGesture.Value(
                         startLocation: drag.startLocation,
                         location: point,
-                        predictedEndLocation: pred
+                        predictedEndLocation: pred,
+                        modifiers: modifierFlags
                     )
                     drag.lastLocation = point
                     activeDrag = drag
@@ -515,7 +516,8 @@ public final class ViewTree {
                 let value = DragGesture.Value(
                     startLocation: drag.startLocation,
                     location: point,
-                    predictedEndLocation: pred
+                    predictedEndLocation: pred,
+                        modifiers: modifierFlags
                 )
                 node.gesture.onEndedAction?(value)
                 if node.priority != .simultaneous {

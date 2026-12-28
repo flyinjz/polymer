@@ -13,10 +13,6 @@ enum PaneGeometry {
         return min(natural, (0.6 * (columnHeight - 1)).rounded(.down))
     }
 
-    /// Space between panes stacked in a column: one point more than the gap, as measured. With
-    /// no gap the panes touch, so a zero gap is a true seamless grid (seams are drawn once).
-    static func stackSpacing(_ gap: Double) -> Double { gap <= 0 ? 0 : gap + 1 }
-
     /// The frame of every visible pane inside an area of `size`.
     /// `info`: the height of the details under the now-playing cover (`NowPlayingPanel.infoHeight`; 89 playing).
     static func frames(_ layout: PaneLayout, size: Size, gap: Double,
@@ -48,7 +44,7 @@ enum PaneGeometry {
         var out: [PaneID: Rect] = [:]
         var x = 0.0
         for (k, column) in columns.enumerated() {
-            let c = layout.columns[column.index], spacing = stackSpacing(gap)
+            let c = layout.columns[column.index], spacing = gap
             let panes = column.panes
             // A resized column has weights for every pane: then the card takes its share too.
             let intrinsic = c.weights.isEmpty ? panes.filter(\.isIntrinsic) : []
@@ -57,10 +53,12 @@ enum PaneGeometry {
             let free = max(0, size.height - spacing * Double(panes.count - 1) - Double(intrinsic.count) * card)
             let total = flex.reduce(0) { $0 + c.weight($1) }
             var y = 0.0
-            for p in panes {
-                let h = intrinsic.contains(p) ? card : (total > 0 ? free * c.weight(p) / total : 0)
-                out[p] = Rect(x: x, y: y, width: widths[k], height: h.rounded())
-                y += h.rounded() + spacing
+            for (i, p) in panes.enumerated() {
+                // The last pane takes what is left, so every column ends on the same line.
+                let share = intrinsic.contains(p) ? card : (total > 0 ? free * c.weight(p) / total : 0)
+                let h = i == panes.count - 1 ? max(0, size.height - y) : share.rounded()
+                out[p] = Rect(x: x, y: y, width: widths[k], height: h)
+                y += h + spacing
             }
             x += widths[k] + gap
         }
@@ -68,9 +66,8 @@ enum PaneGeometry {
     }
 }
 
-/// With a zero gap the panes touch and share edges: drawing every pane's own border would give a
-/// double-thick line between neighbours and a half-hidden line at the window edge. This draws one
-/// even grid instead: an outer frame plus a single shared line on every seam between panes.
+/// With a zero gap the panes touch: each boundary between two of them gets one shared line. The
+/// lines above and below the panes belong to the window's rows, so nothing doubles.
 struct PaneSeams: View {
     let frames: [PaneID: Rect]
     let width: Double
@@ -87,43 +84,74 @@ struct PaneSeams: View {
         .accessibilityIdentifier("pane-seams")
     }
 
-    /// Disjoint rectangles: the outer frame, one vertical line per column boundary, and one
-    /// horizontal line per stack boundary (inset so they meet without doubling up).
-    static func seamRects(frames: [PaneID: Rect], width: Double) -> [Rect] {
-        let w = max(0, width)
+    /// Disjoint rectangles: one vertical line per column boundary and one horizontal line per
+    /// stack boundary, ending where the vertical ones begin.
+    static func seamRects(frames: [PaneID: Rect], width w: Double) -> [Rect] {
         guard w > 0, !frames.isEmpty else { return [] }
-        let all = Array(frames.values)
-        let minX = all.map(\.minX).min()!, minY = all.map(\.minY).min()!
-        let maxX = all.map(\.maxX).max()!, maxY = all.map(\.maxY).max()!
-        var rects: [Rect] = [
-            Rect(x: minX, y: minY, width: maxX - minX, height: w),                 // top
-            Rect(x: minX, y: maxY - w, width: maxX - minX, height: w),             // bottom
-            Rect(x: minX, y: minY + w, width: w, height: max(0, maxY - minY - 2 * w)),     // left (between the corners)
-            Rect(x: maxX - w, y: minY + w, width: w, height: max(0, maxY - minY - 2 * w)), // right
-        ]
-        let byColumn = Dictionary(grouping: frames, by: { $0.value.minX })
-        let xs = byColumn.keys.sorted()
-        if xs.count > 1 {
-            for k in 1..<xs.count {
-                rects.append(Rect(x: xs[k] - w, y: minY + w, width: w, height: max(0, maxY - minY - 2 * w)))
-            }
-        }
-        for x in xs {
-            let panes = byColumn[x]!.map(\.value).sorted { $0.minY < $1.minY }
-            guard panes.count > 1 else { continue }
-            let isFirst = x == xs.first
-            let colMinX = panes.map(\.minX).min()!, colMaxX = panes.map(\.maxX).max()!
-            let x0 = colMinX + (isFirst ? w : 0)
-            // The rightmost `w` of every column is either the outer border or the shared vertical
-            // seam; ending just before it keeps all seam rectangles disjoint (no brighter joints).
-            let x1 = colMaxX - w
-            for k in 0..<(panes.count - 1) {
-                let boundary = panes[k].maxY
-                rects.append(Rect(x: x0, y: boundary - w, width: max(0, x1 - x0), height: w))
-            }
+        let columns = Dictionary(grouping: frames.values, by: \.minX).sorted { $0.key < $1.key }
+            .map { $0.value.sorted { $0.minY < $1.minY } }
+        var rects: [Rect] = []
+        for (k, panes) in columns.enumerated() {
+            let last = k == columns.count - 1, first = panes[0], bottom = panes[panes.count - 1].maxY
+            let edge = first.maxX - (last ? 0 : w)
+            if !last { rects.append(Rect(x: edge, y: first.minY, width: w, height: bottom - first.minY)) }
+            for p in panes.dropLast() { rects.append(Rect(x: p.minX, y: p.maxY - w, width: edge - p.minX, height: w)) }
         }
         return rects
     }
+}
+
+/// A line two panes share, which drags to resize them: a column's trailing edge (named by its top
+/// pane) or the bottom of a pane with another under it.
+struct PaneBoundary: Hashable {
+    enum Kind { case column, stack }
+    var pane: PaneID
+    var kind: Kind
+    /// The area that takes the pointer: the gap, at least `minHit` across.
+    var strip: Rect
+
+    static let minHit = 8.0
+
+    var id: String { "resize-\(pane.rawValue)-\(kind == .column ? "trailing" : "bottom")" }
+
+    static func all(layout: PaneLayout, frames: [PaneID: Rect], gap: Double) -> [PaneBoundary] {
+        let columns = layout.visibleColumns.map { $0.panes.filter { frames[$0] != nil } }.filter { !$0.isEmpty }
+        let across = max(minHit, gap)
+        var out: [PaneBoundary] = []
+        for (k, panes) in columns.enumerated() {
+            let top = frames[panes[0]]!, bottom = frames[panes[panes.count - 1]]!
+            for p in panes.dropLast() {
+                let f = frames[p]!
+                out.append(PaneBoundary(pane: p, kind: .stack, strip: Rect(x: f.minX, y: f.maxY + (gap - across) / 2, width: f.width, height: across)))
+            }
+            if k < columns.count - 1 {
+                out.append(PaneBoundary(pane: panes[0], kind: .column,
+                                        strip: Rect(x: top.maxX + (gap - across) / 2, y: top.minY, width: across, height: bottom.maxY - top.minY)))
+            }
+        }
+        return out
+    }
+
+    /// The layout with this boundary back where the design puts it (a double click).
+    func reset(_ layout: PaneLayout) -> PaneLayout {
+        var l = layout
+        guard let c = l.columnIndex(of: pane) else { return l }
+        switch kind {
+        case .stack: l.columns[c].weights = [:]
+        case .column:
+            let visible = l.visibleColumns.map(\.index)
+            guard let k = visible.firstIndex(of: c), k + 1 < visible.count else { return l }
+            l.columns[l.isFlexible(c) ? visible[k + 1] : c].width = nil
+        }
+        return l
+    }
+}
+
+/// A line a resized pane's edge locked on to.
+struct PaneGuide: Equatable, Hashable, Sendable {
+    enum Axis: Sendable { case x, y }
+    var axis: Axis
+    var position: Double
 }
 
 enum HorizontalEdge: Sendable { case leading, trailing }
@@ -137,32 +165,15 @@ struct PaneResize {
     var frames: [PaneID: Rect]
     var layout: PaneLayout
     var gap: Double
+    /// The height of the now-playing details, for the card's natural height.
+    var info = 89.0
 
-    static let minWidth = 160.0, maxWidth = 560.0, libraryMinWidth = 360.0, minHeight = 80.0, snapDistance = 8.0
+    static let minWidth = 160.0, maxWidth = 560.0, libraryMinWidth = 360.0, minHeight = 80.0, snapDistance = 12.0
 
     struct Result {
         var layout: PaneLayout
         var rect: Rect
         var guides: [PaneGuide]
-    }
-
-    /// The edges of `pane` that move something: only edges shared with a neighbour.
-    static func movableEdges(of pane: PaneID, layout: PaneLayout, frames: [PaneID: Rect])
-        -> (horizontal: [HorizontalEdge], vertical: [VerticalEdge]) {
-        let probe = PaneResize(pane: pane, frames: frames, layout: layout, gap: 0)
-        guard let c = layout.columnIndex(of: pane) else { return ([], []) }
-        let columns = probe.visibleColumns
-        guard let pos = columns.firstIndex(of: c) else { return ([], []) }
-        var h: [HorizontalEdge] = []
-        if pos > 0 { h.append(.leading) }
-        if pos < columns.count - 1 { h.append(.trailing) }
-        let stack = probe.visiblePanes(in: c)
-        var v: [VerticalEdge] = []
-        if let i = stack.firstIndex(of: pane) {
-            if i > 0 { v.append(.top) }
-            if i < stack.count - 1 { v.append(.bottom) }
-        }
-        return (h, v)
     }
 
     /// The layout after dragging by (`dx`, `dy`); `snapping` off is ⌥ held.
@@ -202,15 +213,12 @@ struct PaneResize {
         let upper = min(Self.maxWidth, rr.width + max(0, library.width - Self.libraryMinWidth))
         var b = (edge == .trailing ? r.maxX : r.minX) + dx
         if snapping {
-            // Snap to another fixed column's width, so side columns can match.
-            for other in columns where other != resized && !layout.isFlexible(other) {
-                guard let o = columnRect(other) else { continue }
-                let target = edgeFor(o.width)
-                if abs(b - target) < Self.snapDistance {
-                    b = target
-                    result.guides.append(PaneGuide(axis: .x, position: target))
-                    break
-                }
+            // The design's width for this column, and the other fixed columns' widths, so sides can match.
+            var widths = [PaneLayout.defaultWidth(of: layout.columns[resized])]
+            for other in columns where other != resized && !layout.isFlexible(other) { if let o = columnRect(other) { widths.append(o.width) } }
+            if let target = nearest(widths.map(edgeFor), to: b) {
+                b = target
+                result.guides.append(PaneGuide(axis: .x, position: target))
             }
         }
         let width = min(upper, max(Self.minWidth, widthAt(b))).rounded()
@@ -231,12 +239,22 @@ struct PaneResize {
         let j = edge == .bottom ? i + 1 : i - 1
         guard stack.indices.contains(j), let n = frames[stack[j]] else { return }
         var line = (edge == .bottom ? r.maxY : r.minY) + dy
-        if snapping, let snapped = snapY(line, excluding: c) {
-            line = snapped
-            result.guides.append(PaneGuide(axis: .y, position: snapped))
-        }
         // The pair's combined height is fixed; trade it between them.
         let pair = r.height + n.height
+        if snapping {
+            func lineFor(_ mine: Double) -> Double { edge == .bottom ? r.minY + mine : r.maxY - mine }
+            // Equal halves, the cover's natural height, and the panes' edges in other columns.
+            var lines = [lineFor((pair / 2).rounded())]
+            let height = (frames.values.map(\.maxY).max() ?? 0)
+            let card = PaneGeometry.intrinsicHeight(width: r.width, columnHeight: height, info: info)
+            if pane.isIntrinsic { lines.append(lineFor(card)) }
+            if stack[j].isIntrinsic { lines.append(lineFor(pair - card)) }
+            for (p, f) in frames where layout.columnIndex(of: p) != c { lines += [f.minY, f.maxY] }
+            if let target = nearest(lines, to: line) {
+                line = target
+                result.guides.append(PaneGuide(axis: .y, position: target))
+            }
+        }
         var mine = edge == .bottom ? line - r.minY : r.maxY - line
         mine = min(pair - Self.minHeight, max(Self.minHeight, mine)).rounded()
         // Weights in points: every pane in the column at its current height.
@@ -253,16 +271,9 @@ struct PaneResize {
         result.guides.removeAll { $0.axis == .y && abs($0.position - landed) > 0.5 }
     }
 
-    /// The nearest top or bottom edge of a pane in another column.
-    private func snapY(_ y: Double, excluding column: Int) -> Double? {
-        var best: (Double, Double)?
-        for (p, f) in frames where layout.columnIndex(of: p) != column {
-            for candidate in [f.minY, f.maxY] {
-                let d = abs(candidate - y)
-                if d < Self.snapDistance, best == nil || d < best!.0 { best = (d, candidate) }
-            }
-        }
-        return best?.1
+    /// The detent nearest `x`, when it is within reach.
+    private func nearest(_ detents: [Double], to x: Double) -> Double? {
+        detents.filter { abs($0 - x) < Self.snapDistance }.min { abs($0 - x) < abs($1 - x) }
     }
 
     var visibleColumns: [Int] { layout.columns.indices.filter { !visiblePanes(in: $0).isEmpty } }

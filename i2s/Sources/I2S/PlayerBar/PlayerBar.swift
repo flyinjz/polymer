@@ -7,23 +7,100 @@ import Polymer
 /// The bar itself reads nothing from the player: each part observes only what it shows, so a
 /// track change re-evaluates the title, cover and times, a position tick only the times and the
 /// seek bar, and play/pause only the transport.
+///
+/// Three layouts (`PlayerBarStyle`), a theme's choice: the design's, one slim line, and the song
+/// on the left with the transport centred over a long seek bar.
 struct PlayerBar: View {
     let player: Player
     let fonts: UIFonts
+    var style: PlayerBarStyle = .comfy
 
     var body: some View {
-        PanelBox(.playerBar, height: 58) {
-            ZStack {
-                HStack(spacing: 0) {
-                    PlayerTransport(player: player, fonts: fonts)
-                    Spacer()
-                    PlayerSideButtons(player: player, fonts: fonts)
+        PanelBox(.playerBar, height: style.height) {
+            switch style {
+            case .comfy:
+                GeometryReader { p in ZStack {
+                    HStack(spacing: 0) {
+                        PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 0))
+                        Spacer()
+                        PlayerSideButtons(player: player, fonts: fonts)
+                    }
+                    // Narrows with the window, so it never meets the buttons at the sides.
+                    PlayerNowPlaying(player: player, fonts: fonts, width: min(412, max(200, p.size.width - 522))).offset(x: -4)
                 }
-                PlayerNowPlaying(player: player, fonts: fonts).offset(x: -4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity) }
+            case .compact:
+                GeometryReader { p in
+                    HStack(spacing: 12) {
+                        PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
+                        PlayerSong(player: player, fonts: fonts, cover: 28, inline: true)
+                        PlayerTimeline(player: player, font: fonts.time, width: min(320, max(90, p.size.width - 800))).element(.playerTimes)
+                        PlayerSideButtons(player: player, fonts: fonts)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case .centred:
+                GeometryReader { p in
+                    HStack(spacing: 16) {
+                        PlayerSong(player: player, fonts: fonts, cover: 56, inline: false).padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 0))
+                        VStack(spacing: 5) {
+                            PlayerTransport(player: player, fonts: fonts)
+                            PlayerTimeline(player: player, font: fonts.time, width: min(460, max(140, p.size.width - 660))).element(.playerTimes)
+                                .frame(height: 18)
+                        }
+                        PlayerSideButtons(player: player, fonts: fonts).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
+
+/// The cover with the title and artist beside it, or on one line.
+private struct PlayerSong: View {
+    let player: Player
+    let fonts: UIFonts
+    let cover: Double
+    let inline: Bool
+    @Environment(\.theme) private var theme
+    @Environment(\.appActions) private var actions
+
+    var body: some View {
+        let track = player.current, c = theme.colors
+        let title = Text(track?.title ?? "Not Playing").styledFont(fonts.title).foregroundStyle(track == nil ? c.textMuted : c.textPrimary)
+            .lineLimit(1).element(.playerTitle)
+        let artist = Text(track?.displayArtist ?? " ").styledFont(fonts.status).foregroundStyle(c.textSecondary).lineLimit(1)
+            .onTapGesture { if let track { actions?.browser.section = .artist(track.displayArtist) } }
+            .element(.playerSubtitle)
+        HStack(spacing: 12) {
+            playerCover(track, player, fonts, size: cover, theme: theme, actions: actions)
+            if inline {
+                HStack(spacing: 8) { title.layoutPriority(1); artist }
+            } else {
+                VStack(alignment: .leading, spacing: 3) { title; artist }
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The playing cover, a click to its album; a quiet square with a note while nothing plays.
+/// Built inside the views that already read the track, so a new song evaluates no view more.
+@MainActor
+private func playerCover(_ track: MusicTrack?, _ player: Player, _ fonts: UIFonts, size: Double, theme: Theme, actions: AppActions?) -> some View {
+    Group {
+        if let track {
+            CoverView(library: player.library, key: track.coverKey, size: size, type: PanelType(fonts: fonts))
+        } else {
+            Color.clear.frame(width: size, height: size).box(theme.colors.surfaceElevated, radius: theme.coverCorner(size))
+                .overlay(Text(Glyph.role("music.note")).font(PanelType(fonts: fonts).icon(size * 0.26)).foregroundStyle(theme.colors.textMuted))
+                .opacity(0.5)
+        }
+    }
+    .onTapGesture { if let track { actions?.browser.section = .album(track.albumKey) } }
+    .help(track == nil ? "" : "Show album")
+    .accessibilityIdentifier("player-cover")
 }
 
 /// Shuffle, previous, play / pause, next, repeat.
@@ -36,27 +113,28 @@ private struct PlayerTransport: View {
     var body: some View {
         let shuffle = player.shuffle, repeatMode = player.repeatMode, playing = player.isPlaying
         let showsShuffleRepeat = settings?.data.showShuffleRepeat ?? true
+        let k = settings?.data.transportButtonScale ?? 1
+        let sized: (Font) -> Font = { f in k == 1 ? f : Font(f.face, size: f.size * k, fallbacks: f.fallbacks) }
         HStack(spacing: 0) {
             if showsShuffleRepeat {
-            TransportButton(glyph: Glyph.shuffle, font: fonts.icon, isActive: shuffle,
+            TransportButton(glyph: Glyph.shuffle, font: sized(fonts.icon), width: 30 * k, isActive: shuffle,
                             help: shuffle ? "Shuffle: On" : "Shuffle: Off") { player.toggleShuffle() }
                 .accessibilityIdentifier("shuffle")
             }
-            TransportButton(glyph: Glyph.previous, font: fonts.step, width: 32, help: "Previous") { player.previous() }
+            TransportButton(glyph: Glyph.previous, font: sized(fonts.step), width: 32 * k, help: "Previous") { player.previous() }
                 .accessibilityIdentifier("previous")
-            TransportButton(glyph: playing ? Glyph.pause : Glyph.play, font: fonts.iconLarge, width: 36,
+            TransportButton(glyph: playing ? Glyph.pause : Glyph.play, font: sized(fonts.iconLarge), width: 36 * k,
                             rest: theme.colors.textPrimary, help: playing ? "Pause" : "Play") { player.toggle() }
                 .accessibilityIdentifier("play-pause")
-            TransportButton(glyph: Glyph.next, font: fonts.step, width: 31, help: "Next") { player.next() }
+            TransportButton(glyph: Glyph.next, font: sized(fonts.step), width: 31 * k, help: "Next") { player.next() }
                 .accessibilityIdentifier("next")
             if showsShuffleRepeat {
-            TransportButton(glyph: repeatMode == .one ? Glyph.repeatOne : Glyph.repeatAll, font: fonts.iconSmall,
+            TransportButton(glyph: repeatMode == .one ? Glyph.repeatOne : Glyph.repeatAll, font: sized(fonts.iconSmall), width: 30 * k,
                             isActive: repeatMode != .off, help: Self.repeatHelp(repeatMode)) { player.cycleRepeat() }
                 .accessibilityIdentifier("repeat")
             }
         }
         .element(.transportButtons)
-        .padding(EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 0))
     }
 
     static func repeatHelp(_ mode: Player.Repeat) -> String {
@@ -73,24 +151,14 @@ private struct PlayerTransport: View {
 private struct PlayerNowPlaying: View {
     let player: Player
     let fonts: UIFonts
+    let width: Double
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
 
     var body: some View {
         let track = player.current
         return HStack(spacing: 14.5) {
-            Group {
-                if let track {
-                    CoverView(library: player.library, key: track.coverKey, size: 44, type: PanelType(fonts: fonts))
-                } else {
-                    theme.colors.surfaceElevated.frame(width: 44, height: 44)
-                        .overlay(Text(Glyph.role("music.note")).font(PanelType(fonts: fonts).icon(11.5)).foregroundStyle(theme.colors.textMuted))
-                        .opacity(0.5)
-                }
-            }
-            .onTapGesture { if let track { actions?.browser.section = .album(track.albumKey) } }
-            .help(track == nil ? "" : "Show album")
-            .accessibilityIdentifier("player-cover")
+            playerCover(track, player, fonts, size: 44, theme: theme, actions: actions)
             VStack(spacing: 0) {
                 Text(track?.title ?? "Not Playing").styledFont(fonts.title)
                     .foregroundStyle(track == nil ? theme.colors.textMuted : theme.colors.textPrimary)
@@ -100,9 +168,9 @@ private struct PlayerNowPlaying: View {
                     .onTapGesture { if let track { actions?.browser.section = .artist(track.displayArtist) } }
                     .help(track == nil ? "" : "Show artist")
                     .element(.playerSubtitle)
-                PlayerTimeline(player: player, font: fonts.time).element(.playerTimes).frame(height: 18)
+                PlayerTimeline(player: player, font: fonts.time, width: width - 77).element(.playerTimes).frame(height: 18)
             }
-            .frame(width: 412)
+            .frame(width: width)
             .padding(EdgeInsets(top: 3, leading: 0, bottom: 0, trailing: 0))
         }
     }
@@ -120,6 +188,7 @@ private struct PlayerNowPlaying: View {
 private struct PlayerTimeline: View {
     let player: Player
     let font: Font
+    var width = 335.0
     @State private var seeking: Double?
     @Environment(\.theme) private var theme
     @Environment(\.appSettings) private var settings
@@ -130,8 +199,8 @@ private struct PlayerTimeline: View {
         let duration = player.duration, position = seeking ?? player.position
         HStack(spacing: 8) {
             Text(Format.clock(Int(position))).frame(width: 30, alignment: .trailing)
-            BarSlider(value: position, range: 0...max(duration, 0.001), width: 335,
-                      tint: settings?.data.accentProgress == true ? theme.colors.accent : nil,
+            BarSlider(value: position, range: 0...max(duration, 0.001), width: width,
+                      tint: settings?.data.accentProgress == true ? theme.colors.accent : nil, knob: settings?.data.sliderStyle == .knob,
                       editing: { seeking = $0 ? player.position : nil }) { v in
                 if seeking != nil { seeking = v } else { player.seek(v) }
             } commit: { player.seek($0) }
@@ -159,7 +228,8 @@ private struct PlayerSideButtons: View {
         let d = settings?.data ?? AppSettingsData()
         HStack(spacing: 0) {
             if d.showSpectrum {
-                SpectrumView(analyzer: player.analyzer, isPlaying: player.isPlaying)
+                SpectrumView(analyzer: player.analyzer, isPlaying: player.isPlaying, bandCount: d.spectrumBandCount,
+                             barSpacing: d.spectrumBarSpacing, showPeaks: d.spectrumShowPeaks)
                     .frame(width: d.spectrumWidth, height: 20)
                     .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 8))
             }
@@ -175,7 +245,7 @@ private struct PlayerSideButtons: View {
                 TransportButton(glyph: Glyph.role("pip"), font: fonts.icon, help: "Mini Player") { openWindow(id: AppWindows.mini) }
                     .accessibilityIdentifier("open-mini")
             }
-            VolumeControl(player: player, font: fonts.icon, width: d.volumeSliderWidth)
+            VolumeControl(player: player, font: fonts.icon, width: d.volumeSliderWidth, knob: d.sliderStyle == .knob)
         }
         .font(fonts.icon)
         .foregroundStyle(theme.colors.textSecondary)
@@ -208,6 +278,7 @@ private struct VolumeControl: View {
     let player: Player
     let font: Font
     var width = 84.0
+    var knob = false
     /// The level the speaker restores after muting.
     @State private var unmuted = 0.7
 
@@ -219,7 +290,7 @@ private struct VolumeControl: View {
             }
             .accessibilityIdentifier("mute")
             .padding(EdgeInsets(top: 0, leading: 3.5, bottom: 0, trailing: 0))
-            BarSlider(value: volume, range: 0...1, width: width) { player.setVolume($0) }
+            BarSlider(value: volume, range: 0...1, width: width, knob: knob) { player.setVolume($0) }
                 .accessibilityIdentifier("volume")
         }
     }
@@ -284,6 +355,8 @@ struct BarSlider: View, Equatable {
     let width: Double
     /// The played part's colour; nil draws it in white.
     var tint: Color? = nil
+    /// The knob shows at rest too.
+    var knob = false
     var editing: (@MainActor (Bool) -> Void)? = nil
     let set: @MainActor (Double) -> Void
     var commit: (@MainActor (Double) -> Void)? = nil
@@ -293,7 +366,7 @@ struct BarSlider: View, Equatable {
     @State private var last = 0.0
 
     /// Compared without its actions (each slider's actions are fixed).
-    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width && a.tint == b.tint }
+    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width && a.tint == b.tint && a.knob == b.knob }
 
     private var fraction: Double {
         let span = range.upperBound - range.lowerBound
@@ -306,7 +379,7 @@ struct BarSlider: View, Equatable {
         ZStack(alignment: .leading) {
             Capsule().foregroundStyle(Color(white: 1, opacity: 0.16)).frame(width: width, height: thickness)
             Capsule().foregroundStyle(tint ?? Color(white: 1, opacity: active ? 0.92 : 0.66)).frame(width: max(thickness, x), height: thickness)
-            if active {
+            if active || knob {
                 Circle().foregroundStyle(Color(white: 1)).frame(width: 12, height: 12)
                     .shadow(color: Color(white: 0, opacity: 0.35), radius: 2, x: 0, y: 1)
                     .offset(x: min(max(x - 6, -2), width - 10))

@@ -13,7 +13,6 @@ struct InspectorUI: Equatable {
     var bold: Font { Font(Fonts.face("IBMPlexSans-Bold.otf"), size: 12, fallbacks: Fonts.fallbacks) }
     var label: Font { Font(fonts.mono.face, size: 10) }
     var field: Font { Font(fonts.mono.face, size: 12) }
-    static let width = 280.0
 
     /// A property: its name in the label column, its control beside it.
     func row<C: View>(_ name: String, @ViewBuilder _ control: () -> C) -> some View {
@@ -52,7 +51,7 @@ struct InspectorUI: Equatable {
                 .frame(width: 28, height: 16)
                 .animation(.easeOut(duration: 0.14), value: on)
             Circle()
-                .foregroundStyle(on ? Color.white : Color(hex: 0xB8B8BE))
+                .foregroundStyle(LookArt.switchThumb(on, accent: theme.colors.accent))
                 .frame(width: 12, height: 12)
                 .offset(x: on ? 14 : 2, y: 0)
                 .animation(.easeOut(duration: 0.14), value: on)
@@ -76,33 +75,6 @@ struct InspectorUI: Equatable {
         .disabled(!enabled)
         .accessibilityIdentifier("button-\(title)")
     }
-
-    /// A square icon button (undo, redo).
-    func square(_ glyph: String, enabled: Bool, _ action: @escaping @MainActor () -> Void) -> some View {
-        Button(action: action) {
-            Text(glyph).font(fonts.iconSmall).foregroundStyle(enabled ? theme.colors.textPrimary : theme.colors.textMuted)
-                .frame(width: 22, height: 22).ring(Color(hex: 0x444444))
-        }
-        .disabled(!enabled)
-    }
-
-    /// A box showing a choice, opening `entries` below it.
-    func menu(_ title: String, note: String? = nil, id: String, _ entries: [MenuEntry]) -> some View {
-        HStack(spacing: 6) {
-            Text(title).font(text).foregroundStyle(theme.colors.textPrimary).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let note { Text(note).font(value).foregroundStyle(theme.colors.textMuted) }
-            Text("\u{F0140}").font(smallIcon).foregroundStyle(theme.colors.textMuted)
-        }
-        .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 4))
-        .frame(height: Self.controlHeight)
-        .box(theme.colors.textPrimary.opacity(0.04), line: theme.colors.textPrimary.opacity(0.1))
-        .contentShape(Rectangle())
-        .popupMenu { PolymerMenuPanel(entries, width: Self.width) }
-        .environment(\.drawsMenuSurface, false)
-        .accessibilityIdentifier("menu-\(id)")
-    }
-
 }
 
 /// A colour: a field with its swatch and hex that opens a palette, a hex field and "none".

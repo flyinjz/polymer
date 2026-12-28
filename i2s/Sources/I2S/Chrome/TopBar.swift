@@ -44,12 +44,15 @@ struct TopBar: View {
             .padding(EdgeInsets(top: 0, leading: 14.5, bottom: 0, trailing: 6.5))
             search.element(.searchField)
         }
-        .frame(height: 46)
+        .frame(maxHeight: .infinity)
     }
+
+    /// The strip's height without the gap under it.
+    static let height = 46.0
 
     /// A box with its left part filled: the sidebar toggle.
     private var sidebarIcon: some View {
-        let c = Color(hex: 0x939393)
+        let c = theme.colors.textSecondary
         return HStack(spacing: 0) {
             c.frame(width: 4)
             Color(white: 0, opacity: 0.0001)
@@ -62,7 +65,7 @@ struct TopBar: View {
     /// meimei `SearchPill`: a glass capsule (the backdrop shows through a faint primary-ink
     /// fill), a hairline that turns the accent on hover; it opens the command palette.
     private var search: some View {
-        let c = theme.colors, hot = searchHover
+        let c = theme.colors, hot = searchHover, look = settings.data.buttonFill
         return HStack(spacing: 8) {
             Text(Glyph.search).font(fonts.iconSmall).foregroundStyle(hot ? c.accent : c.textMuted)
             Text("Search songs, albums, artists, commands")
@@ -74,7 +77,8 @@ struct TopBar: View {
         }
         .padding(horizontal: 10)
         .frame(width: 380, height: 28)
-        .box(c.textPrimary.opacity(hot ? 0.08 : 0.045), line: hot ? c.accent.opacity(0.7) : c.textPrimary.opacity(0.16))
+        .box(look == .solid || hot ? c.textPrimary.opacity(hot ? 0.08 : 0.045) : Color(white: 0, opacity: 0.0001),
+             line: look == .text ? nil : hot ? c.accent.opacity(0.7) : c.textPrimary.opacity(0.16))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { searchHover = h } }
         .onTapGesture { ui?.paletteOpen = true }

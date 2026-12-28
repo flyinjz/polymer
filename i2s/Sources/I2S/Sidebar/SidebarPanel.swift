@@ -84,6 +84,7 @@ private struct LibraryListRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
     @Environment(\.customizeStore) private var store
+    @Environment(\.skin) private var skin
 
     var body: some View {
         let selected = browser.section == target
@@ -91,7 +92,7 @@ private struct LibraryListRow: View {
         return HStack(spacing: 0) {
             Text(glyph).font(type.icon(12)).foregroundStyle(selected ? theme.colors.accent : theme.colors.textMuted)
                 .frame(width: 22, alignment: .leading).padding(EdgeInsets(top: 0, leading: 1.5, bottom: 0, trailing: -1.5))
-            Text(title ?? target.title).styledFont(type.mono(12)).foregroundStyle(selected ? theme.colors.textPrimary : theme.colors.textSecondary)
+            Text(title ?? target.title).styledFont(type.mono(12)).foregroundStyle(selected ? (skin.selectionStyle == .text ? theme.colors.accent : theme.colors.textPrimary) : theme.colors.textSecondary)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if let count {
                 Text("\(count)").styledFont(type.mono(10.5)).foregroundStyle(theme.colors.textDisabled)
@@ -99,7 +100,7 @@ private struct LibraryListRow: View {
         }
         .padding(horizontal: 10)
         .frame(height: 27)
-        .box(selected ? theme.colors.selection : hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
+        .rowSelection(selected, skin, rest: hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
         .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }
         .onTapGesture { browser.open(target) }

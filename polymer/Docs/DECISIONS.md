@@ -574,3 +574,37 @@ Found by comparing screens with `meimei`:
 - The Transfers column header no longer stretches (a `Color.clear` with a width but no height).
 
 Fonts, sentence case, accent, corners and the Settings cards differ from the references on purpose.
+
+## 2026-12-28: Themes and flavors, one Customize (owner's request)
+
+The owner: a look should be a canvas (layout, type, stylization, icons, feel), not a set of colors;
+colors come as flavors; everything about customization belongs in Customize, in plain sight; resizing
+stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
+
+- **Themes** replace looks in every visible text (types and file keys keep their names, so saved files
+  load). `LookStyle` now also holds the pane layout, player position and style, heading size and weight,
+  and how a chosen row shows. Applying a theme sets all of it in one undo step. The six are i2s
+  (unchanged), Gallery, Tonal, Editorial, Terminal and Atelier; no two share a layout. Plain Text,
+  Pebble, Noir and Bordeaux are gone; a file that uses one keeps it as a theme of its own.
+- **Flavors** recolor any theme and change nothing else: Album (follows the cover), Graphite, Midnight,
+  Forest, Bordeaux, Champagne. Text has at least 7:1 contrast on its background, accent text 4.5:1.
+  Under a fixed flavor, glass keeps the cover behind it, nearly grey and darker. Check `customize-theme`.
+- **Player**: Classic, Slim and Center layouts. The Classic song block narrows with the window, so it no
+  longer meets the buttons beside it.
+- **Customize** is a 360 pt panel: a labelled rail of ten sections and one page each. There are no folds. A
+  section and the part it concerns show the same `OptionGroup`, so an option has one editor. Options are
+  undone with styles and themes, in order; a slider's changes of one option are one step.
+- **Settings** keeps Behavior, Equalizer and Sources, and links to Customize. Its reset leaves Customize's
+  values alone. Switches that changed nothing are no longer shown (crossfade, resume, reopen the last list,
+  sidebar width mode, spectrum style); their stored fields stay. Options that were stored but not
+  read now work: format strip, album and year, button style in the library toolbar, control size, seek
+  bar style, spectrum bars, cover size, lyrics offset.
+- **Resizing** is always on, in Customize or not. The line between panes shows under the pointer and locks
+  within 12 pt of the design width, another column's width or edge, equal halves, or the cover's natural
+  height; Option moves freely, a double click resets. Checks `customize-panes`, `customize-snap`.
+- **Dragging a pane** hides the panes and draws their shapes in the arrangement a release would give, the
+  held one in the accent. The overlay, brackets and grips are gone.
+- **Spacing**: one gap between rows, panes and the window's edge; at no gap every line is one point.
+- The engine has pointer shapes (`.pointerStyle`) and modifiers on drags. Windows stores the shape but
+  does not show it yet. Check `ui.pointer-style`.
+- A switch on a light accent has a dark thumb.

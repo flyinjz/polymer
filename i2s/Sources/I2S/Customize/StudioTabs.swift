@@ -1,4 +1,4 @@
-// The Look panel's All parts list, its Colours and glass editor (ThemeSection) and Setups and files.
+// The panel's list of parts, the theme's own values (ThemeSection), and setups and files.
 import Polymer
 
 // MARK: Elements
@@ -67,7 +67,7 @@ private struct ElementRow: View {
 
 // MARK: Theme
 
-/// The theme's raw controls (the Look panel's Fine-tune): each section is its own view compared
+/// The theme's own values: each section is its own view compared
 /// on the fields it shows, so a slider step re-evaluates only its section.
 struct ThemeSection: View, Equatable {
     enum Part: CaseIterable { case accent, backdrop, glass, surfaces, text, shape }
@@ -93,7 +93,7 @@ struct ThemeSection: View, Equatable {
             && x.colors.selectionOpacity == y.colors.selectionOpacity
         case .text: return x.colors.textPrimary == y.colors.textPrimary && x.colors.textSecondary == y.colors.textSecondary
             && x.colors.textMuted == y.colors.textMuted && x.colors.textDisabled == y.colors.textDisabled
-        case .shape: return x.lineWidth == y.lineWidth && x.radius == y.radius
+        case .shape: return x.lineWidth == y.lineWidth && x.pane == y.pane
         }
     }
 
@@ -111,22 +111,12 @@ struct ThemeSection: View, Equatable {
     }
 
     @ViewBuilder private var accentRows: some View {
-        ui.section("accent", id: "theme-accent", help: t.accentMode == .cover
-                   ? "From the cover: the accent, surfaces, lines and text tones follow the playing cover. Cover tint sets how strongly."
-                   : "A fixed theme keeps its own colours; cover tint adds the accent to the glass.")
-        ui.row("source") {
-            ui.segments([(AppTheme.AccentMode.cover, "from the cover"), (.fixed, "fixed")], selected: t.accentMode) { m in themes.edit { $0.accentMode = m } }
-        }
-        ui.row("accent") { color(\.colors.accent, "accent") }
         ui.row("text on accent") { color(\.colors.accentText, "accent-text") }
         ui.row("cover tint") { slider(\.glass.coverTint, 0...1, "tint", step: 0.05, text: ui.percent(t.glass.coverTint)) }
     }
 
     @ViewBuilder private var backdropRows: some View {
         ui.section("backdrop", id: "theme-backdrop")
-        ui.row("style") {
-            ui.segments([(AppTheme.BackdropMode.art, "cover art"), (.solid, "solid")], selected: t.backdrop) { m in themes.edit { $0.backdrop = m } }
-        }
         ui.row("background") { color(\.colors.background, "background") }
         if t.backdrop == .art {
             ui.row("blur") { slider(\.glass.backdropBlur, 0...20, "blur", step: 0.5, text: Format.decimal(t.glass.backdropBlur, places: 1)) }
@@ -164,14 +154,13 @@ struct ThemeSection: View, Equatable {
     }
 
     @ViewBuilder private var shapeRows: some View {
-        ui.section("shape", id: "theme-shape")
-        ui.row("panels") {
+        ui.section("panels", id: "theme-shape")
+        ui.row("surface") {
             ui.segments([(AppTheme.PaneStyle.glass, "glass"), (.solid, "solid"), (.bare, "none")], selected: t.pane) { p in themes.edit { $0.pane = p } }
         }
-        ui.row("panel lines") {
+        ui.row("lines") {
             ui.segments([(true, "1 px"), (false, "none")], selected: t.lineWidth > 0) { on in themes.edit { $0.lineWidth = on ? 1 : 0 } }
         }
-        ui.row("corner radius") { slider(\.radius, 0...20, "radius", step: 1, text: "\(Int(t.radius)) pt") }
     }
 
     private func color(_ path: WritableKeyPath<AppTheme, ThemeColor>, _ id: String) -> some View {
@@ -216,7 +205,7 @@ struct FilesTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Setups", id: "workspaces", help: "A setup keeps the pane layout, type, spacing and every part's style. The look's colours are saved with the look.")
+            ui.sheetSection("Setups", id: "workspaces", help: "A setup keeps the pane layout, type, spacing and every part's style. The theme is saved apart, under Themes.")
             HStack(spacing: 6) {
                 PolymerTextField("Name this setup", text: $name) { save() }
                     .frame(maxWidth: .infinity)
@@ -234,7 +223,7 @@ struct FilesTab: View {
                 .accessibilityIdentifier("workspace-\(n)")
             }
 
-            ui.sheetSection("Files", id: "style-files", help: "Every part's style and the layout as JSON. i2s and meimei files import. Looks export from the Look menu.")
+            ui.sheetSection("Files", id: "style-files", help: "Every part's style and the layout as JSON. i2s and meimei files import. Themes export from their own menu.")
             ui.prop("Styles") {
                 HStack(spacing: 4) {
                     ui.button("Export…", stretch: true) {

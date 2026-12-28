@@ -1,6 +1,5 @@
-// The Look panel's building blocks: choices drawn as small pictures of their result (looks,
-// typefaces, density, surface, arrangements), colour dots, a − value + stepper and the folds
-// that keep the fine controls out of the way. The pictures are drawn from the real values (a
+// The panel's building blocks: choices drawn as small pictures of their result (themes, flavors,
+// typefaces, density, surface, arrangements), color dots and a − value + stepper. The pictures are drawn from the real values (a
 // theme's colours and glass, a layout's pane geometry), never from stand-in art.
 import Polymer
 
@@ -24,10 +23,26 @@ enum LookArt {
         return Color(red: x.0 + (y.0 - x.0) * t, green: x.1 + (y.1 - x.1) * t, blue: x.2 + (y.2 - x.2) * t)
     }
 
+    /// A translucent line color laid over a background.
+    static func over(_ line: ThemeColor, _ back: UInt32) -> Color { mix(back, line.hex, min(1, line.alpha * 1.6)) }
+
     /// Relative luminance (sRGB weights), 0…1.
     static func luminance(_ h: UInt32) -> Double {
         let c = rgb(h)
         return 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2
+    }
+
+    /// A switch's thumb: white, or near black on a light accent, where white would vanish.
+    static func switchThumb(_ on: Bool, accent a: Color) -> Color {
+        guard on else { return Color(hex: 0xB8B8BE) }
+        return 0.2126 * a.red + 0.7152 * a.green + 0.0722 * a.blue > 0.72 ? Color(hex: 0x141416) : .white
+    }
+
+    /// WCAG contrast of two colors, 1…21.
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func linear(_ v: Double) -> Double { let x = (v + 0.055) / 1.055; return v <= 0.04045 ? v / 12.92 : x * x * (0.6 * x + 0.4) }
+        func l(_ h: UInt32) -> Double { let c = rgb(h); return 0.2126 * linear(c.0) + 0.7152 * linear(c.1) + 0.0722 * linear(c.2) }
+        return (max(l(a), l(b)) + 0.05) / (min(l(a), l(b)) + 0.05)
     }
 
     /// Text that reads on an accent of this colour.
@@ -44,7 +59,7 @@ extension InspectorUI {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.tileSpacing), count: columns), spacing: 10) {
             content()
         }
-        .padding(EdgeInsets(top: 2, leading: 0, bottom: 4, trailing: 0))
+        .padding(EdgeInsets(top: 2, leading: 0, bottom: 8, trailing: 0))
     }
 }
 
@@ -114,95 +129,122 @@ struct StepField: View {
     }
 }
 
-/// A row that opens and closes what is under it.
-struct Fold<Content: View>: View {
-    let ui: InspectorUI
-    let title: String
-    let id: String
-    @Binding var open: Bool
-    var level = 0
-    @ViewBuilder let content: () -> Content
-    @State private var hovered = false
-
-    var body: some View {
-        let c = ui.theme.colors
-        VStack(alignment: .leading, spacing: 0) {
-            if level == 0 { ui.hairline.frame(height: 1) }
-            HStack(spacing: 6) {
-                Text(title).font(level == 0 ? ui.caption : ui.text)
-                    .foregroundStyle(hovered || open ? c.textPrimary : c.textSecondary).lineLimit(1)
-                Spacer(minLength: 0)
-                Text(open ? TweakIcon.chevron : TweakIcon.chevronRight).font(ui.smallIcon).foregroundStyle(c.textMuted)
-            }
-            .frame(height: level == 0 ? 36 : 30)
-            .contentShape(Rectangle())
-            .onHover { hovered = $0 }
-            .onTapGesture { withAnimation(.easeOut(duration: 0.16)) { open.toggle() } }
-            .accessibilityIdentifier("fold-\(id)")
-            if open {
-                VStack(alignment: .leading, spacing: 0) { content() }
-                    .padding(EdgeInsets(top: 0, leading: 0, bottom: level == 0 ? 10 : 6, trailing: 0))
-            }
-        }
-    }
-}
-
 // MARK: Pictures
 
-/// A theme as a small window: its backdrop, three panes of its glass with lines of text, the
-/// cover in its accent and the progress line.
+/// A theme as a small window, from its real values: its panes where its layout puts them, the
+/// player in its place, its corners, spacing, type and colors.
 struct LookThumb: View, Equatable {
     let t: AppTheme
 
+    static let model = 1240.0
+
     var body: some View {
-        let c = t.colors
+        let c = t.colors, style = t.style ?? LookStyle()
         let art = t.backdrop == .art
         let back: Color = art ? LookArt.mix(c.background.hex, c.accent.hex, 0.3 * (1 - t.glass.backdropVeil) + 0.08) : c.background.color
-        let line = t.lineWidth > 0 && t.pane != .bare ? c.line.color : Color.clear
-        let panel = fill(max(0.3, t.glass.panelOpacity)), content = fill(max(0.4, t.glass.contentOpacity))
-        let style = t.style ?? LookStyle()
-        let radius = min(8, t.radius * 0.45), gap = min(5, style.gap * 0.45)
-        ZStack(alignment: .topLeading) {
-            back
-            HStack(alignment: .top, spacing: gap) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Color.clear.frame(height: 18).box(c.accent.color, radius: max(0, radius - 3))
-                    bar(c.textPrimary.color, 0.8)
-                    bar(c.textSecondary.color, 0.55)
-                    Spacer(minLength: 0)
+        GeometryReader { p in
+            let k = p.size.width / Self.model
+            // At no spacing the panes stand one point apart over the line color: one line each.
+            let touching = style.gap == 0 && t.lineWidth > 0, gap = touching ? 1 : max(t.pane == .bare ? 3 : 0, style.gap * 0.32)
+            let bar = (style.playerBar.height * 0.16).rounded(), h = p.size.height
+            let area = Size(width: p.size.width - (touching ? 0 : 2 * gap), height: h - bar - (touching ? 1 : 3 * gap))
+            let top = style.playerPosition == .top ? bar + (touching ? 1 : 2 * gap) : (touching ? 0 : gap), left = touching ? 0 : gap
+            let frames = PaneGeometry.frames(style.layout, size: Size(width: area.width / k, height: area.height / k), gap: gap / k, info: 89)
+            ZStack(alignment: .topLeading) {
+                touching ? LookArt.over(c.line, c.background.hex) : back
+                player(style, width: area.width, height: bar, touching: touching)
+                    .offset(x: left, y: style.playerPosition == .top ? (touching ? 0 : gap) : h - bar - (touching ? 0 : gap))
+                ForEach(PaneID.allCases.filter { frames[$0] != nil }, id: \.self) { pane in
+                    let f = frames[pane]!
+                    content(pane, style, width: f.width * k, height: f.height * k)
+                        .frame(width: max(1, f.width * k), height: max(1, f.height * k), alignment: .topLeading)
+                        .clipped()
+                        .box(fill(pane == .library ? t.glass.contentOpacity : t.glass.panelOpacity), line: line(touching), radius: radius)
+                        .offset(x: left + f.minX * k, y: top + f.minY * k)
                 }
-                .padding(4)
-                .frame(width: 27)
-                .frame(maxHeight: .infinity)
-                .box(panel, line: line, radius: radius)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Aa").font(Font(Fonts.face(style.typeface, .bold), size: 15, fallbacks: Fonts.fallbacks))
-                        .foregroundStyle(c.textPrimary.color).lineLimit(1).frame(height: 17)
-                    ForEach(0..<3) { i in bar(i == 0 ? c.accent.color : c.textSecondary.color, [0.85, 0.7, 0.5][i]) }
-                    Spacer(minLength: 0)
-                }
-                .padding(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .box(content, line: line, radius: radius)
             }
-            .padding(max(3, gap))
         }
     }
 
-    /// A pane's fill as the look draws it: glass over the cover, solid, or none.
+    private var radius: Double { min(6, t.radius * 0.32) }
+    private func line(_ touching: Bool) -> Color? { touching || t.lineWidth == 0 || t.pane == .bare ? nil : t.colors.line.color }
+
+    /// A pane's fill as the theme draws it: glass over the cover, solid, or none.
     private func fill(_ glass: Double) -> Color {
         switch t.pane {
         case .bare: .clear
         case .solid: t.colors.surface.color
-        case .glass: t.colors.surface.color.opacity(t.backdrop == .art ? glass : 1)
+        case .glass: t.colors.surface.color.opacity(t.backdrop == .art ? max(0.35, glass) : 1)
         }
     }
 
-    private func bar(_ color: Color, _ fraction: Double) -> some View {
-        GeometryReader { p in
-            color.frame(width: p.size.width * fraction, height: 1.5)
+    private func player(_ style: LookStyle, width: Double, height: Double, touching: Bool) -> some View {
+        let c = t.colors
+        return HStack(spacing: 4) {
+            c.accent.color.frame(width: height - 4, height: height - 4)
+            c.textSecondary.color.opacity(0.6).frame(width: width * 0.12, height: 1.5)
+            Spacer(minLength: 0)
+            c.textPrimary.color.opacity(0.7).frame(width: width * (style.playerBar == .compact ? 0.2 : 0.38), height: 1.5)
+            if style.playerBar != .compact { Spacer(minLength: 0) }
+            c.textMuted.color.frame(width: width * 0.1, height: 1.5)
         }
-        .frame(height: 1.5)
+        .padding(horizontal: 2)
+        .frame(width: width, height: height)
+        .box(fill(t.glass.panelOpacity), line: line(touching), radius: radius)
+    }
+
+    @ViewBuilder private func content(_ pane: PaneID, _ style: LookStyle, width: Double, height: Double) -> some View {
+        let c = t.colors
+        switch pane {
+        case .nowPlaying:
+            let side = max(4, min(width - 4, height - 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Color.clear.frame(width: side, height: side).box(c.accent.color, radius: max(0, radius - 2))
+                c.textPrimary.color.opacity(0.8).frame(width: side * 0.7, height: 1.5)
+            }
+            .padding(2)
+        case .library:
+            let step: Double = switch style.density { case .compact: 2; case .comfortable: 3; case .spacious: 4.5 }
+            VStack(alignment: .leading, spacing: step) {
+                Text("Aa").font(Font(Fonts.face(style.typeface, style.headingWeight), size: min(17, max(8, style.headingSize * 0.42)), fallbacks: Fonts.fallbacks))
+                    .foregroundStyle(c.textPrimary.color).lineLimit(1).fixedSize()
+                ForEach(0..<10) { i in
+                    (i == 0 ? c.accent.color : c.textSecondary.color.opacity(0.55)).frame(width: max(1, (width - 8) * [0.9, 0.7, 0.8, 0.6][i % 4]), height: 1.5)
+                }
+            }
+            .padding(EdgeInsets(top: 2, leading: 4, bottom: 0, trailing: 4))
+        default:
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(0..<8) { i in
+                    c.textSecondary.color.opacity(i == 0 ? 0.9 : 0.45).frame(width: max(1, (width - 6) * [0.75, 0.55, 0.65][i % 3]), height: 1.5)
+                }
+            }
+            .padding(EdgeInsets(top: 4, leading: 3, bottom: 0, trailing: 3))
+        }
+    }
+}
+
+/// A flavor: its background, a surface with text on it, and the accent.
+struct FlavorPicture: View, Equatable {
+    let colors: AppTheme.Colors
+    let accent: Color
+
+    var body: some View {
+        ZStack {
+            colors.background.color
+            HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 3) {
+                    colors.textPrimary.color.frame(width: 26, height: 2)
+                    colors.textSecondary.color.frame(width: 18, height: 2)
+                }
+                Spacer(minLength: 0)
+                Circle().foregroundStyle(accent).frame(width: 12, height: 12)
+            }
+            .padding(horizontal: 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .box(colors.surface.color)
+            .padding(4)
+        }
     }
 }
 

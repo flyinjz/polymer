@@ -7,8 +7,7 @@ import Polymer
 @Observable
 final class AppUI {
     var paletteOpen = false
-    var settingsSection: SettingsSection = .layout
-    var settingsPanel: PanelKind = .nowPlayingRail
+    var settingsSection: SettingsSection = .behavior
     /// Sent to Sources from Downloads while Soulseek is off: the notice is in the accent.
     var soulseekPrompted = false
     /// Enable Soulseek was pressed: networking is not in this version.

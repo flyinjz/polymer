@@ -60,11 +60,6 @@ extension View {
                 .allowsHitTesting(false)
         )
     }
-
-    /// Corner ticks removed (clean glass borders only).
-    func fuiCorners(_ skin: Skin, show: Bool? = nil, length: Double? = nil) -> some View {
-        self
-    }
 }
 
 /// What fills the window behind the panes: the theme's background, and in art mode the playing

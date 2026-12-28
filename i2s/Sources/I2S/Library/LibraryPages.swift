@@ -388,9 +388,10 @@ private struct AlbumShelf: View {
     @Environment(\.pageScale) private var scale
     @Environment(\.skin) private var skin
     @Environment(\.appActions) private var actions
+    @Environment(\.appSettings) private var settings
 
     var body: some View {
-        let size = 140 * scale, browser = browser, player = player, actions = actions
+        let size = (settings?.data.albumGridTileSize ?? 140) * scale, browser = browser, player = player, actions = actions
         if !albums.isEmpty {
             VStack(alignment: .leading, spacing: 10 * scale) {
                 PageText(title, .pageHeadings, size: 15, color: skin.textPrimary)
@@ -729,7 +730,6 @@ private struct ArtistCard: View, Equatable {
         .padding(16 * scale)
         .frame(maxWidth: .infinity, alignment: .leading)
         .box(skin.textPrimary.opacity(hovering ? 0.05 : 0.025), line: skin.textPrimary.opacity(hovering ? 0.16 : 0.08))
-        .fuiCorners(skin)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { browser.open(.artist(artist.name)) }

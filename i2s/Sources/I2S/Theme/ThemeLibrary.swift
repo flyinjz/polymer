@@ -43,37 +43,55 @@ enum ThemeFile {
     }
 }
 
-/// What a look sets besides its colours: type, spacing and the style of controls. The defaults
-/// are the app's own. No optional fields: lenient decoding drops keys the defaults leave out.
+/// What a theme sets besides its colours: where everything sits, its type, spacing and the style
+/// of its controls. The defaults are the app's own. No optional fields: lenient decoding drops
+/// keys the defaults leave out.
 struct LookStyle: LenientDecodable, Equatable, Sendable {
-    var typeface: AppFontFamily = .plexSans
+    // Layout
+    var layout = PaneLayout.standard
     var gap = 6.0
+    var statusBar = true
+    // Type
+    var typeface: AppFontFamily = .plexSans
+    var headingSize = 22.0
+    var headingWeight: TextWeight = .bold
+    // Lists
     var density: LayoutDensity = .comfortable
-    var buttonFill: ButtonFill = .solid
-    var buttonSize: ButtonSize = .regular
-    var sliderStyle: SliderStyleOption = .line
-    var iconPack: IconPack = .material
+    var selection: SelectionStyle = .fill
     var gridLines = false
     var alternatingRows = true
+    // Player
+    var playerPosition: PlayerBarPosition = .top
     var playerBar: PlayerBarStyle = .comfy
+    var sliderStyle: SliderStyleOption = .line
+    var accentProgress = false
+    // Controls
+    var buttonFill: ButtonFill = .solid
+    var buttonSize: ButtonSize = .regular
+    var iconPack: IconPack = .material
     var windowControlStyle: WindowControlStyle = .outline
     var windowControlShape: WindowControlShape = .square
-    var accentProgress = false
 
     init() {}
 
     init(_ change: (inout LookStyle) -> Void) { change(&self) }
 
-    init(tokens t: DesignTokens, settings d: AppSettingsData) {
+    init(tokens t: DesignTokens, layout: PaneLayout = .standard, settings d: AppSettingsData) {
+        self.layout = layout
         typeface = t.typeface ?? .plexSans
         gap = t.gap
+        statusBar = d.showStatusBar
+        headingSize = d.headingSize
+        headingWeight = d.headingWeight
         density = d.density
+        selection = d.selectionStyle
         buttonFill = d.buttonFill
         buttonSize = d.buttonSize
         sliderStyle = d.sliderStyle
         iconPack = d.iconPack
         gridLines = d.tableShowGridLines
         alternatingRows = d.tableAlternatingRows
+        playerPosition = d.playerBarPosition
         playerBar = d.playerBarStyle
         windowControlStyle = d.windowControlStyle
         windowControlShape = d.windowControlShape
@@ -86,13 +104,18 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     }
 
     func apply(to d: inout AppSettingsData) {
+        d.showStatusBar = statusBar
+        d.headingSize = headingSize
+        d.headingWeight = headingWeight
         d.density = density
+        d.selectionStyle = selection
         d.buttonFill = buttonFill
         d.buttonSize = buttonSize
         d.sliderStyle = sliderStyle
         d.iconPack = iconPack
         d.tableShowGridLines = gridLines
         d.tableAlternatingRows = alternatingRows
+        d.playerBarPosition = playerPosition
         d.playerBarStyle = playerBar
         d.windowControlStyle = windowControlStyle
         d.windowControlShape = windowControlShape
@@ -100,127 +123,132 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     }
 }
 
+/// A colour variation, usable on every theme: what the theme is made of stays, only its colours
+/// change. `album` follows the playing cover; the others are fixed.
+enum Flavor: String, CaseIterable, Sendable {
+    case album, graphite, midnight, forest, bordeaux, champagne
+
+    var title: String { rawValue.capitalizedFirst }
+
+    var colors: AppTheme.Colors {
+        var c = AppTheme.Colors()
+        func set(_ background: UInt32, _ surface: UInt32, _ raised: UInt32, text: UInt32, _ secondary: UInt32, _ muted: UInt32,
+                 accent: UInt32, on: UInt32, line: ThemeColor) {
+            c.background = ThemeColor(background); c.surface = ThemeColor(surface); c.surfaceElevated = ThemeColor(raised)
+            c.textPrimary = ThemeColor(text); c.textSecondary = ThemeColor(secondary); c.textMuted = ThemeColor(muted)
+            c.textDisabled = ThemeColor(muted)
+            c.accent = ThemeColor(accent); c.accentText = ThemeColor(on); c.line = line; c.tick = ThemeColor(secondary)
+            c.selectionOpacity = 0.18
+        }
+        switch self {
+        case .album: break
+        case .graphite:
+            set(0x0E0E10, 0x151517, 0x202023, text: 0xEDEDEF, 0x9C9CA3, 0x6C6C73, accent: 0xE4E4E8, on: 0x151517, line: ThemeColor(0xFFFFFF, alpha: 0.09))
+        case .midnight:
+            set(0x0A0D14, 0x10151F, 0x1A2130, text: 0xE6EAF2, 0x97A1B5, 0x667085, accent: 0x7AA2F7, on: 0x0A0F1C, line: ThemeColor(0xB8C8F0, alpha: 0.1))
+        case .forest:
+            set(0x0A0F0C, 0x111814, 0x1B251F, text: 0xE4EBE5, 0x95A39A, 0x66736B, accent: 0x8CC8A0, on: 0x0C160F, line: ThemeColor(0xC4E0CC, alpha: 0.09))
+        case .bordeaux:
+            set(0x12080B, 0x1C0E13, 0x2A161D, text: 0xF3E6E4, 0xB59A9C, 0x846B70, accent: 0xEBA9A0, on: 0x2B0F12, line: ThemeColor(0xF3C9C4, alpha: 0.09))
+        case .champagne:
+            set(0x0A0908, 0x12100D, 0x1D1A15, text: 0xEFE8DC, 0xA39A8B, 0x736B5F, accent: 0xCDB07A, on: 0x17120A, line: ThemeColor(0xCDB07A, alpha: 0.16))
+        }
+        return c
+    }
+
+    /// Recolours `t`. Glass keeps the cover behind it: in its own colours for `album`, nearly grey
+    /// and darker under a fixed flavour, so the flavour leads.
+    func apply(to t: inout AppTheme) {
+        let album = self == .album, d = AppTheme.Glass()
+        t.colors = colors
+        t.accentMode = album ? .cover : .fixed
+        t.glass.coverTint = album ? d.coverTint : 0
+        t.backdrop = t.pane == .glass ? .art : .solid
+        t.glass.backdropSaturation = album ? d.backdropSaturation : 0.3
+        t.glass.backdropVeil = album ? d.backdropVeil : 0.5
+    }
+
+    /// The flavour `t` wears, if its colours are one's.
+    static func of(_ t: AppTheme) -> Flavor? {
+        allCases.first { $0.colors == t.colors && ($0 == .album) == (t.accentMode == .cover) }
+    }
+}
+
 extension AppTheme {
-    /// Starting points for the theme creator. The first is the design.
-    static let presets: [AppTheme] = {
-        // Each look also changes shape, type and controls (`LookStyle`), each its own way.
+    /// This theme in `flavor`.
+    func flavored(_ flavor: Flavor) -> AppTheme {
+        var t = self
+        flavor.apply(to: &t)
+        return t
+    }
 
-        // Tonal: borderless rounded surfaces in the cover's own hue, filled controls.
-        var tonal = AppTheme()
-        tonal.name = "Tonal"
-        tonal.backdrop = .solid
-        tonal.pane = .solid
-        tonal.radius = 16
-        tonal.lineWidth = 0
-        tonal.glass.coverTint = 1
-        tonal.colors.background = ThemeColor(0x100E15)
-        tonal.colors.surface = ThemeColor(0x1C1924)
-        tonal.colors.surfaceElevated = ThemeColor(0x2A2635)
-        tonal.colors.accent = ThemeColor(0xCDBDFF)
-        tonal.colors.accentText = ThemeColor(0x24163F)
-        tonal.colors.textPrimary = ThemeColor(0xE9E1F0)
-        tonal.colors.textSecondary = ThemeColor(0xB3AABF)
-        tonal.colors.textMuted = ThemeColor(0x837A90)
-        tonal.colors.line = ThemeColor(0x3A3547)
-        tonal.colors.rowAlt = ThemeColor(0xFFFFFF, alpha: 0)
-        tonal.style = LookStyle {
-            $0.typeface = .inter; $0.gap = 10; $0.density = .spacious; $0.sliderStyle = .knob
-            $0.iconPack = .materialFilled; $0.alternatingRows = false
-            $0.windowControlStyle = .filled; $0.windowControlShape = .circle; $0.accentProgress = true
-        }
+    private init(_ name: String, _ flavor: Flavor, radius: Double, line: Double, pane: PaneStyle, style: LookStyle,
+                 _ change: (inout AppTheme) -> Void = { _ in }) {
+        self.name = name
+        self.radius = radius
+        lineWidth = line
+        self.pane = pane
+        self.style = style
+        change(&self)
+        flavor.apply(to: &self)
+    }
 
-        // Plain Text: no panels, no boxes, no lines; type and space do the work.
-        var text = AppTheme()
-        text.name = "Plain Text"
-        text.accentMode = .fixed
-        text.backdrop = .solid
-        text.pane = .bare
-        text.lineWidth = 0
-        text.colors.background = ThemeColor(0x0D0E0D)
-        text.colors.surface = ThemeColor(0x0D0E0D)
-        text.colors.surfaceElevated = ThemeColor(0x171917)
-        text.colors.accent = ThemeColor(0x9AD8A4)
-        text.colors.accentText = ThemeColor(0x0B150D)
-        text.colors.textPrimary = ThemeColor(0xDDE3DB)
-        text.colors.textSecondary = ThemeColor(0x8F988D)
-        text.colors.textMuted = ThemeColor(0x646C62)
-        text.colors.line = ThemeColor(0xFFFFFF, alpha: 0.05)
-        text.colors.selectionOpacity = 0.16
-        text.style = LookStyle {
-            $0.typeface = .commitMono; $0.gap = 10; $0.density = .compact; $0.buttonFill = .text
-            $0.iconPack = .codicons; $0.alternatingRows = false
-            $0.windowControlStyle = .bare; $0.playerBar = .compact
-        }
+    /// The themes. Each is a canvas of its own: where the panes and the player sit, type, corners,
+    /// controls and density. Their colours are plain; flavours vary them. The first is the design.
+    static let presets: [AppTheme] = [
+        AppTheme("i2s", .album, radius: 0, line: 1, pane: .glass, style: LookStyle()),
+        // The cover on stage between the browse list and the songs, soft glass all round.
+        AppTheme("Gallery", .album, radius: 18, line: 0, pane: .glass, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 224), PaneColumn(panes: [.nowPlaying], width: 380),
+                                             PaneColumn(panes: [.library]), PaneColumn(panes: [.lyrics])], hidden: [.lyrics])
+            $0.gap = 12; $0.typeface = .geist; $0.headingSize = 26; $0.density = .spacious; $0.alternatingRows = false
+            $0.playerPosition = .bottom; $0.playerBar = .centred; $0.sliderStyle = .knob; $0.statusBar = false
+            $0.buttonSize = .large; $0.iconPack = .materialFilled; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
+        }) {
+            $0.glass.panelOpacity = 0.42
+            $0.glass.contentOpacity = 0.5
+            $0.glass.backdropBlur = 18
+        },
+        // Solid rounded cards without lines, a sidebar on the left, the song playing on the right.
+        AppTheme("Tonal", .graphite, radius: 14, line: 0, pane: .solid, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 248), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.nowPlaying, .lyrics], width: 300)], hidden: [.lyrics])
+            $0.gap = 8; $0.typeface = .inter; $0.headingSize = 28; $0.density = .spacious; $0.alternatingRows = false
+            $0.playerPosition = .bottom; $0.playerBar = .centred; $0.statusBar = false
+            $0.iconPack = .materialFilled; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
+        }),
+        // No boxes and no lines: a large light heading, words for buttons, and room around them.
+        AppTheme("Editorial", .graphite, radius: 0, line: 0, pane: .bare, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse], width: 200), PaneColumn(panes: [.library]), PaneColumn(panes: [.lyrics]),
+                                             PaneColumn(panes: [.nowPlaying, .playlists], width: 232)], hidden: [.lyrics, .nowPlaying])
+            $0.gap = 16; $0.typeface = .spaceGrotesk; $0.headingSize = 40; $0.headingWeight = .light
+            $0.density = .spacious; $0.selection = .text; $0.alternatingRows = false
+            $0.playerPosition = .bottom; $0.playerBar = .compact; $0.statusBar = false
+            $0.buttonFill = .text; $0.iconPack = .materialOutline; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+        }),
+        // Monospaced and dense, edge to edge, every column ruled.
+        AppTheme("Terminal", .graphite, radius: 0, line: 1, pane: .solid, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 216), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.lyrics, .nowPlaying], width: 260)], hidden: [.lyrics, .nowPlaying])
+            $0.gap = 0; $0.typeface = .jetBrainsMono; $0.headingSize = 15; $0.density = .compact; $0.gridLines = true; $0.alternatingRows = false
+            $0.playerBar = .compact; $0.buttonFill = .outline; $0.buttonSize = .compact
+            $0.iconPack = .codicons; $0.windowControlStyle = .bare
+        }),
+        // Hairlines and light type; panels meet edge to edge, the cover at the far side.
+        AppTheme("Atelier", .champagne, radius: 0, line: 1, pane: .solid, style: LookStyle {
+            $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse], width: 208), PaneColumn(panes: [.library]),
+                                             PaneColumn(panes: [.nowPlaying, .playlists], width: 320), PaneColumn(panes: [.lyrics])], hidden: [.lyrics])
+            $0.gap = 0; $0.typeface = .geist; $0.headingSize = 30; $0.headingWeight = .light
+            $0.density = .spacious; $0.selection = .bar; $0.alternatingRows = false; $0.statusBar = false
+            $0.playerBar = .centred; $0.playerPosition = .top; $0.accentProgress = true
+            $0.buttonFill = .outline; $0.iconPack = .materialOutline; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+        }),
+    ]
 
-        // Pebble: soft floating glass with very round corners over the cover.
-        var pebble = AppTheme()
-        pebble.name = "Pebble"
-        pebble.radius = 20
-        pebble.lineWidth = 0
-        pebble.glass.panelOpacity = 0.4
-        pebble.glass.contentOpacity = 0.46
-        pebble.glass.backdropBlur = 18
-        pebble.glass.backdropSaturation = 1.25
-        pebble.glass.backdropVeil = 0.22
-        pebble.glass.coverTint = 0.8
-        pebble.colors.rowAlt = ThemeColor(0xFFFFFF, alpha: 0)
-        pebble.style = LookStyle {
-            $0.typeface = .geist; $0.gap = 14; $0.density = .spacious; $0.buttonSize = .large; $0.sliderStyle = .knob
-            $0.iconPack = .materialFilled; $0.alternatingRows = false
-            $0.windowControlStyle = .bare; $0.windowControlShape = .circle; $0.accentProgress = true
-        }
-
-        // Noir: warm black, champagne and hairlines; panels meet edge to edge.
-        var noir = AppTheme()
-        noir.name = "Noir"
-        noir.accentMode = .fixed
-        noir.backdrop = .solid
-        noir.pane = .solid
-        noir.colors.background = ThemeColor(0x080706)
-        noir.colors.surface = ThemeColor(0x0D0C0A)
-        noir.colors.surfaceElevated = ThemeColor(0x171512)
-        noir.colors.accent = ThemeColor(0xCDB07A)
-        noir.colors.accentText = ThemeColor(0x17120A)
-        noir.colors.textPrimary = ThemeColor(0xEFE8DC)
-        noir.colors.textSecondary = ThemeColor(0xA39A8B)
-        noir.colors.textMuted = ThemeColor(0x736B5F)
-        noir.colors.line = ThemeColor(0xCDB07A, alpha: 0.18)
-        noir.colors.tick = ThemeColor(0xA39A8B)
-        noir.colors.selectionOpacity = 0.16
-        noir.style = LookStyle {
-            $0.typeface = .spaceGrotesk; $0.gap = 0; $0.density = .spacious; $0.buttonFill = .outline
-            $0.iconPack = .materialOutline; $0.alternatingRows = false; $0.accentProgress = true
-            $0.windowControlStyle = .bare
-        }
-
-        // Bordeaux: deep wine surfaces and rose, gently rounded.
-        var wine = AppTheme()
-        wine.name = "Bordeaux"
-        wine.accentMode = .fixed
-        wine.backdrop = .solid
-        wine.pane = .solid
-        wine.radius = 8
-        wine.colors.background = ThemeColor(0x12080B)
-        wine.colors.surface = ThemeColor(0x1C0E13)
-        wine.colors.surfaceElevated = ThemeColor(0x2A161D)
-        wine.colors.accent = ThemeColor(0xEBA9A0)
-        wine.colors.accentText = ThemeColor(0x2B0F12)
-        wine.colors.textPrimary = ThemeColor(0xF3E6E4)
-        wine.colors.textSecondary = ThemeColor(0xB59A9C)
-        wine.colors.textMuted = ThemeColor(0x846B70)
-        wine.colors.line = ThemeColor(0xF3C9C4, alpha: 0.09)
-        wine.colors.tick = ThemeColor(0xB59A9C)
-        wine.colors.rowAlt = ThemeColor(0xF3C9C4, alpha: 0.02)
-        wine.style = LookStyle {
-            $0.typeface = .geist; $0.gap = 8; $0.sliderStyle = .knob; $0.accentProgress = true
-            $0.windowControlStyle = .filled; $0.windowControlShape = .rounded
-        }
-        return [AppTheme(), tonal, text, pebble, noir, wine].map { look in
-            var look = look
-            if look.style == nil { look.style = LookStyle() }
-            return look
-        }
-    }()
+    /// What a theme is, in a few words.
+    static let blurbs = ["i2s": "Square glass and hairlines", "Gallery": "The cover on stage, soft glass",
+                         "Tonal": "Rounded cards, quiet surfaces", "Editorial": "Large type, no boxes",
+                         "Terminal": "Monospaced, dense, ruled", "Atelier": "Edge to edge, fine lines"]
 }
 
 extension ThemeManager {

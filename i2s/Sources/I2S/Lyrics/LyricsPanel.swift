@@ -115,6 +115,7 @@ private struct SyncedLyrics: View {
     let store: LyricsStore
     @State private var jumped = false
     @State private var viewport = 0.0
+    @Environment(\.appSettings) private var settings
 
     static let glide = Animation.spring(response: 0.75, dampingFraction: 1)
     static let jump = Animation.spring(response: 0.42, dampingFraction: 0.86)
@@ -140,6 +141,9 @@ private struct SyncedLyrics: View {
                 .padding(EdgeInsets(top: Self.topInset, leading: 16, bottom: max(0, viewport * (1 - Self.anchor)), trailing: 16))
             }
             .onSizeChange { viewport = $0.height }
+            // Customize's offset; the song's own menu nudges from there.
+            .onChange(of: settings?.data.lyricsOffset ?? 0) { _, v in store.offset = v }
+            .onChange(of: 0, initial: true) { _, _ in if store.offset == 0, let v = settings?.data.lyricsOffset { store.offset = v } }
             .onChange(of: current, initial: true) { _, line in
                 withAnimation(jumped ? Self.jump : Self.glide) {
                     if let line { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: Self.anchor)) } else { proxy.scrollTo(0, anchor: .top) }

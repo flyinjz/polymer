@@ -1,24 +1,20 @@
-// A part's own editing, shown by the Look panel when the part is selected (LookPanel.swift):
-// everything its kind has (type, colour, size, spacing, fill, lines) under Fine-tune, and the
-// preferences that belong to it (the player bar's buttons, the table's rows and columns, the
-// status bar's readouts).
+// What the panel edits besides the theme: a selected part's own style (TweakContent), and the
+// window's options by subject (OptionGroup). A section of the panel and the part it concerns show
+// the same group, so an option has one editor.
 import Polymer
 
-/// Everything the part has, by kind, then its own preferences.
+/// Everything the part has, by kind.
 struct TweakContent: View {
     let store: CustomizeStore
-    let settings: AppSettings
     let ui: InspectorUI
     let e: CustomElement
 
     var body: some View {
-        let s = store.style(e)
-        VStack(alignment: .leading, spacing: 0) {
-            switch e.kind {
-            case .text: TextTweaks(store: store, ui: ui, e: e, s: s)
-            case .panel: PanelTweaks(store: store, ui: ui, e: e, s: s)
-            case .controls: ControlTweaks(store: store, ui: ui, e: e, s: s)
-            }
+        let s = store.style(e), scale = store.customization(e).scale
+        switch e.kind {
+        case .text: TextTweaks(store: store, ui: ui, e: e, s: s, scale: scale)
+        case .panel: PanelTweaks(store: store, ui: ui, e: e, s: s, scale: scale)
+        case .controls: ControlTweaks(store: store, ui: ui, s: s, scale: scale)
         }
     }
 
@@ -33,20 +29,33 @@ struct TweakContent: View {
 }
 
 extension InspectorUI {
-    /// The part's size (scrolling over it does the same).
-    @MainActor func sizeRow(_ store: CustomizeStore, _ e: CustomElement) -> some View {
-        let scale = store.customization(e).scale
-        return propSlider("Size", scale, ElementCustomization.minScale...ElementCustomization.maxScale, text: percent(scale), id: "scale",
-                          { v in store.place(coalesce: "scale") { $0.scale = (v * 100).rounded() / 100 } },
-                          ended: { store.engine.endGesture() })
-    }
-
-    /// A section with a hairline above it.
-    func group<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content()
+    /// The part's size, in steps (scrolling over the part does the same).
+    @MainActor func sizeRow(_ store: CustomizeStore, _ scale: Double) -> some View {
+        let lo = ElementCustomization.minScale, hi = ElementCustomization.maxScale
+        return prop("Size") {
+            StepField(ui: self, text: percent(scale), id: "scale", canDown: scale > lo + 0.001, canUp: scale < hi - 0.001,
+                      down: { store.place { $0.scale = max(lo, (($0.scale - 0.05) * 100).rounded() / 100) } },
+                      up: { store.place { $0.scale = min(hi, (($0.scale + 0.05) * 100).rounded() / 100) } })
         }
-        .padding(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+    }
+}
+
+/// The weights in the part's own typeface. Compared by what it shows, so a slider leaves it alone.
+private struct WeightTiles: View, Equatable {
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.family == b.family && a.weight == b.weight && a.ui == b.ui }
+    let ui: InspectorUI
+    let family: AppFontFamily
+    let weight: TextWeight
+    let pick: @MainActor (TextWeight) -> Void
+
+    var body: some View {
+        ui.tiles {
+            ForEach(TextWeight.allCases, id: \.self) { w in
+                PictureTile(ui: ui, title: w.rawValue.capitalizedFirst, on: weight == w, id: "weight-\(w.rawValue)", height: 34, action: { pick(w) }) {
+                    Text("Aa").font(Font(Fonts.face(family, w), size: 19, fallbacks: Fonts.fallbacks)).foregroundStyle(ui.theme.colors.textPrimary)
+                }
+            }
+        }
     }
 }
 
@@ -55,16 +64,17 @@ private struct TextTweaks: View {
     let ui: InspectorUI
     let e: CustomElement
     let s: ElementStyle
+    let scale: Double
 
     var body: some View {
         let base = store.tokens.typeface ?? .plexSans
-        let scale = store.customization(e).scale
-        let weight = s.weight ?? .regular
+        let weight = store.weight(e), design = store.designWeight(e)
         VStack(alignment: .leading, spacing: 0) {
             ui.sheetSection("Text", id: "type", reset: ui.when(s.font != nil || s.weight != nil || s.tone != nil || scale != 1) {
                 store.edit { $0.font = nil; $0.weight = nil; $0.tone = nil }
-                store.place(coalesce: "scale") { $0.scale = 1 }
+                store.place { $0.scale = 1 }
             })
+            WeightTiles(ui: ui, family: s.font ?? base, weight: weight) { w in store.edit { $0.weight = w == design ? nil : w } }
             ui.prop("Font") {
                 MenuField(ui: ui, id: "font-menu") {
                     Text(s.font?.label ?? "Default").font(Font(Fonts.face(s.font ?? base, weight), size: 12, fallbacks: Fonts.fallbacks))
@@ -74,12 +84,8 @@ private struct TextTweaks: View {
                         .frame(width: 220).padding(4)
                 }
             }
-            ui.prop("Weight") {
-                IconSegments(ui: ui, TextWeight.allCases.map { ($0, $0.rawValue.capitalizedFirst, $0.rawValue.capitalizedFirst) },
-                             selected: weight, isText: true, id: "weight") { w in store.edit { $0.weight = w == .regular ? nil : w } }
-            }
-            ui.sizeRow(store, e)
-            ui.prop("Colour", help: "Text colours come from the theme, so text stays readable on any cover.") {
+            ui.sizeRow(store, scale)
+            ui.prop("Color", help: "Text colors come from the theme, so text stays readable on any cover.") {
                 ToneDots(ui: ui, selected: s.tone ?? .primary) { t in store.edit { $0.tone = t == .primary ? nil : t } }
             }
 
@@ -90,7 +96,7 @@ private struct TextTweaks: View {
                           { v in store.edit(coalesce: "tracking") { $0.tracking = abs(v) < 0.05 ? nil : (v * 10).rounded() / 10 } },
                           ended: { store.engine.endGesture() })
             ui.prop("Align") {
-                IconSegments(ui: ui, [(TextAlign.leading, TweakIcon.alignLeft, "Left"), (.center, TweakIcon.alignCenter, "Centre"),
+                IconSegments(ui: ui, [(TextAlign.leading, TweakIcon.alignLeft, "Left"), (.center, TweakIcon.alignCenter, "Center"),
                                       (.trailing, TweakIcon.alignRight, "Right")],
                              selected: s.align ?? .leading, id: "align") { a in store.edit { $0.align = a == .leading ? nil : a } }
             }
@@ -109,12 +115,24 @@ private struct PanelTweaks: View {
     let ui: InspectorUI
     let e: CustomElement
     let s: ElementStyle
+    let scale: Double
 
     var body: some View {
         let sides = s.borderSides ?? .all
-        let scale = store.customization(e).scale
+        let c = ui.theme.colors, now = PanelFillChoice.of(s)
         VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Fill", id: "fill", help: "A tint under the glass.", reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } })
+            ui.sheetSection("Surface", id: "fill", help: "A tint under the pane.", reset: ui.when(s.has(.fill)) { store.edit { $0.clear(.fill) } })
+            ui.tiles {
+                ForEach(PanelFillChoice.allCases, id: \.self) { f in
+                    PictureTile(ui: ui, title: f.title, on: now == f, id: "panel-\(f)", height: 34,
+                                action: { store.edit { f.apply(&$0) } }) {
+                        ZStack {
+                            c.textPrimary.opacity(0.1)
+                            f.overlay
+                        }
+                    }
+                }
+            }
             ColorDots(ui: ui, value: s.fill, none: "None") { c in store.edit { $0.fill = c } }
                 .frame(height: InspectorUI.rowHeight)
             if s.fill != nil {
@@ -124,7 +142,7 @@ private struct PanelTweaks: View {
             }
 
             ui.sheetSection("Outline", id: "border", reset: ui.when(s.has(.border)) { store.edit { $0.clear(.border) } })
-            ui.prop("Colour") {
+            ui.prop("Color") {
                 IconSegments(ui: ui, [(StyleTone?.none, "Theme", "Theme"), (Optional(StyleTone.primary), "Bright", "Bright"),
                                       (Optional(StyleTone.accent), "Accent", "Accent")],
                              selected: s.border, isText: true, id: "border") { t in store.edit { $0.border = t; if t == nil { $0.borderSides = nil } } }
@@ -145,7 +163,7 @@ private struct PanelTweaks: View {
 
             ui.sheetSection("Layout", id: "spacing", reset: ui.when(s.has(.spacing) || scale != 1) {
                 store.edit { $0.clear(.spacing) }
-                store.place(coalesce: "scale") { $0.scale = 1 }
+                store.place { $0.scale = 1 }
             })
             ui.propSlider("Padding", s.padding ?? 0, 0...24, step: 2, text: "\(Int(s.padding ?? 0)) pt", id: "padding",
                           { v in store.edit(coalesce: "padding") { $0.padding = v < 1 ? nil : v.rounded() } },
@@ -155,7 +173,7 @@ private struct PanelTweaks: View {
                               { v in store.edit(coalesce: "height") { $0.height = v.rounded() == base ? nil : v.rounded() } },
                               ended: { store.engine.endGesture() })
             }
-            ui.sizeRow(store, e)
+            ui.sizeRow(store, scale)
         }
     }
 }
@@ -163,60 +181,50 @@ private struct PanelTweaks: View {
 private struct ControlTweaks: View {
     let store: CustomizeStore
     let ui: InspectorUI
-    let e: CustomElement
     let s: ElementStyle
+    let scale: Double
 
     var body: some View {
-        let scale = store.customization(e).scale
         VStack(alignment: .leading, spacing: 0) {
             ui.sheetSection("Appearance", id: "look", reset: ui.when(s.opacity != nil || s.tone != nil || scale != 1) {
                 store.edit { $0.opacity = nil; $0.tone = nil }
-                store.place(coalesce: "scale") { $0.scale = 1 }
+                store.place { $0.scale = 1 }
             })
-            ui.prop("Colour") {
+            ui.prop("Color") {
                 IconSegments(ui: ui, [(false, "Theme", "Theme"), (true, "Accent", "Accent")], selected: s.tone == .accent, isText: true,
                              id: "control-colour") { on in store.edit { $0.tone = on ? .accent : nil } }
             }
             ui.propSlider("Strength", s.opacity ?? 1, 0.4...1, text: ui.percent(s.opacity ?? 1), id: "control-opacity",
                           { v in store.edit(coalesce: "opacity") { $0.opacity = v > 0.995 ? nil : (v * 100).rounded() / 100 } },
                           ended: { store.engine.endGesture() })
-            ui.sizeRow(store, e)
+            ui.sizeRow(store, scale)
         }
     }
 }
 
-/// The preferences that belong to the part. Settings stays their home; this edits the same values.
-struct TweakOptions: View, Equatable {
-    nonisolated static func == (a: Self, b: Self) -> Bool { Self.group(a.e) == Self.group(b.e) && a.ui == b.ui }
+/// The window's options about one subject.
+struct OptionGroup: View, Equatable {
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.group == b.group && a.ui == b.ui }
 
     let settings: AppSettings
-    let store: CustomizeStore
     let ui: InspectorUI
-    let e: CustomElement
+    let group: Group
 
-    enum Group { case player, nowPlaying, table, status, toolbar, windowButtons, lyrics, grid }
+    enum Group: Hashable { case player, spectrum, nowPlaying, table, status, buttons, filter, windowButtons, icons, lyrics, covers }
 
-    static func group(_ e: CustomElement) -> Group? {
+    /// The options that concern a part.
+    static func groups(_ e: CustomElement) -> [Group] {
         switch e {
-        case .playerBar, .transportButtons, .playerSideButtons, .playerTitle, .playerSubtitle, .playerTimes: .player
-        case .nowPlayingPanel, .nowPlayingCover, .nowPlayingTitle, .nowPlayingArtist, .nowPlayingDetails: .nowPlaying
-        case .libraryPanel, .tableText, .tableHeader, .tableHeaderText: .table
-        case .statusBar, .statusText: .status
-        case .libraryToolbar: .toolbar
-        case .windowControls: .windowButtons
-        case .lyricsPanel, .lyricsText: .lyrics
-        case .albumsList, .albumsRecent, .albumsLatest, .artistsCards: .grid
-        default: nil
-        }
-    }
-
-    static func settingsSection(_ e: CustomElement) -> SettingsSection? {
-        switch group(e) {
-        case .player?, .nowPlaying?, .status?, .lyrics?: .panels
-        case .table?: .table
-        case .toolbar?, .grid?: .layout
-        case .windowButtons?: nil
-        case nil: nil
+        case .playerBar, .transportButtons, .playerTitle, .playerSubtitle, .playerTimes: [.player]
+        case .playerSideButtons: [.player, .spectrum]
+        case .nowPlayingPanel, .nowPlayingCover, .nowPlayingTitle, .nowPlayingArtist, .nowPlayingDetails: [.nowPlaying]
+        case .libraryPanel, .tableText, .tableHeader, .tableHeaderText: [.table]
+        case .statusBar, .statusText: [.status]
+        case .libraryToolbar: [.buttons, .filter]
+        case .windowControls: [.windowButtons]
+        case .lyricsPanel, .lyricsText: [.lyrics]
+        case .albumsList, .albumsRecent, .albumsLatest, .artistsCards: [.covers]
+        default: []
         }
     }
 
@@ -230,9 +238,9 @@ struct TweakOptions: View, Equatable {
     var body: some View {
         let d = settings.data
         VStack(alignment: .leading, spacing: 0) {
-            switch Self.group(e) {
-            case .player?:
-                ui.sheetSection("Player bar", id: "options-player")
+            switch group {
+            case .player:
+                ui.sheetSection("Player", id: "options-player")
                 segments("Position", PlayerBarPosition.allCases, \.label, d.playerBarPosition, id: "player-position") { settings.data.playerBarPosition = $0 }
                 segments("Style", PlayerBarStyle.allCases, \.label, d.playerBarStyle, id: "player-style") { settings.data.playerBarStyle = $0 }
                 ui.prop("Buttons") {
@@ -248,12 +256,13 @@ struct TweakOptions: View, Equatable {
                               { settings.data.transportButtonScale = ($0 * 100).rounded() / 100 }, ended: {})
                 ui.propSlider("Volume", d.volumeSliderWidth, 50...160, text: "\(Int(d.volumeSliderWidth)) pt", id: "volume-width",
                               { settings.data.volumeSliderWidth = $0.rounded() }, ended: {})
+                segments("Seek bar", SliderStyleOption.allCases, \.label, d.sliderStyle, id: "slider-style") { settings.data.sliderStyle = $0 }
                 ui.propSwitch("Accent progress", d.accentProgress, id: "accent-progress") { settings.data.accentProgress = $0 }
-            case .nowPlaying?:
+            case .nowPlaying:
                 ui.sheetSection("Now playing", id: "options-now-playing")
                 ui.propSwitch("Format and quality", d.showFormatStrip, id: "format-strip") { settings.data.showFormatStrip = $0 }
                 ui.propSwitch("Album and year", d.showNowPlayingSubtitle, id: "now-playing-subtitle") { settings.data.showNowPlayingSubtitle = $0 }
-            case .table?:
+            case .table:
                 ui.sheetSection("Rows", id: "options-rows")
                 ui.propMenu("Density", LayoutDensity.allCases.map { ($0, $0.label) }, selected: d.density, id: "density") { settings.data.density = $0 }
                 ui.propMenu("Group by", TableGroupMode.allCases.map { ($0, $0.label) }, selected: d.groupBy, id: "group") { settings.data.groupBy = $0 }
@@ -262,35 +271,50 @@ struct TweakOptions: View, Equatable {
                 ui.propSwitch("Hi-Res badge", d.showHiResBadge, id: "hires-badge") { settings.data.showHiResBadge = $0 }
                 ui.sheetSection("Columns", id: "options-columns", help: "Drag a header to move a column; drag its edge to resize it.")
                 ColumnChips(ui: ui, settings: settings)
-            case .status?:
+            case .status:
                 ui.sheetSection("Status bar", id: "options-status")
+                ui.propSwitch("Show", d.showStatusBar, id: "status-bar") { settings.data.showStatusBar = $0 }
                 ui.propSwitch("Selection count", d.statusBarShowSelectionCount, id: "selection-count") { settings.data.statusBarShowSelectionCount = $0 }
                 ui.propSwitch("Scan progress", d.statusBarShowScanProgress, id: "scan-progress") { settings.data.statusBarShowScanProgress = $0 }
-            case .toolbar?:
+            case .buttons:
                 ui.sheetSection("Buttons", id: "options-buttons")
                 ButtonsEditor(settings: settings, ui: ui)
+            case .filter:
                 ui.sheetSection("Filter field", id: "options-filter")
                 ui.propSwitch("Show", d.showSearchField, id: "filter-field") { settings.data.showSearchField = $0 }
                 if d.showSearchField {
                     ui.propSlider("Width", d.searchFieldWidth, 140...320, text: "\(Int(d.searchFieldWidth)) pt", id: "filter-width",
                                   { settings.data.searchFieldWidth = $0.rounded() }, ended: {})
                 }
-            case .windowButtons?:
+            case .windowButtons:
                 ui.sheetSection("Window buttons", id: "options-window", reset: ui.when(WindowControlSettingsEditor.isCustomized(d)) {
                     WindowControlSettingsEditor.reset(settings)
                 })
                 WindowButtonsEditor(settings: settings, ui: ui)
-            case .lyrics?:
+            case .lyrics:
                 ui.sheetSection("Lyrics", id: "options-lyrics")
                 ui.propSlider("Offset", d.lyricsOffset, -5...5, step: 0.1,
                               text: (d.lyricsOffset < 0 ? "−" : "+") + Format.decimal(abs(d.lyricsOffset), places: 1) + " s", id: "lyrics-offset",
                               { settings.data.lyricsOffset = ($0 * 10).rounded() / 10 }, ended: {})
-            case .grid?:
-                ui.sheetSection("Covers", id: "options-grid")
+            case .covers:
+                ui.sheetSection("Album covers", id: "options-covers")
                 ui.propSlider("Size", d.albumGridTileSize, 110...240, text: "\(Int(d.albumGridTileSize)) pt", id: "cover-size",
                               { settings.data.albumGridTileSize = $0.rounded() }, ended: {})
-            case nil:
-                EmptyView()
+            case .spectrum:
+                ui.sheetSection("Spectrum", id: "options-spectrum")
+                ui.propSwitch("Show in the player", d.showSpectrum, id: "spectrum") { settings.data.showSpectrum = $0 }
+                if d.showSpectrum {
+                    ui.propSlider("Width", d.spectrumWidth, 60...240, text: "\(Int(d.spectrumWidth)) pt", id: "spectrum-width",
+                                  { settings.data.spectrumWidth = $0.rounded() }, ended: {})
+                    ui.propSlider("Bars", Double(d.spectrumBandCount), 8...64, step: 1, text: "\(d.spectrumBandCount)", id: "spectrum-bars",
+                                  { settings.data.spectrumBandCount = Int($0.rounded()) }, ended: {})
+                    ui.propSlider("Spacing", d.spectrumBarSpacing, 0...5, step: 1, text: "\(Int(d.spectrumBarSpacing)) pt", id: "spectrum-spacing",
+                                  { settings.data.spectrumBarSpacing = $0.rounded() }, ended: {})
+                    ui.propSwitch("Hold peaks", d.spectrumShowPeaks, id: "spectrum-peaks") { settings.data.spectrumShowPeaks = $0 }
+                }
+            case .icons:
+                ui.sheetSection("Icons", id: "options-icons")
+                IconsEditor(settings: settings, ui: ui)
             }
         }
     }
@@ -303,7 +327,7 @@ private struct ColumnChips: View {
 
     var body: some View {
         let shown = Set(settings.data.visibleColumns)
-        ColumnFlow(ui: ui, items: TrackColumnKind.allCases.map { ($0, $0.label) }, lit: shown, id: "column") { settings.toggleColumn($0) }
+        ColumnFlow(ui: ui, items: TrackColumnKind.allCases.map { ($0, $0.label) }, lit: shown, id: "shows-column") { settings.toggleColumn($0) }
     }
 }
 

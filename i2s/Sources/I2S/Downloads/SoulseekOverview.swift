@@ -128,7 +128,6 @@ private struct RavenPanel: View {
         }
         .padding(22)
         .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.14))
-        .fuiCorners(skin)
         .accessibilityIdentifier("dl-raven")
     }
 }

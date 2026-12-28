@@ -231,7 +231,7 @@ enum PlayerScreens {
             root(LyricsPanel(player: playing()))
         }
         screens.register(name: "pane-now-playing", description: "Now playing pane, the first of 400 songs", defaultSize: Size(width: 300, height: 480)) {
-            root(NowPlayingPanel(player: playing()))
+            root(NowPlayingPanel(player: playing(), fonts: fonts))
         }
         screens.register(name: "sheet-up-next", description: "Up Next sheet, the first of 400 songs playing", defaultSize: Size(width: 400, height: 520)) {
             let p = playing()

@@ -7,9 +7,22 @@ struct UIFonts: Equatable {
     /// The search field's magnifier and repeat; previous / next; play / pause.
     let iconSmall: Font, step: Font, iconLarge: Font
 
-    @MainActor init() {
+    /// Headings.
+    let bold: Font
+
+    /// The fonts of the window's typeface, made once each.
+    @MainActor static func of(_ family: AppFontFamily) -> UIFonts {
+        if let f = made[family] { return f }
+        let f = UIFonts(family)
+        made[family] = f
+        return f
+    }
+    @MainActor private static var made: [AppFontFamily: UIFonts] = [:]
+
+    @MainActor init(_ family: AppFontFamily = .plexSans) {
         let fb = Fonts.fallbacks
-        let plex = Fonts.face("IBMPlexSans-Regular.otf"), icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
+        bold = Font(Fonts.face(family, .bold), size: 13, fallbacks: fb)
+        let plex = Fonts.face(family, .regular), icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
         ui = Font(plex, size: 13, fallbacks: fb)
         small = Font(plex, size: 11, fallbacks: fb)
         self.mono = Font(plex, size: 12, fallbacks: fb)
@@ -45,22 +58,47 @@ struct MainWindow: View {
     var body: some View {
         let t = customize.tokens
         // The one place the theme is applied: model + cover accent + tokens -> skin -> Polymer tokens.
-        let skin = themes.skin(tokens: t)
+        let skin = {
+            var s = themes.skin(tokens: t)
+            s.selectionStyle = settings.data.selectionStyle
+            return s
+        }()
+        // The panes and bars draw in the window's typeface; Customize keeps its own.
+        let type = UIFonts.of(t.typeface ?? .plexSans)
         let theme = Theme.i2s(skin)
         ZStack(alignment: .topTrailing) {
             let d = settings.data
             HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
-            VStack(spacing: t.gap) {
-                TopBar(fonts: fonts, sidebarVisible: $sidebarVisible, customize: customize, themes: themes, settings: settings)
-                if d.playerBarPosition == .top { PlayerBar(player: player, fonts: fonts) }
-                PaneArea(player: player, browser: browser, fonts: fonts, customize: customize, settings: settings,
-                         sidebarVisible: sidebarVisible)
-                    .frame(maxHeight: .infinity)
-                if d.playerBarPosition == .bottom { PlayerBar(player: player, fonts: fonts) }
-                if d.showStatusBar { StatusBar(browser: browser, fonts: fonts, settings: d) }
+            // One gap everywhere: between the rows, between the panes and to the window's edges.
+            // The title strip includes the gap under it, so its controls sit centred. With no gap
+            // the rows meet and one line parts them, as one line parts the panes.
+            let seamless = t.gap <= 0
+            VStack(spacing: 0) {
+                TopBar(fonts: type, sidebarVisible: $sidebarVisible, customize: customize, themes: themes, settings: settings)
+                    .frame(height: TopBar.height + t.gap)
+                VStack(spacing: t.gap) {
+                    if d.playerBarPosition == .top {
+                        rowLine(seamless, skin)
+                        PlayerBar(player: player, fonts: type, style: d.playerBarStyle)
+                    }
+                    rowLine(seamless, skin)
+                    PaneArea(player: player, browser: browser, fonts: type, customize: customize, settings: settings,
+                             sidebarVisible: sidebarVisible)
+                        .frame(maxHeight: .infinity)
+                    if d.playerBarPosition == .bottom {
+                        rowLine(seamless, skin)
+                        PlayerBar(player: player, fonts: type, style: d.playerBarStyle)
+                    }
+                    if d.showStatusBar {
+                        rowLine(seamless, skin)
+                        StatusBar(browser: browser, fonts: type, settings: d)
+                    }
+                }
+                .padding(EdgeInsets(top: 0, leading: t.gap, bottom: t.gap, trailing: t.gap))
             }
-            .padding(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
+            .environment(\.panelSeams, seamless)
+            .id(t.typeface ?? .plexSans)   // views that skip on equal data still take the new face
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface))
             .environment(\.skin, skin)
             .customizeState(customize.engine)
@@ -108,6 +146,11 @@ struct MainWindow: View {
         }
     }
 
+    /// The line between two rows that meet.
+    @ViewBuilder private func rowLine(_ on: Bool, _ skin: Skin) -> some View {
+        if on, skin.borderWidth > 0 { skin.hairline.frame(height: skin.borderWidth).frame(maxWidth: .infinity) }
+    }
+
     /// The palette's commands that need the window (meimei `PaletteCommand` in MainWindowView).
     private func run(_ command: PaletteCommand) {
         switch command {
@@ -128,9 +171,9 @@ struct MainWindow: View {
     }
 }
 
-/// The columns of panes, placed by `PaneGeometry` from the layout. While customizing, shared
-/// edges get resize handles (snapping, with guides), each pane a grip, and dragging a pane
-/// previews its snapped grid slot before it lands (panes never move freely off the grid).
+/// The columns of panes, placed by `PaneGeometry` from the layout. The line between two panes
+/// drags to resize them, always. While customizing, dragging a pane moves it: the panes go blank
+/// and `PaneShapes` shows where everything would land (panes never move freely off the grid).
 struct PaneArea: View {
     let player: Player
     let browser: Browser
@@ -138,10 +181,8 @@ struct PaneArea: View {
     let customize: CustomizeStore
     let settings: AppSettings
     let sidebarVisible: Bool
-    @State private var resizeStart: (frames: [PaneID: Rect], layout: PaneLayout)? = nil
     @State private var paneDrag = PaneDragModel()
     @State private var areaAnchor = FrameAnchor()
-    @Environment(\.theme) private var theme
     @Environment(\.skin) private var skin
 
     var body: some View {
@@ -150,44 +191,38 @@ struct PaneArea: View {
         // the layout's hidden set (i2s keeps meimei's `showLyrics` there, Customize/CustomizeData.swift).
         if !sidebarVisible || !settings.data.showSidebar { layout.hidden.formUnion([.nowPlaying, .browse]) }
         if !settings.data.showAlbumGrid { layout.hidden.insert(.playlists) }
-        let gap = customize.tokens.gap, editing = customize.isCustomizing
-        let info = NowPlayingPanel.infoHeight(playing: player.hasTrack)
+        let gap = customize.tokens.gap, editing = customize.isCustomizing, lifted = paneDrag.lifted
+        let info = NowPlayingPanel.infoHeight(playing: player.hasTrack, settings.data)
         return GeometryReader { proxy in
             let frames = PaneGeometry.frames(layout, size: proxy.size, gap: gap, info: info)
-            let seamless = gap <= 0
-            let bleed = seamless ? 0.0 : 1.0
             ZStack(alignment: .topLeading) {
                 ForEach(PaneID.allCases.filter { frames[$0] != nil }, id: \.self) { p in
                     let f = frames[p]!
                     let content = pane(p)
                         .frame(width: f.width, height: f.height, alignment: .topLeading)
-                        .frame(width: f.width + 2 * bleed, height: f.height + 2 * bleed)
-                        .clipped()   // keeps the corner ticks, cuts a too-wide table
-                        .environment(\.panelSeams, seamless)
+                        .clipped()   // cuts a too-wide table
                     // The drag gesture sits inside `.offset` so hit-testing is in the pane's
                     // shifted coordinates and its content frame never overlaps another pane.
                     if editing {
-                        content.gesture(paneDragGesture(p, frames: frames, layout: layout, size: proxy.size))
-                            .offset(x: f.minX - bleed, y: f.minY - bleed)
+                        content.opacity(lifted == nil ? 1 : 0)
+                            .gesture(paneDragGesture(p, frames: frames, layout: layout, size: proxy.size))
+                            .pointerStyle(lifted == nil ? .grabIdle : .grabActive)
+                            .offset(x: f.minX, y: f.minY)
                     } else {
-                        content.offset(x: f.minX - bleed, y: f.minY - bleed)
+                        content.offset(x: f.minX, y: f.minY)
                     }
                 }
-                if seamless {
+                if gap <= 0, lifted == nil {
                     PaneSeams(frames: frames, width: skin.borderWidth, color: skin.hairline)
                 }
+                if lifted == nil {
+                    ForEach(PaneBoundary.all(layout: layout, frames: frames, gap: gap), id: \.id) { b in
+                        PaneDivider(boundary: b, frames: frames, layout: layout, gap: gap, info: info, customize: customize)
+                            .offset(x: b.strip.minX, y: b.strip.minY)
+                    }
+                }
                 if editing {
-                    PaneDragOverlay(model: paneDrag, fonts: fonts, gap: gap, info: info, size: proxy.size)
-                    ForEach(PaneID.allCases.filter { frames[$0] != nil }, id: \.self) { p in
-                        handles(p, frames: frames, layout: layout, gap: gap, size: proxy.size)
-                    }
-                    ForEach(customize.guides, id: \.self) { g in
-                        if g.axis == .x {
-                            theme.colors.accent.frame(width: 1, height: proxy.size.height).offset(x: g.position, y: 0)
-                        } else {
-                            theme.colors.accent.frame(width: proxy.size.width, height: 1).offset(x: 0, y: g.position)
-                        }
-                    }
+                    PaneShapes(model: paneDrag, fonts: fonts, gap: gap, info: info, size: proxy.size)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -199,7 +234,7 @@ struct PaneArea: View {
     private func pane(_ p: PaneID) -> some View {
         let type = PanelType(fonts: fonts)
         switch p {
-        case .nowPlaying: NowPlayingPanel(player: player)
+        case .nowPlaying: NowPlayingPanel(player: player, fonts: fonts)
         case .browse: PanelBox(.browsePanel) { LibraryList(browser: browser, type: type) }
         case .library: LibraryPanel(player: player, browser: browser, fonts: fonts, settings: settings)
         case .lyrics: LyricsPanel(player: player)
@@ -207,81 +242,88 @@ struct PaneArea: View {
         }
     }
 
-    /// Resize strips on the pane's shared edges and a grip near its top edge.
-    private func handles(_ p: PaneID, frames: [PaneID: Rect], layout: PaneLayout, gap: Double, size: Size) -> some View {
-        let f = frames[p]!
-        let edges = PaneResize.movableEdges(of: p, layout: layout, frames: frames)
-        return ZStack(alignment: .topLeading) {
-            ForEach(edges.horizontal.filter { $0 == .trailing }, id: \.self) { e in
-                strip(p, h: e, v: nil, frames: frames, layout: layout, gap: gap)
-                    .frame(width: 8, height: f.height).offset(x: f.maxX - 4, y: f.minY)
-                    .accessibilityIdentifier("resize-\(p.rawValue)-trailing")
-            }
-            ForEach(edges.vertical.filter { $0 == .bottom }, id: \.self) { e in
-                strip(p, h: nil, v: e, frames: frames, layout: layout, gap: gap)
-                    .frame(width: f.width, height: 8).offset(x: f.minX, y: f.maxY - 4)
-                    .accessibilityIdentifier("resize-\(p.rawValue)-bottom")
-            }
-            // The grip shows on the selected pane only, in its top-left corner (the quick bar
-            // takes the top-right); any pane also moves by dragging its body.
-            if customize.engine.selection.contains(p.element.rawValue) {
-                PaneGrip(pane: p, drag: paneDragGesture(p, frames: frames, layout: layout, size: size))
-                    .offset(x: f.minX + 8, y: f.minY + 15)
-            }
-        }
-    }
-
-    private func strip(_ p: PaneID, h: HorizontalEdge?, v: VerticalEdge?, frames: [PaneID: Rect], layout: PaneLayout, gap: Double) -> some View {
-        Color(white: 0, opacity: 0.0001)
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { value in
-                        let start = resizeStart ?? (frames, customize.layout)
-                        if resizeStart == nil { resizeStart = start }
-                        let r = PaneResize(pane: p, horizontal: h, vertical: v, frames: start.frames, layout: start.layout, gap: gap)
-                            .apply(dx: value.translation.width, dy: value.translation.height)
-                        customize.guides = r.guides
-                        customize.setLayout(r.layout, coalesce: "resize:\(p.rawValue)")
-                    }
-                    .onEnded { _ in
-                        resizeStart = nil
-                        customize.guides = []
-                        customize.engine.endGesture()
-                    }
-            )
-    }
-
-    /// Dragging a pane (its body or its grip): follows the pointer in the panes' area, previews
-    /// the snapped grid slot, and on release commits the layout — the pane always lands on the grid.
+    /// Dragging a pane by its body: aims at the grid slot under the pointer, and on release
+    /// commits the layout, so the pane always lands on the grid.
     private func paneDragGesture(_ p: PaneID, frames: [PaneID: Rect], layout: PaneLayout, size: Size) -> DragGesture {
-        DragGesture(minimumDistance: 4)
+        func aim(_ location: Point) {
+            let origin = areaAnchor.frame?.origin ?? .zero
+            paneDrag.aim(PaneDrag.target(point: Point(x: location.x - origin.x, y: location.y - origin.y), frames: paneDrag.frames,
+                                         layout: paneDrag.layout, moving: p, area: size, previous: paneDrag.target))
+        }
+        return DragGesture(minimumDistance: 4)
             .onChanged { value in
-                let origin = areaAnchor.frame?.origin ?? .zero
-                let point = Point(x: value.location.x - origin.x, y: value.location.y - origin.y)
-                if paneDrag.drag?.pane != p {
+                if paneDrag.lifted != p {
                     customize.engine.select(p.element.rawValue)
-                    paneDrag.drag = PaneDragSession(pane: p, pointer: point, target: nil, layout: layout, frames: frames)
+                    paneDrag.lift(p, layout: layout, frames: frames)
                 }
-                let previous = paneDrag.drag?.target
-                paneDrag.drag?.pointer = point
-                paneDrag.drag?.target = PaneDrag.target(point: point, frames: frames, layout: layout, moving: p,
-                                                         area: size, previous: previous)
+                aim(value.location)
             }
             .onEnded { value in
-                guard let drag = paneDrag.drag, drag.pane == p else { paneDrag.drag = nil; return }
-                let origin = areaAnchor.frame?.origin ?? .zero
-                let point = Point(x: value.location.x - origin.x, y: value.location.y - origin.y)
-                if let target = PaneDrag.target(point: point, frames: drag.frames, layout: drag.layout, moving: p,
-                                                area: size, previous: nil) {
-                    var next = drag.layout
+                guard paneDrag.lifted == p else { return paneDrag.drop() }
+                aim(value.location)
+                if let target = paneDrag.target {
+                    // The panes hidden only by the sidebar button or a setting stay out of the saved set.
+                    var next = customize.layout
                     next.move(p, to: target)
                     customize.setLayout(next)
                 }
-                paneDrag.drag = nil
+                paneDrag.drop()
             }
     }
 
     static func dropTarget(_ point: Point, frames: [PaneID: Rect], layout: PaneLayout, moving: PaneID) -> DropTarget? {
         PaneDrag.target(point: point, frames: frames, layout: layout, moving: moving)
+    }
+}
+
+/// The line between two panes: thin and quiet until the pointer is on it, then dragged to resize
+/// them. It locks on to useful sizes (the design's, a matching column, equal halves, the cover's
+/// own height) and shows the accent there; ⌥ drags freely, a double click puts the design back.
+private struct PaneDivider: View {
+    let boundary: PaneBoundary
+    let frames: [PaneID: Rect]
+    let layout: PaneLayout
+    let gap: Double
+    let info: Double
+    let customize: CustomizeStore
+    @State private var start: (frames: [PaneID: Rect], layout: PaneLayout)?
+    @State private var hovered = false
+    @State private var locked = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let column = boundary.kind == .column, s = boundary.strip, on = hovered || start != nil
+        ZStack {
+            Color(white: 0, opacity: 0.0001)
+            Capsule().foregroundStyle(locked ? theme.colors.accent : theme.colors.textPrimary.opacity(start != nil ? 0.6 : 0.35))
+                .frame(width: column ? 2 : max(0, s.width - 2 * inset), height: column ? max(0, s.height - 2 * inset) : 2)
+                .opacity(on ? 1 : 0)
+                .animation(.easeOut(duration: 0.12), value: on)
+                .animation(.easeOut(duration: 0.12), value: locked)
+        }
+        .frame(width: s.width, height: s.height)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onClick { if $0.count == 2 { customize.setLayout(boundary.reset(customize.layout)) } }
+        .gesture(DragGesture(minimumDistance: 1).onChanged(drag).onEnded { _ in
+            start = nil
+            locked = false
+            customize.engine.endGesture()
+        })
+        .pointerStyle(column ? .columnResize : .rowResize)
+        .accessibilityIdentifier(boundary.id)
+    }
+
+    /// The line stops short of the panes' corners.
+    private var inset: Double { max(gap <= 0 ? 0 : 6, gap <= 0 ? 0 : theme.radii.medium) }
+
+    private func drag(_ value: DragGesture.Value) {
+        let from = start ?? (frames, customize.layout)
+        if start == nil { start = from }
+        let r = PaneResize(pane: boundary.pane, horizontal: boundary.kind == .column ? .trailing : nil,
+                           vertical: boundary.kind == .stack ? .bottom : nil, frames: from.frames, layout: from.layout, gap: gap, info: info)
+            .apply(dx: value.translation.width, dy: value.translation.height, snapping: !value.modifiers.contains(.option))
+        if locked != !r.guides.isEmpty { locked = !r.guides.isEmpty }
+        if r.layout != customize.layout { customize.setLayout(r.layout, coalesce: boundary.id) }
     }
 }

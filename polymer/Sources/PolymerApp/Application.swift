@@ -246,6 +246,7 @@ public final class WindowHost {
 
         case .pointerMoved(let point):
             tree.pointerMoved(to: point)
+            updateCursor()
 
         case .pointerDown(let point, let button, let clickCount):
             switch button {
@@ -260,6 +261,7 @@ public final class WindowHost {
             case .forward:
                 _ = commands.execute(.goForward)
             }
+            updateCursor()
 
         case .pointerUp(let point, let button):
             switch button {
@@ -268,6 +270,7 @@ public final class WindowHost {
             case .right, .middle, .back, .forward:
                 break
             }
+            updateCursor()
 
         case .modifiersChanged(let mods):
             modifiers = mods
@@ -282,6 +285,7 @@ public final class WindowHost {
 
         case .pointerExited:
             tree.pointerExited()
+            updateCursor()
 
         case .scroll(let point, let dx, let dy):
             _ = tree.scroll(at: point, dx: dx, dy: dy)
@@ -312,6 +316,20 @@ public final class WindowHost {
             onClosed?()
             session = nil
         }
+    }
+
+    /// Gives the window the pointer shape the views ask for (`pointerStyle`), only when it changes.
+    private func updateCursor() {
+        let shape: CursorShape = switch tree.pointerStyle {
+        case .default: .arrow
+        case .horizontalText: .iBeam
+        case .link: .pointingHand
+        case .grabIdle: .openHand
+        case .grabActive: .closedHand
+        case .columnResize: .resizeLeftRight
+        case .rowResize: .resizeUpDown
+        }
+        if let session, session.cursor != shape { session.cursor = shape }
     }
 
     /// Renders the current `ViewTree` into a straight-alpha RGBA `FrameBuffer`.

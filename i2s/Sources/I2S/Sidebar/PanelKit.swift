@@ -13,15 +13,20 @@ enum PanelGlyph {
     static let chevronRight = "\u{F0142}", chevronDown = "\u{F0140}", minusCircle = "\u{F0377}", chooser = "\u{F054F}"
 }
 
-/// Type for the panels: Geist Mono throughout, bold for headings, Geist Bold on covers.
+/// Type for the panels: the window's typeface, bold for headings, Plex Bold on the drawn covers.
 @MainActor
 struct PanelType {
     let fonts: UIFonts
-    private static let monoBold = Fonts.face("IBMPlexSans-Bold.otf")
     private static let sansBold = Fonts.face("IBMPlexSans-Bold.otf")
 
     func mono(_ size: Double) -> Font { Font(fonts.mono.face, size: size) }
-    func bold(_ size: Double) -> Font { Font(Self.monoBold, size: size) }
+    func bold(_ size: Double) -> Font { Font(fonts.bold.face, size: size) }
+    /// The page's heading, at the size and weight the theme sets.
+    func heading(_ d: AppSettingsData) -> Font {
+        let face = d.headingWeight == .bold ? fonts.bold.face
+            : Fonts.style(of: fonts.mono.face).map { Fonts.face($0.0, d.headingWeight) } ?? fonts.mono.face
+        return Font(face, size: d.headingSize, fallbacks: fonts.mono.fallbacks)
+    }
     func cover(_ size: Double) -> Font { Font(Self.sansBold, size: size) }
     func icon(_ size: Double) -> Font { Font(fonts.icon.face, size: size) }
 }
@@ -102,6 +107,17 @@ struct CoverArt: View {
                 .padding(EdgeInsets(top: size * 0.036, leading: size * 0.05, bottom: 0, trailing: 0))
         }
         .frame(width: size, height: size)
+    }
+}
+
+extension View {
+    /// The chosen row of a list, as the theme shows it (`SelectionStyle`): a fill, a bar at its
+    /// edge, or nothing here (its words take the accent).
+    func rowSelection(_ on: Bool, _ skin: Skin, rest: Color = Color(white: 0, opacity: 0.0001)) -> some View {
+        let style = skin.selectionStyle
+        return box(on ? (style == .fill ? skin.selection : style == .bar ? skin.textPrimary.opacity(0.05) : rest) : rest)
+            .overlay(Group { if on, style == .bar { skin.accent.frame(width: 2) } }
+                .frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false))
     }
 }
 

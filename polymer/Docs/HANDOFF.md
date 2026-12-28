@@ -10,15 +10,15 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   phase 2 (networking, Soulseek, online metadata, the crypto seal) has not started.
 - Windows: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- macOS (2026-12-28, Swift 6.2.3, arm64): both packages compile without changes, 153 polymer checks
-  and 73 i2s self-tests pass, all 119 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
+- macOS (2026-12-28, Swift 6.2.3, arm64): both packages build, 154 polymer checks and 73 i2s
+  self-tests pass, all 134 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
   ../i2s` fails on its one known line.
 - The Mac session also changed shared code, not built on Windows yet: input under inert drawings, stack
-  spacers, `fixedSize`, the rasteriser and the canvas loops (`DECISIONS.md`, "Mac pass").
+  spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes and drag modifiers.
 - Never compiled: the Linux backend (`PolymerPlatformLinux/Linux.swift`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
-- 2026-12-28: five new looks, a tabbed Customize panel, softer Settings; see `DECISIONS.md`. The
-  gallery is i2s (the default), Tonal, Plain Text, Pebble, Noir and Bordeaux; the earlier looks are gone.
+- 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that
+  holds everything about how the app looks; see the last entry of `DECISIONS.md`.
 
 ## Layout and commands
 
@@ -54,17 +54,17 @@ The same test on the owner's Mac (12 cores), 2026-12-28, best of three; not comp
 
 | Frame | Before | After |
 |---|---|---|
-| First frame | 64.4 | 63.5 |
+| First frame | 64.4 | 64.4 |
 | Scroll | 4.1 | 4.0 |
 | Click a row | 1.5 | 1.5 |
-| Filter typing | 3.8 | 3.9 |
-| Filter clear | 9.7 | 10.2 |
-| Open albums page | 15.7 | 16.1 |
-| Open all music | 11.8 | 12.3 |
-| Resize by 1 px | 22.0 | 20.5 |
+| Filter typing | 3.8 | 3.8 |
+| Filter clear | 9.7 | 9.6 |
+| Open albums page | 15.7 | 15.5 |
+| Open all music | 11.8 | 11.6 |
+| Resize by 1 px | 22.0 | 21.1 |
 
-`I2S_PERF_LOOK=<1-5>` measures another look. Scroll / resize there: Tonal 6.0 / 14.4, Plain Text
-3.7 / 10.0, Pebble 4.3 / 22.8, Noir 5.1 / 13.1, Bordeaux 6.8 / 15.2.
+`I2S_PERF_LOOK=<1-5>` measures another theme. Scroll / resize there: Gallery 3.9 / 23.4, Tonal 5.4 / 14.9,
+Editorial 2.9 / 10.1, Terminal 5.7 / 13.6, Atelier 4.8 / 13.1.
 
 ## Needs a person (cannot be proven headless)
 
@@ -72,10 +72,12 @@ The same test on the owner's Mac (12 cores), 2026-12-28, best of three; not comp
   tray, notifications, moving between monitors of different scale.
 - Mac: media keys, Control Center, menu bar, Dock, notifications, `pmset` while playing, Finder
   drop, unplugging headphones; several windows (equalizer, mini player, `WindowDragArea`,
-  minimise, zoom, full screen, frames restored); the partial present path of the Mac view.
+  minimise, zoom, full screen, frames restored); the partial present path of the Mac view; resizing and
+  moving panes by hand (locks, shapes, the pointer's shape).
 
 ## Known gaps on Windows
 
+- The pointer keeps its arrow: `Win32Window` stores the shape a view asks for but never sets it.
 - No `FileWatcher`: the library does not update by itself; restart or choose the folder again.
 - No `Workspace`: reveal and open in Explorer do nothing.
 - Now playing appears only in the tray tooltip, not in the Windows media overlay (SMTC).
@@ -103,7 +105,7 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 - Text: wrapped `text.coretext` cases are judged against single-line ones (owner to decide); CFF2
   variable charstrings, bitmap emoji and COLR v1 are missing; no default font is bundled.
 - Shortcut labels on Windows and Linux now name Ctrl, Alt and Shift; the owner has not confirmed this yet.
-- All looks are dark; a light look needs its own pass over views that assume light text on dark.
+- All themes are dark; a light one needs its own pass over views that assume light text on dark.
 - `app.purity` fails on one line: `i2s/Package.swift` sets the 8 MB Windows stack with `.when(platforms:)`. A CRLF bug in the check used to hide it. Either the rule allows linker settings or the stack size moves into the engine; not decided.
 
 ## Invariants
@@ -119,8 +121,8 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 2. The Windows gaps: `FileWatcher` and `Workspace` first (the library should update by itself), then
    the media overlay (SMTC) and work that pauses during a live resize.
 3. Resize speed: what is left is full-window pixel work on one core; drawing rows on several needs a
-   thread interface in the platform layer. Rounded looks are measured and fixed (`DECISIONS.md`).
-4. A light look, after a pass over the views that assume light text on dark.
+   thread interface in the platform layer. Rounded themes are measured and fixed (`DECISIONS.md`).
+4. A light theme, after a pass over the views that assume light text on dark.
 5. The comparison with `meimei`: 20 of the 49 screens with a reference were looked at side by side. Left:
    the other 29, and the places where `meimei` uses `fixedSize` and the port does not yet.
 6. Decide the `app.purity` question above.

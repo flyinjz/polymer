@@ -172,6 +172,51 @@ final class HoverNode: PassthroughNode {
     var isHovered = false
 }
 
+/// The pointer's shape over a view (SwiftUI `PointerStyle`; the names that differ say what they mean).
+public enum PointerStyle: Sendable, Equatable {
+    case `default`, horizontalText, link, grabIdle, grabActive, columnResize, rowResize
+}
+
+extension View {
+    /// The pointer's shape while it is over this view; the innermost view that sets one wins, and
+    /// a drag keeps the shape of the view it began on. nil: whatever is around the view says.
+    public func pointerStyle(_ style: PointerStyle?) -> some View {
+        PointerStyleView(content: self, style: style)
+    }
+}
+
+struct PointerStyleView<Content: View>: View, PrimitiveView {
+    let content: Content
+    let style: PointerStyle?
+    func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
+        let n = (existing as? PointerStyleNode) ?? PointerStyleNode()
+        n.style = style
+        n.setChild(0, content, c)
+        return n
+    }
+}
+
+final class PointerStyleNode: PassthroughNode {
+    var style: PointerStyle?
+}
+
+extension ViewTree {
+    /// The shape the pointer should have where it is now: the innermost `pointerStyle` under it,
+    /// an insertion bar over editable text.
+    public var pointerStyle: PointerStyle {
+        guard let p = pointer else { return .default }
+        var n: Node? = if let drag = activeDrag, drag.isActive, let node = drag.node, node.isMounted { node } else {
+            contextMenuRoot?.hitTest(p) ?? root?.hitTest(p)
+        }
+        while let node = n {
+            if let s = (node as? PointerStyleNode)?.style { return s }
+            if let t = node as? any TextEditableNode, t.isTextEditableEnabled { return .horizontalText }
+            n = node.parent
+        }
+        return .default
+    }
+}
+
 struct WeakHoverNode { weak var node: HoverNode? }
 
 extension Node {

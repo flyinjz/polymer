@@ -15,8 +15,6 @@ struct QuickBar: View {
     static let height = 32.0
     /// The title strip: the bar stays below it.
     static let top = 48.0
-    /// A pane's grip and the space around it, left of the bar.
-    static let gripRoom = 8.0 + 46 + 16 + 8
 
     var body: some View {
         // Part frames are only known after layout: `settled` is bumped by the probe below once
@@ -71,9 +69,8 @@ struct QuickBar: View {
         let pane = f.height > 120 && f.width > size.width + 16
         var x: Double, y: Double
         if pane {
-            // Top-right, clear of the pane's grip (top-left); a pane too narrow for both gets it at the bottom.
             x = f.maxX - size.width - 8
-            y = f.width >= size.width + gripRoom ? f.minY + 8 : f.maxY - size.height - 8
+            y = f.minY + 8
         } else {
             x = f.minX
             y = f.minY - size.height - 6
@@ -106,7 +103,7 @@ struct QuickBar: View {
                     }
                 }
                 rule
-                ForEach([(TextAlign.leading, TweakIcon.alignLeft, "Left"), (.center, TweakIcon.alignCenter, "Centre"),
+                ForEach([(TextAlign.leading, TweakIcon.alignLeft, "Left"), (.center, TweakIcon.alignCenter, "Center"),
                          (.trailing, TweakIcon.alignRight, "Right")], id: \.0) { a in
                     button(ui, a.1, help: "Align \(a.2.lowercased())", id: "align-\(a.2.lowercased())", lit: (s.align ?? .leading) == a.0) {
                         store.edit { $0.align = a.0 == .leading ? nil : a.0 }

@@ -10,8 +10,11 @@ public struct DragGesture {
         public var translation: Size
         public var predictedEndLocation: Point
         public var predictedEndTranslation: Size
+        /// The modifier keys held now (Polymer's own: ⌥ while resizing turns snapping off).
+        public var modifiers: EventModifiers
 
-        public init(startLocation: Point, location: Point, predictedEndLocation: Point? = nil) {
+        public init(startLocation: Point, location: Point, predictedEndLocation: Point? = nil, modifiers: EventModifiers = []) {
+            self.modifiers = modifiers
             self.startLocation = startLocation
             self.location = location
             self.translation = Size(width: location.x - startLocation.x, height: location.y - startLocation.y)

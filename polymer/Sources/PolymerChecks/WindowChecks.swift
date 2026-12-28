@@ -18,6 +18,7 @@ private struct WindowCheckMain: View {
         VStack(spacing: 0) {
             Color(hex: 0x303030).frame(width: 100, height: 40)
                 .onTapGesture { openWindow(id: "equalizer") }.accessibilityIdentifier("open-eq")
+                .pointerStyle(.link)
             Color(hex: 0x404040).frame(width: 100, height: 40)
                 .onTapGesture { openWindow(id: "mini") }.accessibilityIdentifier("open-mini")
             Color(hex: 0x202020)
@@ -210,6 +211,11 @@ private func middle(_ fb: FrameBuffer) -> [UInt8] {
         c.expectEqual(host.tree.modifierFlags, [.shift, .command], "the view tree sees them (scroll-wheel handlers)")
         host.handle(.modifiersChanged([]))
         c.expect(host.eventModifiers.isEmpty && host.tree.modifierFlags.isEmpty, "released")
+        let window = server.window(id: "main")!
+        host.handle(.pointerMoved(Point(x: window.windowFrame.width / 2, y: 20)))
+        c.expectEqual(window.cursor, .pointingHand, "the window shows the pointer shape the view asks for")
+        host.handle(.pointerMoved(Point(x: 150, y: 150)))
+        c.expectEqual(window.cursor, .arrow, "and the arrow elsewhere")
     },
 
     Check("app.commandline.window") { c in

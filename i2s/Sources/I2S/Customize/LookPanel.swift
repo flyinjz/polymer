@@ -1,13 +1,10 @@
-// The Look panel: Customize's one place, a column docked at the window's right edge. The window
-// moves over to make room, so the panel never covers what it edits.
+// Customize's panel: one column docked at the window's right edge. The window moves over to make
+// room, so the panel never covers what it edits.
 //
-// Everything, in three tabs that each fit on one screen:
-//   Looks: whole themes, drawn from their own colours, shapes and type; saved setups and files.
-//   Style: the dials (colour, type, corners, density, surface) as pictures of the result, then
-//     Fine-tune, a fold with every raw control (theme colours, glass, buttons, icons).
-//   Layout: arrangements, spacing, and every part of the window, searchable.
-// A part: clicking any part of the window narrows the panel to it (its weight, colour, size,
-// its own preferences, its own Fine-tune); "‹ Customize" steps back up.
+// A labelled rail holds every section, each one click away and nothing folded: whole themes and
+// their flavors, then what they are made of (color, type, shape, layout), the player, the library
+// and the controls, every part of the window, and saved setups. Clicking a part of the window
+// narrows the panel to that part; the back arrow or the rail steps out again.
 // The quick bar on the selected part (QuickBar.swift) holds the few edits made most often.
 import Polymer
 
@@ -17,11 +14,12 @@ struct LookPanel: View {
     let settings: AppSettings
     let fonts: UIFonts
     @Environment(\.theme) private var theme
-    @State private var folds: Set<String> = []
 
-    static let width = 280.0
+    static let railWidth = 68.0
+    static let contentWidth = 292.0
+    static let width = railWidth + contentWidth
     /// The slider beside a label and a value: the width minus the insets, label column and value.
-    static let sliderWidth = width - 2 * InspectorUI.inset - InspectorUI.labelWidth - 8 - 8 - InspectorUI.valueWidth
+    static let sliderWidth = contentWidth - 2 * InspectorUI.inset - InspectorUI.labelWidth - 8 - 8 - InspectorUI.valueWidth
     /// The title strip's height, so the panel's header lines up with it.
     static let headerHeight = 46.0
 
@@ -31,20 +29,23 @@ struct LookPanel: View {
         VStack(spacing: 0) {
             header(ui)
             ui.hairline.frame(height: 1)
-            if store.primary == nil { PanelTabs(store: store, ui: ui) }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let e = store.primary {
-                        PartLevel(store: store, settings: settings, ui: ui, e: e, fold: fold)
-                    } else {
-                        EverythingLevel(store: store, themes: themes, settings: settings, ui: ui, fold: fold)
+            HStack(spacing: 0) {
+                PanelRail(store: store, ui: ui)
+                ui.hairline.frame(width: 1)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let e = store.primary {
+                            PartLevel(store: store, settings: settings, ui: ui, e: e)
+                        } else {
+                            SectionPage(store: store, themes: themes, settings: settings, ui: ui)
+                        }
                     }
+                    .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 24, trailing: InspectorUI.inset))
+                    .frame(width: Self.contentWidth - 1, alignment: .topLeading)
                 }
-                .padding(EdgeInsets(top: 0, leading: InspectorUI.inset, bottom: 20, trailing: InspectorUI.inset))
-                .frame(width: Self.width, alignment: .topLeading)
+                .frame(maxHeight: .infinity)
+                .id(store.primary == nil ? store.shownTab.rawValue : "part")
             }
-            .frame(maxHeight: .infinity)
-            .id(store.primary == nil ? store.shownTab.rawValue : "part")
         }
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
@@ -57,11 +58,6 @@ struct LookPanel: View {
         // The panel is Customize's tool, not a part of the window to style: its controls take clicks.
         .environment(\.customizeState, nil)
         .accessibilityIdentifier("look-panel")
-    }
-
-    /// Open-or-closed for a fold, kept while the panel is open.
-    private func fold(_ id: String) -> Binding<Bool> {
-        Binding(get: { folds.contains(id) }, set: { on in if on { folds.insert(id) } else { folds.remove(id) } })
     }
 
     private func header(_ ui: InspectorUI) -> some View {
@@ -113,86 +109,102 @@ struct LookPanel: View {
     }
 }
 
-// MARK: - Everything
+// MARK: - Sections
 
-/// Looks, Style, Layout: the panel's three pages.
-private struct PanelTabs: View {
+/// Every section, its icon over its name.
+private struct PanelRail: View {
     let store: CustomizeStore
     let ui: InspectorUI
 
     var body: some View {
-        let c = ui.theme.colors
-        HStack(spacing: 2) {
-            ForEach(InspectorTab.allCases, id: \.self) { tab in
-                let on = store.shownTab == tab
-                Text(tab.title).font(on ? ui.caption : ui.text).foregroundStyle(on ? c.textPrimary : c.textSecondary).lineLimit(1)
-                    .frame(maxWidth: .infinity).frame(height: 26)
-                    .box(on ? c.textPrimary.opacity(0.12) : Color(white: 0, opacity: 0.0001))
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.search = ""; store.tab = tab }
-                    .accessibilityIdentifier("tab-\(tab.rawValue)")
+        let shown: InspectorTab = store.primary == nil ? store.shownTab : .parts
+        ScrollView {
+            VStack(spacing: 2) {
+                ForEach(InspectorTab.allCases, id: \.self) { tab in
+                    RailItem(tab: tab, on: tab == shown, ui: ui) {
+                        store.engine.clearSelection()
+                        store.search = ""
+                        store.tab = tab
+                    }
+                }
             }
+            .padding(6)
         }
-        .padding(2)
-        .box(c.textPrimary.opacity(0.05), radius: ui.theme.radii.small > 0 ? ui.theme.radii.small + 2 : 0)
-        .padding(EdgeInsets(top: 10, leading: InspectorUI.inset, bottom: 2, trailing: InspectorUI.inset))
+        .frame(width: LookPanel.railWidth)
+        .frame(maxHeight: .infinity)
     }
 }
 
-private struct EverythingLevel: View {
+private struct RailItem: View, Equatable {
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.tab == b.tab && a.on == b.on && a.ui == b.ui }
+    let tab: InspectorTab
+    let on: Bool
+    let ui: InspectorUI
+    let action: @MainActor () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let c = ui.theme.colors
+        VStack(spacing: 4) {
+            Text(tab.icon).font(Font(ui.fonts.iconSmall.face, size: 17)).foregroundStyle(on ? c.accent : c.textSecondary)
+            Text(tab.title).font(Font(ui.value.face, size: 10.5, fallbacks: Fonts.fallbacks))
+                .foregroundStyle(on ? c.textPrimary : c.textSecondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity).frame(height: 48)
+        .box(c.textPrimary.opacity(on ? 0.1 : hovered ? 0.05 : 0.0001))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onTapGesture { action() }
+        .accessibilityIdentifier("tab-\(tab.rawValue)")
+    }
+}
+
+private struct SectionPage: View {
     let store: CustomizeStore
     let themes: ThemeManager
     let settings: AppSettings
     let ui: InspectorUI
-    let fold: (String) -> Binding<Bool>
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch store.shownTab {
-            case .looks:
-                LookSection(themes: themes, ui: ui)
-                Fold(ui: ui, title: "Setups and files", id: "fine-files", open: fold("fine-files")) {
-                    FilesTab(store: store, themes: themes, ui: ui)
-                }
-                .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
-            case .style:
-                ColourSection(themes: themes, ui: ui)
+            case .themes: LookSection(themes: themes, ui: ui)
+            case .color: ColorSection(themes: themes, ui: ui)
+            case .type:
                 TypeSection(store: store, ui: ui)
+                HeadingSection(settings: settings, ui: ui)
+            case .shape:
+                ThemeControls(parts: [.shape], themes: themes, ui: ui)
                 CornerSection(themes: themes, ui: ui)
                 DensitySection(settings: settings, ui: ui)
-                SurfaceSection(themes: themes, ui: ui)
-                Fold(ui: ui, title: "Fine-tune", id: "fine", open: fold("fine")) {
-                    Fold(ui: ui, title: "Colours and glass", id: "fine-colours", open: fold("fine-colours"), level: 1) {
-                        ThemeColours(themes: themes, ui: ui)
-                    }
-                    Fold(ui: ui, title: "Buttons", id: "fine-buttons", open: fold("fine-buttons"), level: 1) {
-                        ButtonsEditor(settings: settings, ui: ui)
-                    }
-                    Fold(ui: ui, title: "Window buttons", id: "fine-window", open: fold("fine-window"), level: 1) {
-                        WindowButtonsEditor(settings: settings, ui: ui)
-                    }
-                    Fold(ui: ui, title: "Icons", id: "fine-icons", open: fold("fine-icons"), level: 1) {
-                        IconsEditor(settings: settings, ui: ui)
-                    }
-                }
-                .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+                SelectionSection(settings: settings, ui: ui)
             case .layout:
-                let searching = !store.search.trimmingSpaces.isEmpty
-                if !searching { LayoutSection(store: store, ui: ui) }
+                LayoutSection(store: store, ui: ui)
+                PanesSection(store: store, settings: settings, ui: ui)
+                options([.status])
+            case .player: options([.player, .nowPlaying, .spectrum, .lyrics])
+            case .library: options([.table, .filter, .covers])
+            case .controls: options([.buttons, .windowButtons, .icons])
+            case .parts:
                 ui.sheetSection("Parts", id: "parts", help: "Click a part here or in the window to style it.")
                 PolymerTextField("Search parts", text: Binding(get: { store.search }, set: { store.search = $0 })) {
                     if let first = CustomElement.search(store.search).first { store.reveal(first) }
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("studio-search")
-                if searching { SearchResults(store: store, ui: ui) } else { ElementsList(store: store, ui: ui) }
+                if store.search.trimmingSpaces.isEmpty { ElementsList(store: store, ui: ui) } else { SearchResults(store: store, ui: ui) }
+            case .saved: FilesTab(store: store, themes: themes, ui: ui)
             }
         }
     }
+
+    private func options(_ groups: [OptionGroup.Group]) -> some View {
+        ForEach(groups, id: \.self) { OptionGroup(settings: settings, ui: ui, group: $0) }
+    }
 }
 
-/// Whole looks: the presets and the user's own, each drawn in its colours; a menu to save,
-/// rename, delete, export and import.
+/// Whole themes, each drawn as its own window, and the flavors that recolor the one in use; a
+/// menu to save, rename, delete, export and import.
 private struct LookSection: View {
     let themes: ThemeManager
     let ui: InspectorUI
@@ -202,15 +214,19 @@ private struct LookSection: View {
     var body: some View {
         let t = themes.theme
         let c = ui.theme.colors
-        let looks = AppTheme.presets + themes.saved
-        let known = looks.contains { $0.sameTheme(as: t) }
+        let flavor = Flavor.of(t)
+        let all = AppTheme.presets + themes.saved
+        // The theme in use, in whichever flavor: a flavor recolors a theme, it does not edit it.
+        let current = all.first { $0.sameTheme(as: t) } ?? all.first { l in l.name == t.name && flavor.map { l.flavored($0).sameTheme(as: t) } ?? false }
+        let now = themes.captureStyle?()
+        let edited = current.map { l in l.style != nil && now != nil && l.style != now } ?? true
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text(t.name).font(ui.caption).foregroundStyle(c.textPrimary).lineLimit(1)
+                Text(t.name).font(Font(Fonts.face("IBMPlexSans-Bold.otf"), size: 14, fallbacks: Fonts.fallbacks)).foregroundStyle(c.textPrimary).lineLimit(1)
                     .accessibilityIdentifier("look-name")
-                if !known { Text("Edited").font(ui.value).foregroundStyle(c.textMuted).lineLimit(1) }
+                if edited { Text("Edited").font(ui.value).foregroundStyle(c.textMuted).lineLimit(1) }
                 Spacer(minLength: 0)
-                if !known {
+                if edited {
                     Text("Save").font(ui.value).foregroundStyle(c.textPrimary)
                         .padding(horizontal: 10).frame(height: 22)
                         .box(c.textPrimary.opacity(0.1))
@@ -218,7 +234,7 @@ private struct LookSection: View {
                         .onTapGesture {
                             if AppTheme.presets.contains(where: { $0.name == t.name }) { themes.duplicateCurrent() } else { themes.saveCurrent() }
                         }
-                        .help("Keep these changes as your own look")
+                        .help("Keep these changes as your own theme")
                         .accessibilityIdentifier("look-save")
                 }
                 Text(TweakIcon.more).font(ui.smallIcon).foregroundStyle(c.textSecondary)
@@ -229,44 +245,61 @@ private struct LookSection: View {
                     .accessibilityIdentifier("look-menu")
             }
             .frame(height: 24)
-            .padding(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+            .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+            Text(AppTheme.blurbs[t.name] ?? "Your own theme").font(ui.value).foregroundStyle(c.textMuted).lineLimit(1)
+                .padding(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
             if renaming {
-                PolymerTextField("Look name", text: $name) { themes.renameCurrent(name); renaming = false }
+                PolymerTextField("Theme name", text: $name) { themes.renameCurrent(name); renaming = false }
                     .frame(maxWidth: .infinity)
-                    .padding(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+                    .padding(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
                     .accessibilityIdentifier("look-rename")
             }
-            ui.tiles(columns: 2) {
-                ForEach(0..<looks.count) { i in
-                    let look = looks[i]
-                    PictureTile(ui: ui, title: look.name, on: look.sameTheme(as: t), id: "look-\(Self.slug(look.name))", height: 58,
-                                action: { themes.apply(look) }) {
-                        LookThumb(t: look)
+            tiles(AppTheme.presets, current?.name)
+            ui.sheetSection("Flavor", id: "flavor", help: "The same theme in other colors.")
+            ui.tiles {
+                ForEach(Flavor.allCases, id: \.self) { f in
+                    PictureTile(ui: ui, title: f.title, on: f == flavor, id: "flavor-\(f.rawValue)", height: 34,
+                                action: { themes.edit { f.apply(to: &$0) } }) {
+                        FlavorPicture(colors: f.colors, accent: f == .album ? ui.theme.colors.accent : f.colors.accent.color)
                     }
+                }
+            }
+            if !themes.saved.isEmpty {
+                ui.sheetSection("Your themes", id: "saved-themes")
+                tiles(themes.saved, current?.name)
+            }
+        }
+    }
+
+    private func tiles(_ list: [AppTheme], _ current: String?) -> some View {
+        ui.tiles(columns: 2) {
+            ForEach(0..<list.count) { i in
+                let look = list[i]
+                PictureTile(ui: ui, title: look.name, on: look.name == current, id: "look-\(look.name.idSlug)", height: 76,
+                            action: { themes.apply(look) }) {
+                    LookThumb(t: look)
                 }
             }
         }
     }
 
-    static func slug(_ s: String) -> String { s.idSlug }
-
     private func menu(_ t: AppTheme) -> [MenuEntry] {
         let isPreset = AppTheme.presets.contains { $0.name == t.name }
         let saved = themes.saved.first { $0.name == t.name }
         var out: [MenuEntry] = []
-        if !isPreset { out.append(.action(saved == nil ? "Save Look" : "Save Changes") { themes.saveCurrent() }) }
-        out.append(.action("Save as New Look") { themes.duplicateCurrent() })
+        if !isPreset { out.append(.action(saved == nil ? "Save Theme" : "Save Changes") { themes.saveCurrent() }) }
+        out.append(.action("Save as New Theme") { themes.duplicateCurrent() })
         if !isPreset { out.append(.action("Rename…") { name = t.name; renaming = true }) }
-        if saved != nil { out.append(.action("Delete Look", destructive: true) { themes.deleteSaved(t.name) }) }
+        if saved != nil { out.append(.action("Delete Theme", destructive: true) { themes.deleteSaved(t.name) }) }
         out.append(.divider)
         out.append(.action("Export…") {
-            Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Look", suggestedName: "\(t.name).json")) { path in
+            Platform.fileDialogs.saveFile(FileDialogOptions(title: "Export Theme", suggestedName: "\(t.name).json")) { path in
                 guard let path else { return }
                 _ = try? Platform.files.writeAtomically(Array(themes.exportJSON().pretty.utf8), to: path)
             }
         })
         out.append(.action("Import…") {
-            Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Look", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
+            Platform.fileDialogs.openFiles(FileDialogOptions(title: "Import Theme", filters: [FileTypeFilter("JSON", extensions: ["json"])])) { paths in
                 guard let path = paths.first, let bytes = try? Platform.files.read(path), let json = try? JSON.parse(bytes) else { return }
                 _ = themes.importJSON(json)
             }
@@ -275,16 +308,19 @@ private struct LookSection: View {
     }
 }
 
-/// The accent: from the playing cover, a fixed colour, or any colour.
-private struct ColourSection: View {
+/// The accent, what sits behind the panes, then every color of the theme.
+private struct ColorSection: View {
     let themes: ThemeManager
     let ui: InspectorUI
 
     var body: some View {
         let t = themes.theme
         VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Colour", id: "colour")
+            ui.sheetSection("Accent", id: "color")
             AccentRow(themes: themes, ui: ui, fixed: t.accentMode == .fixed, accent: t.colors.accent.hex, cover: themes.coverAccent)
+            ThemeControls(parts: [.accent], themes: themes, ui: ui)
+            SurfaceSection(themes: themes, ui: ui)
+            ThemeControls(parts: t.pane == .glass ? [.backdrop, .glass, .surfaces, .text] : [.backdrop, .surfaces, .text], themes: themes, ui: ui)
         }
     }
 }
@@ -339,7 +375,7 @@ private struct AccentRow: View, Equatable {
                     .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
                 }
             }
-            .help("Any colour")
+            .help("Any color")
             .accessibilityIdentifier("accent-custom")
         }
         .frame(height: 30)
@@ -412,7 +448,7 @@ private struct TypeSection: View {
     }
 }
 
-/// How round everything is, from square to pill-like; Fine-tune sets it to the point.
+/// How round everything is, from square to pill-like, or to the point.
 private struct CornerSection: View {
     let themes: ThemeManager
     let ui: InspectorUI
@@ -433,6 +469,8 @@ private struct CornerSection: View {
                     }
                 }
             }
+            ui.propSlider("Radius", now, 0...20, step: 1, text: "\(Int(now)) pt", id: "theme-radius",
+                          { v in themes.edit(coalesce: "radius") { $0.radius = v.rounded() } }, ended: { themes.endGesture() })
         }
     }
 }
@@ -481,6 +519,66 @@ private struct SurfaceSection: View {
     }
 }
 
+/// How a list marks its chosen row.
+private struct SelectionSection: View {
+    let settings: AppSettings
+    let ui: InspectorUI
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Selected rows", id: "selection-dial")
+            IconSegments(ui: ui, SelectionStyle.allCases.map { ($0, $0.label, $0.label) }, selected: settings.data.selectionStyle, isText: true,
+                         id: "selection") { settings.data.selectionStyle = $0 }
+        }
+    }
+}
+
+/// The size and weight of page headings.
+private struct HeadingSection: View {
+    let settings: AppSettings
+    let ui: InspectorUI
+
+    var body: some View {
+        let d = settings.data
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Headings", id: "headings")
+            ui.propSlider("Size", d.headingSize, 14...48, step: 1, text: "\(Int(d.headingSize)) pt", id: "heading-size",
+                          { settings.data.headingSize = $0.rounded() }, ended: {})
+            ui.prop("Weight") {
+                IconSegments(ui: ui, TextWeight.allCases.map { ($0, $0.rawValue.capitalizedFirst, $0.rawValue.capitalizedFirst) },
+                             selected: d.headingWeight, isText: true, id: "heading-weight") { settings.data.headingWeight = $0 }
+            }
+        }
+    }
+}
+
+/// Which panes the window shows.
+private struct PanesSection: View {
+    let store: CustomizeStore
+    let settings: AppSettings
+    let ui: InspectorUI
+
+    static let names: [(PaneID, String)] = [(.nowPlaying, "Now playing"), (.browse, "Browse"), (.playlists, "Playlists"), (.lyrics, "Lyrics")]
+
+    var body: some View {
+        let d = settings.data, hidden = store.layout.hidden
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Panes", id: "panes")
+            ForEach(0..<Self.names.count) { i in
+                let (pane, name) = Self.names[i]
+                // Two older settings also hide panes; showing one here clears them.
+                let allowed = pane == .playlists ? d.showAlbumGrid : pane == .lyrics || d.showSidebar
+                ui.propSwitch(name, allowed && !hidden.contains(pane), id: "pane-\(pane.rawValue)") { on in
+                    if on, !allowed {
+                        if pane == .playlists { settings.data.showAlbumGrid = true } else { settings.data.showSidebar = true }
+                    }
+                    if on == store.layout.hidden.contains(pane) { store.togglePane(pane) }
+                }
+            }
+        }
+    }
+}
+
 /// Which panes show where, and the space between them. Panes also move by dragging them and
 /// resize by dragging their edges.
 private struct LayoutSection: View {
@@ -515,8 +613,9 @@ private struct LayoutSection: View {
     }
 }
 
-/// Every theme colour, the backdrop and the glass, as raw controls.
-private struct ThemeColours: View {
+/// The theme's own values, a heading each.
+private struct ThemeControls: View {
+    let parts: [ThemeSection.Part]
     let themes: ThemeManager
     let ui: InspectorUI
 
@@ -524,7 +623,7 @@ private struct ThemeColours: View {
         let t = themes.theme
         let accent = ui.theme.colors.accent
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(ThemeSection.Part.allCases, id: \.self) { part in
+            ForEach(parts, id: \.self) { part in
                 ThemeSection(part: part, t: t, accent: accent, themes: themes, ui: ui)
             }
         }
@@ -538,38 +637,12 @@ private struct PartLevel: View {
     let settings: AppSettings
     let ui: InspectorUI
     let e: CustomElement
-    let fold: (String) -> Binding<Bool>
-    @Environment(\.appUI) private var app
 
     var body: some View {
-        let s = store.style(e)
-        let c = ui.theme.colors
         VStack(alignment: .leading, spacing: 0) {
             titleRow
-            switch e.kind {
-            case .text: textChoices(s)
-            case .panel: panelChoices(s)
-            case .controls: controlChoices(s)
-            }
-            sizeRow
-            TweakOptions(settings: settings, store: store, ui: ui, e: e)
-            Fold(ui: ui, title: "Fine-tune", id: "part-fine", open: fold("part-fine")) {
-                TweakContent(store: store, settings: settings, ui: ui, e: e)
-            }
-            .padding(EdgeInsets(top: 14, leading: 0, bottom: 0, trailing: 0))
-            if let section = TweakOptions.settingsSection(e) {
-                ui.hairline.frame(height: 1)
-                HStack(spacing: 6) {
-                    Text("More in Settings").font(ui.text)
-                    Spacer()
-                    Text(TweakIcon.settings).font(ui.smallIcon)
-                }
-                .foregroundStyle(c.textSecondary)
-                .frame(height: 36)
-                .contentShape(Rectangle())
-                .onTapGesture { app?.openSettings(section) }
-                .accessibilityIdentifier("tweak-settings")
-            }
+            TweakContent(store: store, ui: ui, e: e)
+            ForEach(OptionGroup.groups(e), id: \.self) { OptionGroup(settings: settings, ui: ui, group: $0) }
         }
     }
 
@@ -608,70 +681,6 @@ private struct PartLevel: View {
             .onTapGesture { if enabled { run() } }
             .help(name)
             .accessibilityIdentifier("tweak-\(id)")
-    }
-
-    @ViewBuilder private func textChoices(_ s: ElementStyle) -> some View {
-        let c = ui.theme.colors
-        let base = store.tokens.typeface ?? .plexSans
-        let weight = store.weight(e)
-        let design = store.designWeight(e)
-        ui.sheetSection("Weight", id: "weight-dial")
-        ui.tiles {
-            ForEach(TextWeight.allCases, id: \.self) { w in
-                PictureTile(ui: ui, title: w.rawValue.capitalizedFirst, on: weight == w, id: "weight-\(w.rawValue)", height: 34,
-                            action: { store.edit { $0.weight = w == design ? nil : w } }) {
-                    Text("Aa").font(Font(Fonts.face(s.font ?? base, w), size: 19, fallbacks: Fonts.fallbacks)).foregroundStyle(c.textPrimary)
-                }
-            }
-        }
-        ui.prop("Colour", help: "Text colours come from the theme, so text stays readable on any cover.") {
-            ToneDots(ui: ui, selected: s.tone ?? .primary) { t in store.edit { $0.tone = t == .primary ? nil : t } }
-        }
-        ui.prop("Align") {
-            IconSegments(ui: ui, [(TextAlign.leading, TweakIcon.alignLeft, "Left"), (.center, TweakIcon.alignCenter, "Centre"),
-                                  (.trailing, TweakIcon.alignRight, "Right")],
-                         selected: s.align ?? .leading, id: "align") { a in store.edit { $0.align = a == .leading ? nil : a } }
-        }
-    }
-
-    @ViewBuilder private func panelChoices(_ s: ElementStyle) -> some View {
-        let c = ui.theme.colors
-        let now = PanelFillChoice.of(s)
-        ui.sheetSection("Surface", id: "panel-surface")
-        ui.tiles {
-            ForEach(PanelFillChoice.allCases, id: \.self) { f in
-                PictureTile(ui: ui, title: f.title, on: now == f, id: "panel-\(f)", height: 34,
-                            action: { store.edit { f.apply(&$0) } }) {
-                    ZStack {
-                        c.textPrimary.opacity(0.1)
-                        f.overlay
-                    }
-                }
-            }
-        }
-        ui.prop("Outline") {
-            IconSegments(ui: ui, [(StyleTone?.none, "Theme", "Theme"), (Optional(StyleTone.primary), "Bright", "Bright"),
-                                  (Optional(StyleTone.accent), "Accent", "Accent")],
-                         selected: s.border, isText: true, id: "border") { t in store.edit { $0.border = t; if t == nil { $0.borderSides = nil } } }
-        }
-    }
-
-    @ViewBuilder private func controlChoices(_ s: ElementStyle) -> some View {
-        ui.sheetSection("Appearance", id: "control-look")
-        ui.prop("Colour") {
-            IconSegments(ui: ui, [(false, "Theme", "Theme"), (true, "Accent", "Accent")], selected: s.tone == .accent, isText: true,
-                         id: "control-colour") { on in store.edit { $0.tone = on ? .accent : nil } }
-        }
-    }
-
-    private var sizeRow: some View {
-        let scale = store.customization(e).scale
-        let lo = ElementCustomization.minScale, hi = ElementCustomization.maxScale
-        return ui.prop("Size") {
-            StepField(ui: ui, text: ui.percent(scale), id: "scale", canDown: scale > lo + 0.001, canUp: scale < hi - 0.001,
-                      down: { store.place { $0.scale = max(lo, (($0.scale - 0.05) * 100).rounded() / 100) } },
-                      up: { store.place { $0.scale = min(hi, (($0.scale + 0.05) * 100).rounded() / 100) } })
-        }
     }
 }
 

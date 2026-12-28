@@ -1,6 +1,6 @@
 // The Customize inspector's controls, on one scale: 28 pt rows with the property's name on the
 // left (a fixed column, so controls line up) and its control on the right; controls 24 pt high;
-// text 11.5 pt, icons 13 pt; 1 pt lines. Used by the Look panel and its Fine-tune folds.
+// text 11.5 pt, icons 13 pt; 1 pt lines. Used by the whole panel.
 import Polymer
 
 /// Material Design codepoints in the bundled symbol font.
@@ -33,7 +33,7 @@ extension InspectorUI {
     static let rowHeight = 28.0
     static let controlHeight = 24.0
     static let valueWidth = 40.0
-    static let inset = 12.0
+    static let inset = 16.0
 
     var icon: Font { Font(fonts.iconSmall.face, size: 13) }
     var smallIcon: Font { Font(fonts.iconSmall.face, size: 12) }
@@ -362,7 +362,7 @@ struct ColorDots: View, Equatable {
                         .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
                 }
             }
-            .help("Custom colour")
+            .help("Custom color")
             .accessibilityIdentifier("\(id)-custom")
         }
     }

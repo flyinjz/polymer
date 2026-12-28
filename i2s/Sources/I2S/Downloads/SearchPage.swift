@@ -332,7 +332,6 @@ struct SearchPage: View {
         .padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 8))
         .frame(height: 40)
         .box(skin.textPrimary.opacity(focused ? 0.07 : 0.045), line: focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.14))
-        .fuiCorners(skin)
         .polymerContextMenu {
             [.action("Search", enabled: !blank) { run() },
              .action(showsKey ? "Hide Search Syntax" : "Search Syntax") { keyOpen = !keyOpen || !showsKey },
@@ -681,7 +680,6 @@ private struct SearchKey: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .box(skin.textPrimary.opacity(0.035), line: skin.textPrimary.opacity(0.14))
-        .fuiCorners(skin)
         .accessibilityIdentifier("dl-search-key")
     }
 

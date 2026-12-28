@@ -66,8 +66,8 @@ enum SliderStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
     }
     var label: String {
         switch self {
-        case .line: return "Line (knob on hover)"
-        case .knob: return "Line with knob"
+        case .line: return "Line"
+        case .knob: return "Knob"
         }
     }
 }
@@ -189,13 +189,40 @@ enum PlayerBarPosition: String, Codable, CaseIterable, Identifiable, Sendable {
     var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
-/// How much room the player bar takes (after Cider's player types).
+/// How the player bar is laid out: controls left and the song in the middle; one slim line; or
+/// the song left with the controls centred over a long seek bar.
 enum PlayerBarStyle: String, Codable, CaseIterable, Identifiable, Sendable {
-    case comfy, compact
+    case comfy, compact, centred
     var id: String { rawValue }
-    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var label: String {
+        switch self {
+        case .comfy: "Classic"
+        case .compact: "Slim"
+        case .centred: "Center"
+        }
+    }
 
-    var height: Double { self == .comfy ? 58 : 42 }
+    var height: Double {
+        switch self {
+        case .comfy: 58
+        case .compact: 44
+        case .centred: 84
+        }
+    }
+}
+
+/// How the chosen row of a list shows: filled in the accent, a bar at its edge, or its words in
+/// the accent.
+enum SelectionStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case fill, bar, text
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .fill: "Filled"
+        case .bar: "Bar"
+        case .text: "Accent text"
+        }
+    }
 }
 
 enum SpectrumStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -208,48 +235,6 @@ enum SpectrumStyleOption: String, Codable, CaseIterable, Identifiable, Sendable 
         case .solid: return "Solid"
         case .segmented: return "LED"
         case .mirrored: return "Mirrored"
-        }
-    }
-}
-
-/// The configurable pieces of window chrome listed under Settings → Panels.
-enum PanelKind: String, CaseIterable, Identifiable, Sendable {
-    case nowPlayingRail, albumGrid, lyrics, statusBar, spectrum, transportButtons, eqToggle
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .nowPlayingRail: return "Now Playing Rail"
-        case .albumGrid: return "Collection Rail"
-        case .lyrics: return "Lyrics"
-        case .statusBar: return "Status Bar"
-        case .spectrum: return "Spectrum Analyzer"
-        case .transportButtons: return "Player Bar"
-        case .eqToggle: return "Equalizer"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .nowPlayingRail: return "rectangle.leftthird.inset.filled"
-        case .albumGrid: return "music.note.list"
-        case .lyrics: return "text.alignleft"
-        case .statusBar: return "rectangle.bottomthird.inset.filled"
-        case .spectrum: return "waveform"
-        case .transportButtons: return "playpause.fill"
-        case .eqToggle: return "slider.horizontal.3"
-        }
-    }
-
-    var summary: String {
-        switch self {
-        case .nowPlayingRail: return "Artwork, title, and format info"
-        case .albumGrid: return "Playlists and liked songs on the right"
-        case .lyrics: return "Synced .lrc words beside the table"
-        case .statusBar: return "Bottom info strip"
-        case .spectrum: return "Live audio-reactive bars"
-        case .transportButtons: return "Position, size, and which controls appear"
-        case .eqToggle: return "Opens the EQ rack from the transport bar"
         }
     }
 }
@@ -329,6 +314,11 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var lyricsPanelWidth: Double = 290
     var collectionRailWidth: Double = 250
 
+    // Headings and lists
+    var headingSize: Double = 22
+    var headingWeight: TextWeight = .bold
+    var selectionStyle: SelectionStyle = .fill
+
     // Library table
     var groupBy: TableGroupMode = .none
     var visibleColumns: [TrackColumnKind] = TrackColumnKind.defaults
@@ -337,7 +327,7 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var showHiResBadge = true
 
     // Album grid
-    var albumGridTileSize: Double = 150
+    var albumGridTileSize: Double = 140
 
     // Library header
     var showSearchField = true
@@ -610,11 +600,15 @@ final class AppSettings {
             guard data != oldValue else { return }
             scheduleSave()
             onChange?(data)
+            onEdit?(oldValue, data)
         }
     }
 
     /// Runs after every change (the app points it at `IconTheme.apply`).
     @ObservationIgnored var onChange: (@MainActor (AppSettingsData) -> Void)?
+
+    /// The options before and after every change (Customize's undo).
+    @ObservationIgnored var onEdit: (@MainActor (AppSettingsData, AppSettingsData) -> Void)?
 
     @ObservationIgnored let file: String?
     @ObservationIgnored private let files: any FileSystem
@@ -655,8 +649,12 @@ final class AppSettings {
         try? files.writeAtomically(Array(json.pretty.utf8), to: file)
     }
 
-    func resetToDefaults() {
-        data = AppSettingsData()
+    /// The Settings window's own preferences back to their defaults. How the app looks is
+    /// Customize's and stays.
+    func resetPreferences() {
+        let d = AppSettingsData()
+        data.playOnSingleClick = d.playOnSingleClick
+        data.confirmBeforeRemovingFromLibrary = d.confirmBeforeRemovingFromLibrary
     }
 
     /// Keeps at least one optional column so the table never collapses to the title alone.

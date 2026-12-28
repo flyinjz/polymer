@@ -182,7 +182,8 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         var textMuted = c.textMuted.color, textDisabled = c.textDisabled.color
         var glassTint = Color.black
         if accentMode == .fixed {
-            glassTint = Color(red: accent.red * k, green: accent.green * k, blue: accent.blue * k)
+            // Untinted glass is the theme's own background, so a flavour colours the glass too.
+            glassTint = k > 0 ? Color(red: accent.red * k, green: accent.green * k, blue: accent.blue * k) : c.background.color
         }
         if usesCover, let p = palette {
             bgVoid = Self.colorMix(bgVoid, p.background, k)
@@ -319,6 +320,8 @@ struct Skin: Equatable, Sendable {
     /// The glass panes' colour under their opacity (black unless the theme tints it).
     var glassTint: Color = .black
     var pane: AppTheme.PaneStyle = .glass
+    /// How a list's chosen row shows (a setting the theme carries).
+    var selectionStyle: SelectionStyle = .fill
 
     /// The theme with the default tokens and no cover.
     static let stock = AppTheme().resolved(coverAccent: nil, tokens: DesignTokens())
@@ -538,7 +541,7 @@ extension Theme {
         t.colors.border = skin.hairline
         t.colors.hairline = skin.hairline
         t.colors.separator = skin.hairline
-        t.colors.selection = skin.selection
+        t.colors.selection = skin.selectionStyle == .fill ? skin.selection : skin.textPrimary.opacity(0.07)
         t.colors.hover = skin.hover
         t.colors.stripe = skin.bgRowAlt
         t.colors.focusRing = skin.accent

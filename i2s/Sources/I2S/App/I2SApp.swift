@@ -105,6 +105,7 @@ struct I2S: PolymerApplication {
                 style.apply(to: &settings.data)
                 IconTheme.shared.apply(settings.data)
                 customize.setTokens { style.apply(to: &$0) }
+                customize.setLayout(style.layout)
             }
             let player = player ?? Player(library: library, outputEnabled: false)
             // A screen is one frame: the cover's accent and backdrop are derived at once.
@@ -127,6 +128,15 @@ struct I2S: PolymerApplication {
             screens.register(name: "main-preset-\(k)", description: "As main-playing in the \(preset.name) theme", defaultSize: size) {
                 let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
                 return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: preset)
+            }
+        }
+        // The flavours on two themes: glass over the cover, and solid cards.
+        for flavor in Flavor.allCases where flavor != .album {
+            for k in [0, 2] {
+                screens.register(name: "main-flavor-\(flavor.rawValue)-\(k)", description: "\(AppTheme.presets[k].name) in \(flavor.title)", defaultSize: size) {
+                    let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+                    return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: AppTheme.presets[k].flavored(flavor))
+                }
             }
         }
         // Every other surface in each look but the default: a look must hold everywhere.
@@ -162,10 +172,10 @@ struct I2S: PolymerApplication {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true))
         }
-        screens.register(name: "main-bright-cover", description: "As main-playing: Pebble (glass) over a near-white cover", defaultSize: size) {
+        screens.register(name: "main-bright-cover", description: "As main-playing: Gallery (glass) over a near-white cover", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true),
-                          theme: AppTheme.presets[3], cover: { _ in BackdropArtwork.brightFixtureCover() })
+                          theme: AppTheme.presets[1], cover: { _ in BackdropArtwork.brightFixtureCover() })
         }
         screens.register(name: "main-solid",description: "As main-playing with the solid backdrop", defaultSize: size) {
             let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
@@ -173,10 +183,19 @@ struct I2S: PolymerApplication {
             theme.backdrop = .solid
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: theme)
         }
-        for (name, selected, about) in [("main-customize", true, "the track title selected: its controls in the Look panel and the quick bar"),
-                                        ("main-customize-none", false, "nothing selected: the Look panel, Looks tab")] {
+        for (name, selected, about) in [("main-customize", true, "the track title selected: its controls in the panel and the quick bar"),
+                                        ("main-customize-none", false, "nothing selected: Themes")] {
             screens.register(name: name, description: "Customize with \(about)", defaultSize: size) {
                 window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(selected: selected))
+            }
+        }
+        screens.register(name: "main-customize-drag", description: "The playlists held while customizing: every pane a blank shape", defaultSize: size) {
+            let model = PaneDragModel(), area = Size(width: size.width - 12, height: size.height - 12)
+            let info = NowPlayingPanel.infoHeight(playing: true)
+            model.lift(.playlists, layout: .standard, frames: PaneGeometry.frames(.standard, size: area, gap: 6, info: info))
+            model.aim(.newColumn(index: 1))
+            return WindowRoot(customize: CustomizeStore(), fonts: fonts) {
+                PaneShapes(model: model, fonts: fonts, gap: 6, info: info, size: area).padding(6)
             }
         }
         screens.register(name: "window:equalizer", description: "Equalizer window, Rock preset, on", defaultSize: EqualizerView.size) {

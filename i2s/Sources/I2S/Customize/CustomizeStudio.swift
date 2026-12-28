@@ -1,7 +1,5 @@
-// Customize helpers shared by the Look panel (LookPanel.swift): the search results over every
-// part, the tabs' titles, and InspectorUI's section, note and toggle rows. The popovers' content
-// lives in StudioStyleTab.swift (a selection's style) and StudioTabs.swift (layers, theme,
-// layout, files).
+// Customize helpers shared by the panel (LookPanel.swift): the search results over every part, the
+// sections' titles and icons, and the popovers' surface.
 import Polymer
 
 /// Elements matching the search; a click selects one and shows its style.
@@ -37,11 +35,20 @@ struct SearchResults: View {
 }
 
 extension InspectorTab {
-    var title: String {
+    var title: String { rawValue.capitalizedFirst }
+
+    var icon: String {
         switch self {
-        case .looks: "Looks"
-        case .style: "Style"
-        case .layout: "Layout"
+        case .themes: TweakIcon.palette
+        case .color: "\u{F0266}"      // format-color-fill
+        case .type: TweakIcon.font
+        case .shape: "\u{F0607}"      // rounded-corner
+        case .layout: TweakIcon.layout
+        case .player: "\u{F040D}"     // play-circle-outline
+        case .library: TweakIcon.table
+        case .controls: "\u{F0A1A}"   // toggle-switch-outline
+        case .parts: "\u{F0328}"      // layers
+        case .saved: "\u{F0818}"      // content-save-outline
         }
     }
 }
@@ -65,7 +72,7 @@ extension InspectorUI {
 struct PopoverColumn<Content: View>: View {
     let ui: InspectorUI
     /// The popover's whole width (the sheet's, unless it needs more).
-    var width = LookPanel.width
+    var width = LookPanel.contentWidth
     @ViewBuilder let content: () -> Content
 
     var body: some View {

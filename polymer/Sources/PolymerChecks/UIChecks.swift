@@ -302,6 +302,24 @@ struct InertOverlayScreen: View {
     }
 }
 
+struct PointerStyleScreen: View {
+    let font: Font
+    @State private var text = ""
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Color.black.frame(width: 50, height: 20).pointerStyle(.link)
+                Color.black.frame(width: 50, height: 20)
+            }
+            .pointerStyle(.grabIdle)
+            Color.black.frame(width: 100, height: 20).gesture(DragGesture(minimumDistance: 1)).pointerStyle(.columnResize)
+            TextField("Name", text: $text).frame(width: 100, height: 20)
+            Color.black.frame(width: 100, height: 20)
+        }
+        .font(font)
+    }
+}
+
 // MARK: Views used by the focus check
 
 enum FocusField: Hashable { case name, notes }
@@ -915,6 +933,24 @@ struct ChangeScreen: View {
         c.expect(tree.click(at: Point(x: 50, y: 110)), "an inert drawing inside a tap handler still clicks the handler")
         c.expectEqual(model.outerTaps, 1, "one tap")
         c.expectEqual(model.saves, 1, "and not the button behind the handler")
+    },
+    Check("ui.pointer-style") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let tree = ViewTree(PointerStyleScreen(font: font))
+        c.expectEqual(tree.pointerStyle, .default, "no pointer, the ordinary shape")
+        tree.pointerMoved(to: Point(x: 20, y: 10))
+        c.expectEqual(tree.pointerStyle, .link, "the innermost style wins")
+        tree.pointerMoved(to: Point(x: 80, y: 10))
+        c.expectEqual(tree.pointerStyle, .grabIdle, "else the one around it")
+        tree.pointerMoved(to: Point(x: 50, y: 50))
+        c.expectEqual(tree.pointerStyle, .horizontalText, "an insertion bar over a text field")
+        tree.pointerMoved(to: Point(x: 50, y: 70))
+        c.expectEqual(tree.pointerStyle, .default)
+        tree.pointerDown(at: Point(x: 50, y: 30))
+        tree.pointerMoved(to: Point(x: 50, y: 75))
+        c.expectEqual(tree.pointerStyle, .columnResize, "a drag keeps the shape it began with")
+        tree.pointerUp(at: Point(x: 50, y: 75))
+        c.expectEqual(tree.pointerStyle, .default, "until it ends")
     },
     Check("ui.text-wrapping") { c in
         let face = try TextReference.font(root: c.root, "Geist-Regular.otf")

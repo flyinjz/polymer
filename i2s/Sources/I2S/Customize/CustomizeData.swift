@@ -419,6 +419,9 @@ struct PaneColumn: Codable, Equatable, Sendable {
     }
 
     func weight(_ pane: PaneID) -> Double { weights[pane.rawValue] ?? 1 }
+
+    /// The same column whichever `id` it was made with (a theme's layout, one read from a file).
+    static func == (a: PaneColumn, b: PaneColumn) -> Bool { a.panes == b.panes && a.width == b.width && a.weights == b.weights }
 }
 
 /// Where a dragged pane lands.

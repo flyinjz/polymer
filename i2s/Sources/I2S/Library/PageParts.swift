@@ -107,6 +107,6 @@ enum PageLine {
 extension View {
     /// A section's frame on a page already on glass: the 1px line and the corner ticks.
     func pageGlass(_ skin: Skin) -> some View {
-        border(PageLine.color).fuiCorners(skin)
+        border(PageLine.color)
     }
 }

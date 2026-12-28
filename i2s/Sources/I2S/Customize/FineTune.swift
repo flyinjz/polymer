@@ -1,4 +1,4 @@
-// The Look panel's editors for what belongs to the whole window rather than one part: buttons,
+// The panel's editors for what belongs to the whole window rather than one part: buttons,
 // window buttons and icons. Each is also the part level of its part (the library toolbar's
 // buttons, the window buttons), on the inspector's grid.
 import Polymer
@@ -77,7 +77,7 @@ struct WindowButtonsEditor: View {
                 }
                 ui.propSlider("At rest", d.windowControlRestOpacity, 0.2...1, text: ui.percent(d.windowControlRestOpacity), id: "window-rest",
                               { settings.data.windowControlRestOpacity = ($0 * 100).rounded() / 100 }, ended: {})
-                ui.propMenu("Colour", WindowControlColoring.allCases.map { ($0, $0.label) }, selected: d.windowControlColoring,
+                ui.propMenu("Color", WindowControlColoring.allCases.map { ($0, $0.label) }, selected: d.windowControlColoring,
                             id: "window-colour") { settings.data.windowControlColoring = $0 }
                 if d.windowControlColoring == .custom {
                     ForEach(["close", "minimize", "zoom"], id: \.self) { kind in

@@ -1295,7 +1295,6 @@ private struct NoFileList: View {
                 .foregroundStyle(skin.textTertiary)
                 .frame(width: 112, height: 112)
                 .ring(Color(white: 1, opacity: 0.12), width: 1)
-                .fuiCorners(skin)
                 .padding(EdgeInsets(top: 0, leading: 0, bottom: 28, trailing: 0))
             Text(reason.headline)
                 .styledFont(SettingsType.font(30, bold: true))

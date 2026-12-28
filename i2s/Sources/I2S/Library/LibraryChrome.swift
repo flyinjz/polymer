@@ -65,7 +65,6 @@ struct LibraryGroupBox<Content: View>: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
                 .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.12))
-                .fuiCorners(skin)
         }
     }
 }
