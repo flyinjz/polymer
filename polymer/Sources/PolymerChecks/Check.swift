@@ -63,7 +63,7 @@ public enum Checks {
     public static var all: [Check] {
         baseChecks + collationChecks
             + textChecks + textAdvancedChecks + textFeatureChecks
-            + renderChecks + blurChecks + clipPathChecks
+            + renderChecks + imageChecks + blurChecks + clipPathChecks
             + uiChecks + editingAndGridChecks + uiPortChecks
             + appAndDesignChecks + designComponentChecks + designWidgetChecks + appRuntimeAndControlsChecks + appPurityChecks + commandLineChecks + windowChecks
             + audioAndGPUChecks + audioEngineChecks + playbackEngineFixChecks + fftChecks + emojiAndMetadataChecks + tagWriterChecks + fuzzChecks + audioDecoderFuzzChecks
