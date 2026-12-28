@@ -17,6 +17,7 @@ public struct Text: View, PrimitiveView {
 
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? TextNode) ?? TextNode()
+        n.isInert = !c.environment.allowsHitTesting
         let e = c.environment
         let first = resolved(string, attributes, e)
         let others = rest.isEmpty ? [] : rest.map { resolved($0.string, $0.attributes, e) }
@@ -222,6 +223,7 @@ extension Color: View, PrimitiveView {
     public var body: Never { fatalError("Color is a built-in view") }
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? FillNode) ?? FillNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.setColor(self, c); n.name = "Color"
         return n
     }
@@ -232,6 +234,7 @@ public struct Rectangle: View, PrimitiveView {
     public init() {}
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? FillNode) ?? FillNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.setColor(c.environment.foregroundColor, c); n.name = "Rectangle"
         return n
     }
@@ -326,6 +329,7 @@ public struct Image: View, PrimitiveView {
 
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ImageNode) ?? ImageNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.image = image; n.isResizable = isResizable; n.filter = filter
         return n
     }
@@ -364,6 +368,7 @@ public struct RoundedRectangle: View, PrimitiveView {
 
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.kind = .roundedRect(cornerRadius)
         n.setColor(c.environment.foregroundColor, c)
         return n
@@ -375,6 +380,7 @@ public struct Circle: View, PrimitiveView {
     public init() {}
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.kind = .circle
         n.setColor(c.environment.foregroundColor, c)
         return n
@@ -386,6 +392,7 @@ public struct Capsule: View, PrimitiveView {
     public init() {}
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.kind = .capsule
         n.setColor(c.environment.foregroundColor, c)
         return n
@@ -396,6 +403,7 @@ extension Path: View, PrimitiveView {
     public var body: Never { fatalError("Path is a built-in view") }
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? ShapeNode) ?? ShapeNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.kind = .path(self)
         n.setColor(c.environment.foregroundColor, c)
         return n

@@ -49,12 +49,28 @@ public enum Rasterizer {
         var cov = [Float](repeating: 0, count: width * height)
         acc.withUnsafeBufferPointer { a in
             cov.withUnsafeMutableBufferPointer { o in
+                let row = UnsafeRawPointer(a.baseAddress!)
                 for y in 0..<height {
                     var sum: Float = 0
                     let r = y * stride, w = y * width
-                    for x in 0..<width {
-                        sum += a[r + x]
-                        o[w + x] = min(1, abs(sum))
+                    var x = 0
+                    while x < width {
+                        // Eight pixels no edge touches (most of a large shape) all get the running sum.
+                        if x + 8 <= width {
+                            let v = row.loadUnaligned(fromByteOffset: (r + x) * 4, as: SIMD4<UInt64>.self)
+                            if v.x | v.y | v.z | v.w == 0 {
+                                UnsafeMutableRawPointer(o.baseAddress! + w + x)
+                                    .storeBytes(of: SIMD8<Float>(repeating: min(1, abs(sum))), as: SIMD8<Float>.self)
+                                x += 8
+                                continue
+                            }
+                        }
+                        let end = min(x + 8, width)
+                        while x < end {
+                            sum += a[r + x]
+                            o[w + x] = min(1, abs(sum))
+                            x += 1
+                        }
                     }
                 }
             }

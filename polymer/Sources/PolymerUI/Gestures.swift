@@ -81,6 +81,7 @@ final class DragGestureNode: PassthroughNode {
     var gesture = DragGesture()
     var priority: DragGesturePriority = .normal
     var isEnabled: Bool = true
+    override var takesInput: Bool { isEnabled }
 
     override func hitTest(_ p: Point) -> Node? {
         if let h = super.hitTest(p) { return h }

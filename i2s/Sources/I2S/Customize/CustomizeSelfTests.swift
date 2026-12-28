@@ -272,6 +272,7 @@ enum CustomizeSelfTests {
         let tree = CustomizeSelfTests.window(fonts, store)
         tree.update()
         p.expect(tree.point(ofID: "pane-seams") != nil, "the zero-gap seam grid is not drawn")
+        p.expect(tree.click(text: "Albums"), "the sidebar takes no clicks under the zero-gap seams")
         return p.list
     }
 

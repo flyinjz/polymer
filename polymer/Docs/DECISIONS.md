@@ -545,3 +545,21 @@ The earlier alternates (Graphite, Midnight, Ember, Clear Glass, Monochrome) are 
 request: they only changed colours and glass on the default. The default itself (`AppTheme()`, "i2s") stays: it is the
 design, what each dial resets to and what a theme file falls back to. A theme file stores the whole
 theme, so someone already using a removed look keeps it until they pick another.
+
+## 2026-12-28: Mac pass (input under inert drawings, rounded looks, resize)
+
+A drawing inside `.allowsHitTesting(false)` no longer blocks what is behind it. Its buttons were off, but
+the drawing itself was still the front-most hit, so with a zero gap (Noir) the seam canvas over the panes
+swallowed every click and scroll in them. The search now passes over an inert hit when no handler around
+it, inside the same container, can act on it; it is kept as the answer when nothing else is there.
+Customize relies on that: inert content still leads to the element's own click handler. Checks
+`ui.hit-testing-off` and `customize-panes`.
+
+Large rounded shapes: the rasteriser fills eight pixels at a time where no edge touches a row. The values
+are the same, so no cache of masks was added. On the owner's Mac a scroll step went from 13.4 to 6.6 ms in
+Bordeaux and from 8.8 to 5.5 ms in Tonal. `I2S_PERF_LOOK=<n>` runs `--self-test perf` in another look.
+
+Resizing: the clear is skipped when the first item covers the canvas opaquely, whole-canvas layers are
+drawn in bands of 64 rows, and the backdrop image blends without a branch on its alpha. About 9 % (24.0
+to 21.8 ms); every screen is pixel-identical. What is left is full-window pixel work on one core, so the
+next real step is drawing rows on several cores, which needs a thread interface in the platform layer.

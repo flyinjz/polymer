@@ -12,10 +12,18 @@ enum PerfSelfTests {
         var env = EnvironmentValues()
         env.displayScale = 2
         // The default look: the playing cover's blurred backdrop under the glass panes.
-        let themes = ThemeManager()
+        // `I2S_PERF_LOOK=<n>` measures another look of the gallery, whole.
+        let look = Platform.process.environment("I2S_PERF_LOOK").flatMap { Int($0) }.map { AppTheme.presets[$0] } ?? AppTheme()
+        let settings = AppSettings(), customize = CustomizeStore()
+        if let style = look.style {
+            style.apply(to: &settings.data)
+            IconTheme.shared.apply(settings.data)
+            customize.setTokens { style.apply(to: &$0) }
+        }
+        let themes = ThemeManager(theme: look)
         themes.coverSource = { BackdropArtwork.fixtureCover($0) }
         themes.ingestNow(key: "rec:0")
-        let tree = ViewTree(MainWindow(player: p, browser: browser, fonts: fonts, themes: themes), environment: env)
+        let tree = ViewTree(MainWindow(player: p, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings), environment: env)
         tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
         func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
         var top = ""

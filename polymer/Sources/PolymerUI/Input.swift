@@ -74,8 +74,8 @@ final class TapNode: PassthroughNode {
     override var role: String { "Button" }
     override var isElement: Bool { isButton }
     var isEnabled = true
-    /// Inside `.allowsHitTesting(false)`: takes no clicks and lets them pass outward.
-    var isInert = false
+    /// Inert (inside `.allowsHitTesting(false)`) it takes no clicks and lets them pass outward.
+    override var takesInput: Bool { !isInert }
     override var detail: String { isButton && !isEnabled ? "disabled" : "" }
     override var tapAction: (@MainActor () -> Void)? { isEnabled && !isInert ? action : nil }
     override var acceptsFocus: Bool { isButton && isEnabled && !isInert }

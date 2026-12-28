@@ -187,7 +187,7 @@ final class LayerNode: Node {
     }
     override func hitTest(_ p: Point) -> Node? {
         let front = behind ? children[0] : children[1], back = behind ? children[1] : children[0]
-        return front.hitTest(p) ?? back.hitTest(p)
+        return frontHit([front, back]) { $0.hitTest(p) }
     }
     /// Listed in drawing order, back to front, at the same depth: a background before its content, an overlay after.
     override func dump(into out: inout String, depth: Int, focused: Node? = nil, markFocus: Bool = false, pendingID: String? = nil) {
@@ -670,6 +670,7 @@ final class ContextMenuNode: PassthroughNode {
     var capturedEnvironment = EnvironmentValues()
     var isEnabled: Bool = true
     var opensOnPrimaryClick = false
+    override var takesInput: Bool { isEnabled }
     override func hitTest(_ p: Point) -> Node? {
         if let h = super.hitTest(p) { return h }
         return opensOnPrimaryClick && isEnabled && contentFrame.contains(p) ? self : nil

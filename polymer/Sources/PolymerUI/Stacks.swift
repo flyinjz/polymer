@@ -106,15 +106,15 @@ class FlatNode: Node {
     override func hitTest(_ p: Point) -> Node? {
         let items = flat
         guard items.contains(where: { $0.zIndex != 0 }) else { return super.hitTest(p) }
-        for item in backToFront(items).reversed() {
+        return frontHit(backToFront(items).reversed()) { item in
             if let h = item.hitTest(p) { return h }
             var anc = item.parent
             while let a = anc, a !== self {
                 if let t = a as? TapNode, t.isButton, t.contentFrame.contains(p) { return t }
                 anc = a.parent
             }
+            return nil
         }
-        return nil
     }
 }
 

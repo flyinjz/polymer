@@ -173,6 +173,7 @@ public struct Canvas: View, PrimitiveView {
 
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? CanvasNode) ?? CanvasNode()
+        n.isInert = !c.environment.allowsHitTesting
         n.renderer = renderer
         n.environment = c.environment
         n.isStale = true

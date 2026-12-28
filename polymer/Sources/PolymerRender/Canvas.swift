@@ -54,8 +54,9 @@ public struct Canvas {
     }
 
     /// Resizes and clears the canvas in place, reusing `pixels` capacity when it already fits
-    /// (avoids 60+ MB kernel page faults on every live-resize frame).
-    public mutating func reset(width: Int, height: Int, scale: Double = 1, background: Color = .clear) {
+    /// (avoids 60+ MB kernel page faults on every live-resize frame). When `list` is drawn next
+    /// and starts with an opaque rectangle over every pixel, the clear is skipped: nothing of it would show.
+    public mutating func reset(width: Int, height: Int, scale: Double = 1, background: Color = .clear, for list: DisplayList? = nil) {
         self.width = width; self.height = height; self.scale = scale
         clip = PixelRect(x: 0, y: 0, width: width, height: height)
         origin = .zero
@@ -71,6 +72,7 @@ public struct Canvas {
             if needed > pixels.capacity { pixels.reserveCapacity(needed + needed / 8) }
             pixels.append(contentsOf: repeatElement(0, count: needed - pixels.count))
         }
+        if let list, startsOpaque(list) { return }
         let a = Float(background.opacity)
         let px = SIMD4<Float>(Float(background.red) * a, Float(background.green) * a, Float(background.blue) * a, a)
         pixels.withUnsafeMutableBufferPointer { buf in
@@ -160,6 +162,14 @@ public struct Canvas {
                             } else {
                                 let k = SIMD4<Float>(repeating: 1 - a)
                                 var b = 0
+                                // Four pixels at a time, then the rest.
+                                let c4 = SIMD16<Float>(lowHalf: SIMD8(lowHalf: c, highHalf: c), highHalf: SIMD8(lowHalf: c, highHalf: c))
+                                let k4 = SIMD16<Float>(repeating: 1 - a)
+                                while b + 64 <= end {
+                                    let d = raw.loadUnaligned(fromByteOffset: b, as: SIMD16<Float>.self)
+                                    raw.storeBytes(of: c4 + d * k4, toByteOffset: b, as: SIMD16<Float>.self)
+                                    b += 64
+                                }
                                 while b < end {
                                     let d = raw.loadUnaligned(fromByteOffset: b, as: SIMD4<Float>.self)
                                     raw.storeBytes(of: c + d * k, toByteOffset: b, as: SIMD4<Float>.self)
@@ -320,17 +330,30 @@ public struct Canvas {
                     let ty = Float(fy - Double(yA))
                     let row0 = tex + min(max(yA, 0), sh - 1) * sw, row1 = tex + min(max(yA + 1, 0), sh - 1) * sw
                     var i = (y * w + ix0) * 16
+                    // Neighbouring pixels share their four texels: loaded again only when the column moves on.
+                    var at0 = -1, at1 = -1
+                    var t00 = SIMD4<Float>.zero, t10 = t00, t01 = t00, t11 = t00
                     for c in 0..<(ix1 - ix0) {
                         defer { i &+= 16 }
                         let cov = Float(cxs[c] * cy) * op
                         guard cov > 0 else { continue }
                         let tx = txs[c], sx0 = sx0s[c], sx1 = sx1s[c]
+                        if sx0 != at0 || sx1 != at1 {
+                            at0 = sx0; at1 = sx1
+                            t00 = row0[sx0]; t10 = row0[sx1]; t01 = row1[sx0]; t11 = row1[sx1]
+                        }
                         let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
-                        let s = row0[sx0] * w00 + row0[sx1] * w10 + row1[sx0] * w01 + row1[sx1] * w11
+                        let s = t00 * w00 + t10 * w10 + t01 * w01 + t11 * w11
+                        // Whole pixels blend without looking at the alpha: interpolated weights add up
+                        // to 1 or just under it at random, so a branch on that is mispredicted. An alpha
+                        // of 1 gives s + d * 0 and an alpha of 0 gives 0 + d * 1, both exact.
+                        if cov == 1 {
+                            let d = dst.loadUnaligned(fromByteOffset: i, as: SIMD4<Float>.self)
+                            dst.storeBytes(of: s + d * (1 - s[3]), toByteOffset: i, as: SIMD4<Float>.self)
+                            continue
+                        }
                         let pa = s[3] * cov
                         guard pa > 0 else { continue }
-                        // Opaque and whole: the blend below gives s exactly (s * 1 + d * 0).
-                        if pa == 1, cov == 1 { dst.storeBytes(of: s, toByteOffset: i, as: SIMD4<Float>.self); continue }
                         let d = dst.loadUnaligned(fromByteOffset: i, as: SIMD4<Float>.self)
                         dst.storeBytes(of: s * cov + d * (1 - pa), toByteOffset: i, as: SIMD4<Float>.self)
                     }
@@ -887,6 +910,20 @@ public struct Canvas {
             copyBackdrop(into: region)
             first = max(first, kept)
         }
+        // Whole-canvas layers (background, cover, veil) one band of rows at a time: each layer
+        // finds the pixels of the one below still in the cache instead of in main memory.
+        if first == 0, region.height > Self.backdropBand {
+            let layers = bandedPrefix(list)
+            if layers > 1 {
+                var y = region.y
+                while y < region.y + region.height {
+                    let band = PixelRect(x: region.x, y: y, width: region.width, height: min(Self.backdropBand, region.y + region.height - y))
+                    drawItems(list.items[..<layers], region: band, canvasRect: canvasRect)
+                    y += Self.backdropBand
+                }
+                first = layers
+            }
+        }
         drawItems(list.items[first...], region: region, canvasRect: canvasRect)
         clip = savedClip; origin = savedOrigin
     }
@@ -932,6 +969,30 @@ public struct Canvas {
             n += 1
         }
         return n
+    }
+
+    private static let backdropBand = 64
+
+    /// How many of the leading whole-canvas items cost nothing extra when drawn band by band:
+    /// rectangles, and images small enough that preparing their texels for each band is cheap.
+    private func bandedPrefix(_ list: DisplayList) -> Int {
+        var n = 0
+        for item in list.items.prefix(backdropPrefix(list)) {
+            switch item.operation {
+            case .rect: n += 1
+            case .image(let image, _, _, _) where image.width * image.height <= 128 * 128: n += 1
+            default: return n
+            }
+        }
+        return n
+    }
+
+    /// True when the first item of `list` sets every pixel of the canvas, whatever was there.
+    private func startsOpaque(_ list: DisplayList) -> Bool {
+        guard let item = list.items.first, case .rect(let r, let c) = item.operation, c.opacity == 1, item.clipPaths.isEmpty,
+              item.clip.contains(PixelRect(x: 0, y: 0, width: width, height: height)) else { return false }
+        let r0 = r.offsetBy(dx: item.origin.x, dy: item.origin.y)
+        return r0.minX * scale <= 0 && r0.minY * scale <= 0 && r0.maxX * scale >= Double(width) && r0.maxY * scale >= Double(height)
     }
 
     /// The number of leading items of `list` the kept backdrop stands for (0: none kept for it).
@@ -1243,7 +1304,11 @@ public struct Canvas {
                     // 1 * 255 + 0.5 -> 255: one flat loop over every value converts them (and vectorises).
                     var j = 0
                     while j < n { dst[j] = byte(src[j] * 255 + 0.5); j &+= 1 }
-                    // Then the few pixels that are not opaque, with straight alpha.
+                    // Then the few pixels that are not opaque, with straight alpha; most rows have none.
+                    let one = Float(1).bitPattern
+                    var differs: UInt32 = 0, q = 3
+                    while q < n { differs |= src[q].bitPattern ^ one; q &+= 4 }
+                    if differs == 0 { continue }
                     var k = 3
                     while k < n {
                         let a = src[k]

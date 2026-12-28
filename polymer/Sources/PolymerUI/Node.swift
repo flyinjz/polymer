@@ -233,9 +233,33 @@ class Node {
     /// Run when the node, or anything inside it, is clicked.
     var tapAction: (@MainActor () -> Void)? { nil }
 
+    /// Drawn inside `.allowsHitTesting(false)`: a click goes to the handler around it, or past it
+    /// to what is behind.
+    final var isInert = false
+    /// True for nodes that act on clicks, drags or scrolling over what they contain.
+    var takesInput: Bool { false }
+
+    /// The hit among `candidates` (front to back, inside this node) that the input belongs to:
+    /// the front-most one, except that an inert one with no handler around it inside this node
+    /// gives way to anything behind it that is not.
+    final func frontHit(_ candidates: some Sequence<Node>, _ hit: (Node) -> Node?) -> Node? {
+        var inert: Node?
+        for c in candidates {
+            guard let h = hit(c) else { continue }
+            if !h.isInert { return h }
+            var n: Node? = h
+            while let x = n, x !== self {
+                if x.takesInput { return h }
+                n = x.parent
+            }
+            if inert == nil { inert = h }
+        }
+        return inert
+    }
+
     /// The front-most node under `p` (points).
     func hitTest(_ p: Point) -> Node? {
-        for c in children.reversed() { if let h = c.hitTest(p) { return h } }
+        if let h = frontHit(children.reversed(), { $0.hitTest(p) }) { return h }
         return isHitTarget && frame.contains(p) ? self : nil
     }
 

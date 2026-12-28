@@ -265,7 +265,7 @@ public final class ViewTree {
             var canvas: PolymerRender.Canvas
             if var existing = frameCanvas {
                 frameCanvas = nil
-                existing.reset(width: w, height: h, scale: scale, background: background)
+                existing.reset(width: w, height: h, scale: scale, background: background, for: list)
                 existing.backdropBackground = background
                 canvas = existing
             } else {

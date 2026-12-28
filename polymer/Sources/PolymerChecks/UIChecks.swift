@@ -281,6 +281,27 @@ struct DisabledScreen: View {
     }
 }
 
+struct InertOverlayScreen: View {
+    let model: DisabledModel
+    let font: Font
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                Button { model.saves += 1 } label: { Color.black.frame(width: 100, height: 20) }
+                ScrollView { Color.black.frame(width: 100, height: 400) }.frame(width: 100, height: 80)
+                Button { model.saves += 1 } label: { Color.black.frame(width: 100, height: 20) }
+            }
+            Canvas { g, size in g.fill(Path(rect: Rect(x: 0, y: 0, width: size.width, height: 1)), with: .color(.white)) }
+                .frame(width: 100, height: 120)
+                .allowsHitTesting(false)
+            Color.white.frame(width: 100, height: 20).allowsHitTesting(false)
+                .onTapGesture { model.outerTaps += 1 }
+                .offset(x: 0, y: 100)
+        }
+        .font(font)
+    }
+}
+
 // MARK: Views used by the focus check
 
 enum FocusField: Hashable { case name, notes }
@@ -852,6 +873,18 @@ struct ChangeScreen: View {
         c.expect(tree.elementTree.contains("\"enabled\""), "enabled again")
         c.expect(tree.click(text: "Save"), "and it runs")
         c.expectEqual(model.saves, 2, "two saves")
+    },
+    Check("ui.hit-testing-off") { c in
+        // A drawing laid over other views with `.allowsHitTesting(false)` is not in their way.
+        let model = DisabledModel()
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let tree = ViewTree(InertOverlayScreen(model: model, font: font))
+        c.expect(tree.click(at: Point(x: 50, y: 10)), "a button under an inert canvas runs")
+        c.expectEqual(model.saves, 1, "one press")
+        c.expect(tree.scroll(at: Point(x: 50, y: 60), dy: 20), "a scroll view under it scrolls")
+        c.expect(tree.click(at: Point(x: 50, y: 110)), "an inert drawing inside a tap handler still clicks the handler")
+        c.expectEqual(model.outerTaps, 1, "one tap")
+        c.expectEqual(model.saves, 1, "and not the button behind the handler")
     },
     Check("ui.text-wrapping") { c in
         let face = try TextReference.font(root: c.root, "Geist-Regular.otf")

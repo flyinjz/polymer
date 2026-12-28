@@ -138,6 +138,7 @@ final class ScrollNode: Node, AnimatableTicking {
         return "content \(n(contentSize.width))x\(n(contentSize.height)) offset \(n(offset.x)),\(n(offset.y))"
     }
     override var isHitTarget: Bool { true }
+    override var takesInput: Bool { true }
     override var contentShift: Point { Point(x: -offset.x, y: -offset.y) }
 
     func contentProposal(_ p: ProposedViewSize) -> ProposedViewSize {

@@ -160,6 +160,7 @@ final class DropTargetNode: PassthroughNode {
     var action: (@MainActor ([Any], Point) -> Bool)?
     var isTargeted: (@MainActor (Bool) -> Void)?
     var isEnabled = true
+    override var takesInput: Bool { isEnabled }
 
     /// The whole area takes drops, not only what the content draws.
     override func hitTest(_ p: Point) -> Node? {

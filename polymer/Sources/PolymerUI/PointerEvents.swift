@@ -67,6 +67,7 @@ struct ScrollWheelView<Content: View>: View, PrimitiveView {
 final class ScrollWheelNode: PassthroughNode {
     var action: (@MainActor (ScrollWheel) -> Bool)?
     var isEnabled = true
+    override var takesInput: Bool { isEnabled }
 }
 
 extension View {
@@ -89,6 +90,7 @@ struct ContentShapeView<Content: View>: View, PrimitiveView {
 
 final class ContentShapeNode: PassthroughNode {
     var isActive = true
+    override var takesInput: Bool { isActive }
     override func hitTest(_ p: Point) -> Node? {
         if let h = super.hitTest(p) { return h }
         guard isActive else { return nil }
