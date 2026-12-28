@@ -1,13 +1,13 @@
 // The Look panel: Customize's one place, a column docked at the window's right edge. The window
 // moves over to make room, so the panel never covers what it edits.
 //
-// Three levels, the same place every time:
-//   Everything: looks (whole themes, drawn from their own colours), then the dials (colour, type,
-//     density, surface, layout), each shown as pictures of the result.
-//   A part: clicking any part of the window narrows the panel to it (its weight, colour, size,
-//     its own preferences); "‹ Customize" steps back up.
-//   Fine-tune: at both levels, a fold with every raw control (theme colours, glass, buttons,
-//     window buttons, icons, saved setups and files; a part's spacing, lines, fill, padding).
+// Everything, in three tabs that each fit on one screen:
+//   Looks: whole themes, drawn from their own colours, shapes and type; saved setups and files.
+//   Style: the dials (colour, type, corners, density, surface) as pictures of the result, then
+//     Fine-tune, a fold with every raw control (theme colours, glass, buttons, icons).
+//   Layout: arrangements, spacing, and every part of the window, searchable.
+// A part: clicking any part of the window narrows the panel to it (its weight, colour, size,
+// its own preferences, its own Fine-tune); "‹ Customize" steps back up.
 // The quick bar on the selected part (QuickBar.swift) holds the few edits made most often.
 import Polymer
 
@@ -31,6 +31,7 @@ struct LookPanel: View {
         VStack(spacing: 0) {
             header(ui)
             ui.hairline.frame(height: 1)
+            if store.primary == nil { PanelTabs(store: store, ui: ui) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let e = store.primary {
@@ -43,6 +44,7 @@ struct LookPanel: View {
                 .frame(width: Self.width, alignment: .topLeading)
             }
             .frame(maxHeight: .infinity)
+            .id(store.primary == nil ? store.shownTab.rawValue : "part")
         }
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
@@ -88,7 +90,7 @@ struct LookPanel: View {
                 square(ui, TweakIcon.redo, "Redo (⇧⌘Z)", enabled: store.canRedoAll, id: "customize-redo") { store.redoAll() }
                 Button { store.isCustomizing = false } label: {
                     Text("Done").font(ui.text).foregroundStyle(c.accentText)
-                        .frame(width: 58, height: 24).background(c.accent)
+                        .frame(width: 58, height: 24).box(c.accent)
                 }
                 .help("Finish customizing (esc)")
                 .padding(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 0))
@@ -113,6 +115,30 @@ struct LookPanel: View {
 
 // MARK: - Everything
 
+/// Looks, Style, Layout: the panel's three pages.
+private struct PanelTabs: View {
+    let store: CustomizeStore
+    let ui: InspectorUI
+
+    var body: some View {
+        let c = ui.theme.colors
+        HStack(spacing: 2) {
+            ForEach(InspectorTab.allCases, id: \.self) { tab in
+                let on = store.shownTab == tab
+                Text(tab.title).font(on ? ui.caption : ui.text).foregroundStyle(on ? c.textPrimary : c.textSecondary).lineLimit(1)
+                    .frame(maxWidth: .infinity).frame(height: 26)
+                    .box(on ? c.textPrimary.opacity(0.12) : Color(white: 0, opacity: 0.0001))
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.search = ""; store.tab = tab }
+                    .accessibilityIdentifier("tab-\(tab.rawValue)")
+            }
+        }
+        .padding(2)
+        .box(c.textPrimary.opacity(0.05), radius: ui.theme.radii.small > 0 ? ui.theme.radii.small + 2 : 0)
+        .padding(EdgeInsets(top: 10, leading: InspectorUI.inset, bottom: 2, trailing: InspectorUI.inset))
+    }
+}
+
 private struct EverythingLevel: View {
     let store: CustomizeStore
     let themes: ThemeManager
@@ -122,25 +148,19 @@ private struct EverythingLevel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PolymerTextField("Search parts", text: Binding(get: { store.search }, set: { store.search = $0 })) {
-                if let first = CustomElement.search(store.search).first { store.reveal(first) }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
-            .accessibilityIdentifier("studio-search")
-            if !store.search.trimmingSpaces.isEmpty {
-                SearchResults(store: store, ui: ui)
-            } else {
+            switch store.shownTab {
+            case .looks:
                 LookSection(themes: themes, ui: ui)
+                Fold(ui: ui, title: "Setups and files", id: "fine-files", open: fold("fine-files")) {
+                    FilesTab(store: store, themes: themes, ui: ui)
+                }
+                .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+            case .style:
                 ColourSection(themes: themes, ui: ui)
                 TypeSection(store: store, ui: ui)
+                CornerSection(themes: themes, ui: ui)
                 DensitySection(settings: settings, ui: ui)
                 SurfaceSection(themes: themes, ui: ui)
-                LayoutSection(store: store, ui: ui)
-                Fold(ui: ui, title: "All parts", id: "parts", open: fold("parts")) {
-                    ElementsList(store: store, ui: ui)
-                }
-                .padding(EdgeInsets(top: 14, leading: 0, bottom: 0, trailing: 0))
                 Fold(ui: ui, title: "Fine-tune", id: "fine", open: fold("fine")) {
                     Fold(ui: ui, title: "Colours and glass", id: "fine-colours", open: fold("fine-colours"), level: 1) {
                         ThemeColours(themes: themes, ui: ui)
@@ -154,10 +174,18 @@ private struct EverythingLevel: View {
                     Fold(ui: ui, title: "Icons", id: "fine-icons", open: fold("fine-icons"), level: 1) {
                         IconsEditor(settings: settings, ui: ui)
                     }
-                    Fold(ui: ui, title: "Setups and files", id: "fine-files", open: fold("fine-files"), level: 1) {
-                        FilesTab(store: store, themes: themes, ui: ui)
-                    }
                 }
+                .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+            case .layout:
+                let searching = !store.search.trimmingSpaces.isEmpty
+                if !searching { LayoutSection(store: store, ui: ui) }
+                ui.sheetSection("Parts", id: "parts", help: "Click a part here or in the window to style it.")
+                PolymerTextField("Search parts", text: Binding(get: { store.search }, set: { store.search = $0 })) {
+                    if let first = CustomElement.search(store.search).first { store.reveal(first) }
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("studio-search")
+                if searching { SearchResults(store: store, ui: ui) } else { ElementsList(store: store, ui: ui) }
             }
         }
     }
@@ -175,13 +203,24 @@ private struct LookSection: View {
         let t = themes.theme
         let c = ui.theme.colors
         let looks = AppTheme.presets + themes.saved
-        let known = looks.contains(t)
+        let known = looks.contains { $0.sameTheme(as: t) }
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text("Look").font(ui.caption).foregroundStyle(c.textPrimary)
-                Spacer(minLength: 0)
-                Text(known ? t.name : "\(t.name), edited").font(ui.value).foregroundStyle(c.textMuted).lineLimit(1)
+                Text(t.name).font(ui.caption).foregroundStyle(c.textPrimary).lineLimit(1)
                     .accessibilityIdentifier("look-name")
+                if !known { Text("Edited").font(ui.value).foregroundStyle(c.textMuted).lineLimit(1) }
+                Spacer(minLength: 0)
+                if !known {
+                    Text("Save").font(ui.value).foregroundStyle(c.textPrimary)
+                        .padding(horizontal: 10).frame(height: 22)
+                        .box(c.textPrimary.opacity(0.1))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if AppTheme.presets.contains(where: { $0.name == t.name }) { themes.duplicateCurrent() } else { themes.saveCurrent() }
+                        }
+                        .help("Keep these changes as your own look")
+                        .accessibilityIdentifier("look-save")
+                }
                 Text(TweakIcon.more).font(ui.smallIcon).foregroundStyle(c.textSecondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
@@ -190,17 +229,17 @@ private struct LookSection: View {
                     .accessibilityIdentifier("look-menu")
             }
             .frame(height: 24)
-            .padding(EdgeInsets(top: 12, leading: 0, bottom: 4, trailing: 0))
+            .padding(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
             if renaming {
                 PolymerTextField("Look name", text: $name) { themes.renameCurrent(name); renaming = false }
                     .frame(maxWidth: .infinity)
                     .padding(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
                     .accessibilityIdentifier("look-rename")
             }
-            ui.tiles {
+            ui.tiles(columns: 2) {
                 ForEach(0..<looks.count) { i in
                     let look = looks[i]
-                    PictureTile(ui: ui, title: look.name, on: look == t, id: "look-\(Self.slug(look.name))", height: 46,
+                    PictureTile(ui: ui, title: look.name, on: look.sameTheme(as: t), id: "look-\(Self.slug(look.name))", height: 58,
                                 action: { themes.apply(look) }) {
                         LookThumb(t: look)
                     }
@@ -241,53 +280,69 @@ private struct ColourSection: View {
     let themes: ThemeManager
     let ui: InspectorUI
 
+    var body: some View {
+        let t = themes.theme
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Colour", id: "colour")
+            AccentRow(themes: themes, ui: ui, fixed: t.accentMode == .fixed, accent: t.colors.accent.hex, cover: themes.coverAccent)
+        }
+    }
+}
+
+/// The accent choices. Compared by what it shows, so dragging another dial leaves it alone.
+private struct AccentRow: View, Equatable {
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.fixed == b.fixed && a.accent == b.accent && a.cover == b.cover && a.ui == b.ui
+    }
+
+    let themes: ThemeManager
+    let ui: InspectorUI
+    let fixed: Bool
+    let accent: UInt32
+    let cover: Color?
+
     static let palette: [UInt32] = [0x7961DE, 0x4F7CFF, 0x2FB5A8, 0x5BBF4A, 0xE3B341, 0xE5793A, 0xE0475B, 0xD8D8D8]
 
     var body: some View {
-        let t = themes.theme
         let c = ui.theme.colors
-        let fixed = t.accentMode == .fixed
-        let custom = fixed && !Self.palette.contains(t.colors.accent.hex)
-        VStack(alignment: .leading, spacing: 0) {
-            ui.sheetSection("Colour", id: "colour")
-            HStack(spacing: 2) {
-                ZStack {
-                    Swatch(fill: themes.coverAccent ?? t.colors.accent.color, on: !fixed, ring: c.textPrimary, size: 16)
-                    Text(TweakIcon.image).font(Font(ui.fonts.iconSmall.face, size: 10)).foregroundStyle(Color(white: 1, opacity: 0.9))
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { themes.edit { $0.accentMode = .cover } }
-                .help("From the playing cover")
-                .accessibilityIdentifier("accent-cover")
-                c.textPrimary.opacity(0.12).frame(width: 1, height: 16).padding(horizontal: 3)
-                ForEach(0..<Self.palette.count) { i in
-                    let v = Self.palette[i]
-                    Swatch(fill: Color(hex: v), on: fixed && t.colors.accent.hex == v, ring: c.textPrimary, size: 16)
-                        .onTapGesture { pick(v) }
-                        .help(ColorField.hexString(v))
-                        .accessibilityIdentifier("accent-\(ColorField.hexString(v))")
-                }
-                ZStack {
-                    if custom {
-                        Swatch(fill: t.colors.accent.color, on: true, ring: c.textPrimary, size: 16)
-                    } else {
-                        Text(TweakIcon.plus).font(ui.smallIcon).foregroundStyle(c.textSecondary).frame(width: 22, height: 22)
-                    }
-                }
-                .contentShape(Rectangle())
-                .studioPopover {
-                    PopoverColumn(ui: ui) {
-                        ColorField(ui: ui, id: "accent-any", value: fixed ? t.colors.accent.hex : nil, none: "From cover", startOpen: true) { v in
-                            if let v { pick(v) } else { themes.edit { $0.accentMode = .cover } }
-                        }
-                        .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
-                    }
-                }
-                .help("Any colour")
-                .accessibilityIdentifier("accent-custom")
+        let custom = fixed && !Self.palette.contains(accent)
+        HStack(spacing: 2) {
+            ZStack {
+                Swatch(fill: cover ?? Color(hex: accent), on: !fixed, ring: c.textPrimary, size: 16)
+                Text(TweakIcon.image).font(Font(ui.fonts.iconSmall.face, size: 10)).foregroundStyle(Color(white: 1, opacity: 0.9))
             }
-            .frame(height: 30)
+            .contentShape(Rectangle())
+            .onTapGesture { themes.edit { $0.accentMode = .cover } }
+            .help("From the playing cover")
+            .accessibilityIdentifier("accent-cover")
+            c.textPrimary.opacity(0.12).frame(width: 1, height: 16).padding(horizontal: 3)
+            ForEach(0..<Self.palette.count) { i in
+                let v = Self.palette[i]
+                Swatch(fill: Color(hex: v), on: fixed && accent == v, ring: c.textPrimary, size: 16)
+                    .onTapGesture { pick(v) }
+                    .help(ColorField.hexString(v))
+                    .accessibilityIdentifier("accent-\(ColorField.hexString(v))")
+            }
+            ZStack {
+                if custom {
+                    Swatch(fill: Color(hex: accent), on: true, ring: c.textPrimary, size: 16)
+                } else {
+                    Text(TweakIcon.plus).font(ui.smallIcon).foregroundStyle(c.textSecondary).frame(width: 22, height: 22)
+                }
+            }
+            .contentShape(Rectangle())
+            .studioPopover {
+                PopoverColumn(ui: ui) {
+                    ColorField(ui: ui, id: "accent-any", value: fixed ? accent : nil, none: "From cover", startOpen: true) { v in
+                        if let v { pick(v) } else { themes.edit { $0.accentMode = .cover } }
+                    }
+                    .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+                }
+            }
+            .help("Any colour")
+            .accessibilityIdentifier("accent-custom")
         }
+        .frame(height: 30)
     }
 
     private func pick(_ v: UInt32) {
@@ -335,7 +390,7 @@ private struct TypeSection: View {
                     }
                 }
             }
-            ui.prop("Typeface") {
+            ui.prop("More faces") {
                 MenuField(ui: ui, id: "typeface-menu") {
                     Text(current.shortLabel).font(Font(Fonts.face(current, .regular), size: 12, fallbacks: Fonts.fallbacks))
                         .foregroundStyle(c.textPrimary)
@@ -352,6 +407,31 @@ private struct TypeSection: View {
                           canDown: t.textScale > range.lowerBound + 0.001, canUp: t.textScale < range.upperBound - 0.001,
                           down: { store.setTokens { $0.textScale = max(range.lowerBound, (($0.textScale - 0.05) * 100).rounded() / 100) } },
                           up: { store.setTokens { $0.textScale = min(range.upperBound, (($0.textScale + 0.05) * 100).rounded() / 100) } })
+            }
+        }
+    }
+}
+
+/// How round everything is, from square to pill-like; Fine-tune sets it to the point.
+private struct CornerSection: View {
+    let themes: ThemeManager
+    let ui: InspectorUI
+    static let choices: [(String, Double)] = [("Square", 0), ("Soft", 6), ("Round", 12), ("Full", 20)]
+
+    var body: some View {
+        let now = themes.theme.radius
+        let c = ui.theme.colors
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Corners", id: "corners-dial")
+            ui.tiles(columns: 4) {
+                ForEach(0..<Self.choices.count) { i in
+                    let (title, r) = Self.choices[i]
+                    PictureTile(ui: ui, title: title, on: now == r, id: "corners-\(title.idSlug)", height: 36,
+                                action: { themes.edit { $0.radius = r } }) {
+                        Color.clear.frame(width: 30, height: 20)
+                            .box(c.textPrimary.opacity(0.16), line: c.textPrimary.opacity(0.4), radius: r * 0.5)
+                    }
+                }
             }
         }
     }

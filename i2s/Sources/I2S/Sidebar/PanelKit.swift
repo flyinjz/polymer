@@ -50,7 +50,7 @@ struct PanelBox<Content: View>: View {
         let fill = s.fill.map { Color(hex: $0, opacity: min(0.5, s.fillOpacity ?? 0.3)) }
         let inner = content
             .padding(s.padding ?? 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)   // content wider than the pane is cut, never the pane's edge
             .clipped()
         // The library and the EQ graph are the content layer (meimei `contentSurface`); the rest glass.
         let box = Group {
@@ -105,6 +105,11 @@ struct CoverArt: View {
     }
 }
 
+extension Theme {
+    /// How round a cover of this size is: with the theme, less on small covers.
+    func coverCorner(_ size: Double) -> Double { min(radii.medium, size * 0.14) }
+}
+
 /// A track's, album's or artist's cover at `size` points: the decoded embedded picture (decoded
 /// once off the main actor at the bucketed size, then cached by the library), the generated
 /// square for fixture keys ("rec:n"), or a plain square until it's ready or when there is none.
@@ -123,6 +128,12 @@ struct CoverView: View, Equatable {
     }
 
     var body: some View {
+        // A square cover is not clipped at all.
+        let corner = theme.coverCorner(size)
+        if corner > 0 { cover.clipShape(RoundedRectangle(cornerRadius: corner)) } else { cover }
+    }
+
+    @ViewBuilder private var cover: some View {
         if let key, key.hasPrefix("rec:") {
             CoverArt(index: Int(key.dropFirst(4)) ?? 0, size: size, type: type)
         } else if let image {

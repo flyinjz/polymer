@@ -41,8 +41,7 @@ struct FontMenu: View {
                 }
                 .padding(horizontal: 9)
                 .frame(height: 30)
-                .background(skin.textPrimary.opacity(open ? 0.07 : 0.04))
-                .border(open ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.16), width: 1)
+                .box(skin.textPrimary.opacity(open ? 0.07 : 0.04), line: open ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.16))
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier(id)
@@ -52,8 +51,7 @@ struct FontMenu: View {
                     group("sans", AppFontFamily.allCases.filter { !$0.isMono })
                 }
                 .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .background(Color(white: 0, opacity: 0.55))
-                .border(skin.textPrimary.opacity(0.16), width: 1)
+                .box(Color(white: 0, opacity: 0.55), line: skin.textPrimary.opacity(0.16))
                 .padding(EdgeInsets(top: -1, leading: 0, bottom: 0, trailing: 0))
                 .transition(.opacity)
             }
@@ -95,7 +93,7 @@ private struct FontRow: View {
                 Text("Aa 0123").font(FontMenu.font(family, 11)).foregroundStyle(skin.textSecondary)
             }
             .padding(EdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 9))
-            .background(selected ? skin.accent.opacity(0.14) : hovering ? skin.textPrimary.opacity(0.06) : Color.clear)
+            .box(selected ? skin.accent.opacity(0.14) : hovering ? skin.textPrimary.opacity(0.06) : Color.clear)
             .contentShape(Rectangle())
         }
         .onHover { hovering = $0 }

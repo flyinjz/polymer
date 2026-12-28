@@ -3,7 +3,7 @@
 Read `AGENTS.md` first. This file says where work stands and what is next; history is in
 `git log`, reasons in `DECISIONS.md`, how things work in `ARCHITECTURE.md`. Keep it under 150 lines.
 
-## State (2026-12-27)
+## State (2026-12-28)
 
 - The engine (`polymer/`) and i2s (`i2s/`) build and run on Windows and macOS from the same source.
   i2s is one target, `I2S`, that imports only `Polymer`. Every phase 1 wave of the port is done;
@@ -13,6 +13,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
 - Not compiled since the changes of 2026-12-16 and later: the Mac backends. Never compiled: the Linux
   backend (`PolymerPlatformLinux/Linux.swift`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
+- 2026-12-28: five new looks, a tabbed Customize panel, softer Settings; see `DECISIONS.md`.
 
 ## Layout and commands
 
@@ -80,7 +81,9 @@ For the next Mac session, in order:
   backdrop crossfade. A screen-by-screen pixel comparison with `meimei`'s references is not done.
 - Text: wrapped `text.coretext` cases are judged against single-line ones (owner to decide); CFF2
   variable charstrings, bitmap emoji and COLR v1 are missing; no default font is bundled.
-- Shortcut labels on Windows read "Cmd" though Ctrl is the key (owner to decide).
+- Shortcut labels on Windows and Linux now name Ctrl, Alt and Shift; the owner has not confirmed this yet.
+- All looks are dark; a light look needs its own pass over views that assume light text on dark.
+- `app.purity` fails on one line: `i2s/Package.swift` sets the 8 MB Windows stack with `.when(platforms:)`. A CRLF bug in the check used to hide it. Either the rule allows linker settings or the stack size moves into the engine; not decided.
 
 ## Invariants
 

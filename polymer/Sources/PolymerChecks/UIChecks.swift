@@ -1135,6 +1135,15 @@ struct ChangeScreen: View {
         for y in 20..<40 { for x in 0..<20 where done[x, y].r > 128 && done[x, y].b < 64 { reds += 1 } }
         c.expect(reds > 0, "text settles on red")
 
+        // A rounded border: an empty corner and centre, a line along each edge.
+        let ring = ViewTree(Color.clear.frame(width: 40, height: 40).border(.white, cornerRadius: 12))
+        let ringImage = ring.render(background: .black)
+        c.expectEqual(ringImage[0, 0].r, 0, "rounded border: corner is empty")
+        c.expectEqual(ringImage[20, 20].r, 0, "rounded border: centre is empty")
+        for (x, y) in [(20, 0), (0, 20), (39, 20), (20, 39)] {
+            c.expect(ringImage[x, y].r > 240, "rounded border: line at \(x), \(y), got \(ringImage[x, y].r)")
+        }
+
         // Inertial scroll fling via ScrollPhysics.
         let list = ViewTree(try sampleList(root: c.root))
         list.update()

@@ -36,14 +36,15 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// One line under the page title.
     var subtitle: String {
         switch self {
-        case .layout: "Density, rail width, and cover size"
-        case .panels: "Show, size, and tune each piece of chrome individually"
-        case .table: "Columns, grouping, and row styling"
-        case .equalizer: "Parametric EQ and signal path"
-        case .behavior: "Click, crossfade, fetch, and memory"
-        case .sources: "Soulseek network"
+        case .layout: "How closely the library is packed, and how large covers are."
+        case .panels: "Choose what the main window shows, and adjust each part."
+        case .table: "Columns, grouping and row style in the track list."
+        case .equalizer: "Where your music goes on its way to the speakers."
+        case .behavior: "What clicks do, and what i2s remembers between launches."
+        case .sources: "Where music comes from besides your own folders."
         }
     }
 }
@@ -75,12 +76,19 @@ struct SettingsView: View {
                 .frostedPane(skin, tint: 0.08)
                 .element(.settingsNav)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(ui.settingsSection.label).styledFont(SettingsType.font(20, bold: true)).foregroundStyle(skin.textPrimary)
+                        Text(ui.settingsSection.subtitle).styledFont(SettingsType.font(12)).foregroundStyle(skin.textSecondary)
+                    }
                     page(ui.settingsSection)
                 }
-                .padding(20)
+                .padding(24)
+                // Rows stay short enough to follow from the label to its control.
+                .frame(maxWidth: 720, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .id(ui.settingsSection.rawValue)
             .clipped()
             .frostedPane(skin, tint: 0.14)
             .element(.settingsPage)
@@ -157,11 +165,12 @@ enum TitleBand {
 }
 
 extension View {
-    /// A pane of a glass window: black at `tint`, a white hairline, the corner ticks (meimei `frostedPane`).
+    /// A pane of a secondary window, made like the main window's: dark at `tint` in a glass look,
+    /// the surface colour in a solid one, nothing in a bare one; the look's line and corners.
     func frostedPane(_ skin: Skin, tint: Double = 0.26) -> some View {
-        background(Color(white: 0, opacity: tint))
-            .border(Color(white: 1, opacity: 0.11), width: 1)
-            .fuiCorners(skin)
+        let bare = skin.pane == .bare
+        return box(bare ? .clear : skin.pane == .solid ? skin.bgPanel : Color(white: 0, opacity: tint),
+                   line: bare || skin.borderWidth == 0 ? nil : skin.hairline, radius: skin.radius)
     }
 }
 
@@ -197,16 +206,16 @@ private struct LayoutPage: View {
 
     var body: some View {
         let r = SettingsRows(settings: settings), d = settings.data
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 22) {
             SettingsCard(title: "Density") {
-                r.segments("density", \.density, \.label)
+                r.segments("density", \.density, \.label).padding(EdgeInsets(top: 6, leading: 0, bottom: 8, trailing: 0))
+                DensityPreview(density: d.density).padding(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
             }
-            SettingsCard(title: "Preview") { DensityPreview(density: d.density) }
-            SettingsCard(title: "Album & Artist Grids") {
+            SettingsCard(title: "Album and artist grids") {
                 r.slider("Cover size", \.albumGridTileSize, 110...240, pt)
             }
-            SettingsCard(title: "Library Header") {
-                r.toggle("Filter field", "Narrows the list as you type. ⌘F focuses it, Esc clears it.", \.showSearchField)
+            SettingsCard(title: "Library header") {
+                r.toggle("Filter field", KeyShortcut.label("Narrows the list as you type. ⌘F focuses it, Esc clears it."), \.showSearchField)
                 SettingsRowDivider()
                 r.slider("Filter width", \.searchFieldWidth, 140...320, pt)
                     .opacity(d.showSearchField ? 1 : 0.4)
@@ -239,10 +248,10 @@ private struct PanelsPage: View {
 
     var body: some View {
         let d = settings.data, lyricsShown = !customize.layout.hidden.contains(.lyrics), selected = ui.settingsPanel
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
             PanelLayoutDiagram(settings: d, lyricsShown: lyricsShown, highlighted: selected)
                 .frame(maxWidth: .infinity)
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: 18) {
                 VStack(spacing: 2) {
                     ForEach(PanelKind.allCases) { panel in
                         let on = PanelsState.isEnabled(panel, d, lyricsShown: lyricsShown)
@@ -267,11 +276,11 @@ private struct PanelsPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 r.toggle("Show this panel", nil, \.showSidebar)
                 SettingsRowDivider()
-                r.segments("sidebar-width-mode", \.sidebarWidthMode, \.label)
+                SettingsSegmentRow(title: "Width", segments: r.segments("sidebar-width-mode", \.sidebarWidthMode, \.label))
                 if d.sidebarWidthMode == .proportional {
                     r.slider("Proportion of window", \.sidebarProportionalPercent, 0.16...0.4) { "\(Int($0 * 100))%" }
                 } else {
-                    r.slider("Fixed width", \.sidebarFixedWidth, 220...480) { "\(Int($0))px" }
+                    r.slider("Fixed width", \.sidebarFixedWidth, 220...480) { "\(Int($0)) pt" }
                 }
                 SettingsRowDivider()
                 r.toggle("Format and quality strip", nil, \.showFormatStrip)
@@ -301,7 +310,7 @@ private struct PanelsPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 r.toggle("Show this panel", nil, \.showSpectrum)
                 SettingsRowDivider()
-                r.segments("spectrum-style", \.spectrumStyle, \.label)
+                SettingsSegmentRow(title: "Style", segments: r.segments("spectrum-style", \.spectrumStyle, \.label))
                 SettingsSliderRow(title: "Bands", value: Binding(get: { Double(settings.data.spectrumBandCount) },
                                                                  set: { settings.data.spectrumBandCount = Int($0.rounded()) }),
                                   range: 8...64, reset: { settings.reset(\.spectrumBandCount) }) { "\(Int($0))" }
@@ -312,11 +321,8 @@ private struct PanelsPage: View {
             }
         case .transportButtons:
             VStack(alignment: .leading, spacing: 2) {
-                SettingsLabel(text: "Position").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                r.segments("player-bar-position", \.playerBarPosition, \.label)
-                SettingsRowDivider()
-                SettingsLabel(text: "Style").padding(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                r.segments("player-bar-style", \.playerBarStyle, \.label)
+                SettingsSegmentRow(title: "Position", segments: r.segments("player-bar-position", \.playerBarPosition, \.label))
+                SettingsSegmentRow(title: "Style", segments: r.segments("player-bar-style", \.playerBarStyle, \.label))
                 SettingsRowDivider()
                 r.toggle("Shuffle and repeat", nil, \.showShuffleRepeat)
                 r.toggle("Lyrics button", nil, \.showLyricsButton)
@@ -343,22 +349,19 @@ private struct TablePage: View {
 
     var body: some View {
         let r = SettingsRows(settings: settings), d = settings.data
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsCard(title: "Preview") { TableColumnsPreview(settings: d) }
+        VStack(alignment: .leading, spacing: 22) {
+            TableColumnsPreview(settings: d)
             SettingsCard(title: "Grouping") {
-                r.segments("group-by", \.groupBy, \.label)
+                r.segments("group-by", \.groupBy, \.label).padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             }
-            SettingsCard(title: "Visible Columns") {
-                let cols = TrackColumnKind.allCases
-                ForEach(0..<cols.count) { index in
-                    let column = cols[index]
-                    if index > 0 { SettingsRowDivider() }
-                    SettingsToggleRow(title: column.label,
-                                      isOn: Binding(get: { settings.data.visibleColumns.contains(column) }, set: { _ in settings.toggleColumn(column) }),
-                                      id: "column-\(column.rawValue)", reset: { settings.reset(\.visibleColumns) })
+            SettingsCard(title: "Visible columns") {
+                let cols = TrackColumnKind.allCases, half = (cols.count + 1) / 2
+                HStack(alignment: .top, spacing: 32) {
+                    VStack(spacing: 0) { ForEach(0..<half) { columnRow(cols[$0]) } }
+                    VStack(spacing: 0) { ForEach(half..<cols.count) { columnRow(cols[$0]) } }
                 }
             }
-            SettingsCard(title: "Row Style") {
+            SettingsCard(title: "Row style") {
                 r.toggle("Show vertical grid lines", nil, \.tableShowGridLines)
                 SettingsRowDivider()
                 r.toggle("Alternating row colors", nil, \.tableAlternatingRows)
@@ -366,6 +369,12 @@ private struct TablePage: View {
                 r.toggle("Hi-Res badge", "Icons in the Format column for lossless and hi-res files.", \.showHiResBadge)
             }
         }
+    }
+
+    private func columnRow(_ column: TrackColumnKind) -> some View {
+        SettingsToggleRow(title: column.label,
+                          isOn: Binding(get: { settings.data.visibleColumns.contains(column) }, set: { _ in settings.toggleColumn(column) }),
+                          id: "column-\(column.rawValue)", reset: { settings.reset(\.visibleColumns) })
     }
 }
 
@@ -379,30 +388,27 @@ private struct EqualizerPage: View {
 
     var body: some View {
         let s = equalizer?.settings ?? EqualizerSettings(), track = player?.current
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsCard(title: "Signal Path") {
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsCard(title: "Signal path") {
                 SignalPathView(equalizerEnabled: s.enabled, preamp: s.preampGain, volume: player?.volume ?? 1,
                                sampleRate: track?.sampleRate, bitDepth: track?.bitDepth, fileFormat: track?.format,
                                isPlaying: player?.isPlaying ?? false)
-            }
-            SettingsCard {
-                SettingsToggleRow(title: "Enable Equalizer", subtitle: "Bypassed entirely when off: zero effect on sound.",
-                                  isOn: Binding(get: { equalizer?.enabled ?? false }, set: { equalizer?.setEnabled($0) }),
-                                  reset: { equalizer?.setEnabled(false) })
+                    .padding(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             }
             SettingsCard(title: "\(equalizer?.activeName ?? "Flat") · \(Equalizer.bandCount) bands") {
+                SettingsToggleRow(title: "Enable equalizer", subtitle: "Bypassed entirely when off: zero effect on sound.",
+                                  isOn: Binding(get: { equalizer?.enabled ?? false }, set: { equalizer?.setEnabled($0) }),
+                                  reset: { equalizer?.setEnabled(false) })
                 EQCurvePreview(settings: s, height: 96)
                 HStack {
                     Spacer(minLength: 12)
                     PillButton(title: "Open Equalizer", prominent: true) { openWindow(id: AppWindows.equalizer) }
                 }
-                .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+                .padding(EdgeInsets(top: 10, leading: 0, bottom: 6, trailing: 0))
             }
         }
     }
 }
-
-// MARK: - Appearance page
 
 // MARK: - Behavior page
 
@@ -412,11 +418,11 @@ private struct BehaviorPage: View {
 
     var body: some View {
         let r = SettingsRows(settings: settings)
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 22) {
             SettingsCard(title: "Playback") {
                 r.toggle("Play on single click", nil, \.playOnSingleClick)
                 SettingsRowDivider()
-                r.slider("Crossfade", \.crossfadeSeconds, 0...8) { $0 < 0.1 ? "Off (gapless)" : Format.decimal($0, places: 1) + " s" }
+                r.slider("Crossfade", \.crossfadeSeconds, 0...8) { $0 < 0.1 ? "Off" : Format.decimal($0, places: 1) + " s" }
             }
             SettingsCard(title: "Library") {
                 r.toggle("Confirm before removing tracks from library", nil, \.confirmBeforeRemovingFromLibrary)
@@ -441,7 +447,7 @@ struct SourcesSettingsPage: View {
 
     var body: some View {
         let enabled = store?.settings.enabled == true
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 22) {
             if !enabled { offNotice }
             SettingsCard(title: "Soulseek") {
                 SettingsToggleRow(title: "Soulseek", subtitle: nil,
@@ -490,9 +496,8 @@ struct SourcesSettingsPage: View {
             PillButton(title: "Enable Soulseek", prominent: true) { enable() }
         }
         .padding(14)
-        .background(prompted ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.03))
-        .border(prompted ? skin.accent.opacity(0.6) : skin.textPrimary.opacity(0.12), width: 1)
-        .fuiCorners(skin)
+        .box(prompted ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.045), line: prompted ? skin.accent.opacity(0.6) : nil,
+             radius: min(14, skin.radius))
         .accessibilityIdentifier("settings-soulseek-notice")
     }
 }

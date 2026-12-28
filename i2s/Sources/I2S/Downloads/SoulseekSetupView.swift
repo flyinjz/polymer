@@ -304,8 +304,7 @@ struct SoulseekSetupView: View {
                 Spacer()
             }
             .padding(12)
-            .background(selected ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.03))
-            .border(selected ? skin.accent.opacity(0.7) : skin.textPrimary.opacity(0.12), width: 1)
+            .box(selected ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.03), line: selected ? skin.accent.opacity(0.7) : skin.textPrimary.opacity(0.12))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -356,7 +355,7 @@ private struct StepRow: View {
                 }
             }
             .padding(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
-            .background(current ? skin.selection.opacity(0.55) : hovering && enabled ? skin.hover : Color.clear)
+            .box(current ? skin.selection.opacity(0.55) : hovering && enabled ? skin.hover : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

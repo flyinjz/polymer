@@ -188,6 +188,11 @@ public let appAndDesignChecks: [Check] = [
         }
         c.expectEqual(cmdK.displayString, "Cmd+K", "shortcut display string")
         c.expectEqual(ctrlS.displayString, "Ctrl+S", "ctrl shortcut display string")
+        c.expectEqual(cmdK.label(on: .windows), "Ctrl+K", "shortcut label on Windows")
+        c.expectEqual(cmdK.label(on: .macOS), "Cmd+K", "shortcut label on the Mac")
+        c.expectEqual(KeyShortcut.label("Redo (⇧⌘Z)", on: .windows), "Redo (Ctrl+Shift+Z)", "symbols on Windows")
+        c.expectEqual(KeyShortcut.label("⇧/⌘ click, ⌘→", on: .linux), "Shift/Ctrl click, Ctrl+→", "symbols in prose on Linux")
+        c.expectEqual(KeyShortcut.label("Redo (⇧⌘Z)", on: .macOS), "Redo (⇧⌘Z)", "symbols on the Mac")
 
         registry.register([
             Command(
@@ -542,7 +547,8 @@ public let appAndDesignChecks: [Check] = [
         c.expectEqual(beforeTargetPoint, afterTargetPoint, "focusRing does not shift layout")
 
         // PolymerContextMenu wired to CommandRegistry.
-        c.expect(dump.contains("\"Search\"") && dump.contains("\"Cmd+K\""), "context menu shows title and shortcut")
+        let searchKeys = [.windows, .linux].contains(Platform.operatingSystem) ? "Ctrl+K" : "Cmd+K"
+        c.expect(dump.contains("\"Search\"") && dump.contains("\"\(searchKeys)\""), "context menu shows title and shortcut")
         c.expect(tree.click(text: "Search"), "clicking enabled context menu item executes command")
         c.expectEqual(probe.searches, 1, "context menu command ran")
         c.expectEqual(probe.dismissed, 1, "context menu invoked onDismiss")

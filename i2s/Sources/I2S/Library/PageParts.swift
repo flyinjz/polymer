@@ -44,7 +44,6 @@ extension CustomizeStore {
             guard let first = sections(page).first ?? page.sections.first else { return }
             isCustomizing = true
             engine.select(first.rawValue)
-            tab = .element
         }
     }
 }

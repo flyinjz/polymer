@@ -39,11 +39,9 @@ struct SearchResults: View {
 extension InspectorTab {
     var title: String {
         switch self {
+        case .looks: "Looks"
         case .style: "Style"
-        case .elements: "Elements"
-        case .theme: "Theme"
-        case .window: "Window"
-        case .files: "Files"
+        case .layout: "Layout"
         }
     }
 }
@@ -86,13 +84,10 @@ struct GlassPopover<Content: View>: View {
 
     var body: some View {
         content()
-            .background(ZStack {
-                BackdropBlur(radius: theme.glass.blurRadius)
-                theme.glass.tint
-            })
-            .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: 1)
+            .background(FloatingGlass(radius: theme.radii.medium))
+            .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: max(1, theme.radii.medium))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
-            .border(Color(white: 1, opacity: 0.16), width: 1)
+            .border(Color(white: 1, opacity: 0.16), width: 1, cornerRadius: theme.radii.medium)
             .shadow(color: Color(white: 0, opacity: 0.5), radius: 16, y: 8)
             .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
             .opacity(shown ? 1 : 0)

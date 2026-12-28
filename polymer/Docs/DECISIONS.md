@@ -509,3 +509,30 @@ Every change keeps the output bit-identical: the headless i2s screens were compa
   the CMYK file, which really is a different picture), and 4:1:1, which WIC upsamples by
   repetition and we interpolate, is guarded by the pinned hash. The decode and resize hashes were still the placeholder 0 and are now filled
   in; the decoder and resizer are unchanged.
+
+## 2026-12-28: New looks, a tabbed Customize panel, softer Settings (owner's request)
+
+The owner asked for professional, luxury looks that differ drastically from each other, a cleaner
+Customize menu and a softer Settings. Five looks join the gallery, each a full set of fields so it
+stands alone and every dial still works on top of it; one undo restores all of it:
+
+- **Tonal**: solid tonal panes, radius 16, the accent from the cover, Inter.
+- **Plain Text**: no panes at all, Commit Mono, green on black.
+- **Pebble**: glass with radius 20 and wide gaps, Geist.
+- **Noir**: warm black, champagne hairlines, no gaps, Space Grotesk.
+- **Bordeaux**: wine and rose, radius 8, Geist.
+
+Rounded corners, coloured panes and proportional faces depart from "brutalist grid, mono fonts" on
+purpose. The default look keeps its square corners and mono face, and gradients, glow and ALL CAPS
+stay out of every look. A look chooses its pane style (`glass`, `solid`, `bare`) and corner radius;
+views draw through `.box`, `.ring` and `.coverRing`, so none of them knows which look is on. All
+looks are dark: views still assume light text on dark, so a light look is its own piece of work.
+
+Customize has three tabs instead of one long column: **Looks** (the gallery), **Style** (colour,
+type, density, surface, corners) and **Layout**. Settings drops the boxed rows for borderless cards,
+36 pt rows, a title and one line of context per page, and a 720 pt width cap.
+
+Shortcuts are written the way the keyboard in front of the user has them (`KeyShortcut.label`):
+"Ctrl+Shift+D" on Windows and Linux, symbols on the Mac. The symbols were also missing from some
+icon sets, which drew an empty box. The handoff had left this wording to the owner; it was taken as
+part of the usability request and is easy to undo.

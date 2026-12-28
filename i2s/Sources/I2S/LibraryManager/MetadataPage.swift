@@ -129,7 +129,7 @@ private struct AlbumsMode: View {
                     }
                 }
                 .clipped()
-                .border(skin.textPrimary.opacity(0.12), width: 1)
+                .ring(skin.textPrimary.opacity(0.12), width: 1)
             }
             .frame(width: 230)
             Group {
@@ -210,7 +210,7 @@ private struct AlbumListRow: View {
                 Spacer(minLength: 0)
             }
             .padding(6)
-            .background(selected ? skin.selection.opacity(0.6) : hovering ? skin.hover : Color.clear)
+            .box(selected ? skin.selection.opacity(0.6) : hovering ? skin.hover : Color.clear)
             .contentShape(Rectangle())
         }
         .onHover { hovering = $0 }
@@ -283,7 +283,7 @@ private struct AlbumEditor: View {
             }
             .frame(width: 168, height: 168)
             .clipped()
-            .border(newCover != nil ? skin.accent : skin.textPrimary.opacity(0.14), width: 1)
+            .coverRing(newCover != nil ? skin.accent : skin.textPrimary.opacity(0.14), size: 168)
             .help("Drop an image to replace the cover")
             ManagerNote(text: coverCaption, accent: newCover != nil || removeCover)
             ManagerSegmentBar(items: [
@@ -407,8 +407,7 @@ private struct AlbumEditor: View {
             Spacer(minLength: 0)
         }
         .frame(height: 32)
-        .background(skin.textPrimary.opacity(0.03))
-        .border(skin.textPrimary.opacity(0.12), width: 1)
+        .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.12))
     }
 
     /// Online lookups on their own bar (meimei's narrow layout); phase 2, so disabled.
@@ -421,8 +420,7 @@ private struct AlbumEditor: View {
             Spacer(minLength: 0)
         }
         .frame(height: 32)
-        .background(skin.textPrimary.opacity(0.03))
-        .border(skin.textPrimary.opacity(0.12), width: 1)
+        .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.12))
     }
 
     // MARK: Tracks
@@ -443,7 +441,7 @@ private struct AlbumEditor: View {
                 TrackEditRow(track: $draft[i], changed: i < original.count && draft[i] != original[i], striped: i % 2 == 1)
             }
         }
-        .border(skin.textPrimary.opacity(0.12), width: 1)
+        .ring(skin.textPrimary.opacity(0.12), width: 1)
     }
 
     // MARK: Save bar
@@ -467,8 +465,7 @@ private struct AlbumEditor: View {
         }
         .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
         .frame(height: 48)
-        .background(skin.bgVoid.opacity(0.92))
-        .border(skin.textPrimary.opacity(0.12), width: 1)
+        .box(skin.bgVoid.opacity(0.92), line: skin.textPrimary.opacity(0.12))
         .polymerContextMenu { [.action("Revert", enabled: changeCount > 0) { load() },
                                .action("Save", enabled: changeCount > 0 && !saver.isSaving) { save() }] }
     }
@@ -578,7 +575,7 @@ private struct ArtistNamesMode: View {
                         SettingsRowDivider()
                     }
                 }
-                .border(skin.textPrimary.opacity(0.12), width: 1)
+                .ring(skin.textPrimary.opacity(0.12), width: 1)
             }
         }
         .onChange(of: manager.library.tracksRevision, initial: true) { _, _ in
@@ -681,7 +678,7 @@ private struct CleanupMode: View {
                         }
                     }
                     .clipped()
-                    .border(skin.textPrimary.opacity(0.12), width: 1)
+                    .ring(skin.textPrimary.opacity(0.12), width: 1)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -695,7 +692,7 @@ private struct CleanupMode: View {
         } label: {
             HStack(alignment: .top, spacing: 8) {
                 (on ? skin.accent : Color.clear).frame(width: 10, height: 10)
-                    .border(skin.textPrimary.opacity(0.4), width: 1)
+                    .ring(skin.textPrimary.opacity(0.4), width: 1)
                     .padding(EdgeInsets(top: 2, leading: 0, bottom: 0, trailing: 0))
                 VStack(alignment: .leading, spacing: 2) {
                     diff(change.track.title, change.updated.title)

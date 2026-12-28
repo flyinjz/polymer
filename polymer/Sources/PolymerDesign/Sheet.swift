@@ -105,8 +105,8 @@ private struct SheetPanel<Content: View>: View {
             }
         }
         .frame(width: width * scale)
-        .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: 0))
-        .border(theme.colors.border, width: theme.borders.borderWidth)
+        .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: theme.radii.medium))
+        .border(theme.colors.border, width: theme.borders.borderWidth, cornerRadius: theme.radii.medium)
         .focusable()
         .focused($focused)
         .onChange(of: true, initial: true) { _, _ in focused = true }

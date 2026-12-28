@@ -1,7 +1,8 @@
 import Polymer
 
 /// A Nerd Symbols glyph as a borderless button, in the secondary text colour unless `color` says
-/// otherwise, with a tooltip naming what it does (`Glyph.help`). Compared without its action
+/// otherwise. Under the pointer a soft fill shows how far it can be clicked and a tooltip names
+/// what it does (`Glyph.help`). Compared without its action
 /// (each button's action is fixed), so a bar re-evaluated around it leaves it alone.
 struct IconButton: View, Equatable {
     let glyph: String
@@ -11,6 +12,7 @@ struct IconButton: View, Equatable {
     let action: @MainActor () -> Void
     @Environment(\.theme) private var theme
     @Environment(\.controlTint) private var tint
+    @State private var hovering = false
 
     nonisolated static func == (a: IconButton, b: IconButton) -> Bool {
         a.glyph == b.glyph && a.font == b.font && a.width == b.width && a.color == b.color
@@ -20,7 +22,10 @@ struct IconButton: View, Equatable {
         Button(action: action) {
             Text(glyph).font(font).foregroundStyle(color ?? tint ?? theme.colors.textSecondary)
                 .frame(width: width, height: 28)
+                .box(theme.colors.textPrimary.opacity(hovering ? 0.08 : 0))
+                .animation(.easeOut(duration: 0.12), value: hovering)
         }
+        .onHover { hovering = $0 }
         .help(Glyph.help(glyph))
     }
 }
@@ -82,4 +87,45 @@ struct HelpMark: View {
             .contentShape(Rectangle())
             .help(text)
     }
+}
+
+/// A control's box: a fill and an optional line, its corners following the theme (square in a square
+/// look, the panes' small radius in a round one). `radius` overrides it for a box that is not a control.
+struct ControlBox<Content: View>: View {
+    let content: Content
+    let fill: Color?, line: Color?, width: Double, radius: Double?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let r = radius ?? theme.radii.small
+        content
+            .background(Group {
+                if let fill {
+                    if r > 0 { RoundedRectangle(cornerRadius: r).foregroundStyle(fill) } else { fill }
+                }
+            })
+            .border(line ?? .clear, width: line == nil ? 0 : width, cornerRadius: r)
+    }
+}
+
+extension View {
+    func box(_ fill: Color, line: Color? = nil, width: Double = 1, radius: Double? = nil) -> some View {
+        ControlBox(content: self, fill: fill, line: line, width: width, radius: radius)
+    }
+
+    /// Only the line, its corners following the theme.
+    func ring(_ line: Color, width: Double = 1, radius: Double? = nil) -> some View {
+        ControlBox(content: self, fill: nil, line: line, width: width, radius: radius)
+    }
+}
+
+private struct CoverRing<Content: View>: View {
+    let content: Content, line: Color, size: Double
+    @Environment(\.theme) private var theme
+    var body: some View { content.border(line, cornerRadius: theme.coverCorner(size)) }
+}
+
+extension View {
+    /// The line around a cover drawn at `size`, following the cover's corners.
+    func coverRing(_ line: Color, size: Double) -> some View { CoverRing(content: self, line: line, size: size) }
 }

@@ -165,7 +165,7 @@ private struct StatusBlock: View {
             }
         }
         .padding(8)
-        .border(skin.textPrimary.opacity(0.12), width: 1)
+        .ring(skin.textPrimary.opacity(0.12), width: 1)
         .polymerContextMenu { [.action("Scan", enabled: !folders.isScanning) { folders.scan() },
                                .action("Refresh Metadata", enabled: !busy) { refreshAll() }] }
     }
@@ -324,7 +324,7 @@ private struct FoldersPage: View {
                 }
             }
             .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-            .border(skin.textPrimary.opacity(0.12), width: 1)
+            .ring(skin.textPrimary.opacity(0.12), width: 1)
             let suggestions = folders.suggestedFolders()
             if !suggestions.isEmpty {
                 let outside = folders.library.tracks.filter { t in !folders.folders.contains { $0.contains(t.path) } }.count
@@ -443,7 +443,7 @@ private struct MissingPage: View {
                     SettingsRowDivider()
                 }
             }
-            .border(skin.textPrimary.opacity(0.12), width: 1)
+            .ring(skin.textPrimary.opacity(0.12), width: 1)
         }
         if let scan = folders.library.lastScan, !scan.unreadable.isEmpty || !scan.skipped.isEmpty {
             SettingsCard(title: "Unreadable") {

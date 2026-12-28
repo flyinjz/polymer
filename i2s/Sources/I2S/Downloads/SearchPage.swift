@@ -331,8 +331,7 @@ struct SearchPage: View {
         }
         .padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 8))
         .frame(height: 40)
-        .background(skin.textPrimary.opacity(focused ? 0.07 : 0.045))
-        .border(focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.14), width: 1)
+        .box(skin.textPrimary.opacity(focused ? 0.07 : 0.045), line: focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.14))
         .fuiCorners(skin)
         .polymerContextMenu {
             [.action("Search", enabled: !blank) { run() },
@@ -363,8 +362,7 @@ struct SearchPage: View {
             }
             .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
             .frame(width: 380, alignment: .leading)
-            .background(Color(white: 0, opacity: 0.78))
-            .border(Color(white: 1, opacity: 0.14), width: 1)
+            .box(Color(white: 0, opacity: 0.78), line: Color(white: 1, opacity: 0.14))
             .padding(EdgeInsets(top: 0, leading: 30, bottom: 0, trailing: 0))
             .zIndex(2)
             .accessibilityIdentifier("dl-search-suggestions")
@@ -372,7 +370,7 @@ struct SearchPage: View {
     }
 
     private func hint(_ key: String, _ text: String) -> some View {
-        (Text(key).foregroundStyle(skin.textSecondary) + Text(" " + text).foregroundStyle(skin.textTertiary))
+        (Text(KeyShortcut.label(key)).foregroundStyle(skin.textSecondary) + Text(" " + text).foregroundStyle(skin.textTertiary))
             .font(TypeScale.caption)
     }
 
@@ -407,7 +405,7 @@ struct SearchPage: View {
                     .foregroundStyle(selected ? skin.textPrimary : skin.textSecondary)
                     .padding(horizontal: 9)
                     .frame(height: 24)
-                    .background(selected ? skin.textPrimary.opacity(0.1) : Color.clear)
+                    .box(selected ? skin.textPrimary.opacity(0.1) : Color.clear)
                     .contentShape(Rectangle())
                     .onTapGesture { select(s.id) }
                     .accessibilityIdentifier("dl-search-tab-\(s.query)")
@@ -538,7 +536,7 @@ private struct SuggestionRow: View {
             }
             .padding(horizontal: 10)
             .frame(height: 26)
-            .background(selected ? skin.textPrimary.opacity(0.1) : hovering ? skin.textPrimary.opacity(0.05) : Color.clear)
+            .box(selected ? skin.textPrimary.opacity(0.1) : hovering ? skin.textPrimary.opacity(0.05) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -682,8 +680,7 @@ private struct SearchKey: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(skin.textPrimary.opacity(0.035))
-        .border(skin.textPrimary.opacity(0.14), width: 1)
+        .box(skin.textPrimary.opacity(0.035), line: skin.textPrimary.opacity(0.14))
         .fuiCorners(skin)
         .accessibilityIdentifier("dl-search-key")
     }
@@ -847,7 +844,7 @@ private struct SearchKey: View {
     }
 
     private func hint(_ key: String, _ text: String) -> some View {
-        (Text(key).foregroundStyle(skin.textSecondary) + Text(" " + text).foregroundStyle(skin.textTertiary))
+        (Text(KeyShortcut.label(key)).foregroundStyle(skin.textSecondary) + Text(" " + text).foregroundStyle(skin.textTertiary))
             .font(TypeScale.caption)
             .lineLimit(1)
     }
@@ -876,7 +873,7 @@ private struct KeyRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-        .background(hovering && !entry.insert.isEmpty ? skin.textPrimary.opacity(0.05) : Color.clear)
+        .box(hovering && !entry.insert.isEmpty ? skin.textPrimary.opacity(0.05) : Color.clear)
         .padding(EdgeInsets(top: 0, leading: -8, bottom: 0, trailing: 0))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -902,7 +899,7 @@ private struct ExampleRow: View {
                 Text("use").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary).opacity(hovering ? 1 : 0)
             }
             .padding(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-            .background(hovering ? skin.textPrimary.opacity(0.05) : Color.clear)
+            .box(hovering ? skin.textPrimary.opacity(0.05) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1012,8 +1009,7 @@ struct ResultGroupRow: View, Equatable {
                 .padding(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
             }
         }
-        .background(skin.textPrimary.opacity(expanded ? 0.045 : hovering ? 0.035 : 0.02))
-        .border(skin.textPrimary.opacity(expanded ? 0.14 : 0.07), width: 1)
+        .box(skin.textPrimary.opacity(expanded ? 0.045 : hovering ? 0.035 : 0.02), line: skin.textPrimary.opacity(expanded ? 0.14 : 0.07))
         .onHover { hovering = $0 }
         .accessibilityIdentifier("dl-result-" + group.id)
     }

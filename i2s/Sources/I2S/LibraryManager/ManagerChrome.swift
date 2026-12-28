@@ -74,7 +74,7 @@ struct ManagerSegmentBar: View {
             }
         }
         .frame(height: 28)
-        .border(skin.textPrimary.opacity(0.14), width: 1)
+        .ring(skin.textPrimary.opacity(0.14), width: 1)
     }
 }
 
@@ -105,8 +105,7 @@ struct ManagerField: View {
                 }
             }
             .frame(height: 30)
-            .background(skin.textPrimary.opacity(0.045))
-            .border(skin.textPrimary.opacity(0.12), width: 1)
+            .box(skin.textPrimary.opacity(0.045), line: skin.textPrimary.opacity(0.12))
         }
         .polymerContextMenu { [.action("Clear", enabled: !text.isEmpty) { text = "" }] }
     }
@@ -128,7 +127,7 @@ struct ManagerToolbarAction: View {
                 .foregroundStyle(hovering && enabled ? skin.textPrimary : skin.textSecondary)
                 .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                 .frame(maxHeight: .infinity)
-                .background(hovering && enabled ? skin.textPrimary.opacity(0.06) : Color.clear)
+                .box(hovering && enabled ? skin.textPrimary.opacity(0.06) : Color.clear)
                 .contentShape(Rectangle())
         }
         .opacity(enabled ? 1 : 0.35)
@@ -156,7 +155,7 @@ struct ManagerToolbarMenu: View {
         .foregroundStyle(hovering ? skin.textPrimary : skin.textSecondary)
         .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
         .frame(maxHeight: .infinity)
-        .background(hovering ? skin.textPrimary.opacity(0.06) : Color.clear)
+        .box(hovering ? skin.textPrimary.opacity(0.06) : Color.clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .popupMenu { PolymerMenuPanel(entries, width: 260) }
@@ -242,7 +241,7 @@ struct ManagerStatTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .border(skin.textPrimary.opacity(0.12), width: 1)
+        .ring(skin.textPrimary.opacity(0.12), width: 1)
         .accessibilityIdentifier("library-stat-" + settingsSlug(label))
         .polymerContextMenu { [.action("Copy “\(value) \(label)”") { Platform.clipboard.setString("\(value) \(label)") }] }
     }

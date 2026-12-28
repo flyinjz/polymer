@@ -29,8 +29,7 @@ struct InspectorUI: Equatable {
             }
         }
         .padding(1)
-        .background(theme.colors.textPrimary.opacity(0.04))
-        .border(theme.colors.textPrimary.opacity(0.1))
+        .box(theme.colors.textPrimary.opacity(0.04), line: theme.colors.textPrimary.opacity(0.1))
     }
 
     /// A slider and its value, to sit beside a label.
@@ -72,8 +71,7 @@ struct InspectorUI: Equatable {
                 .frame(maxWidth: stretch ? .infinity : nil)
                 .foregroundStyle(prominent ? theme.colors.accentText : enabled ? theme.colors.textPrimary : theme.colors.textMuted)
                 .padding(horizontal: 10).frame(height: Self.controlHeight)
-                .background(prominent ? theme.colors.accent : theme.colors.textPrimary.opacity(enabled ? 0.06 : 0.02))
-                .border(prominent ? theme.colors.accent : theme.colors.textPrimary.opacity(enabled ? 0.14 : 0.06))
+                .box(prominent ? theme.colors.accent : theme.colors.textPrimary.opacity(enabled ? 0.06 : 0.02), line: prominent ? theme.colors.accent : theme.colors.textPrimary.opacity(enabled ? 0.14 : 0.06))
         }
         .disabled(!enabled)
         .accessibilityIdentifier("button-\(title)")
@@ -83,7 +81,7 @@ struct InspectorUI: Equatable {
     func square(_ glyph: String, enabled: Bool, _ action: @escaping @MainActor () -> Void) -> some View {
         Button(action: action) {
             Text(glyph).font(fonts.iconSmall).foregroundStyle(enabled ? theme.colors.textPrimary : theme.colors.textMuted)
-                .frame(width: 22, height: 22).border(Color(hex: 0x444444))
+                .frame(width: 22, height: 22).ring(Color(hex: 0x444444))
         }
         .disabled(!enabled)
     }
@@ -98,8 +96,7 @@ struct InspectorUI: Equatable {
         }
         .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 4))
         .frame(height: Self.controlHeight)
-        .background(theme.colors.textPrimary.opacity(0.04))
-        .border(theme.colors.textPrimary.opacity(0.1))
+        .box(theme.colors.textPrimary.opacity(0.04), line: theme.colors.textPrimary.opacity(0.1))
         .contentShape(Rectangle())
         .popupMenu { PolymerMenuPanel(entries, width: Self.width) }
         .environment(\.drawsMenuSurface, false)
@@ -136,8 +133,7 @@ struct ColorField: View {
         }
         .padding(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 4))
         .frame(height: InspectorUI.controlHeight)
-        .background(c.textPrimary.opacity(0.04))
-        .border(c.textPrimary.opacity(0.1))
+        .box(c.textPrimary.opacity(0.04), line: c.textPrimary.opacity(0.1))
         .contentShape(Rectangle())
         .studioPopover {
             PopoverColumn(ui: ui, width: 244) {
@@ -156,7 +152,7 @@ struct ColorField: View {
                     HStack(spacing: 4) {
                         ForEach(Self.palette[start..<start + 8], id: \.self) { v in
                             swatch(v).frame(width: 22, height: 22)
-                                .border(v == value ? c.textPrimary : c.textPrimary.opacity(0.12), width: v == value ? 2 : 1)
+                                .ring(v == value ? c.textPrimary : c.textPrimary.opacity(0.12), width: v == value ? 2 : 1)
                                 .contentShape(Rectangle())
                                 .onTapGesture { set(v) }
                         }
@@ -182,7 +178,7 @@ struct ColorField: View {
                 Color.clear
                 Text("╱").font(ui.body).foregroundStyle(ui.theme.colors.textMuted)
             }
-            .border(ui.theme.colors.border)
+            .ring(ui.theme.colors.border)
         }
     }
 
@@ -222,7 +218,9 @@ private struct SegmentChip: View, Equatable {
             .animation(.easeOut(duration: 0.10), value: hovered)
             .lineLimit(1)
             .frame(maxWidth: .infinity).frame(height: InspectorUI.controlHeight - 2)
-            .background(fill.animation(.easeOut(duration: 0.10), value: on).animation(.easeOut(duration: 0.10), value: hovered))
+            .box(fill, radius: max(0, theme.radii.small - 1))
+            .animation(.easeOut(duration: 0.10), value: on)
+            .animation(.easeOut(duration: 0.10), value: hovered)
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
             .onTapGesture(perform: pick)

@@ -39,8 +39,7 @@ struct DialogButton: View {
             .foregroundStyle(prominent ? skin.textOnAccent : skin.textPrimary)
             .padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14))
             .frame(height: 26)
-            .background(prominent ? skin.accent : skin.textPrimary.opacity(0.07))
-            .border(prominent ? Color.clear : skin.hairline, width: 1)
+            .box(prominent ? skin.accent : skin.textPrimary.opacity(0.07), line: prominent ? Color.clear : skin.hairline)
             .opacity(enabled ? 1 : 0.4)
             .onTapGesture { if enabled { action() } }
     }
@@ -57,8 +56,7 @@ struct DialogTextField: View {
             .foregroundStyle(skin.textPrimary)
             .padding(EdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 11))
             .frame(height: 28)
-            .background(skin.textPrimary.opacity(0.07))
-            .border(Color(white: 1, opacity: 0.06), width: 0.5)
+            .box(skin.textPrimary.opacity(0.07), line: Color(white: 1, opacity: 0.06), width: 0.5)
     }
 }
 

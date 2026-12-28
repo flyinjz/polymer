@@ -19,7 +19,6 @@ enum Glyph {
     static var volume: String { IconTheme.shared.glyph("speaker.wave.3.fill", 0xF057E) }
     static var volumeOff: String { IconTheme.shared.glyph("speaker.slash.fill", 0xF0581) }
     static var search: String { IconTheme.shared.glyph("magnifyingglass", 0xF0349) }
-    static var command: String { IconTheme.shared.glyph("command", 0xF0633) }
     static var download: String { IconTheme.shared.glyph("downloads", 0xF0120) }
     static var library: String { IconTheme.shared.glyph("music.note.house", 0xF0333) }
     static var brush: String { IconTheme.shared.glyph("paintbrush.pointed", 0xF00E3) }

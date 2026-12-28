@@ -123,8 +123,7 @@ private struct PlaylistRow: View, Equatable {
                 } else {
                     Text(isSmart ? PanelGlyph.cog : PanelGlyph.playlist).font(type.icon(10)).foregroundStyle(theme.colors.textDisabled)
                         .frame(width: 31, height: 31)
-                        .background(Color(white: 0, opacity: 0.25))
-                        .border(theme.colors.hairline)
+                        .box(Color(white: 0, opacity: 0.25), line: theme.colors.hairline)
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -136,7 +135,7 @@ private struct PlaylistRow: View, Equatable {
         }
         .frame(height: 42)
         .padding(EdgeInsets(top: 0, leading: 12.5, bottom: 0, trailing: 11))
-        .background(isSelected ? theme.colors.selection : Color(white: 0, opacity: 0.0001))
+        .box(isSelected ? theme.colors.selection : Color(white: 0, opacity: 0.0001))
         .onTapGesture { browser.open(section) }
         .sectionMenu(section, actions: actions, store: store, element: .railRows)
     }

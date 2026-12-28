@@ -125,8 +125,7 @@ private struct RavenPanel: View {
             }
         }
         .padding(22)
-        .background(skin.textPrimary.opacity(0.03))
-        .border(skin.textPrimary.opacity(0.14), width: 1)
+        .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.14))
         .fuiCorners(skin)
         .accessibilityIdentifier("dl-raven")
     }
@@ -485,8 +484,7 @@ private struct RouteOption: View {
                 Spacer()
             }
             .padding(12)
-            .background(selected ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.03))
-            .border(selected ? skin.accent.opacity(0.7) : skin.textPrimary.opacity(0.12), width: 1)
+            .box(selected ? skin.accent.opacity(0.1) : skin.textPrimary.opacity(0.03), line: selected ? skin.accent.opacity(0.7) : skin.textPrimary.opacity(0.12))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -556,8 +554,7 @@ struct IPv4Field: View {
             }
             .padding(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 0))
             .frame(height: 30)
-            .background(skin.textPrimary.opacity(focus != nil ? 0.07 : 0.045))
-            .border(focus != nil ? skin.accent.opacity(0.8) : invalid ? skin.textPrimary.opacity(0.45) : skin.textPrimary.opacity(0.12), width: 1)
+            .box(skin.textPrimary.opacity(focus != nil ? 0.07 : 0.045), line: focus != nil ? skin.accent.opacity(0.8) : invalid ? skin.textPrimary.opacity(0.45) : skin.textPrimary.opacity(0.12))
             Text(invalid ? "Incomplete address" : " ").styledFont(TypeScale.caption).foregroundStyle(skin.textTertiary)
         }
         .onChange(of: address, initial: true) { _, _ in if octets.joined(separator: ".") != address { load() } }

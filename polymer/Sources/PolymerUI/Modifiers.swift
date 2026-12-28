@@ -24,9 +24,10 @@ extension View {
     public func background<B: View>(_ background: B) -> some View { LayerView(content: self, layer: background, behind: true) }
     public func overlay<O: View>(_ overlay: O) -> some View { LayerView(content: self, layer: overlay, behind: false) }
 
-    /// A line of `width` points inside the view's edge.
-    public func border(_ color: Color, width: Double = 1) -> some View {
-        LayerView(content: self, layer: BorderShape(color: color, width: width), behind: false)
+    /// A line of `width` points inside the view's edge, its corners rounded by `cornerRadius`
+    /// (at most half the shorter side).
+    public func border(_ color: Color, width: Double = 1, cornerRadius: Double = 0) -> some View {
+        LayerView(content: self, layer: BorderShape(color: color, width: width, cornerRadius: cornerRadius), behind: false)
     }
 
     /// Hides whatever the view draws outside its frame.
@@ -144,10 +145,11 @@ final class FlexFrameNode: Node {
         let pw = p.width.map { FlexFrameNode.clamp($0, minW, maxW) }
         let ph = p.height.map { FlexFrameNode.clamp($0, minH, maxH) }
         let inner = children[0].measure(ProposedViewSize(width: pw, height: ph))
-        // With a maximum, take the proposal (up to the maximum); otherwise the content's size within the bounds.
-        let w = (maxW != nil && p.width != nil) ? FlexFrameNode.clamp(max(inner.width, p.width!), minW, maxW)
+        // With a maximum, take the proposal (up to the maximum), never under the minimum or, without one, the content's size;
+        // otherwise the content's size within the bounds.
+        let w = (maxW != nil && p.width != nil) ? FlexFrameNode.clamp(max(minW ?? inner.width, p.width!), minW, maxW)
                                                 : FlexFrameNode.clamp(inner.width, minW, maxW)
-        let h = (maxH != nil && p.height != nil) ? FlexFrameNode.clamp(max(inner.height, p.height!), minH, maxH)
+        let h = (maxH != nil && p.height != nil) ? FlexFrameNode.clamp(max(minH ?? inner.height, p.height!), minH, maxH)
                                                  : FlexFrameNode.clamp(inner.height, minH, maxH)
         return Size(width: w, height: h)
     }
@@ -195,11 +197,12 @@ final class LayerNode: Node {
 }
 
 struct BorderShape: View, PrimitiveView {
-    let color: Color, width: Double
+    let color: Color, width: Double, cornerRadius: Double
     func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
         let n = (existing as? BorderNode) ?? BorderNode()
         if n.animated.set(color, animation: c.animation) { c.tree.registerAnimatable(n) }
         n.width = width
+        n.cornerRadius = cornerRadius
         return n
     }
 }
@@ -208,6 +211,7 @@ final class BorderNode: Node, AnimatableTicking {
     var animated = AnimatedColor(.clear)
     var color: Color { animated.current }
     var width = 1.0
+    var cornerRadius = 0.0
     var isAnimating: Bool { animated.isActive }
     func tick(_ dt: Double) -> Bool { animated.step(dt) }
     override var role: String { "Border" }
@@ -215,10 +219,39 @@ final class BorderNode: Node, AnimatableTicking {
     override func sizeThatFits(_ p: ProposedViewSize) -> Size { p.replacingUnspecified(.zero) }
     override func draw(_ list: inout DisplayList) {
         let f = frame, w = width
+        let r = min(cornerRadius, min(f.width, f.height) / 2)
+        if r > w, w > 0, color.opacity > 0 { return drawRounded(&list, f, w, r) }
         list.fill(Rect(x: f.minX, y: f.minY, width: f.width, height: w), color)
         list.fill(Rect(x: f.minX, y: f.maxY - w, width: f.width, height: w), color)
         list.fill(Rect(x: f.minX, y: f.minY + w, width: w, height: f.height - 2 * w), color)
         list.fill(Rect(x: f.maxX - w, y: f.minY + w, width: w, height: f.height - 2 * w), color)
+    }
+
+    /// Straight edges as rectangles and one small path per corner, so each piece only touches the
+    /// pixels it draws (a ring as one path would cover the whole view).
+    private func drawRounded(_ list: inout DisplayList, _ f: Rect, _ w: Double, _ r: Double) {
+        let across = f.width - 2 * r, down = f.height - 2 * r
+        if across > 0 {
+            list.fill(Rect(x: f.minX + r, y: f.minY, width: across, height: w), color)
+            list.fill(Rect(x: f.minX + r, y: f.maxY - w, width: across, height: w), color)
+        }
+        if down > 0 {
+            list.fill(Rect(x: f.minX, y: f.minY + r, width: w, height: down), color)
+            list.fill(Rect(x: f.maxX - w, y: f.minY + r, width: w, height: down), color)
+        }
+        let kappa = 0.5522847498307936, inner = r - w
+        for (x, sx) in [(f.minX + r, -1.0), (f.maxX - r, 1.0)] {
+            for (y, sy) in [(f.minY + r, -1.0), (f.maxY - r, 1.0)] {
+                func at(_ dx: Double, _ dy: Double) -> Point { Point(x: x + sx * dx, y: y + sy * dy) }
+                var p = Path()
+                p.move(to: at(r, 0))
+                p.cubic(to: at(0, r), control1: at(r, r * kappa), control2: at(r * kappa, r))
+                p.line(to: at(0, inner))
+                p.cubic(to: at(inner, 0), control1: at(inner * kappa, inner), control2: at(inner, inner * kappa))
+                p.close()
+                list.fill(p, color)
+            }
+        }
     }
 }
 

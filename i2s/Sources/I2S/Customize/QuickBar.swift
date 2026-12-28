@@ -128,11 +128,8 @@ struct QuickBar: View {
         }
         .padding(3)
         .frame(height: Self.height)
-        .background(ZStack {
-            BackdropBlur(radius: theme.glass.blurRadius)
-            theme.glass.tint
-        })
-        .border(Color(white: 1, opacity: 0.16), width: 1)
+        .background(FloatingGlass(radius: theme.radii.small))
+        .ring(Color(white: 1, opacity: 0.16), width: 1)
         .shadow(color: Color(white: 0, opacity: 0.45), radius: 12, y: 5)
         .contentShape(Rectangle())
         .accessibilityIdentifier("quick-bar")
@@ -188,7 +185,7 @@ struct QuickBar: View {
             f.overlay
         }
         .frame(width: 14, height: 14)
-        .border(on ? c.accent : c.textPrimary.opacity(0.2), width: 1)
+        .ring(on ? c.accent : c.textPrimary.opacity(0.2), width: 1)
         .frame(width: 24, height: 24)
         .contentShape(Rectangle())
         .onTapGesture { run() }
@@ -212,7 +209,8 @@ private struct QuickButton: View {
         Text(label).font(font)
             .foregroundStyle(!enabled ? c.textMuted.opacity(0.45) : lit ? c.textPrimary : hovered ? c.textPrimary : c.textSecondary)
             .frame(minWidth: 26).frame(height: 24)
-            .background(lit ? c.textPrimary.opacity(0.14) : hovered && enabled ? c.textPrimary.opacity(0.07) : Color(white: 0, opacity: 0.0001))
+            .background(RoundedRectangle(cornerRadius: theme.radii.small)
+                .foregroundStyle(lit ? c.textPrimary.opacity(0.14) : hovered && enabled ? c.textPrimary.opacity(0.07) : Color(white: 0, opacity: 0.0001)))
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
             .onTapGesture { if enabled { run() } }

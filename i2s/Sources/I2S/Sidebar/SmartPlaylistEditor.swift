@@ -130,7 +130,7 @@ struct PlaylistEditorForm: View {
                 EditorMenu(options: SmartOrder.allCases, selection: Binding(get: { draft.order }, set: { draft.order = $0 }), label: \.label)
                     .frame(width: 160)
                 Spacer(minLength: 0)
-                EditorSwitch(isOn: Binding(get: { draft.limitEnabled }, set: { draft.limitEnabled = $0 }))
+                SettingsToggleSwitch(isOn: Binding(get: { draft.limitEnabled }, set: { draft.limitEnabled = $0 })).accessibilityIdentifier("limit-switch")
                 Text("Limit to").styledFont(DialogType.font(12)).foregroundStyle(draft.limitEnabled ? skin.textSecondary : skin.textTertiary)
                 DialogTextField(text: Binding(get: { draft.limit }, set: { draft.limit = $0 }))
                     .frame(width: 52)
@@ -181,14 +181,13 @@ private struct EditorSegmented<T: Hashable>: View {
                 Text(label(options[i])).styledFont(DialogType.font(12, bold: on))
                     .foregroundStyle(on ? skin.textPrimary : skin.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
-                    .background(on ? Color(white: 1, opacity: 0.12) : Color(white: 0, opacity: 0.0001))
-                    .border(on ? Color(white: 1, opacity: 0.14) : Color.clear, width: 1)
+                    .box(on ? Color(white: 1, opacity: 0.12) : Color(white: 0, opacity: 0.0001), line: on ? Color(white: 1, opacity: 0.14) : Color.clear)
                     .contentShape(Rectangle())
                     .onTapGesture { selection.wrappedValue = options[i] }
             }
         }
         .padding(2)
-        .background(skin.textPrimary.opacity(0.05))
+        .box(skin.textPrimary.opacity(0.05))
     }
 }
 
@@ -209,7 +208,7 @@ private struct EditorMenu<T: Hashable>: View {
         }
         .padding(EdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 9))
         .frame(height: 26)
-        .background(skin.textPrimary.opacity(0.07))
+        .box(skin.textPrimary.opacity(0.07))
         .contentShape(Rectangle())
         .popupMenu {
             PolymerMenuPanel(options.map { o in
@@ -217,26 +216,5 @@ private struct EditorMenu<T: Hashable>: View {
             }, width: 200)
         }
         .environment(\.drawsMenuSurface, false)
-    }
-}
-
-/// An on / off switch (meimei SettingsToggleSwitch).
-private struct EditorSwitch: View {
-    let isOn: Binding<Bool>
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        ZStack(alignment: isOn.wrappedValue ? .trailing : .leading) {
-            Rectangle().foregroundStyle(isOn.wrappedValue ? skin.accent : Color(white: 1, opacity: 0.06))
-                .frame(width: 34, height: 18)
-                .border(Color(white: 1, opacity: 0.18), width: 1)
-            Rectangle().foregroundStyle(isOn.wrappedValue ? skin.textOnAccent : Color(white: 0.6))
-                .frame(width: 12, height: 12)
-                .padding(3)
-        }
-        .frame(width: 34, height: 18)
-        .contentShape(Rectangle())
-        .onTapGesture { isOn.wrappedValue.toggle() }
-        .accessibilityIdentifier("limit-switch")
     }
 }

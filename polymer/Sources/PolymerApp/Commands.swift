@@ -41,6 +41,45 @@ public struct KeyShortcut: Equatable, Hashable, Sendable, CustomStringConvertibl
 
     public var description: String { displayString }
 
+    /// The label for menus: `displayString` with the names on the user's keyboard. Windows and Linux
+    /// report Ctrl as `.command` and the Windows key as `.control`, so "Shift+Cmd+D" is "Ctrl+Shift+D".
+    public func label(on os: OperatingSystem = Platform.operatingSystem) -> String {
+        guard os == .windows || os == .linux else { return displayString }
+        return (Self.pcNames(modifiers) + [Self.keyDisplayName(key)]).joined(separator: "+")
+    }
+
+    /// `text` with Mac shortcut symbols written the way the user's keyboard names them: "Undo (⌘Z)"
+    /// stays on the Mac and reads "Undo (Ctrl+Z)" on Windows and Linux.
+    public static func label(_ text: String, on os: OperatingSystem = Platform.operatingSystem) -> String {
+        guard os == .windows || os == .linux else { return text }
+        var out = "", held: EventModifiers = []
+        for c in text {
+            switch c {
+            case "⌘": held.insert(.command); continue
+            case "⌥": held.insert(.option); continue
+            case "⇧": held.insert(.shift); continue
+            case "⌃": held.insert(.control); continue
+            default: break
+            }
+            if !held.isEmpty {
+                out += pcNames(held).joined(separator: "+")
+                if c != " ", c != "/", c != ")" { out += "+" }
+                held = []
+            }
+            out.append(c)
+        }
+        return out + pcNames(held).joined(separator: "+")
+    }
+
+    private static func pcNames(_ held: EventModifiers) -> [String] {
+        var out: [String] = []
+        if held.contains(.control) { out.append("Win") }
+        if held.contains(.command) { out.append("Ctrl") }
+        if held.contains(.option) { out.append("Alt") }
+        if held.contains(.shift) { out.append("Shift") }
+        return out
+    }
+
     private static func keyDisplayName(_ key: KeyEquivalent) -> String {
         switch key {
         case .upArrow: return "Up"

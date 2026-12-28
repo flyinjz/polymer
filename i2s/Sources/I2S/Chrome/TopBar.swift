@@ -70,17 +70,11 @@ struct TopBar: View {
                 .foregroundStyle(hot ? c.textSecondary : c.textMuted)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 0) {
-                Text("[").font(fonts.search)
-                Text(Glyph.command).font(fonts.iconSmall)
-                Text("K]").font(fonts.search)
-            }
-            .foregroundStyle(c.textMuted)
+            SettingsType.keys("⌘K", fonts.search).foregroundStyle(c.textMuted)
         }
         .padding(horizontal: 10)
         .frame(width: 380, height: 28)
-        .background(c.textPrimary.opacity(hot ? 0.08 : 0.045))
-        .border(hot ? c.accent.opacity(0.7) : c.textPrimary.opacity(0.16))
+        .box(c.textPrimary.opacity(hot ? 0.08 : 0.045), line: hot ? c.accent.opacity(0.7) : c.textPrimary.opacity(0.16))
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { searchHover = h } }
         .onTapGesture { ui?.paletteOpen = true }

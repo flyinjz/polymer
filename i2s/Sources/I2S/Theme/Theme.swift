@@ -58,6 +58,10 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         case solid
     }
 
+    /// What a pane is made of: dark glass over the backdrop, the opaque surface colour, or
+    /// nothing at all (text straight on the backdrop, no box).
+    enum PaneStyle: String, Codable, CaseIterable, Sendable { case glass, solid, bare }
+
     struct Colors: Codable, Equatable, Sendable {
         /// The window behind the panes.
         var background = ThemeColor(0x0A0A0A)
@@ -121,8 +125,20 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
     var radius = 0.0
     var accentMode: AccentMode = .cover
     var backdrop: BackdropMode = .art
+    var pane: PaneStyle = .glass
+    /// The type, spacing and control styles that belong to the look; applying the theme sets
+    /// them. Nil: applying it leaves them as they are.
+    var style: LookStyle?
 
     init() {}
+
+    /// The same theme, whatever controls and type it comes with.
+    func sameTheme(as other: AppTheme) -> Bool {
+        var a = self, b = other
+        a.style = nil
+        b.style = nil
+        return a == b
+    }
 
     /// A meimei settings blob's backdrop as this theme's (Album Art → art; anything else → solid).
     static func importMeimei(settings bytes: [UInt8]) -> AppTheme {
@@ -182,6 +198,7 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             textDisabled = Self.colorMix(textDisabled, p.textDisabled, k)
             glassTint = Self.colorMix(c.background.color, p.glass, k)
         }
+        if pane != .glass { glassTint = bgPanel }
         // Text stays readable whatever was picked: the primary ink keeps a clear distance from
         // the background (over the cover, which is dimmed to at most 55 %, it stays light).
         textPrimary = Self.legible(textPrimary, over: backdrop == .art ? .black : bgVoid, distance: backdrop == .art ? 0.75 : 0.5)
@@ -204,9 +221,9 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             accent: accent, accentDim: accent.opacity(0.45), accentGlow: accent,
             lcdOn: textPrimary, lcdOff: Color(white: 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: 0.3),
             selection: Self.selectionTint(accent: accent, base: bgPanel, strength: c.selectionOpacity), hover: hover,
-            backdrop: backdrop, panelOpacity: panel, contentOpacity: glass.contentOpacity + (panel - glass.panelOpacity),
+            backdrop: backdrop, panelOpacity: pane == .glass ? panel : 1, contentOpacity: pane == .glass ? glass.contentOpacity : 1,
             topHighlight: 0, borderWidth: lineWidth > 0 ? 1 : 0, radius: radius,
-            showTicks: false, tickLength: 0, glassTint: glassTint
+            showTicks: false, tickLength: 0, glassTint: glassTint, pane: pane
         )
     }
 
@@ -301,6 +318,7 @@ struct Skin: Equatable, Sendable {
     var tickLength: Double
     /// The glass panes' colour under their opacity (black unless the theme tints it).
     var glassTint: Color = .black
+    var pane: AppTheme.PaneStyle = .glass
 
     /// The theme with the default tokens and no cover.
     static let stock = AppTheme().resolved(coverAccent: nil, tokens: DesignTokens())
@@ -335,11 +353,20 @@ final class ThemeManager {
     }
 
     /// The theme creator's undo history (theme edits only; styles have the Customize engine's).
-    @ObservationIgnored var undoStack: [AppTheme] = []
-    @ObservationIgnored var redoStack: [AppTheme] = []
+    @ObservationIgnored var undoStack: [Step] = []
+    @ObservationIgnored var redoStack: [Step] = []
     @ObservationIgnored var lastCoalesce: String?
     /// Called each time an edit becomes a new undo step (the studio orders theme and style undo).
     @ObservationIgnored var onUndoStep: (@MainActor () -> Void)?
+    /// Reads and sets what a look carries besides colours (Customize tokens and settings).
+    @ObservationIgnored var captureStyle: (@MainActor () -> LookStyle)?
+    @ObservationIgnored var applyStyle: (@MainActor (LookStyle) -> Void)?
+
+    /// One undo step: the theme before it, and the style too when a look changed that.
+    struct Step {
+        var theme: AppTheme
+        var style: LookStyle?
+    }
     /// Bumped on every undoable change, so undo buttons refresh.
     var historyRevision = 0
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -387,6 +414,7 @@ final class ThemeManager {
         b.glass.backdropBlur = d.glass.backdropBlur
         b.glass.backdropVeil = d.glass.backdropVeil
         b.glass.backdropSaturation = d.glass.backdropSaturation
+        b.style = nil
         return b
     }
 
@@ -500,7 +528,7 @@ extension Theme {
         t.colors.background = skin.bgVoid
         t.colors.surface = skin.bgPanel
         t.colors.surfaceElevated = skin.bgRaised
-        t.colors.surfaceGlass = Color(white: 0, opacity: skin.panelOpacity)
+        t.colors.surfaceGlass = (skin.pane == .glass ? Color.black : skin.bgPanel).opacity(skin.panelOpacity)
         t.colors.textPrimary = skin.textPrimary
         t.colors.textSecondary = skin.textSecondary
         t.colors.textMuted = skin.textTertiary
@@ -516,8 +544,9 @@ extension Theme {
         t.colors.focusRing = skin.accent
         // Menus, the palette and popovers: frosted glass in the window's (cover-derived) tint over
         // a blur of what is behind them (meimei `MenuSurface`).
-        t.glass = ThemeGlass(enabled: true, blurRadius: 18, tint: skin.glassTint.opacity(min(0.85, skin.panelOpacity + 0.1)), saturation: 1.1)
-        return t
+        t.glass = ThemeGlass(enabled: true, blurRadius: 18, tint: skin.glassTint.opacity(skin.pane == .glass ? min(0.85, skin.panelOpacity + 0.1) : 1), saturation: 1.1)
+        guard skin.radius > 0 else { return t }
+        return t.withRadii(ThemeRadii(small: min(10, skin.radius * 0.5), medium: skin.radius, large: min(28, skin.radius * 1.4), pill: 999))
     }
 }
 

@@ -329,8 +329,7 @@ private struct ColumnFlow<T: Hashable>: View, Equatable {
                         let on = lit.contains(value)
                         Text(title).font(ui.value).foregroundStyle(on ? c.textPrimary : c.textMuted).lineLimit(1)
                             .frame(maxWidth: .infinity).frame(height: InspectorUI.controlHeight)
-                            .background(on ? c.textPrimary.opacity(0.14) : c.textPrimary.opacity(0.04))
-                            .border(c.textPrimary.opacity(on ? 0.2 : 0.08))
+                            .box(on ? c.textPrimary.opacity(0.14) : c.textPrimary.opacity(0.04), line: c.textPrimary.opacity(on ? 0.2 : 0.08))
                             .contentShape(Rectangle())
                             .onTapGesture { pick(value) }
                             .accessibilityIdentifier("\(id)-\(title.idSlug)")

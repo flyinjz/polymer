@@ -53,7 +53,7 @@ struct I2S: PolymerApplication {
         LibraryCommands.register(in: commands, browser: browser)
         ui.register(in: commands)
         customize.register(in: commands)
-        customize.link(themes: themes)
+        customize.link(themes: themes, settings: settings)
         IconTheme.shared.apply(settings.data)
         settings.onChange = { IconTheme.shared.apply($0) }
         let artwork = library.artwork
@@ -98,13 +98,20 @@ struct I2S: PolymerApplication {
         let fonts = fonts
         let size = windowConfig.initialSize
         func window(_ library: MusicLibrary, _ player: Player? = nil, customize: CustomizeStore = CustomizeStore(),
-                    theme: AppTheme = AppTheme(), cover: (@Sendable (String) -> Bitmap?)? = nil) -> MainWindow {
+                    theme: AppTheme = AppTheme(), cover: (@Sendable (String) -> Bitmap?)? = nil, ui: AppUI = AppUI()) -> MainWindow {
+            // A look is shown whole: its colours with its type, spacing and controls.
+            let settings = AppSettings()
+            if let style = theme.style {
+                style.apply(to: &settings.data)
+                IconTheme.shared.apply(settings.data)
+                customize.setTokens { style.apply(to: &$0) }
+            }
             let player = player ?? Player(library: library, outputEnabled: false)
             // A screen is one frame: the cover's accent and backdrop are derived at once.
             let themes = ThemeManager(theme: theme)
             if let cover { themes.coverSource = cover }
             themes.ingestNow(key: player.current?.coverKey ?? library.ambientCoverKey)
-            return MainWindow(player: player, browser: Browser(library: library), fonts: fonts, customize: customize, themes: themes)
+            return MainWindow(player: player, browser: Browser(library: library), fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
         }
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
             window(ScratchLibrary.musicLibrary([]))
@@ -120,6 +127,35 @@ struct I2S: PolymerApplication {
             screens.register(name: "main-preset-\(k)", description: "As main-playing in the \(preset.name) theme", defaultSize: size) {
                 let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
                 return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: preset)
+            }
+        }
+        // Every other surface in each look that is not the default family: a look must hold everywhere.
+        for (k, look) in AppTheme.presets.enumerated().dropFirst(6) {
+            func themed(_ content: @escaping (CustomizeStore, ThemeManager, Player) -> some View) -> some View {
+                let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+                let player = Player.preview(library: library, current: 0, position: 2, playing: true)
+                let customize = CustomizeStore(), themes = ThemeManager(theme: look)
+                if let style = look.style { customize.setTokens { style.apply(to: &$0) } }
+                themes.ingestNow(key: player.current?.coverKey)
+                return WindowRoot(customize: customize, fonts: fonts, themes: themes) { content(customize, themes, player) }
+            }
+            screens.register(name: "look-\(k)-settings", description: "Settings in the \(look.name) theme", defaultSize: SettingsView.size) {
+                themed { customize, themes, _ in SettingsView(models: SettingsScreens.models(customize: customize, themes: themes)) }
+            }
+            screens.register(name: "look-\(k)-equalizer", description: "Equalizer in the \(look.name) theme", defaultSize: EqualizerView.size) {
+                themed { _, _, player in EqualizerView(eq: Equalizer(player: player), fonts: fonts) }
+            }
+            screens.register(name: "look-\(k)-mini", description: "Mini Player in the \(look.name) theme", defaultSize: MiniPlayerView.size) {
+                themed { _, _, player in MiniPlayerView(player: player, fonts: fonts) }
+            }
+            screens.register(name: "look-\(k)-customize", description: "Customize in the \(look.name) theme, a part selected", defaultSize: size) {
+                window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(selected: true), theme: look)
+            }
+            screens.register(name: "look-\(k)-palette", description: "Command palette in the \(look.name) theme", defaultSize: size) {
+                let ui = AppUI()
+                ui.palette.synchronous = true
+                ui.paletteOpen = true
+                return window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), theme: look, ui: ui)
             }
         }
         screens.register(name: "main-artbackdrop", description: "As main-playing: the art backdrop, cover accent", defaultSize: size) {
@@ -138,7 +174,7 @@ struct I2S: PolymerApplication {
             return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: theme)
         }
         for (name, selected, about) in [("main-customize", true, "the track title selected: its controls in the Look panel and the quick bar"),
-                                        ("main-customize-none", false, "nothing selected: the Look panel with looks, colour, type, density, surface and layout")] {
+                                        ("main-customize-none", false, "nothing selected: the Look panel, Looks tab")] {
             screens.register(name: name, description: "Customize with \(about)", defaultSize: size) {
                 window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(selected: selected))
             }

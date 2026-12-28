@@ -122,6 +122,7 @@ enum StudioSelfTests {
         log("scale", scale)
         p.expect(scale <= 50, "scaling one part re-evaluated \(scale) view bodies (limit 50: the part, the panel's size readout and the quick bar's buttons): \(top)")
         store.engine.clearSelection()
+        store.tab = .style
         tree.update()
         let theme = bodies(tree, 6, top: &top) { i in themes.edit(coalesce: "veil") { $0.glass.backdropVeil = 0.3 + Double(i) * 0.05 } }
         log("theme backdrop slider", theme)
@@ -201,13 +202,11 @@ enum StudioSelfTests {
         store.engine.clearSelection()
         tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 1400))
         tree.update()
-        p.expect(tree.click(id: "fold-parts"), "no All parts in the Look panel")
+        p.expect(tree.click(id: "tab-layout"), "no Layout tab in the Look panel")
         tree.update()
         p.expect(tree.click(id: "show-browsePanel") && store.layout.hidden.contains(.browse), "the eye does not hide the browse pane")
         tree.update()
         p.expect(tree.click(id: "show-browsePanel") && !store.layout.hidden.contains(.browse), "the eye does not show it again")
-        _ = tree.click(id: "fold-parts")
-        tree.update()
 
         // Search: matches by label, name and group; Return reveals the first.
         p.expect(CustomElement.search("title").contains(.playerTitle) && CustomElement.search("EQUALIZER").contains(.eqGraph)
@@ -220,16 +219,23 @@ enum StudioSelfTests {
         tree.dismissAllContextMenus()
 
         // Every fold of Fine-tune opens on its controls.
+        store.tab = .style
+        tree.update()
         p.expect(tree.click(id: "fold-fine"), "no Fine-tune in the Look panel")
         tree.update()
         for (fold, id) in [("fine-colours", "seg-solid"), ("fine-buttons", "button-fill-solid"), ("fine-window", "toggle-system-frame"),
-                           ("fine-icons", "icon-pack-menu"), ("fine-files", "workspace-name")] {
+                           ("fine-icons", "icon-pack-menu")] {
             p.expect(tree.click(id: "fold-\(fold)"), "no \(fold) fold")
             tree.update()
             p.expect(tree.point(ofID: id) != nil, "the \(fold) fold lacks \(id)")
             _ = tree.click(id: "fold-\(fold)")
             tree.update()
         }
+        store.tab = .looks
+        tree.update()
+        p.expect(tree.click(id: "fold-fine-files"), "no Setups and files")
+        tree.update()
+        p.expect(tree.point(ofID: "workspace-name") != nil, "Setups and files lacks a name field")
         return p.list
     }
 
@@ -264,6 +270,26 @@ enum StudioSelfTests {
         m.deleteSaved("Midnight 2")
         p.expect(m.saved.map(\.name) == ["Midnight"], "delete gives \(m.saved.map(\.name))")
 
+        // A look brings its type, spacing and controls; one undo takes everything back.
+        let styles = CustomizeStore(), settings = AppSettings(), looks = ThemeManager(theme: AppTheme())
+        styles.link(themes: looks, settings: settings)
+        styles.setTokens { $0.gap = 11 }
+        settings.data.density = .compact
+        let before = (theme: looks.theme, tokens: styles.tokens, settings: settings.data)
+        for look in AppTheme.presets {
+            looks.apply(look)
+            p.expect(LookStyle(tokens: styles.tokens, settings: settings.data) == look.style, "\(look.name) does not set its style")
+            p.expect(looks.theme.sameTheme(as: look), "\(look.name) is not applied")
+            looks.undo()
+            p.expect(looks.theme == before.theme && styles.tokens == before.tokens && settings.data == before.settings,
+                     "one undo does not take \(look.name) back")
+            looks.redo()
+            p.expect(LookStyle(tokens: styles.tokens, settings: settings.data) == look.style, "redo of \(look.name) loses its style")
+            looks.undo()
+            let read = ThemeFile.read(ThemeFile.json(theme: look, saved: [look]))
+            p.expect(read.theme == look && read.saved == [look], "\(look.name) changes when saved and read back")
+        }
+
         // The glass tint takes the accent.
         var tinted = AppTheme()
         tinted.accentMode = .fixed
@@ -278,11 +304,14 @@ enum StudioSelfTests {
         let themes = ThemeManager(theme: AppTheme())
         let tree = window(fonts, store, themes: themes)
         store.isCustomizing = true
+        store.tab = .style
         tree.update()
         let art = CustomizeSelfTests.render(tree)
         p.expect(tree.click(id: "surface-solid") && themes.theme.backdrop == .solid, "the Surface dial does not edit the theme")
         p.expect(CustomizeSelfTests.render(tree) != art || themes.artworkImage == nil, "the backdrop edit changes nothing")
         p.expect(tree.click(id: "customize-undo") && themes.theme.backdrop == .art, "the panel's undo does not undo the theme edit")
+        store.tab = .looks
+        tree.update()
         p.expect(tree.click(id: "look-menu") && tree.hasOpenContextMenu, "no Look menu")
         p.expect(tree.click(text: "Save as New Look") && themes.saved.count == 1, "Save as New Look does not add the look: \(themes.saved.map(\.name))")
         tree.dismissAllContextMenus()
@@ -357,23 +386,23 @@ extension CustomizeScreens {
         screens.register(name: "studio-multi", description: "Studio: three parts selected, one edit reaching all", defaultSize: size) {
             window(store(.style, [.playerTitle, .libraryTitle, .statusText]) { $0.edit { s in s.tone = .accent } })
         }
-        screens.register(name: "studio-elements", description: "Studio, Elements tab: columns and parts, the status text hidden", defaultSize: size) {
-            window(store(.elements, [.libraryTitle]) { $0.hide(.statusText) })
+        screens.register(name: "studio-elements", description: "Studio, Layout tab: columns and parts, the status text hidden", defaultSize: size) {
+            window(store(.layout, [.libraryTitle]) { $0.hide(.statusText) })
         }
         screens.register(name: "studio-search", description: "Studio: searching \"title\"", defaultSize: size) {
             window(store(.style, search: "title"))
         }
-        screens.register(name: "studio-theme", description: "Studio, Theme tab: the Midnight preset over the playing cover", defaultSize: size) {
-            window(store(.theme), theme: AppTheme.presets[2], playing: true)
+        screens.register(name: "studio-theme", description: "Studio, Looks tab: the Midnight preset over the playing cover", defaultSize: size) {
+            window(store(.looks), theme: AppTheme.presets[2], playing: true)
         }
-        screens.register(name: "studio-theme-glass", description: "Studio, Theme tab: the Clear Glass preset, cover tint, playing", defaultSize: size) {
-            window(store(.theme), theme: AppTheme.presets[4], playing: true)
+        screens.register(name: "studio-theme-glass", description: "Studio, Looks tab: the Clear Glass preset, cover tint, playing", defaultSize: size) {
+            window(store(.looks), theme: AppTheme.presets[4], playing: true)
         }
-        screens.register(name: "studio-window", description: "Studio, Window tab: tokens, icons, buttons, window buttons, table", defaultSize: size) {
-            window(store(.window))
+        screens.register(name: "studio-window", description: "Studio, Style tab: the dials", defaultSize: size) {
+            window(store(.style))
         }
-        screens.register(name: "studio-files", description: "Studio, Files tab: workspaces, style and theme files", defaultSize: size) {
-            window(store(.files) { $0.saveWorkspace("Night") })
+        screens.register(name: "studio-files", description: "Studio, Looks tab with a saved setup", defaultSize: size) {
+            window(store(.looks) { $0.saveWorkspace("Night") })
         }
     }
 }

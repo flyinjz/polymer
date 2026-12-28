@@ -423,8 +423,7 @@ private struct TransferGroupView: View {
                     .padding(EdgeInsets(top: 0, leading: 12 + TransferColumns.lead * 2 + 20, bottom: 9, trailing: 12))
             }
         }
-        .background(Color(white: 1, opacity: expanded ? 0.035 : hovering ? 0.03 : 0.015))
-        .border(Color(white: 1, opacity: expanded ? 0.12 : 0.07), width: 1)
+        .box(Color(white: 1, opacity: expanded ? 0.035 : hovering ? 0.03 : 0.015), line: Color(white: 1, opacity: expanded ? 0.12 : 0.07))
         .clipped()
         .onHover { hovering = $0 }
         .accessibilityIdentifier("dl-transfer-group-" + group.id)
@@ -606,7 +605,7 @@ private struct TransferFileRow: View, Equatable {
             }
         }
         .padding(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-        .background(Color(white: 1, opacity: hovering ? 0.04 : 0))
+        .box(Color(white: 1, opacity: hovering ? 0.04 : 0))
         .onHover { hovering = $0 }
         .accessibilityIdentifier("dl-transfer-\(transfer.name)")
         .polymerContextMenu { menu(transfer, isFailed: isFailed) }
@@ -1133,8 +1132,7 @@ private struct FileListRequest: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(white: 0, opacity: 0.22))
-        .border(Color(white: 1, opacity: 0.08), width: 1)
+        .box(Color(white: 0, opacity: 0.22), line: Color(white: 1, opacity: 0.08))
         .accessibilityIdentifier("dl-browse-trace")
         .polymerContextMenu { [.action("Copy Trace") {
             Platform.clipboard.setString(steps.map { DLTime.clock($0.time) + "  " + $0.event + "  " + $0.detail }.joined(separator: "\n"))
@@ -1296,7 +1294,7 @@ private struct NoFileList: View {
                 .styledFont(TypeScale.light(64))
                 .foregroundStyle(skin.textTertiary)
                 .frame(width: 112, height: 112)
-                .border(Color(white: 1, opacity: 0.12), width: 1)
+                .ring(Color(white: 1, opacity: 0.12), width: 1)
                 .fuiCorners(skin)
                 .padding(EdgeInsets(top: 0, leading: 0, bottom: 28, trailing: 0))
             Text(reason.headline)

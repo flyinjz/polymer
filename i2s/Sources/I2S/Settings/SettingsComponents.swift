@@ -9,12 +9,15 @@ import Polymer
 /// Text in Settings: the bundled mono at meimei's size; `bold` stands for its semibold.
 @MainActor
 enum SettingsType {
+    /// Every row in a card, so switches, sliders and values share one rhythm.
+    static let rowHeight = 36.0
     static func font(_ size: Double, bold: Bool = false) -> Font { DialogType.font(size, bold: bold) }
     static func icon(_ size: Double) -> Font { Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: size) }
 
     /// `text` in `font`, with ⌘ and ⌥ (which Geist Mono lacks; macOS drew them from a fallback
     /// face) in JetBrains Mono at the same size.
     static func keys(_ text: String, _ font: Font) -> Text {
+        let text = KeyShortcut.label(text)
         guard text.contains(where: { $0 == "⌘" || $0 == "⌥" }) else { return Text(text).font(font) }
         let symbols = Font(Fonts.face(.jetBrainsMono, .regular), size: font.size)
         var out: Text?, run = "", runIsSymbol = false
@@ -104,8 +107,7 @@ struct SettingsToggleRow: View {
             Spacer(minLength: 10)
             SettingsToggleSwitch(isOn: $isOn).accessibilityIdentifier("settings-" + (id ?? settingsSlug(title)))
         }
-        .frame(minHeight: 30)
-        .padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+        .frame(minHeight: SettingsType.rowHeight)
         .contentShape(Rectangle())
         .settingsMenu(reset)
     }
@@ -130,8 +132,7 @@ struct SettingsSliderRow: View {
             Text(format(value)).styledFont(SettingsType.font(11)).foregroundStyle(skin.textSecondary).lineLimit(1)
                 .frame(width: 46, alignment: .trailing)
         }
-        .frame(minHeight: 30)
-        .padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+        .frame(minHeight: SettingsType.rowHeight)
         .contentShape(Rectangle())
         .settingsRow(id ?? settingsSlug(title), reset: reset)
     }
@@ -145,9 +146,12 @@ struct SettingsSegmented<T: Hashable>: View {
     var id: String = "segments"
     var reset: (@MainActor () -> Void)? = nil
     @Environment(\.skin) private var skin
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: 2) {
+        // The chosen segment sits inside the track: its corners are the track's less the gap.
+        let inner = max(0, theme.radii.small - 2)
+        return HStack(spacing: 2) {
             // Index loop avoids Swift 6.2 release-mode Array(enumerated()) SIGSEGV on generic enum arrays.
             ForEach(0..<options.count) { i in
                 let option = options[i]
@@ -158,25 +162,41 @@ struct SettingsSegmented<T: Hashable>: View {
                         .foregroundStyle(isSelected ? skin.textPrimary : skin.textSecondary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 24)
-                        .background(isSelected ? skin.textPrimary.opacity(0.16) : Color.clear)
-                        .border(isSelected ? Color(white: 1, opacity: 0.1) : Color.clear, width: 0.5)
+                        .frame(height: 26)
+                        .box(isSelected ? skin.textPrimary.opacity(0.14) : Color.clear, radius: inner)
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("settings-\(id)-\(i)")
             }
         }
         .padding(2)
-        .background(skin.textPrimary.opacity(0.06))
+        .box(skin.textPrimary.opacity(0.06))
         .settingsRow(id, reset: reset)
     }
 }
 
-/// A titled card grouping related rows (meimei `LibrarySection`: lower-case title, ticks).
+/// A segmented picker on one line with its label, like every other row in a card.
+struct SettingsSegmentRow<T: Hashable>: View {
+    var title: String
+    var segments: SettingsSegmented<T>
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsLabel(text: title)
+            Spacer(minLength: 0)
+            segments.frame(width: min(270, Double(segments.options.count) * 96))
+        }
+        .frame(minHeight: SettingsType.rowHeight)
+    }
+}
+
+/// A titled group of related rows (meimei `LibrarySection`): the title carries the hierarchy and
+/// a soft fill does the grouping, so the card needs no outline.
 struct SettingsCard<Content: View>: View {
     var title: String?
     var content: Content
     @Environment(\.skin) private var skin
+    @Environment(\.theme) private var theme
 
     init(title: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -184,16 +204,14 @@ struct SettingsCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if let title {
-                Text(title.capitalizedFirst).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textTertiary)
+                Text(title.capitalizedFirst).styledFont(SettingsType.font(12, bold: true)).foregroundStyle(skin.textSecondary)
             }
             VStack(alignment: .leading, spacing: 2) { content }
-                .padding(12)
+                .padding(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .background(skin.textPrimary.opacity(0.03))
-                .border(skin.textPrimary.opacity(0.12), width: 1)
-                .fuiCorners(skin)
+                .box(skin.textPrimary.opacity(0.045), radius: min(14, theme.radii.medium))
         }
     }
 }
@@ -257,8 +275,9 @@ struct SettingsNavRow: View {
                         .layoutPriority(2)
                 }
             }
-            .padding(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
-            .background(isSelected ? skin.selection.opacity(0.55) : (isHovering ? skin.hover : Color.clear))
+            .padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+            .frame(height: 30)
+            .box(isSelected ? skin.selection.opacity(0.55) : (isHovering ? skin.hover : Color.clear))
             .contentShape(Rectangle())
         }
         .onHover { isHovering = $0 }
@@ -298,8 +317,7 @@ struct PillButton: View {
             .padding(EdgeInsets(top: 0, leading: d.buttonFill == .text ? 4 : (compact ? 8 : 11), bottom: 0,
                                 trailing: d.buttonFill == .text ? 4 : (compact ? 8 : 11)))
             .frame(height: (compact ? 22 : 26) + d.buttonSize.delta)
-            .background(look.background)
-            .border(look.border, width: 1)
+            .box(look.background, line: look.border)
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.4)
         }

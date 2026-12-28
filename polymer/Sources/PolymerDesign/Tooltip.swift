@@ -1,6 +1,7 @@
 // Tooltips (G13): `.help(_:)` shows a small themed label under the view once
 // the pointer has rested on it for `Tooltip.delay` seconds; it goes as soon
 // as the pointer leaves. Nothing is built until the pointer is over the view.
+import PolymerApp
 import PolymerBase
 import PolymerUI
 
@@ -11,6 +12,7 @@ public enum Tooltip {
 
 extension View {
     /// Shows `text` as a tooltip under this view after the pointer rests on it (SwiftUI's `.help`).
+    /// Shortcuts written with Mac symbols are named for the user's keyboard (`KeyShortcut.label`).
     public func help(_ text: String) -> some View {
         TooltipHost(content: self, text: text)
     }
@@ -51,12 +53,12 @@ private struct TooltipBubble: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(text)
+        Text(KeyShortcut.label(text))
             .foregroundStyle(theme.colors.textSecondary)
             .lineLimit(1)
             .padding(horizontal: theme.spacing.sm, vertical: 4)
-            .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: 0))
-            .border(theme.colors.border, width: theme.borders.borderWidth)
+            .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: theme.radii.small))
+            .border(theme.colors.border, width: theme.borders.borderWidth, cornerRadius: theme.radii.small)
             .opacity(shown ? 1 : 0)
             .onChange(of: true, initial: true) { _, _ in
                 withAnimation(.linear(duration: 0.08).delay(Tooltip.delay)) { shown = true }

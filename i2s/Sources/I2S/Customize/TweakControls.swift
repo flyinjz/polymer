@@ -66,7 +66,7 @@ extension InspectorUI {
             }
         }
         .frame(height: 24)
-        .padding(EdgeInsets(top: 10, leading: 0, bottom: 2, trailing: 0))
+        .padding(EdgeInsets(top: 14, leading: 0, bottom: 4, trailing: 0))
     }
 
     /// A property: its name in the label column, its control filling the rest.
@@ -119,8 +119,6 @@ extension InspectorUI {
         }
     }
 
-    // The earlier names, kept for the popovers that use them.
-
 }
 
 /// A segmented choice (icons or short text), the chosen one lit; `many:` lets several be on.
@@ -159,20 +157,19 @@ struct IconSegments<T: Hashable>: View, Equatable {
                 let on = selected.contains(value)
                 if fit {
                     segment(glyph, on: on, c).frame(width: 28, height: h)
-                        .background(on ? c.textPrimary.opacity(0.14) : Color(white: 0, opacity: 0.0001))
+                        .box(on ? c.textPrimary.opacity(0.14) : Color(white: 0, opacity: 0.0001))
                         .contentShape(Rectangle()).onTapGesture { pick(value) }.help(name)
                         .accessibilityIdentifier("\(id)-\(name.idSlug)")
                 } else {
                     segment(glyph, on: on, c).frame(maxWidth: .infinity).frame(height: h)
-                        .background(on ? c.textPrimary.opacity(0.14) : Color(white: 0, opacity: 0.0001))
+                        .box(on ? c.textPrimary.opacity(0.14) : Color(white: 0, opacity: 0.0001))
                         .contentShape(Rectangle()).onTapGesture { pick(value) }.help(name)
                         .accessibilityIdentifier("\(id)-\(name.idSlug)")
                 }
             }
         }
         .padding(1)
-        .background(c.textPrimary.opacity(0.04))
-        .border(c.textPrimary.opacity(0.1))
+        .box(c.textPrimary.opacity(0.04), line: c.textPrimary.opacity(0.1))
     }
 
     private func segment(_ glyph: String, on: Bool, _ c: ThemeColors) -> some View {
@@ -200,8 +197,7 @@ struct MenuField<Label: View, Menu: View>: View {
         }
         .padding(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 4))
         .frame(height: InspectorUI.controlHeight)
-        .background(c.textPrimary.opacity(hovered ? 0.08 : 0.04))
-        .border(c.textPrimary.opacity(0.1))
+        .box(c.textPrimary.opacity(hovered ? 0.08 : 0.04), line: c.textPrimary.opacity(0.1))
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .studioPopover(closesOnTap: closesOnTap) { menu() }
@@ -230,7 +226,7 @@ struct OptionList<T: Hashable>: View {
                 }
                 .padding(horizontal: 6)
                 .frame(height: 26)
-                .background(on ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
+                .box(on ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
                 .contentShape(Rectangle())
                 .onTapGesture { pick(value) }
                 .accessibilityIdentifier("\(id)-\(title.idSlug)")
@@ -277,7 +273,7 @@ struct FontList: View, Equatable {
         }
         .padding(horizontal: 6)
         .frame(height: 26)
-        .background(on ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
+        .box(on ? c.textPrimary.opacity(0.08) : Color(white: 0, opacity: 0.0001))
         .contentShape(Rectangle())
         .onTapGesture { pick(f) }
         .accessibilityIdentifier("\(id)-\(f?.rawValue ?? "default")")
@@ -285,7 +281,7 @@ struct FontList: View, Equatable {
 }
 
 /// A round colour swatch; when chosen, a ring around it with a gap. No fill draws an empty ring.
-struct Swatch: View {
+struct Swatch: View, Equatable {
     let fill: Color?
     let on: Bool
     let ring: Color

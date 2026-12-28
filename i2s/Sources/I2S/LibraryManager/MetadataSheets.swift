@@ -171,7 +171,7 @@ private struct GetInfoForm: View {
             }
             .frame(width: 190, height: 190)
             .clipped()
-            .border(skin.hairline, width: 1)
+            .ring(skin.hairline, width: 1)
             .help("Drop an image to replace the cover")
             HStack(spacing: 6) {
                 PillButton(title: "Choose…", glyph: "photo", compact: true, id: "info-cover-choose") { pickArtwork() }
@@ -218,8 +218,7 @@ private struct GetInfoForm: View {
                     .foregroundStyle(skin.textPrimary)
                     .padding(6)
                     .frame(height: 120)
-                    .background(skin.bgVoid.opacity(0.7))
-                    .border(skin.hairline, width: 1)
+                    .box(skin.bgVoid.opacity(0.7), line: skin.hairline)
                     .accessibilityIdentifier("info-lyrics")
             }
         }
@@ -284,7 +283,7 @@ private struct DuplicateReviewView: View {
             }
         }
         .clipped()
-        .border(skin.hairline, width: 1)
+        .ring(skin.hairline, width: 1)
         .accessibilityIdentifier("duplicates-group")
     }
 
@@ -307,7 +306,7 @@ private struct DuplicateReviewView: View {
                 }
             }
             .padding(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-            .background(selected ? skin.hover.opacity(0.55) : Color.clear)
+            .box(selected ? skin.hover.opacity(0.55) : Color.clear)
             .padding(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
             .contentShape(Rectangle())
         }

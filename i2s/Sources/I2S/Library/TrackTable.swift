@@ -42,7 +42,7 @@ struct TrackTable: View {
         let layout = store?.tableColumns ?? TableColumns()
         let visible = Set(["title"] + settings.visibleColumns.map(\.rawValue))
         let icons = Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: settings.density.rowFontSize)
-        let columns = Self.columns(layout, visible: visible).map { Self.marked($0, icons: icons, hiResBadge: settings.showHiResBadge) }
+        let columns = Self.columns(layout, visible: visible, fontSize: settings.density.rowFontSize * look.textScale).map { Self.marked($0, icons: icons, hiResBadge: settings.showHiResBadge) }
         let playing = player.current.flatMap { browser.tableRow(of: $0.id) }
         let header = TextLook(style: store?.style(.tableHeaderText) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface)
         let typeColumn = browser.sort.flatMap { s in columns.first { $0.id == s.rawValue } } ?? columns.first { $0.id == "title" }
@@ -108,8 +108,15 @@ struct TrackTable: View {
         return known
     }
 
-    static func columns(_ c: TableColumns, visible: Set<String> = Set(defaultOrder)) -> [TableColumn<LibraryRow>] {
-        order(c).filter { visible.contains($0) }.map { id in column(id, width: c.widths[id] ?? defaultWidths[id] ?? 80) }
+    /// Columns of figures have no slack in their default width: larger row text widens them, so a
+    /// time or year is never cut off. A width the user set is kept.
+    static func columns(_ c: TableColumns, visible: Set<String> = Set(defaultOrder), fontSize: Double = 0) -> [TableColumn<LibraryRow>] {
+        let grow = max(1, fontSize / LayoutDensity.comfortable.rowFontSize)
+        return order(c).filter { visible.contains($0) }.map { id in
+            let width = defaultWidths[id] ?? 80
+            let figures = id == "time" || id == "year" || id == "plays"
+            return column(id, width: c.widths[id] ?? (figures ? (width * grow).rounded(.up) : width))
+        }
     }
 
     /// The cell texts, as meimei's TrackCell (plays blank at 0, quality "24/96" or "320k").

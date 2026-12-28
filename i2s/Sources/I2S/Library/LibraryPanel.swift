@@ -29,7 +29,7 @@ struct LibraryPanel: View {
                     page(type, data).transition(slide)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
         }
         .foregroundStyle(theme.colors.textPrimary)
@@ -100,7 +100,9 @@ struct LibraryPanel: View {
         } else if browser.rows.isEmpty {
             EmptySection(browser: browser, type: type)
         } else {
+            // Columns wider than the pane are cut; they never widen the page around them.
             TrackTable(player: player, browser: browser, type: type, settings: data).element(.tableText)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -142,40 +144,56 @@ struct LibraryPanel: View {
     private func toolbar(_ type: PanelType, _ data: AppSettingsData) -> some View {
         let browser = browser, player = player
         let empty = browser.section.isGrid ? browser.library.trackCount == 0 : browser.rows.isEmpty
-        return HStack(spacing: 10) {
-            if data.showSearchField, !browser.section.isGrid {
-                FilterField(browser: browser, type: type).frame(width: max(90, data.searchFieldWidth))
-            }
-            if case .playlist(let id) = browser.section, browser.library.playlist(id)?.isSmart == true {
-                toolButton(PanelGlyph.rules, "Rules", type) { browser.editPlaylist(id) }
-            }
-            if !browser.section.isGrid {
-                let grouped = browser.groupBy != .none
-                PillHover { hovering in
-                    toolLabel(PanelGlyph.group, grouped ? browser.groupBy.label : "Group", type, filled: grouped, hovering: hovering)
+        let grid = browser.section.isGrid, grouped = browser.groupBy != .none
+        var smart = false
+        if case .playlist(let id) = browser.section { smart = browser.library.playlist(id)?.isSmart == true }
+        let field = data.showSearchField && !grid ? max(90, data.searchFieldWidth) : 0
+        let group = grouped ? browser.groupBy.label : "Group"
+        // The buttons' widths with their words (icon, gap, padding, 12 pt letters) and as icons.
+        var titles = ["Shuffle", "Play"]
+        if !grid { titles.append(group) }
+        if smart { titles.append("Rules") }
+        let words = titles.reduce(0.0) { $0 + 52 + 7.4 * Double($1.count) }
+        let icons = Double(titles.count) * 46
+        return GeometryReader { geo in
+            // A narrow pane drops the words first, then narrows the filter.
+            let labels = field + words <= geo.size.width
+            HStack(spacing: 10) {
+                if field > 0 {
+                    FilterField(browser: browser, type: type).frame(width: labels ? field : min(field, max(90, geo.size.width - icons)))
                 }
-                    .contentShape(Rectangle())
-                    .popupMenu {
-                        PolymerMenuPanel(TableGroupMode.allCases.map { mode in
-                            MenuEntry.action(mode.label, checked: browser.groupBy == mode) { browser.groupBy = mode }
-                        }, width: 180)
+                if smart, case .playlist(let id) = browser.section {
+                    toolButton(PanelGlyph.rules, labels ? "Rules" : nil, type) { browser.editPlaylist(id) }
+                        .help("Edit the rules")
+                }
+                if !grid {
+                    PillHover { hovering in
+                        toolLabel(PanelGlyph.group, labels ? group : nil, type, filled: grouped, hovering: hovering)
                     }
-                    .environment(\.drawsMenuSurface, false)
-                    .help("Group the table")
+                        .contentShape(Rectangle())
+                        .popupMenu {
+                            PolymerMenuPanel(TableGroupMode.allCases.map { mode in
+                                MenuEntry.action(mode.label, checked: browser.groupBy == mode) { browser.groupBy = mode }
+                            }, width: 180)
+                        }
+                        .environment(\.drawsMenuSurface, false)
+                        .help("Group the table")
+                }
+                toolButton(PanelGlyph.shuffle, labels ? "Shuffle" : nil, type, enabled: !empty) {
+                    let rows = Self.playable(browser)
+                    guard let pick = rows.randomElement() else { return }
+                    if !player.shuffle { player.toggleShuffle() }
+                    player.play(pick, in: rows)
+                }
+                .help("Shuffle")
+                toolButton(PanelGlyph.play, labels ? "Play" : nil, type, accent: true, padding: 12, enabled: !empty) {
+                    let rows = Self.playable(browser)
+                    if let first = rows.first { player.play(first, in: rows) }
+                }
+                .help("Play")
             }
-            toolButton(PanelGlyph.shuffle, "Shuffle", type, enabled: !empty) {
-                let rows = Self.playable(browser)
-                guard let pick = rows.randomElement() else { return }
-                if !player.shuffle { player.toggleShuffle() }
-                player.play(pick, in: rows)
-            }
-            .help("Shuffle")
-            toolButton(PanelGlyph.play, "Play", type, accent: true, padding: 12, enabled: !empty) {
-                let rows = Self.playable(browser)
-                if let first = rows.first { player.play(first, in: rows) }
-            }
-            .help("Play")
         }
+        .frame(height: 25)
     }
 
     /// What Play and Shuffle play: the shown songs, or the whole library on the grids.
@@ -183,27 +201,26 @@ struct LibraryPanel: View {
         browser.section.isGrid ? browser.library.tracks : browser.rows
     }
 
-    private func toolButton(_ glyph: String, _ title: String, _ type: PanelType, filled: Bool = false, accent: Bool = false, padding: Double = 11,
+    private func toolButton(_ glyph: String, _ title: String?, _ type: PanelType, filled: Bool = false, accent: Bool = false, padding: Double = 11,
                             enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View {
         PillHover(enabled: enabled, action: action) { hovering in
             toolLabel(glyph, title, type, filled: filled, accent: accent, padding: padding, hovering: hovering).opacity(enabled ? 1 : 0.4)
         }
     }
 
-    private func toolLabel(_ glyph: String, _ title: String, _ type: PanelType, filled: Bool = false, accent: Bool = false,
+    private func toolLabel(_ glyph: String, _ title: String?, _ type: PanelType, filled: Bool = false, accent: Bool = false,
                            padding: Double = 11, hovering: Bool = false) -> some View {
         let c = theme.colors
         // meimei `ButtonLook`: a quiet pill brightens under the pointer (the accent one is full at rest, as in main-default).
         let quiet = pillLook(hovering, primary: c.textPrimary, rest: c.textSecondary, restFill: filled ? c.hover : Color(white: 0, opacity: 0), restBorder: c.border)
         return HStack(spacing: 6) {
             Text(glyph).font(type.icon(12))
-            Text(title).font(type.mono(12))
+            if let title { Text(title).font(type.mono(12)) }
         }
         .foregroundStyle(accent ? c.accentText : quiet.fg)
         .padding(horizontal: padding)
         .frame(height: 25)
-        .background(accent ? c.accent : quiet.fill)
-        .border(accent ? c.accent : quiet.border)
+        .box(accent ? c.accent : quiet.fill, line: accent ? c.accent : quiet.border)
     }
 }
 
@@ -240,7 +257,7 @@ private struct FilterField: View {
         }
         .padding(horizontal: 10)
         .frame(height: 25)
-        .background(Color(white: 1, opacity: 0.035))
+        .box(Color(white: 1, opacity: 0.035))
     }
 }
 
@@ -320,7 +337,7 @@ private struct EmptyLibrary: View {
                 } label: {
                     Text("Choose Folder…").font(type.mono(12)).foregroundStyle(theme.colors.accentText)
                         .padding(horizontal: 12).frame(height: 25)
-                        .background(theme.colors.accent)
+                        .box(theme.colors.accent)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("choose-folder")

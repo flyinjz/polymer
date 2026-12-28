@@ -57,7 +57,7 @@ struct TextOption: View {
                 .foregroundStyle(on || hovering ? skin.textPrimary : skin.textTertiary)
                 .padding(horizontal: 7)
                 .frame(height: 22)
-                .background(on ? skin.textPrimary.opacity(0.12) : Color.clear)
+                .box(on ? skin.textPrimary.opacity(0.12) : Color.clear)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -87,7 +87,7 @@ struct PanelListRow: View {
             }
             .padding(horizontal: 6)
             .frame(height: 22)
-            .background(selected ? skin.textPrimary.opacity(0.12) : hovering ? skin.textPrimary.opacity(0.05) : Color.clear)
+            .box(selected ? skin.textPrimary.opacity(0.12) : hovering ? skin.textPrimary.opacity(0.05) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -243,8 +243,7 @@ struct SecureFormField: View {
                 .focused($focused)
                 .padding(horizontal: 10)
                 .frame(height: 30)
-                .background(skin.textPrimary.opacity(focused ? 0.07 : 0.045))
-                .border(focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.12), width: 1)
+                .box(skin.textPrimary.opacity(focused ? 0.07 : 0.045), line: focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.12))
                 .accessibilityIdentifier(id)
         }
     }

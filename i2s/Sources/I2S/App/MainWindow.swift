@@ -101,7 +101,7 @@ struct MainWindow: View {
         .metadataSheets(manager: LibraryManager.shared, settings: settings)
         .onChange(of: 0, initial: true) { _, _ in
             ui.openWindow = openWindow
-            customize.link(themes: themes)
+            customize.link(themes: themes, settings: settings)
         }
         .onChange(of: settings.data.systemWindowFrame, initial: true) { _, sys in
             windowControl.setCornerStyle(sys ? .system : .square)

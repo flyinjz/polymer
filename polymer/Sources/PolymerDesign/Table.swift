@@ -508,8 +508,11 @@ private struct TableRowView<Row>: View, Equatable {
     var body: some View {
         let c = theme.colors
         let fill: Color = isSelected ? c.selection : isHovered ? c.hover : isStriped ? c.stripe : .clear
+        // A rounded theme marks the row with an inset rounded fill; the edge bar would cut its corner.
+        let radius = theme.radii.small
+        let marked = isPlaying || (isSelected && radius <= 0)
         HStack(spacing: 0) {
-            Rectangle().foregroundStyle(isPlaying || isSelected ? c.accent : .clear).frame(width: 2, height: height)
+            Rectangle().foregroundStyle(marked ? c.accent : .clear).frame(width: 2, height: radius > 0 ? height * 0.5 : height)
             ForEach(0..<cells.columns.count) { i in
                 let column = cells.columns[i]
                 let marker = column.marker?(cells.item, isPlaying)
@@ -539,7 +542,7 @@ private struct TableRowView<Row>: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-        .background(ThemedSurfaceFill(color: fill, cornerRadius: 0))
+        .background(ThemedSurfaceFill(color: fill, cornerRadius: radius).padding(horizontal: radius > 0 ? 6 : 0, vertical: radius > 0 ? 1 : 0))
         .animation(.easeOut(duration: 0.10), value: isHovered)
         .animation(.easeOut(duration: 0.12), value: isSelected)
         .contentShape(Rectangle())

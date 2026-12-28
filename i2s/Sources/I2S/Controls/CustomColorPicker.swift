@@ -115,8 +115,7 @@ struct CustomColorPickerPanel: View {
                 .styledFont(SettingsType.font(11.5))
                 .padding(horizontal: 7)
                 .frame(height: 24)
-                .background(Color(white: 0, opacity: 0.35))
-                .border(skin.textPrimary.opacity(0.16), width: 1)
+                .box(Color(white: 0, opacity: 0.35), line: skin.textPrimary.opacity(0.16))
                 square("doc.on.doc", help: "Copy hex") { clipboard.setString(ColorField.hexString(hex)) }
                 square("plus", help: saved.count >= SavedColors.capacity ? "Saved colors are full (32)" : "Save this color",
                        enabled: saved.count < SavedColors.capacity || saved.contains(hex)) {
@@ -132,8 +131,7 @@ struct CustomColorPickerPanel: View {
             savedGrid(saved)
         }
         .padding(10)
-        .background(Color(white: 0, opacity: 0.35))
-        .border(skin.textPrimary.opacity(0.14), width: 1)
+        .box(Color(white: 0, opacity: 0.35), line: skin.textPrimary.opacity(0.14))
         .onChange(of: 0, initial: true) { _, _ in
             guard !didInit else { return }
             syncFromHex()
@@ -169,7 +167,7 @@ struct CustomColorPickerPanel: View {
                     ForEach(saved, id: \.self) { color in
                         Color(hex: color)
                             .frame(height: 22)
-                            .border(color == hex ? skin.accent : skin.textPrimary.opacity(0.2), width: color == hex ? 2 : 1)
+                            .ring(color == hex ? skin.accent : skin.textPrimary.opacity(0.2), width: color == hex ? 2 : 1)
                             .contentShape(Rectangle())
                             .onTapGesture { hex = color; syncFromHex() }
                             .help(ColorField.hexString(color) + " · right-click to remove")
@@ -228,7 +226,7 @@ struct ColorChip: View {
     var height: Double
     @Environment(\.skin) private var skin
     var body: some View {
-        Color(hex: hex).frame(width: width, height: height).border(skin.textPrimary.opacity(0.22), width: 1)
+        Color(hex: hex).frame(width: width, height: height).ring(skin.textPrimary.opacity(0.22), width: 1)
     }
 }
 

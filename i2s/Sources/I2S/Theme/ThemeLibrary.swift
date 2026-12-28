@@ -20,7 +20,7 @@ enum ThemeFile {
 
     static func read(_ json: JSON) -> (theme: AppTheme, saved: [AppTheme]) {
         guard let top = json.object, let theme = top["theme"], theme.object != nil else {
-            return (AppTheme.decodeLeniently(from: json), [])
+            return (one(json), [])
         }
         // Version 2's `coverTint` was a 0…0.4 accent tint; version 3 uses it as the 0…1 strength
         // of the full From Cover palette, so old values are scaled to keep the same strength.
@@ -31,8 +31,72 @@ enum ThemeFile {
             m.glass.coverTint = min(1, max(0, m.glass.coverTint * 2.5))
             return m
         }
-        let saved = (top["saved"]?.array ?? []).filter { $0.object != nil }.map { migrated(AppTheme.decodeLeniently(from: $0)) }
-        return (migrated(AppTheme.decodeLeniently(from: theme)), saved)
+        let saved = (top["saved"]?.array ?? []).filter { $0.object != nil }.map { migrated(one($0)) }
+        return (migrated(one(theme)), saved)
+    }
+
+    /// One theme. Its style is read by itself: lenient decoding only knows keys the defaults hold.
+    private static func one(_ json: JSON) -> AppTheme {
+        var t = AppTheme.decodeLeniently(from: json)
+        if let style = json["style"], style.object != nil { t.style = LookStyle.decodeLeniently(from: style) }
+        return t
+    }
+}
+
+/// What a look sets besides its colours: type, spacing and the style of controls. The defaults
+/// are the app's own. No optional fields: lenient decoding drops keys the defaults leave out.
+struct LookStyle: LenientDecodable, Equatable, Sendable {
+    var typeface: AppFontFamily = .plexSans
+    var gap = 6.0
+    var density: LayoutDensity = .comfortable
+    var buttonFill: ButtonFill = .solid
+    var buttonSize: ButtonSize = .regular
+    var sliderStyle: SliderStyleOption = .line
+    var iconPack: IconPack = .material
+    var gridLines = false
+    var alternatingRows = true
+    var playerBar: PlayerBarStyle = .comfy
+    var windowControlStyle: WindowControlStyle = .outline
+    var windowControlShape: WindowControlShape = .square
+    var accentProgress = false
+
+    init() {}
+
+    init(_ change: (inout LookStyle) -> Void) { change(&self) }
+
+    init(tokens t: DesignTokens, settings d: AppSettingsData) {
+        typeface = t.typeface ?? .plexSans
+        gap = t.gap
+        density = d.density
+        buttonFill = d.buttonFill
+        buttonSize = d.buttonSize
+        sliderStyle = d.sliderStyle
+        iconPack = d.iconPack
+        gridLines = d.tableShowGridLines
+        alternatingRows = d.tableAlternatingRows
+        playerBar = d.playerBarStyle
+        windowControlStyle = d.windowControlStyle
+        windowControlShape = d.windowControlShape
+        accentProgress = d.accentProgress
+    }
+
+    func apply(to t: inout DesignTokens) {
+        t.typeface = typeface == .plexSans ? nil : typeface
+        t.gap = gap
+    }
+
+    func apply(to d: inout AppSettingsData) {
+        d.density = density
+        d.buttonFill = buttonFill
+        d.buttonSize = buttonSize
+        d.sliderStyle = sliderStyle
+        d.iconPack = iconPack
+        d.tableShowGridLines = gridLines
+        d.tableAlternatingRows = alternatingRows
+        d.playerBarStyle = playerBar
+        d.windowControlStyle = windowControlStyle
+        d.windowControlShape = windowControlShape
+        d.accentProgress = accentProgress
     }
 }
 
@@ -87,7 +151,124 @@ extension AppTheme {
         mono.colors.accentText = ThemeColor(0x000000)
         mono.colors.tick = ThemeColor(0xFFFFFF)
         mono.glass.topHighlight = 0
-        return [AppTheme(), graphite, midnight, ember, glass, mono]
+
+        // The looks below also change shape, type and controls (`LookStyle`), each its own way.
+
+        // Tonal: borderless rounded surfaces in the cover's own hue, filled controls.
+        var tonal = AppTheme()
+        tonal.name = "Tonal"
+        tonal.backdrop = .solid
+        tonal.pane = .solid
+        tonal.radius = 16
+        tonal.lineWidth = 0
+        tonal.glass.coverTint = 1
+        tonal.colors.background = ThemeColor(0x100E15)
+        tonal.colors.surface = ThemeColor(0x1C1924)
+        tonal.colors.surfaceElevated = ThemeColor(0x2A2635)
+        tonal.colors.accent = ThemeColor(0xCDBDFF)
+        tonal.colors.accentText = ThemeColor(0x24163F)
+        tonal.colors.textPrimary = ThemeColor(0xE9E1F0)
+        tonal.colors.textSecondary = ThemeColor(0xB3AABF)
+        tonal.colors.textMuted = ThemeColor(0x837A90)
+        tonal.colors.line = ThemeColor(0x3A3547)
+        tonal.colors.rowAlt = ThemeColor(0xFFFFFF, alpha: 0)
+        tonal.style = LookStyle {
+            $0.typeface = .inter; $0.gap = 10; $0.density = .spacious; $0.sliderStyle = .knob
+            $0.iconPack = .materialFilled; $0.alternatingRows = false
+            $0.windowControlStyle = .filled; $0.windowControlShape = .circle; $0.accentProgress = true
+        }
+
+        // Plain Text: no panels, no boxes, no lines; type and space do the work.
+        var text = AppTheme()
+        text.name = "Plain Text"
+        text.accentMode = .fixed
+        text.backdrop = .solid
+        text.pane = .bare
+        text.lineWidth = 0
+        text.colors.background = ThemeColor(0x0D0E0D)
+        text.colors.surface = ThemeColor(0x0D0E0D)
+        text.colors.surfaceElevated = ThemeColor(0x171917)
+        text.colors.accent = ThemeColor(0x9AD8A4)
+        text.colors.accentText = ThemeColor(0x0B150D)
+        text.colors.textPrimary = ThemeColor(0xDDE3DB)
+        text.colors.textSecondary = ThemeColor(0x8F988D)
+        text.colors.textMuted = ThemeColor(0x646C62)
+        text.colors.line = ThemeColor(0xFFFFFF, alpha: 0.05)
+        text.colors.selectionOpacity = 0.16
+        text.style = LookStyle {
+            $0.typeface = .commitMono; $0.gap = 10; $0.density = .compact; $0.buttonFill = .text
+            $0.iconPack = .codicons; $0.alternatingRows = false
+            $0.windowControlStyle = .bare; $0.playerBar = .compact
+        }
+
+        // Pebble: soft floating glass with very round corners over the cover.
+        var pebble = AppTheme()
+        pebble.name = "Pebble"
+        pebble.radius = 20
+        pebble.lineWidth = 0
+        pebble.glass.panelOpacity = 0.4
+        pebble.glass.contentOpacity = 0.46
+        pebble.glass.backdropBlur = 18
+        pebble.glass.backdropSaturation = 1.25
+        pebble.glass.backdropVeil = 0.22
+        pebble.glass.coverTint = 0.8
+        pebble.colors.rowAlt = ThemeColor(0xFFFFFF, alpha: 0)
+        pebble.style = LookStyle {
+            $0.typeface = .geist; $0.gap = 14; $0.density = .spacious; $0.buttonSize = .large; $0.sliderStyle = .knob
+            $0.iconPack = .materialFilled; $0.alternatingRows = false
+            $0.windowControlStyle = .bare; $0.windowControlShape = .circle; $0.accentProgress = true
+        }
+
+        // Noir: warm black, champagne and hairlines; panels meet edge to edge.
+        var noir = AppTheme()
+        noir.name = "Noir"
+        noir.accentMode = .fixed
+        noir.backdrop = .solid
+        noir.pane = .solid
+        noir.colors.background = ThemeColor(0x080706)
+        noir.colors.surface = ThemeColor(0x0D0C0A)
+        noir.colors.surfaceElevated = ThemeColor(0x171512)
+        noir.colors.accent = ThemeColor(0xCDB07A)
+        noir.colors.accentText = ThemeColor(0x17120A)
+        noir.colors.textPrimary = ThemeColor(0xEFE8DC)
+        noir.colors.textSecondary = ThemeColor(0xA39A8B)
+        noir.colors.textMuted = ThemeColor(0x736B5F)
+        noir.colors.line = ThemeColor(0xCDB07A, alpha: 0.18)
+        noir.colors.tick = ThemeColor(0xA39A8B)
+        noir.colors.selectionOpacity = 0.16
+        noir.style = LookStyle {
+            $0.typeface = .spaceGrotesk; $0.gap = 0; $0.density = .spacious; $0.buttonFill = .outline
+            $0.iconPack = .materialOutline; $0.alternatingRows = false; $0.accentProgress = true
+            $0.windowControlStyle = .bare
+        }
+
+        // Bordeaux: deep wine surfaces and rose, gently rounded.
+        var wine = AppTheme()
+        wine.name = "Bordeaux"
+        wine.accentMode = .fixed
+        wine.backdrop = .solid
+        wine.pane = .solid
+        wine.radius = 8
+        wine.colors.background = ThemeColor(0x12080B)
+        wine.colors.surface = ThemeColor(0x1C0E13)
+        wine.colors.surfaceElevated = ThemeColor(0x2A161D)
+        wine.colors.accent = ThemeColor(0xEBA9A0)
+        wine.colors.accentText = ThemeColor(0x2B0F12)
+        wine.colors.textPrimary = ThemeColor(0xF3E6E4)
+        wine.colors.textSecondary = ThemeColor(0xB59A9C)
+        wine.colors.textMuted = ThemeColor(0x846B70)
+        wine.colors.line = ThemeColor(0xF3C9C4, alpha: 0.09)
+        wine.colors.tick = ThemeColor(0xB59A9C)
+        wine.colors.rowAlt = ThemeColor(0xF3C9C4, alpha: 0.02)
+        wine.style = LookStyle {
+            $0.typeface = .geist; $0.gap = 8; $0.sliderStyle = .knob; $0.accentProgress = true
+            $0.windowControlStyle = .filled; $0.windowControlShape = .rounded
+        }
+        return [AppTheme(), graphite, midnight, ember, glass, mono, tonal, text, pebble, noir, wine].map { look in
+            var look = look
+            if look.style == nil { look.style = LookStyle() }
+            return look
+        }
     }()
 }
 
@@ -99,14 +280,28 @@ extension ThemeManager {
         change(&next)
         guard next != theme else { return }
         if coalesce == nil || coalesce != lastCoalesce {
-            undoStack.append(theme)
-            if undoStack.count > 200 { undoStack.removeFirst() }
-            onUndoStep?()
+            push(Step(theme: theme))
         }
         lastCoalesce = coalesce
         redoStack.removeAll()
         theme = next
         bumpHistory()
+    }
+
+    private func push(_ step: Step) {
+        undoStack.append(step)
+        if undoStack.count > 200 { undoStack.removeFirst() }
+        onUndoStep?()
+    }
+
+    /// Goes to a step and returns the way back.
+    private func swap(to step: Step) -> Step {
+        let back = Step(theme: theme, style: step.style == nil ? nil : captureStyle?())
+        lastCoalesce = nil
+        theme = step.theme
+        if let style = step.style { applyStyle?(style) }
+        bumpHistory()
+        return back
     }
 
     func endGesture() { lastCoalesce = nil }
@@ -116,18 +311,12 @@ extension ThemeManager {
 
     func undo() {
         guard let prev = undoStack.popLast() else { return }
-        redoStack.append(theme)
-        lastCoalesce = nil
-        theme = prev
-        bumpHistory()
+        redoStack.append(swap(to: prev))
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(theme)
-        lastCoalesce = nil
-        theme = next
-        bumpHistory()
+        undoStack.append(swap(to: next))
     }
 
     // MARK: The library
@@ -136,13 +325,21 @@ extension ThemeManager {
     func saveCurrent() {
         let name = theme.name.trimmingSpaces.isEmpty ? "Untitled" : theme.name.trimmingSpaces
         if theme.name != name { edit { $0.name = name } }
-        if let i = saved.firstIndex(where: { $0.name == name }) { saved[i] = theme } else { saved.append(theme) }
+        let look = withCurrentStyle(theme)
+        if let i = saved.firstIndex(where: { $0.name == name }) { saved[i] = look } else { saved.append(look) }
     }
 
     /// A copy of the active theme under a free name ("Night copy", "Night copy 2"), made active and saved.
     func duplicateCurrent() {
         edit { $0.name = uniqueName(theme.name + " copy") }
-        saved.append(theme)
+        saved.append(withCurrentStyle(theme))
+    }
+
+    /// `t` with the type, spacing and control styles in use now, so a saved look brings them back.
+    private func withCurrentStyle(_ t: AppTheme) -> AppTheme {
+        var t = t
+        if let style = captureStyle?() { t.style = style }
+        return t
     }
 
     /// Renames the active theme and its saved copy.
@@ -157,8 +354,17 @@ extension ThemeManager {
 
     func deleteSaved(_ name: String) { saved.removeAll { $0.name == name } }
 
-    /// Makes `t` (a saved theme or a preset) the active theme: one undo step.
-    func apply(_ t: AppTheme) { edit { $0 = t } }
+    /// Makes `t` (a saved theme or a preset) the active theme, with the style it carries: one undo step.
+    func apply(_ t: AppTheme) {
+        guard let style = t.style, let now = captureStyle?() else { return edit { $0 = t } }
+        guard t != theme || style != now else { return }
+        push(Step(theme: theme, style: now))
+        lastCoalesce = nil
+        redoStack.removeAll()
+        theme = t
+        applyStyle?(style)
+        bumpHistory()
+    }
 
     func uniqueName(_ base: String) -> String {
         let taken = Set(saved.map(\.name) + AppTheme.presets.map(\.name))
@@ -170,7 +376,7 @@ extension ThemeManager {
 
     // MARK: Files
 
-    func exportJSON() -> JSON { (try? JSONEncoder().encodeJSON(theme)) ?? .object([:]) }
+    func exportJSON() -> JSON { (try? JSONEncoder().encodeJSON(withCurrentStyle(theme))) ?? .object([:]) }
 
     /// Reads one theme (or a whole theme.json, taking its active theme and adding its saved ones)
     /// and makes it active. Returns nil, or what went wrong.

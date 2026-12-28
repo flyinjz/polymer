@@ -25,7 +25,7 @@ struct ArtistAvatar: View {
         }
         .frame(width: size, height: size)
         .clipped()
-        .border(Color(white: 1, opacity: 0.08))
+        .coverRing(Color(white: 1, opacity: 0.08), size: size)
     }
 
     private var initials: String {
@@ -90,7 +90,7 @@ struct ArtistAlbumsStrip: View {
                     if hovering {
                         Button(action: onPlay) {
                             Text(PanelGlyph.play).font(type.icon(11)).foregroundStyle(skin.textOnAccent)
-                                .frame(width: 24, height: 24).background(skin.accent)
+                                .frame(width: 24, height: 24).box(skin.accent)
                         }
                         .buttonStyle(.plain)
                         .padding(6)
@@ -125,7 +125,7 @@ struct AlbumDetailHeader: View {
         return HStack(alignment: .bottom, spacing: 16) {
             CoverView(library: browser.library, key: album.coverKey, size: 132, type: type)
                 .frame(width: 132, height: 132).clipped()
-                .border(skin.hairline)
+                .coverRing(skin.hairline, size: 132)
                 .polymerContextMenu { actions?.albumMenu(key) ?? [] }
             VStack(alignment: .leading, spacing: 4) {
                 Button { browser.goBack() } label: {

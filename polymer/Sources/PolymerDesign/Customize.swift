@@ -446,9 +446,14 @@ public final class CustomizeState: Equatable {
     }
 
     /// Stores an app-defined layout under `name`; nil removes it.
-    public func setLayout<T: Encodable>(_ value: T?, named name: String, coalesce: String? = nil) {
+    /// `undoable: false` changes it without an undo step, for a caller that keeps its own.
+    public func setLayout<T: Encodable>(_ value: T?, named name: String, coalesce: String? = nil, undoable: Bool = true) {
         var next = document
         next.layouts[name] = value.flatMap { try? JSONEncoder().encodeJSON($0) }
+        guard undoable else {
+            if next != document { replace(next) }
+            return
+        }
         commit(next, coalesce: coalesce)
     }
 

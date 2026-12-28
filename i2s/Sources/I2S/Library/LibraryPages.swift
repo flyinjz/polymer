@@ -605,7 +605,7 @@ private struct TrackLine: View {
         }
         .padding(horizontal: 6 * scale)
         .frame(height: 24 * scale)
-        .background(skin.textPrimary.opacity(hovering ? 0.05 : 0))
+        .box(skin.textPrimary.opacity(hovering ? 0.05 : 0))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onClick { c in if c.count == 2 { player.play(track, in: list) } }
@@ -690,7 +690,7 @@ private struct ArtistCard: View, Equatable {
                 if hovering {
                     Button { if let f = artist.allTracks.first { player.play(f, in: artist.allTracks) } } label: {
                         Text(PanelGlyph.play).font(type.icon(11)).foregroundStyle(skin.textOnAccent)
-                            .frame(width: 28, height: 28).background(skin.accent)
+                            .frame(width: 28, height: 28).box(skin.accent)
                     }
                     .buttonStyle(.plain)
                     .help("Play \(artist.name)")
@@ -705,7 +705,7 @@ private struct ArtistCard: View, Equatable {
                 if !artist.genre.isEmpty {
                     PageText(artist.genre, .pageDetails, size: 10.5, color: skin.textSecondary)
                         .padding(horizontal: 6 * scale).frame(height: 18 * scale)
-                        .border(skin.textPrimary.opacity(0.14))
+                        .ring(skin.textPrimary.opacity(0.14))
                 }
                 VStack(alignment: .leading, spacing: 2 * scale) {
                     ForEach(Array(artist.topTracks.enumerated()), id: \.element.id) { i, t in
@@ -728,8 +728,7 @@ private struct ArtistCard: View, Equatable {
         }
         .padding(16 * scale)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(skin.textPrimary.opacity(hovering ? 0.05 : 0.025))
-        .border(skin.textPrimary.opacity(hovering ? 0.16 : 0.08))
+        .box(skin.textPrimary.opacity(hovering ? 0.05 : 0.025), line: skin.textPrimary.opacity(hovering ? 0.16 : 0.08))
         .fuiCorners(skin)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -765,14 +764,14 @@ struct PageCover: View {
             CoverView(library: library, key: key, size: size, type: type)
                 .frame(width: size, height: size)
                 .clipped()
-                .border(skin.textPrimary.opacity(hovering ? 0.32 : 0.1))
+                .coverRing(skin.textPrimary.opacity(hovering ? 0.32 : 0.1), size: size)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
                 .accessibilityIdentifier("open-" + album)
             if hovering && size >= 80 {
                 Button(action: onPlay) {
                     Text(PanelGlyph.play).font(type.icon(11)).foregroundStyle(skin.textOnAccent)
-                        .frame(width: 28, height: 28).background(skin.accent)
+                        .frame(width: 28, height: 28).box(skin.accent)
                 }
                 .buttonStyle(.plain)
                 .padding(8)
@@ -803,7 +802,7 @@ private struct CoverStack: View {
                 CoverView(library: library, key: shown[i], size: size, type: type)
                     .frame(width: size, height: size)
                     .clipped()
-                    .border(Color(white: 1, opacity: 0.14))
+                    .coverRing(Color(white: 1, opacity: 0.14), size: size)
                     .offset(x: Double(i) * size * 0.12 * spread, y: Double(i) * -size * 0.04 * spread)
             }
         }
@@ -830,8 +829,7 @@ struct PagePill: View {
             .foregroundStyle(prominent ? skin.textOnAccent : quiet.fg)
             .padding(horizontal: title == nil ? 9 : 11)
             .frame(height: 25)
-            .background(prominent ? skin.accent : quiet.fill)
-            .border(prominent ? skin.accent : quiet.border)
+            .box(prominent ? skin.accent : quiet.fill, line: prominent ? skin.accent : quiet.border)
         }
     }
 }

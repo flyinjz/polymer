@@ -161,7 +161,7 @@ struct ProfilePage: View {
                 HStack(alignment: .center, spacing: 18 * k) {
                     PageText(String(name.prefix(1)).uppercased(), .pageFigures, size: 30, color: skin.textPrimary)
                         .frame(width: 76 * k, height: 76 * k)
-                        .border(skin.textPrimary.opacity(0.18))
+                        .ring(skin.textPrimary.opacity(0.18))
                     VStack(alignment: .leading, spacing: 4) {
                         if renaming {
                             HStack(spacing: 8) {
@@ -197,11 +197,11 @@ struct ProfilePage: View {
                     HStack(spacing: 0) {
                         ForEach(ProfileRange.allCases, id: \.self) { r in
                             Text(r.title).font(type.mono(12))
-                                .foregroundStyle(range == r ? skin.textOnAccent : skin.textTertiary)
+                                .foregroundStyle(range == r ? skin.textPrimary : skin.textTertiary)
                                 .lineLimit(1)
                                 // Mono type: its own width, so the row never squeezes a chip.
                                 .frame(width: Double(r.title.count) * 7.3 + 14, height: 22)
-                                .background(range == r ? skin.textPrimary.opacity(0.9) : Color(white: 0, opacity: 0))
+                                .box(range == r ? skin.textPrimary.opacity(0.14) : Color(white: 0, opacity: 0))
                                 .contentShape(Rectangle())
                                 .onTapGesture { range = r }
                                 .accessibilityIdentifier("range-\(r.rawValue)")
@@ -417,7 +417,7 @@ struct ProfilePage: View {
                     HStack(spacing: 10 * k) {
                         CoverView(library: library, key: covers[ProfileStats.albumKey(l)], size: 32 * k, type: type)
                             .frame(width: 32 * k, height: 32 * k).clipped()
-                            .border(skin.textPrimary.opacity(0.1))
+                            .coverRing(skin.textPrimary.opacity(0.1), size: 32 * k)
                         VStack(alignment: .leading, spacing: 3 * k) {
                             PageText(l.title, .pageTracks, size: 12, color: skin.textPrimary).lineLimit(1)
                             PageText(l.artist, .pageArtists, size: 10.5, color: skin.textTertiary).lineLimit(1)
@@ -575,7 +575,7 @@ private struct RankRow: View {
             PageText("\(number)", .pageDetails, size: 11, color: skin.textTertiary).frame(width: 16 * k, alignment: .trailing)
             CoverView(library: library, key: rank.cover, size: 32 * k, type: type)
                 .frame(width: 32 * k, height: 32 * k).clipped()
-                .border(skin.textPrimary.opacity(0.1))
+                .coverRing(skin.textPrimary.opacity(0.1), size: 32 * k)
             VStack(alignment: .leading, spacing: 3 * k) {
                 HStack(alignment: .bottom, spacing: 8 * k) {
                     PageText(rank.title, .pageTracks, size: 12, color: skin.textPrimary).lineLimit(1)
@@ -592,7 +592,7 @@ private struct RankRow: View {
             }
         }
         .padding(EdgeInsets(top: 4 * k, leading: 4 * k, bottom: 4 * k, trailing: 4 * k))
-        .background(skin.textPrimary.opacity(hovering ? 0.05 : 0))
+        .box(skin.textPrimary.opacity(hovering ? 0.05 : 0))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: onOpen)

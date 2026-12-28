@@ -379,7 +379,7 @@ enum CustomizeSelfTests {
         tree.update()
         p.expect(tree.point(ofID: "column-genre") != nil && tree.point(ofID: "density-menu") != nil, "the table's panel lacks columns or density")
         p.expect(tree.click(id: "look-back") && store.engine.selection.isEmpty && tree.point(ofID: "look-title") != nil, "‹ Customize does not step back")
-        p.expect(tree.click(id: "fold-parts"), "no All parts fold")
+        p.expect(tree.click(id: "tab-layout"), "no Layout tab")
         tree.update()
         p.expect(tree.click(id: "layer-browsePanel") && store.primary == .browsePanel, "a part row does not select")
         store.engine.clearSelection()
@@ -409,8 +409,10 @@ enum CustomizeSelfTests {
         }
         // Looks: a tile applies the whole theme and is marked.
         p.expect(tree.click(id: "look-graphite") && themes.theme.name == "Graphite", "the Graphite tile gives \(themes.theme.name)")
-        p.expect(tree.click(id: "look-i2s") && themes.theme == AppTheme(), "the i2s tile does not restore the design")
+        p.expect(tree.click(id: "look-i2s") && themes.theme.sameTheme(as: AppTheme()), "the i2s tile does not restore the design")
         // Colour: a fixed accent, then the cover again.
+        p.expect(tree.click(id: "tab-style"), "no Style tab")
+        tree.update()
         p.expect(tree.click(id: "accent-#4F7CFF") && themes.theme.accentMode == .fixed && themes.theme.colors.accent.hex == 0x4F7CFF,
                  "a colour dot gives \(themes.theme.accentMode) \(themes.theme.colors.accent.hex)")
         p.expect(tree.click(id: "accent-#D8D8D8") && themes.theme.colors.accentText.hex == 0x111111, "a light accent keeps light text on it")
@@ -419,12 +421,16 @@ enum CustomizeSelfTests {
         p.expect(tree.click(id: "typeface-inter") && store.tokens.typeface == .inter, "the Inter tile gives \(String(describing: store.tokens.typeface))")
         p.expect(tree.click(id: "typeface-plexSans") && store.tokens.typeface == nil, "the Plex tile does not restore the design's type")
         p.expect(tree.click(id: "text-scale-up") && abs(store.tokens.textScale - 1.05) < 0.001, "text size + gives \(store.tokens.textScale)")
-        // Density and surface.
+        // Corners, density and surface.
+        p.expect(tree.click(id: "corners-round") && themes.theme.radius == 12, "the Round tile gives a radius of \(themes.theme.radius)")
+        p.expect(tree.click(id: "corners-square") && themes.theme.radius == 0, "the Square tile gives a radius of \(themes.theme.radius)")
         p.expect(tree.click(id: "density-compact") && settings.data.density == .compact, "the density tile gives \(settings.data.density)")
         p.expect(tree.click(id: "surface-dim") && themes.theme.glass.backdropVeil == SurfaceChoice.dimVeil, "Dim gives a veil of \(themes.theme.glass.backdropVeil)")
         p.expect(tree.click(id: "surface-solid") && themes.theme.backdrop == .solid, "Solid keeps the cover")
         p.expect(tree.click(id: "surface-cover") && themes.theme.backdrop == .art && themes.theme.glass.backdropVeil < 0.5, "Cover is still dim or solid")
         // Layout: arrangements and spacing.
+        p.expect(tree.click(id: "tab-layout"), "no Layout tab")
+        tree.update()
         p.expect(tree.click(id: "arrangement-focus") && Arrangement.of(store.layout) == .focus && store.layout.hidden.contains(.nowPlaying),
                  "Focus gives \(Arrangement.shape(store.layout))")
         tree.update()

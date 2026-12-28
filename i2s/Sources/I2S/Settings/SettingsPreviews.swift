@@ -24,8 +24,7 @@ struct PanelLayoutDiagram: View {
             rect(.statusBar, w: 240, h: 12)
         }
         .padding(12)
-        .background(skin.bgVoid)
-        .border(skin.hairline, width: 1)
+        .box(skin.bgVoid, line: skin.hairline)
         .accessibilityIdentifier("settings-panel-diagram")
     }
 
@@ -33,7 +32,7 @@ struct PanelLayoutDiagram: View {
         let lit = panel == highlighted
         let shown = panel.map { PanelsState.isEnabled($0, settings, lyricsShown: lyricsShown) } ?? true
         return (lit ? skin.accent.opacity(0.4) : skin.bgRaised)
-            .border(lit ? skin.accent : skin.hairline, width: lit ? 1.5 : 1)
+            .ring(lit ? skin.accent : skin.hairline, width: lit ? 1.5 : 1)
             .overlay(Group {
                 if panel == nil { Text(Glyph.role("tablecells")).font(SettingsType.icon(10)).foregroundStyle(skin.textTertiary.opacity(0.6)) }
             })
@@ -64,7 +63,7 @@ struct DensityPreview: View {
             }
         }
         .clipped()
-        .border(skin.hairline, width: 1)
+        .ring(skin.hairline, width: 1)
         .accessibilityIdentifier("settings-density-preview")
     }
 }
@@ -112,7 +111,7 @@ struct TableColumnsPreview: View {
             }
         }
         .clipped()
-        .border(skin.hairline, width: 1)
+        .ring(skin.hairline, width: 1)
         .accessibilityIdentifier("settings-table-preview")
     }
 
@@ -156,8 +155,7 @@ struct EQCurvePreview: View {
             context.stroke(line, with: .color(accent), lineWidth: 1.6)
         }
         .frame(height: height)
-        .background(skin.lcdBackground.opacity(0.7))
-        .border(skin.hairline, width: 1)
+        .box(skin.lcdBackground.opacity(0.7), line: skin.hairline)
         .opacity(settings.enabled ? 1 : 0.45)
         .accessibilityIdentifier("settings-eq-curve")
     }
@@ -206,8 +204,7 @@ struct SignalPathView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
-        .background(lit ? skin.accentDim.opacity(0.22) : skin.bgVoid.opacity(0.55))
-        .border(lit ? skin.accent.opacity(0.55) : skin.hairline, width: 1)
+        .box(lit ? skin.accentDim.opacity(0.22) : skin.bgVoid.opacity(0.55), line: lit ? skin.accent.opacity(0.55) : skin.hairline)
     }
 
     private var wire: some View { skin.accent.opacity(0.4).frame(width: 18, height: 1) }

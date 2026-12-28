@@ -58,8 +58,7 @@ private struct ElementRow: View {
         }
         .padding(EdgeInsets(top: 0, leading: indent + 6, bottom: 0, trailing: 2))
         .frame(height: 26)
-        .background(selected ? ui.theme.colors.accent.opacity(0.16) : Color(white: 0, opacity: 0.0001))
-        .overlay(HStack(spacing: 0) { (selected ? ui.theme.colors.accent : .clear).frame(width: 2); Spacer() })
+        .box(selected ? ui.theme.colors.accent.opacity(0.16) : Color(white: 0, opacity: 0.0001))
         .contentShape(Rectangle())
         .onClick { click in store.engine.select(e.rawValue, modifiers: click.modifiers) }
         .accessibilityIdentifier("layer-\(e.rawValue)")
@@ -166,10 +165,13 @@ struct ThemeSection: View, Equatable {
 
     @ViewBuilder private var shapeRows: some View {
         ui.section("shape", id: "theme-shape")
+        ui.row("panels") {
+            ui.segments([(AppTheme.PaneStyle.glass, "glass"), (.solid, "solid"), (.bare, "none")], selected: t.pane) { p in themes.edit { $0.pane = p } }
+        }
         ui.row("panel lines") {
             ui.segments([(true, "1 px"), (false, "none")], selected: t.lineWidth > 0) { on in themes.edit { $0.lineWidth = on ? 1 : 0 } }
         }
-        ui.row("corner radius") { slider(\.radius, 0...6, "radius", step: 1, text: "\(Int(t.radius)) pt") }
+        ui.row("corner radius") { slider(\.radius, 0...20, "radius", step: 1, text: "\(Int(t.radius)) pt") }
     }
 
     private func color(_ path: WritableKeyPath<AppTheme, ThemeColor>, _ id: String) -> some View {

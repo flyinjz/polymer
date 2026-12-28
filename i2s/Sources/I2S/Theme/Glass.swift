@@ -36,17 +36,27 @@ extension View {
     /// The content layer (the library, the EQ graph): denser and darker
     /// than the control panels, so the panels read as a separate layer.
     func contentSurface(_ skin: Skin, fill extra: Color? = nil, border: Bool = true) -> some View {
-        surface(skin, opacity: min(0.95, skin.contentOpacity), fill: extra, border: border)
+        surface(skin, opacity: skin.pane == .glass ? min(0.95, skin.contentOpacity) : skin.contentOpacity, fill: extra, border: border)
     }
 
     /// A Customize fill lies over the glass tint, so it shows at its own strength.
+    /// `border: false` is a zero-gap grid (`panelSeams`): its panes meet, so they stay square.
     private func surface(_ skin: Skin, opacity: Double, fill extra: Color?, border: Bool) -> some View {
-        background(ZStack {
-            skin.glassTint.opacity(opacity)
-            if let extra { extra }
+        let bare = skin.pane == .bare
+        let radius = border && !bare ? skin.radius : 0
+        return background(ZStack {
+            if bare {
+                Color.clear
+            } else if radius > 0 {
+                RoundedRectangle(cornerRadius: radius).foregroundStyle(skin.glassTint.opacity(opacity))
+                if let extra { RoundedRectangle(cornerRadius: radius).foregroundStyle(extra) }
+            } else {
+                skin.glassTint.opacity(opacity)
+                if let extra { extra }
+            }
         })
         .overlay(
-            Color.clear.border(skin.hairline, width: border ? skin.borderWidth : 0)
+            Color.clear.border(skin.hairline, width: border && !bare ? skin.borderWidth : 0, cornerRadius: radius)
                 .allowsHitTesting(false)
         )
     }
@@ -104,5 +114,28 @@ struct WindowBackdrop: View {
         .onChange(of: artwork) { old, new in
             previousArtwork = (old != nil && new != nil && old != new) ? old : nil
         }
+    }
+}
+
+/// Frosted glass behind something that floats over the window (the palette, a popover, the quick
+/// bar): a blur under a tint, its corners following the theme.
+struct FloatingGlass: View {
+    var blur: Double? = nil
+    var tint: Color? = nil
+    let radius: Double
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let frost = BackdropBlur(radius: blur ?? theme.glass.blurRadius), wash = tint ?? theme.glass.tint
+        ZStack {
+            if radius > 0 {
+                frost.clipShape(RoundedRectangle(cornerRadius: radius))
+                RoundedRectangle(cornerRadius: radius).foregroundStyle(wash)
+            } else {
+                frost
+                wash
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

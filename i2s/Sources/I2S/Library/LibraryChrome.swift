@@ -64,8 +64,7 @@ struct LibraryGroupBox<Content: View>: View {
             VStack(alignment: .leading, spacing: 2) { content }
                 .padding(12)
                 .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
-                .background(skin.textPrimary.opacity(0.03))
-                .border(skin.textPrimary.opacity(0.12), width: 1)
+                .box(skin.textPrimary.opacity(0.03), line: skin.textPrimary.opacity(0.12))
                 .fuiCorners(skin)
         }
     }
@@ -80,7 +79,7 @@ struct LibraryTag: View {
     var body: some View {
         Text(text.capitalizedFirst).styledFont(DialogType.font(10)).foregroundStyle(accent ? skin.accent : skin.textTertiary).lineLimit(1)
             .padding(horizontal: 5).frame(height: 16)
-            .border(accent ? skin.accent.opacity(0.6) : skin.textPrimary.opacity(0.16), width: 1)
+            .ring(accent ? skin.accent.opacity(0.6) : skin.textPrimary.opacity(0.16), width: 1)
     }
 }
 
@@ -115,7 +114,7 @@ struct SegmentBar: View {
             }
         }
         .frame(height: 28)
-        .border(skin.textPrimary.opacity(0.14), width: 1)
+        .ring(skin.textPrimary.opacity(0.14), width: 1)
     }
 }
 
@@ -172,8 +171,7 @@ struct FormField<Accessory: View>: View {
                 accessory
             }
             .frame(height: 30)
-            .background(skin.textPrimary.opacity(focused ? 0.07 : 0.045))
-            .border(focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.12), width: 1)
+            .box(skin.textPrimary.opacity(focused ? 0.07 : 0.045), line: focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.12))
         }
     }
 }

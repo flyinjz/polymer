@@ -54,11 +54,12 @@ enum SettingsScreens {
     }
 
     /// In-memory models with the default settings and theme, a 72-song library.
-    @MainActor static func models(settings: AppSettings = AppSettings(), customize: CustomizeStore = CustomizeStore()) -> SettingsModels {
+    @MainActor static func models(settings: AppSettings = AppSettings(), customize: CustomizeStore = CustomizeStore(),
+                                  themes given: ThemeManager? = nil) -> SettingsModels {
         let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 3, tracksPerAlbum: 6))
         let player = Player(library: library, outputEnabled: false)
-        let themes = ThemeManager(theme: AppTheme())
-        themes.ingestNow(key: nil)
+        let themes = given ?? ThemeManager(theme: AppTheme())
+        if given == nil { themes.ingestNow(key: nil) }
         return SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: Equalizer(player: player),
                               player: player, ui: AppUI())
     }
@@ -169,6 +170,8 @@ enum SettingsSelfTests {
         p.expect(!settings.data.visibleColumns.contains(.genre), "Genre column still visible")
         // Appearance: Settings' row opens Customize; its Surface dial and Icons edit what the main window draws.
         p.expect(window.click(id: "settings-nav-appearance") && customize.isCustomizing, "the Appearance row does not open Customize")
+        main.update()
+        p.expect(main.click(id: "tab-style"), "no Style tab in the Look panel")
         main.update()
         p.expect(main.click(id: "surface-solid") && m.themes.theme.backdrop == .solid, "backdrop is \(m.themes.theme.backdrop)")
         p.expect(main.click(id: "fold-fine"), "no Fine-tune in the Look panel")

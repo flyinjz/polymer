@@ -75,7 +75,7 @@ public struct FocusRingModifier<Content: View>: View {
     @ViewBuilder
     private var ringOverlay: some View {
         if isFocused {
-            Color.clear.border(theme.focusRing.color, width: theme.focusRing.lineWidth)
+            Color.clear.border(theme.focusRing.color, width: theme.focusRing.lineWidth, cornerRadius: theme.focusRing.cornerRadius)
         }
     }
 }
@@ -484,15 +484,19 @@ public struct PolymerPanel<Content: View>: View {
 
         content
             .padding(insets)
-            .background(panelSurface(glassOn: glassOn, radius: max(0, radius - bw)))
-            .border(theme.colors.border, width: bw)
+            .background(panelSurface(glassOn: glassOn, radius: radius))
+            .border(theme.colors.border, width: bw, cornerRadius: radius)
     }
 
     @ViewBuilder
     private func panelSurface(glassOn: Bool, radius: Double) -> some View {
         if glassOn && theme.glass.blurRadius > 0 {
             ZStack {
-                BackdropBlur(radius: theme.glass.blurRadius)
+                if radius > 0 {
+                    BackdropBlur(radius: theme.glass.blurRadius).clipShape(RoundedRectangle(cornerRadius: radius))
+                } else {
+                    BackdropBlur(radius: theme.glass.blurRadius)
+                }
                 ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: radius)
             }
         } else {
@@ -573,8 +577,8 @@ public struct PolymerContextMenu: View {
         }
         .padding(vertical: theme.spacing.xs)
         .frame(minWidth: minWidth, alignment: .leading)
-        .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: max(0, radius - bw)))
-        .border(theme.colors.border, width: bw)
+        .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: radius))
+        .border(theme.colors.border, width: bw, cornerRadius: radius)
     }
 }
 
@@ -605,7 +609,7 @@ private struct ContextMenuRow: View {
                     .layoutPriority(1)
                 Spacer(minLength: theme.spacing.md)
                 if let shortcut = command.shortcut {
-                    Text(shortcut.displayString)
+                    Text(shortcut.label())
                         .foregroundStyle(enabled ? theme.colors.textMuted : theme.colors.textDisabled)
                         .layoutPriority(1)
                 }

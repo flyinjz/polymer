@@ -11,7 +11,7 @@ func appPurityProblems(_ text: String, file: String, isManifest: Bool) -> [Strin
     let declKinds: Set<String> = ["struct", "class", "enum", "protocol", "typealias", "func", "var", "let"]
     var problems: [String] = []
     var lineNumber = 0
-    for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+    for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
         lineNumber += 1
         let line = raw.trimmingPrefix(while: { $0 == " " || $0 == "\t" })
         if line.hasPrefix("//") { continue }
@@ -82,9 +82,9 @@ func swiftFiles(in dir: String) -> [String] {
 @MainActor public let appPurityChecks: [Check] = [
     Check("app.purity") { c in
         // The rule itself: a clean app passes, each kind of leak is caught.
-        let clean = "import Polymer\n// #if os(macOS) in a comment is fine\n@main struct A: PolymerApplication {}\n"
+        let clean = "import Polymer\r\n// #if os(macOS) in a comment is fine\n@main struct A: PolymerApplication {}\n"
         c.expect(appPurityProblems(clean, file: "A.swift", isManifest: false).isEmpty, "a pure app is reported as impure")
-        let dirty = "import Foundation\nimport struct Darwin.FILE\n#if os(Windows)\n#endif\n"
+        let dirty = "import Foundation\r\nimport struct Darwin.FILE\n#if os(Windows)\n#endif\n"
         c.expectEqual(appPurityProblems(dirty, file: "B.swift", isManifest: false).count, 3, "problems in an impure app")
         let manifest = "import PackageDescription\n.target(name: \"X\", condition: .when(platforms: [.macOS]))\n"
         c.expectEqual(appPurityProblems(manifest, file: "Package.swift", isManifest: true).count, 1, "problems in an impure manifest")

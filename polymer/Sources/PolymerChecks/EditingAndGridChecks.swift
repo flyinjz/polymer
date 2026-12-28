@@ -620,6 +620,14 @@ public let editingAndGridChecks: [Check] = [
         c.expectEqual(prioVA11y.find(id: "vhigh")?.frame.height, 80, "VStack high priority gets 80pt")
         c.expectEqual(prioVA11y.find(id: "vlow")?.frame.height, 20, "VStack low priority gets 20pt")
 
+        // Content wider than the space: a minimum lets the frame stay inside it, without one it grows.
+        @MainActor func framed(_ minWidth: Double?) -> Double? {
+            ViewTree(Rectangle().frame(width: 100, height: 10).frame(minWidth: minWidth, maxWidth: .infinity)
+                .overlay(Rectangle().accessibilityIdentifier("flex")).frame(width: 40, height: 20)).accessibilityTree().find(id: "flex")?.frame.width
+        }
+        c.expectEqual(framed(0), 40, "a frame with a minimum takes the space it is given")
+        c.expectEqual(framed(nil), 100, "a frame without a minimum is never narrower than its content")
+
         // 4. .contextMenu: open via rightClick, click item, dismiss via Escape and outside click.
         let cmModel = ContextMenuModel()
         let cmTree = ViewTree(ContextMenuScreen(model: cmModel, font: font))

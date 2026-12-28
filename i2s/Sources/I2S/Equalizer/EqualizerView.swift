@@ -66,7 +66,7 @@ private struct EqualizerToolbar: View {
             PeakMeter(analyzer: eq.analyzer, font: fonts.time)
             Text("[\(Equalizer.bandCount) bands]").styledFont(fonts.mono).foregroundStyle(theme.colors.textMuted).element(.eqLabels)
             Text("±\(Int(Equalizer.range)) dB").font(fonts.mono).foregroundStyle(theme.colors.textSecondary)
-                .padding(horizontal: 10).frame(height: 26).border(theme.colors.border, width: 1)
+                .padding(horizontal: 10).frame(height: 26).ring(theme.colors.border, width: 1)
             ToolButton(title: "Spectrum", on: eq.showAnalyzer, font: fonts.mono) { eq.setShowAnalyzer(!eq.showAnalyzer) }
                 .accessibilityIdentifier("eq-spectrum")
                 .help("Analyzer")
@@ -131,8 +131,9 @@ struct ToolButton: View {
                 .animation(.easeOut(duration: 0.10), value: on)
                 .animation(.easeOut(duration: 0.10), value: hovered)
                 .padding(horizontal: 12).frame(height: 26)
-                .background(bg.animation(.easeOut(duration: 0.10), value: on).animation(.easeOut(duration: 0.10), value: hovered))
-                .border(bd, width: 1)
+                .box(bg, line: bd)
+                .animation(.easeOut(duration: 0.10), value: on)
+                .animation(.easeOut(duration: 0.10), value: hovered)
         }
         .onHover { hovered = $0 }
     }
@@ -161,7 +162,7 @@ private struct PeakMeter: View {
                     .foregroundStyle(clip ? Color(hex: 0xE05555) : theme.colors.textMuted)
                     .frame(width: 34, alignment: .trailing)
             }
-            .padding(horizontal: 8).frame(height: 26).border(theme.colors.border, width: 1)
+            .padding(horizontal: 8).frame(height: 26).ring(theme.colors.border, width: 1)
         }
     }
 }
@@ -178,14 +179,14 @@ private struct EqualizerGraph: View {
 
     var body: some View {
         let gains = eq.gains, preamp = eq.preamp, on = eq.enabled
-        let c = theme.colors
+        let c = theme.colors, radius = min(theme.radii.small, 9)
         let analyzing = eq.showAnalyzer && eq.player.isPlaying
         ZStack {
             Canvas { g, size in Self.drawGrid(&g, size, c) }
             if eq.showAnalyzer {
                 SpectrumLayer(analyzer: eq.analyzer, paused: !analyzing, color: c.textMuted.opacity(0.35))
             }
-            Canvas { g, size in Self.drawCurve(&g, size, gains: gains, preamp: preamp, on: on, c) }
+            Canvas { g, size in Self.drawCurve(&g, size, gains: gains, preamp: preamp, on: on, c, radius: radius) }
             Text("Response").styledFont(Font(fonts.mono.face, size: 11)).foregroundStyle(c.textMuted).element(.eqLabels)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(EdgeInsets(top: 8, leading: 26, bottom: 0, trailing: 0))
@@ -233,7 +234,7 @@ private struct EqualizerGraph: View {
         g.draw(Text("0"), at: Point(x: 6, y: zero - 7), anchor: .leading)
     }
 
-    static func drawCurve(_ g: inout GraphicsContext, _ size: Size, gains: [Double], preamp: Double, on: Bool, _ c: ThemeColors) {
+    static func drawCurve(_ g: inout GraphicsContext, _ size: Size, gains: [Double], preamp: Double, on: Bool, _ c: ThemeColors, radius: Double) {
         let w = size.width, h = size.height
         var path = Path()
         let steps = max(Int(w / 3), 2)
@@ -248,8 +249,8 @@ private struct EqualizerGraph: View {
             let center = Point(x: x(f, w), y: y(gains[i], h))
             let box = Rect(x: center.x - 9, y: center.y - 9, width: 18, height: 18)
             let lit = on && gains[i] != 0
-            g.fill(Path(rect: box), with: .color(Color(hex: 0x1A1A1A)))
-            g.stroke(Path(rect: box), with: .color(lit ? c.accent : c.border), lineWidth: 1)
+            g.fill(Path(roundedRect: box, cornerRadius: radius), with: .color(c.surfaceElevated))
+            g.stroke(Path(roundedRect: box, cornerRadius: radius), with: .color(lit ? c.accent : c.border), lineWidth: 1)
             g.draw(Text("\(i + 1)"), at: center)
         }
     }

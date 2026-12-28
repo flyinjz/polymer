@@ -77,7 +77,7 @@ struct ConnectionStatus: View {
                         .foregroundStyle(hovering || logOpen ? skin.textSecondary : skin.textTertiary)
                 }
                 .padding(8)
-                .background(skin.textPrimary.opacity(logOpen ? 0.08 : hovering ? 0.05 : 0))
+                .box(skin.textPrimary.opacity(logOpen ? 0.08 : hovering ? 0.05 : 0))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -185,8 +185,7 @@ struct RailNotice: View {
             .accessibilityIdentifier("dl-notice-close")
         }
         .padding(EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10))
-        .background(Color(white: 0, opacity: 0.42))
-        .border(n.warning ? skin.accent.opacity(0.5) : Color(white: 1, opacity: 0.12), width: 1)
+        .box(Color(white: 0, opacity: 0.42), line: n.warning ? skin.accent.opacity(0.5) : Color(white: 1, opacity: 0.12))
         .contentShape(Rectangle())
         .onHover { inside in
             hovering = inside
@@ -247,8 +246,7 @@ struct LogConsole: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
-        .background(Color(white: 0, opacity: 0.34))
-        .border(Color(white: 1, opacity: 0.12), width: 1)
+        .box(Color(white: 0, opacity: 0.34), line: Color(white: 1, opacity: 0.12))
         .fuiCorners(skin)
         .accessibilityIdentifier("dl-log")
     }

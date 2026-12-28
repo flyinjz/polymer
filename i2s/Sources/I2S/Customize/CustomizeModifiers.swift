@@ -156,12 +156,10 @@ struct ElementView<Content: View>: View {
             .header(element.label),
             .action("Edit Style") { [element] in
                 if !store.engine.isSelected(element.rawValue) { store.engine.select(element.rawValue) }
-                store.tab = .style
             },
             .action("Select All \(element.group.capitalizedFirst)") { [element] in
                 let same = CustomElement.allCases.filter { $0.group == element.group && !CustomElement.panes.contains($0) }
                 for (i, e) in same.enumerated() { store.engine.select(e.rawValue, modifiers: i == 0 ? [] : .shift) }
-                store.tab = .style
             },
             .divider,
             .action("Hide") { targets.forEach(store.hide) },

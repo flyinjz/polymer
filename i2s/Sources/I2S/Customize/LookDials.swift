@@ -39,9 +39,9 @@ enum LookArt {
 extension InspectorUI {
     static let tileSpacing = 6.0
 
-    /// Three tiles to a row across the panel.
-    func tiles<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.tileSpacing), count: 3), spacing: 10) {
+    /// Tiles across the panel, three to a row unless told otherwise.
+    func tiles<C: View>(columns: Int = 3, @ViewBuilder _ content: () -> C) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.tileSpacing), count: columns), spacing: 10) {
             content()
         }
         .padding(EdgeInsets(top: 2, leading: 0, bottom: 4, trailing: 0))
@@ -67,7 +67,7 @@ struct PictureTile<Picture: View>: View {
                 .frame(height: height)
                 .clipped()
                 .padding(2)
-                .border(on ? c.accent : c.textPrimary.opacity(hovered ? 0.26 : 0.1), width: 1)
+                .ring(on ? c.accent : c.textPrimary.opacity(hovered ? 0.3 : 0.1), width: on ? 2 : 1)
             Text(title).font(ui.value).foregroundStyle(on ? c.textPrimary : c.textSecondary).lineLimit(1)
         }
         .contentShape(Rectangle())
@@ -101,8 +101,7 @@ struct StepField: View {
             step(TweakIcon.plus, enabled: canUp, id: "\(id)-up", up)
         }
         .frame(height: InspectorUI.controlHeight)
-        .background(c.textPrimary.opacity(0.04))
-        .border(c.textPrimary.opacity(0.1))
+        .box(c.textPrimary.opacity(0.04), line: c.textPrimary.opacity(0.1))
     }
 
     private func step(_ glyph: String, enabled: Bool, id: String, _ run: @escaping @MainActor () -> Void) -> some View {
@@ -157,52 +156,53 @@ struct LookThumb: View, Equatable {
 
     var body: some View {
         let c = t.colors
-        let back: Color = t.backdrop == .art ? LookArt.mix(c.background.hex, c.accent.hex, 0.3 * (1 - t.glass.backdropVeil) + 0.08)
-            : c.background.color
-        let line = t.lineWidth > 0 ? c.line.color : Color.clear
-        let panel = c.surface.color.opacity(t.backdrop == .art ? max(0.3, t.glass.panelOpacity) : 1)
-        let content = c.surface.color.opacity(t.backdrop == .art ? max(0.4, t.glass.contentOpacity) : 1)
+        let art = t.backdrop == .art
+        let back: Color = art ? LookArt.mix(c.background.hex, c.accent.hex, 0.3 * (1 - t.glass.backdropVeil) + 0.08) : c.background.color
+        let line = t.lineWidth > 0 && t.pane != .bare ? c.line.color : Color.clear
+        let panel = fill(max(0.3, t.glass.panelOpacity)), content = fill(max(0.4, t.glass.contentOpacity))
+        let style = t.style ?? LookStyle()
+        let radius = min(8, t.radius * 0.45), gap = min(5, style.gap * 0.45)
         ZStack(alignment: .topLeading) {
             back
-            HStack(alignment: .top, spacing: 3) {
-                VStack(spacing: 3) {
-                    c.accent.color.opacity(0.75).frame(height: 15)
+            HStack(alignment: .top, spacing: gap) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Color.clear.frame(height: 18).box(c.accent.color, radius: max(0, radius - 3))
                     bar(c.textPrimary.color, 0.8)
                     bar(c.textSecondary.color, 0.55)
                     Spacer(minLength: 0)
                 }
-                .padding(3)
-                .frame(width: 20)
+                .padding(4)
+                .frame(width: 27)
                 .frame(maxHeight: .infinity)
-                .background(panel).border(line)
-                VStack(alignment: .leading, spacing: 3) {
-                    bar(c.textPrimary.color, 0.55, height: 3)
-                    ForEach(0..<4) { i in bar(i == 0 ? c.accent.color : c.textSecondary.color, [0.9, 0.75, 0.85, 0.65][i]) }
+                .box(panel, line: line, radius: radius)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Aa").font(Font(Fonts.face(style.typeface, .bold), size: 15, fallbacks: Fonts.fallbacks))
+                        .foregroundStyle(c.textPrimary.color).lineLimit(1).frame(height: 17)
+                    ForEach(0..<3) { i in bar(i == 0 ? c.accent.color : c.textSecondary.color, [0.85, 0.7, 0.5][i]) }
                     Spacer(minLength: 0)
-                    c.accent.color.frame(height: 1.5).padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 14))
                 }
-                .padding(3)
+                .padding(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(content).border(line)
-                VStack(spacing: 3) {
-                    bar(c.textSecondary.color, 0.8)
-                    bar(c.textSecondary.color, 0.6)
-                    Spacer(minLength: 0)
-                }
-                .padding(3)
-                .frame(width: 14)
-                .frame(maxHeight: .infinity)
-                .background(panel).border(line)
+                .box(content, line: line, radius: radius)
             }
-            .padding(4)
+            .padding(max(3, gap))
         }
     }
 
-    private func bar(_ color: Color, _ fraction: Double, height: Double = 1.5) -> some View {
-        GeometryReader { p in
-            color.frame(width: p.size.width * fraction, height: height)
+    /// A pane's fill as the look draws it: glass over the cover, solid, or none.
+    private func fill(_ glass: Double) -> Color {
+        switch t.pane {
+        case .bare: .clear
+        case .solid: t.colors.surface.color
+        case .glass: t.colors.surface.color.opacity(t.backdrop == .art ? glass : 1)
         }
-        .frame(height: height)
+    }
+
+    private func bar(_ color: Color, _ fraction: Double) -> some View {
+        GeometryReader { p in
+            color.frame(width: p.size.width * fraction, height: 1.5)
+        }
+        .frame(height: 1.5)
     }
 }
 

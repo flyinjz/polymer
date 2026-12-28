@@ -14,11 +14,9 @@
 // Left: wire studio screens' App registration.
 import Polymer
 
+/// The Look panel's pages while no part is selected.
 enum InspectorTab: String, CaseIterable, Sendable {
-    case style, elements, theme, window, files
-    // The inspector's older tab names (screens and tests use them).
-    static let element = InspectorTab.style, layers = InspectorTab.elements
-    static let global = InspectorTab.window, spaces = InspectorTab.files
+    case looks, style, layout
 }
 
 @MainActor
@@ -28,7 +26,9 @@ final class CustomizeStore {
     static let knownIDs = Set(CustomElement.allCases.map(\.rawValue))
 
     let engine = CustomizeState()
-    var tab: InspectorTab = .style
+    var tab: InspectorTab = .looks
+    /// The page on screen: a search shows its results where the parts are.
+    var shownTab: InspectorTab { search.isEmpty ? tab : .layout }
     /// The studio's element search.
     var search = ""
     /// "Copy style" keeps it here for "Paste".
@@ -134,7 +134,6 @@ final class CustomizeStore {
         .action("Customize \(e.label.capitalizedFirst)…", icon: "paintbrush.pointed") { [self] in
             isCustomizing = true
             engine.select(e.rawValue)
-            tab = .element
         }
     }
 
@@ -193,13 +192,26 @@ final class CustomizeStore {
     @ObservationIgnored private var redoOrder: [UndoKind] = []
     @ObservationIgnored private weak var themes: ThemeManager?
 
-    /// Orders the theme's undo steps with the styles' (the window's theme; called by the studio).
-    func link(themes: ThemeManager) {
+    /// Orders the theme's undo steps with the styles' (the window's theme; called by the studio),
+    /// and lets a look set the tokens and settings it carries.
+    func link(themes: ThemeManager, settings: AppSettings) {
         guard self.themes !== themes else { return }
         self.themes = themes
         migrateTokens(into: themes)
         themes.onUndoStep = { [weak self] in self?.recordStep(.theme) }
         engine.onUndoStep = { [weak self] in self?.recordStep(.style) }
+        themes.captureStyle = { [weak self] in LookStyle(tokens: self?.tokens ?? DesignTokens(), settings: settings.data) }
+        themes.applyStyle = { [weak self] style in
+            if let self {
+                var t = self.tokens
+                style.apply(to: &t)
+                self.engine.setLayout(t == DesignTokens() ? nil : t, named: "tokens", undoable: false)
+                self.changed()
+            }
+            var d = settings.data
+            style.apply(to: &d)
+            if d != settings.data { settings.data = d }
+        }
     }
 
     /// The accent override, panel strength and border width once lived in the tokens as well as

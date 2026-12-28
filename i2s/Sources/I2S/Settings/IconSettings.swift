@@ -42,12 +42,10 @@ struct IconOverridesSheet: View {
             roleList(theme)
                 .padding(8)
                 .frame(width: 260)
-                .background(Color(white: 0, opacity: 0.08))
-                .border(Color(white: 1, opacity: 0.11), width: 1)
+                .box(Color(white: 0, opacity: 0.08), line: Color(white: 1, opacity: 0.11))
             browser(theme)
                 .padding(10)
-                .background(Color(white: 0, opacity: 0.14))
-                .border(Color(white: 1, opacity: 0.11), width: 1)
+                .box(Color(white: 0, opacity: 0.14), line: Color(white: 1, opacity: 0.11))
         }
         .frame(height: 470)
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0))
@@ -74,7 +72,7 @@ struct IconOverridesSheet: View {
                             }
                             .padding(horizontal: 8)
                             .frame(height: 28)
-                            .background(role == selected ? skin.selection.opacity(0.6) : Color.clear)
+                            .box(role == selected ? skin.selection.opacity(0.6) : Color.clear)
                             .contentShape(Rectangle())
                         }
                         .accessibilityIdentifier("icon-role-\(role)")
@@ -94,7 +92,7 @@ struct IconOverridesSheet: View {
             HStack(spacing: 12) {
                 Text(theme.glyph(selected)).font(SettingsType.icon(34))
                     .frame(width: 52, height: 52)
-                    .border(skin.textPrimary.opacity(0.14), width: 1)
+                    .ring(skin.textPrimary.opacity(0.14), width: 1)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(IconRoles.name(selected)).styledFont(SettingsType.font(12.5, bold: true))
                     Text(IconRoles.usedFor(selected)).styledFont(SettingsType.font(10.5)).foregroundStyle(skin.textSecondary)
@@ -118,8 +116,7 @@ struct IconOverridesSheet: View {
                         let on = current == g.code
                         Text(g.code.glyphString).font(SettingsType.icon(18))
                             .frame(width: 40, height: 40)
-                            .background(on ? skin.accent.opacity(0.18) : skin.textPrimary.opacity(0.03))
-                            .border(on ? skin.accent : skin.textPrimary.opacity(0.08), width: 1)
+                            .box(on ? skin.accent.opacity(0.18) : skin.textPrimary.opacity(0.03), line: on ? skin.accent : skin.textPrimary.opacity(0.08))
                             .contentShape(Rectangle())
                             .onTapGesture { settings.data.iconOverrides[selected] = g.code }
                             .help(g.name)

@@ -60,7 +60,7 @@ public enum MenuEntry {
 
     /// A row for a command: its title, shortcut, enabled and checked state, and action.
     @MainActor public static func command(_ command: Command) -> MenuEntry {
-        .item(MenuItem(command.title, shortcut: command.shortcut?.displayString, isChecked: command.isChecked?() ?? false,
+        .item(MenuItem(command.title, shortcut: command.shortcut?.label(), isChecked: command.isChecked?() ?? false,
                        isEnabled: command.isEnabled(), action: command.perform))
     }
 
@@ -283,9 +283,9 @@ private struct MenuLevel: View {
         .frame(width: width, alignment: .topLeading)
         .background(surface)
         // A 1px top highlight inside the hairline, as on meimei's frosted panes.
-        .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: 1)
+        .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: max(1, theme.radii.medium))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
-        .border(Color(white: 1, opacity: 0.16), width: 1)
+        .border(Color(white: 1, opacity: 0.16), width: 1, cornerRadius: theme.radii.medium)
         .shadow(color: Color(white: 0, opacity: 0.5), radius: 16, y: 8)
     }
 
@@ -293,13 +293,17 @@ private struct MenuLevel: View {
     private var surface: some View {
         if theme.glass.enabled && theme.glass.blurRadius > 0 {
             ZStack {
-                BackdropBlur(radius: theme.glass.blurRadius)
-                ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: 0)
+                if theme.radii.medium > 0 {
+                    BackdropBlur(radius: theme.glass.blurRadius).clipShape(RoundedRectangle(cornerRadius: theme.radii.medium))
+                } else {
+                    BackdropBlur(radius: theme.glass.blurRadius)
+                }
+                ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: theme.radii.medium)
             }
         } else {
             ZStack {
-                Color.black
-                ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: 0)
+                ThemedSurfaceFill(color: .black, cornerRadius: theme.radii.medium)
+                ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: theme.radii.medium)
             }
         }
     }
@@ -378,7 +382,7 @@ private struct MenuTitle: View {
         .padding(EdgeInsets(top: 10, leading: 14, bottom: 9, trailing: 14))
         .frame(maxWidth: .infinity, minHeight: subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle,
                maxHeight: subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle, alignment: .topLeading)
-        .background(c.textPrimary.opacity(0.04))
+        .background(ThemedSurfaceFill(color: theme.radii.medium > 0 ? .clear : c.textPrimary.opacity(0.04), cornerRadius: 0))
     }
 }
 
@@ -411,7 +415,7 @@ private struct MenuRow: View {
                 .layoutPriority(1)
             Spacer(minLength: 18)
             if let shortcut = item.shortcut {
-                let d = Text(shortcut)
+                let d = Text(KeyShortcut.label(shortcut))
                 (font.menu(look, 10).map { d.font($0) } ?? d)
                     .foregroundStyle(c.textMuted)
                     .lineLimit(1)
@@ -428,7 +432,7 @@ private struct MenuRow: View {
         }
         .padding(horizontal: 8)
         .frame(maxWidth: .infinity, minHeight: MenuMetrics.rowHeight, maxHeight: MenuMetrics.rowHeight, alignment: .leading)
-        .background(ThemedSurfaceFill(color: highlighted && item.isEnabled ? c.textPrimary.opacity(0.09) : .clear, cornerRadius: 0))
+        .background(ThemedSurfaceFill(color: highlighted && item.isEnabled ? c.textPrimary.opacity(0.09) : .clear, cornerRadius: theme.radii.small))
         .contentShape(Rectangle())
         .opacity(item.isEnabled ? 1 : 0.35)
         .animation(.easeOut(duration: 0.08), value: highlighted)
@@ -454,8 +458,8 @@ public struct PolymerMenu: View {
             Text("↓").foregroundStyle(theme.colors.textMuted)
         }
         .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
-        .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: 0))
-        .border(theme.colors.border, width: theme.borders.borderWidth)
+        .background(ThemedSurfaceFill(color: theme.colors.surfaceElevated, cornerRadius: theme.radii.small))
+        .border(theme.colors.border, width: theme.borders.borderWidth, cornerRadius: theme.radii.small)
         .contentShape(Rectangle())
         .popupMenu { PolymerMenuPanel(entries, width: width) }
         .environment(\.drawsMenuSurface, false)

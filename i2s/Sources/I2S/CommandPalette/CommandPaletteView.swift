@@ -163,6 +163,17 @@ final class PaletteModel {
     }
 }
 
+/// The palette's column of field, results and footer, cut to the theme's corners.
+private struct PaletteCard<Content: View>: View {
+    let radius: Double
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let rows = VStack(spacing: 0) { content }.frame(width: CommandPaletteView.width)
+        if radius > 0 { rows.clipShape(RoundedRectangle(cornerRadius: radius)) } else { rows.clipped() }
+    }
+}
+
 /// Spotlight-style search over songs, albums, artists and commands.
 struct CommandPaletteView: View {
     let player: Player
@@ -171,30 +182,30 @@ struct CommandPaletteView: View {
     let fonts: UIFonts
     var onCommand: @MainActor (PaletteCommand) -> Void
     @Environment(\.skin) private var skin
+    @Environment(\.theme) private var theme
 
     static let width = 580.0
 
     var body: some View {
         let model = ui.palette
         let results = Self.items(model, player: player, browser: browser, onCommand: onCommand)
+        let r = theme.radii.medium
         ZStack(alignment: .top) {
             // The window recedes behind the palette.
             Color(white: 0, opacity: 0.35)
                 .onTapGesture { ui.paletteOpen = false }
                 .accessibilityIdentifier("palette-scrim")
-            VStack(spacing: 0) {
+            PaletteCard(radius: r) {
                 PaletteSearchField(model: model)
                 PaletteResults(results: results, model: model, library: player.library, fonts: fonts) { run(results, $0) }
                 PaletteFooter(count: results.count)
             }
-            .frame(width: Self.width)
-            .clipped()
             // meimei `PaletteSurface`: frosted glass over the window (a blur under the window's
             // tint at 42 %), so the cover's colour carries into it.
-            .background(ZStack { BackdropBlur(radius: 18); skin.glassTint.opacity(0.42) }.allowsHitTesting(false))
-            .overlay(Color(white: 1, opacity: 0.07).frame(height: 1).padding(horizontal: 1).frame(maxHeight: .infinity, alignment: .top)
+            .background(FloatingGlass(blur: 18, tint: skin.glassTint.opacity(0.42), radius: r))
+            .overlay(Color(white: 1, opacity: 0.07).frame(height: 1).padding(horizontal: max(1, r)).frame(maxHeight: .infinity, alignment: .top)
                 .allowsHitTesting(false))
-            .border(Color(white: 1, opacity: 0.14), width: 1)
+            .ring(Color(white: 1, opacity: 0.14), width: 1, radius: r)
             .shadow(color: Color(white: 0, opacity: 0.6), radius: 40, y: 18)
             .element(.commandPalette)
             .padding(EdgeInsets(top: 72, leading: 0, bottom: 0, trailing: 0))
@@ -313,6 +324,7 @@ private struct PaletteSearchField: View {
 private struct PaletteFooter: View {
     let count: Int
     @Environment(\.skin) private var skin
+    @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: 14) {
@@ -331,7 +343,7 @@ private struct PaletteFooter: View {
         HStack(spacing: 4) {
             Text(key).styledFont(SettingsType.font(9.5, bold: true)).foregroundStyle(skin.textSecondary)
                 .padding(EdgeInsets(top: 1, leading: 4, bottom: 1, trailing: 4))
-                .background(Color(white: 1, opacity: 0.08))
+                .box(Color(white: 1, opacity: 0.08), radius: min(4, theme.radii.small))
             Text(label).styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
         }
     }
@@ -395,7 +407,7 @@ private struct PaletteRow: View {
             case .symbol(let name):
                 Text(Glyph.role(name)).font(SettingsType.icon(11)).foregroundStyle(lit ? skin.accent : skin.textSecondary)
                     .frame(width: 26, height: 26)
-                    .background(skin.bgVoid.opacity(0.6))
+                    .box(skin.bgVoid.opacity(0.6))
             case .cover(let key):
                 CoverView(library: library, key: key, size: 26, type: PanelType(fonts: fonts))
             }
@@ -411,7 +423,7 @@ private struct PaletteRow: View {
             }
         }
         .padding(EdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10))
-        .background(lit ? skin.selection.opacity(0.55) : Color.clear)
+        .box(lit ? skin.selection.opacity(0.55) : Color.clear)
         .padding(horizontal: 4)
         .contentShape(Rectangle())
     }

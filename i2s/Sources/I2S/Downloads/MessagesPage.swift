@@ -200,8 +200,7 @@ private struct NewConversationField: View {
         }
         .padding(horizontal: 9)
         .frame(height: 28)
-        .background(skin.textPrimary.opacity(focused ? 0.07 : 0.04))
-        .border(focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.1), width: 1)
+        .box(skin.textPrimary.opacity(focused ? 0.07 : 0.04), line: focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.1))
         .help("Type a username and press Return")
     }
 }
@@ -239,7 +238,7 @@ private struct ConversationRow: View {
             }
             .padding(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(skin.textPrimary.opacity(selected ? 0.09 : hovering ? 0.04 : 0))
+            .box(skin.textPrimary.opacity(selected ? 0.09 : hovering ? 0.04 : 0))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -351,8 +350,7 @@ private struct ThreadView: View {
                 }
                 .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 4))
                 .frame(height: 36)
-                .background(skin.textPrimary.opacity(focused ? 0.07 : 0.045))
-                .border(focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.12), width: 1)
+                .box(skin.textPrimary.opacity(focused ? 0.07 : 0.045), line: focused ? skin.accent.opacity(0.8) : skin.textPrimary.opacity(0.12))
             }
             Text(problem ?? (store.status == .online ? "Plain text, through the Soulseek server. Return to send." : "Not connected. Messages can't be sent."))
                 .styledFont(TypeScale.caption)
