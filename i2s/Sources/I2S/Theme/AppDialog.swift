@@ -56,7 +56,7 @@ struct DialogTextField: View {
             .foregroundStyle(skin.textPrimary)
             .padding(EdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 11))
             .frame(height: 28)
-            .box(skin.textPrimary.opacity(0.07), line: Color(white: 1, opacity: 0.06), width: 0.5)
+            .box(skin.textPrimary.opacity(0.07), line: skin.lift(0.06), width: 0.5)
     }
 }
 
@@ -74,7 +74,7 @@ struct DialogMenu<T: Hashable>: View {
         HStack(spacing: 6) {
             Text(label(selection)).styledFont(DialogType.font(11)).foregroundStyle(skin.textPrimary).lineLimit(1)
             Spacer(minLength: 4)
-            Text(Glyph.role("chevron.up.chevron.down")).font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 8))
+            Text(Glyph.role("chevron.up.chevron.down")).font(Font.icon(8))
                 .foregroundStyle(skin.textTertiary)
         }
         .padding(EdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 11))

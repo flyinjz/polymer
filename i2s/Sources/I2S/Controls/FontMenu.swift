@@ -51,7 +51,7 @@ struct FontMenu: View {
                     group("sans", AppFontFamily.allCases.filter { !$0.isMono })
                 }
                 .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .box(Color(white: 0, opacity: 0.55), line: skin.textPrimary.opacity(0.16))
+                .box(skin.isLight ? skin.bgPanel : Color(white: 0, opacity: 0.55), line: skin.textPrimary.opacity(0.16))
                 .padding(EdgeInsets(top: -1, leading: 0, bottom: 0, trailing: 0))
                 .transition(.opacity)
             }

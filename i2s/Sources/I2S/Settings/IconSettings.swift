@@ -42,10 +42,10 @@ struct IconOverridesSheet: View {
             roleList(theme)
                 .padding(8)
                 .frame(width: 260)
-                .box(Color(white: 0, opacity: 0.08), line: Color(white: 1, opacity: 0.11))
+                .box(skin.sink(0.08), line: skin.lift(0.11))
             browser(theme)
                 .padding(10)
-                .box(Color(white: 0, opacity: 0.14), line: Color(white: 1, opacity: 0.11))
+                .box(skin.sink(0.14), line: skin.lift(0.11))
         }
         .frame(height: 470)
         .padding(EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0))

@@ -12,7 +12,7 @@ struct LyricsPanel: View {
     }
 }
 
-private struct LyricsContent: View {
+struct LyricsContent: View {
     let player: Player
     let store: LyricsStore
     @Environment(\.theme) private var theme
@@ -107,45 +107,62 @@ private struct PlainLyrics: View {
     }
 }
 
+/// Customize's choices for the synced lines (Animations, Lyrics).
+struct LyricsMotion: Equatable {
+    var highlight: LyricsHighlight = .spotlight
+    var hover: LyricsHover = .brighten
+    var fade = 1.0
+    /// Nothing changes place: reduced motion, or none.
+    var still = false
+
+    init(_ d: AppSettingsData = AppSettingsData(), still: Bool = false) {
+        highlight = d.lyricsHighlight
+        hover = d.lyricsHover
+        fade = d.lyricsFade
+        self.still = still
+    }
+}
+
 /// Synced lyrics in a scroll view that follows the current line: a slow critically damped glide
-/// as playback advances, a quick spring after a click. The line in play sits 38 % down the pane
-/// (the first lines read from the top). Lines away from it fade with distance; past lines more.
+/// as playback advances, a quick spring after a click (Animations has other ways). The line in
+/// play sits 38 % down the pane (the first lines read from the top). Lines away from it fade with
+/// distance; past lines more.
 private struct SyncedLyrics: View {
     let player: Player
     let store: LyricsStore
     @State private var jumped = false
     @State private var viewport = 0.0
     @Environment(\.appSettings) private var settings
+    @Environment(\.accessibilityReduceMotion) private var still
 
-    static let glide = Animation.spring(response: 0.75, dampingFraction: 1)
-    static let jump = Animation.spring(response: 0.42, dampingFraction: 0.86)
     static let anchor = 0.38
-    static let topInset = 12.0
+    static let topInset = 8.0
 
     var body: some View {
         let current = store.current, lines = store.lines, store = store, player = player
+        let data = settings?.data ?? AppSettingsData(), motion = LyricsMotion(data, still: still)
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(lines) { line in
                         let distance = min(current.map { abs(line.id - $0) } ?? 0, 6)
                         SyncedLine(player: player, store: store, line: line, count: lines.count, isCurrent: line.id == current,
                                    isPast: current.map { line.id < $0 } ?? false, distance: distance,
-                                   offset: store.offset) {
+                                   offset: store.offset, motion: motion) {
                             jumped = true
                             player.seek(max(0, line.time - store.offset))
                         }
                         .id(line.id)
                     }
                 }
-                .padding(EdgeInsets(top: Self.topInset, leading: 16, bottom: max(0, viewport * (1 - Self.anchor)), trailing: 16))
+                .padding(EdgeInsets(top: Self.topInset, leading: 14 - SyncedLine.inset, bottom: max(0, viewport * (1 - Self.anchor)), trailing: 14 - SyncedLine.inset))
             }
             .onSizeChange { viewport = $0.height }
             // Customize's offset; the song's own menu nudges from there.
             .onChange(of: settings?.data.lyricsOffset ?? 0) { _, v in store.offset = v }
             .onChange(of: 0, initial: true) { _, _ in if store.offset == 0, let v = settings?.data.lyricsOffset { store.offset = v } }
             .onChange(of: current, initial: true) { _, line in
-                withAnimation(jumped ? Self.jump : Self.glide) {
+                withAnimation(still ? nil : data.lyricsFollow.animation(clicked: jumped)) {
                     if let line { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: Self.anchor)) } else { proxy.scrollTo(0, anchor: .top) }
                 }
                 jumped = false
@@ -155,10 +172,10 @@ private struct SyncedLyrics: View {
     }
 }
 
-/// One synced line. Font size and weight never change (that would reflow the text): emphasis is
-/// colour and opacity only. Hover brightens it; click plays from it; right-click has the line's
-/// and the song's actions (copy, timing).
-private struct SyncedLine: View, Equatable {
+/// One synced line. Font size and weight never change (that would reflow the text): the line being
+/// sung stands out by strength, place, colour or a card, as Customize asks, and nothing is drawn
+/// beside it. Click plays from it; right-click has the line's and the song's actions (copy, timing).
+struct SyncedLine: View, Equatable {
     let player: Player
     let store: LyricsStore
     let line: LyricLine
@@ -167,39 +184,111 @@ private struct SyncedLine: View, Equatable {
     let isPast: Bool
     let distance: Int
     let offset: Double
+    var motion = LyricsMotion()
     let play: @MainActor () -> Void
     @State private var hovering = false
     @Environment(\.theme) private var theme
     @Environment(\.customizeStore) private var customize
 
+    /// Room inside a line's card; the text itself starts at the pane's usual inset.
+    static let inset = 10.0
+    static let stepIn = 10.0
+
     nonisolated static func == (a: SyncedLine, b: SyncedLine) -> Bool {
-        a.store === b.store && a.line == b.line && a.count == b.count && a.isCurrent == b.isCurrent && a.isPast == b.isPast && a.distance == b.distance && a.offset == b.offset
+        a.store === b.store && a.line == b.line && a.count == b.count && a.isCurrent == b.isCurrent && a.isPast == b.isPast && a.distance == b.distance
+            && a.offset == b.offset && a.motion == b.motion
     }
 
     var body: some View {
-        let hovered = hovering && !isCurrent
-        let opacity = isCurrent ? 1 : hovered ? 0.96 : max(0.28, (isPast ? 0.62 : 0.78) - Double(distance) * 0.07)
-        let tone = isCurrent ? theme.colors.textPrimary : hovered ? theme.colors.textPrimary : (isPast ? theme.colors.textMuted : theme.colors.textSecondary)
-        HStack(alignment: .top, spacing: 9) {
-            // A quiet accent bar marks the line in play; it fades in on hover too.
-            Rectangle()
-                .foregroundStyle(isCurrent ? theme.colors.accent : (hovered ? theme.colors.textSecondary.opacity(0.65) : Color(white: 1, opacity: 0.0001)))
-                .frame(width: 2, height: 16)
-                .animation(.easeOut(duration: 0.16), value: isCurrent)
-                .animation(.easeOut(duration: 0.12), value: hovered)
-            Text(line.text.isEmpty ? "♪" : line.text).styledFont(LyricsContent.type.mono(15))
-                .foregroundStyle(tone)
-                .opacity(opacity)
-        }
+        let c = theme.colors, hovered = hovering && !isCurrent && motion.hover != .none
+        let resting = 1 - (1 - max(0.28, (isPast ? 0.62 : 0.78) - Double(distance) * 0.07)) * motion.fade
+        let opacity = isCurrent ? 1 : hovered ? 0.96 : resting
+        let tone = isCurrent ? (motion.highlight == .accent ? c.accent : c.textPrimary) : hovered ? c.textPrimary : isPast ? c.textMuted : c.textSecondary
+        let card = isCurrent ? (motion.highlight == .card ? 0.1 : 0) : hovered && motion.hover == .card ? 0.06 : 0
+        let shift = motion.still ? 0 : isCurrent ? (motion.highlight == .step ? Self.stepIn : 0) : hovered && motion.hover == .step ? Self.stepIn / 2 : 0
+        text(tone)
+            .opacity(opacity)
+            .offset(x: shift)
+            .padding(horizontal: Self.inset, vertical: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .box(c.textPrimary.opacity(card))
             .contentShape(Rectangle())
-            .animation(.easeOut(duration: 0.12), value: hovered)
+            .animation(Motion.hover, value: hovered)
             .animation(.easeOut(duration: 0.28), value: isCurrent)
             .onHover { hovering = $0 }
             .onTapGesture(perform: play)
             .polymerContextMenu { LyricsMenu.entries(player: player, store: store, line: line, count: count, offset: offset, play: play, customize: customize) }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .element(.lyricsText)
             .accessibilityIdentifier("lyric-\(line.id)")
+    }
+
+    @ViewBuilder private func text(_ tone: Color) -> some View {
+        let words = line.text.isEmpty ? "♪" : line.text, type = LyricsContent.type.mono(15)
+        if isCurrent, motion.highlight == .words, !motion.still, !line.text.isEmpty {
+            SungWords(player: player, words: words, start: line.time - offset, end: nextTime, font: type)
+        } else {
+            Text(words).styledFont(type).foregroundStyle(tone)
+        }
+    }
+
+    /// When the next line starts, in playback seconds.
+    private var nextTime: Double? {
+        store.lines.indices.contains(line.id + 1) ? store.lines[line.id + 1].time - offset : nil
+    }
+}
+
+/// The line being sung, each word brightening as it comes. `.lrc` files time whole lines, so the
+/// words share the line's time by their length.
+struct SungWords: View {
+    let player: Player
+    let words: String
+    let start: Double
+    let end: Double?
+    let font: Font
+    @State private var clock = SungClock()
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let lit = theme.colors.textPrimary, dim = theme.colors.textMuted
+        let parts = words.split(separator: " ", omittingEmptySubsequences: false).map(String.init), clock = clock
+        let length = Self.duration(words, until: end.map { $0 - start })
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.isPlaying)) { timeline in
+            let sung = clock.position(player.position, playing: player.isPlaying, at: timeline.time) - start
+            let shown = Self.strengths(parts, at: length > 0 ? sung / length : 1)
+            Self.joined(parts.indices.map { i in
+                Text(i == 0 ? parts[i] : " " + parts[i]).foregroundStyle(AppTheme.colorMix(dim, lit, shown[i]))
+            }).styledFont(font)
+        }
+    }
+
+    private static func joined(_ t: [Text]) -> Text { t.dropFirst().reduce(t.first ?? Text("")) { $0 + $1 } }
+
+    /// How long the line is sung for: to just before the next, but no longer than its words need.
+    nonisolated static func duration(_ words: String, until next: Double?) -> Double {
+        let need = max(1, Double(words.count) * 0.09)
+        return next.map { max(0.2, min(need, $0 * 0.92)) } ?? need
+    }
+
+    /// Each word's brightness (0…1) at `progress` through the line.
+    nonisolated static func strengths(_ parts: [String], at progress: Double) -> [Double] {
+        let total = Double(parts.reduce(0) { $0 + $1.count + 1 })
+        var before = 0.0
+        return parts.map { w in
+            let from = before / total, own = Double(w.count + 1) / total
+            before += Double(w.count + 1)
+            return min(1, max(0, (progress - from) / own))
+        }
+    }
+}
+
+/// The playback position between the player's own updates.
+@MainActor
+final class SungClock {
+    private var known = -1.0, since = 0.0
+
+    func position(_ reported: Double, playing: Bool, at now: Double) -> Double {
+        if reported != known { known = reported; since = now }
+        return playing ? known + min(1, max(0, now - since)) : known
     }
 }
 

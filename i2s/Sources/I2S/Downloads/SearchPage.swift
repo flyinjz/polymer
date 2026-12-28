@@ -361,7 +361,7 @@ struct SearchPage: View {
             }
             .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
             .frame(width: 380, alignment: .leading)
-            .box(Color(white: 0, opacity: 0.78), line: Color(white: 1, opacity: 0.14))
+            .box(skin.isLight ? skin.bgPanel : Color(white: 0, opacity: 0.78), line: skin.lift(0.14))
             .padding(EdgeInsets(top: 0, leading: 30, bottom: 0, trailing: 0))
             .zIndex(2)
             .accessibilityIdentifier("dl-search-suggestions")

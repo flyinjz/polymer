@@ -11,6 +11,7 @@ struct ArtistAvatar: View {
     let key: String?
     let size: Double
     let type: PanelType
+    @Environment(\.skin) private var skin
 
     var body: some View {
         Group {
@@ -25,7 +26,7 @@ struct ArtistAvatar: View {
         }
         .frame(width: size, height: size)
         .clipped()
-        .coverRing(Color(white: 1, opacity: 0.08), size: size)
+        .coverRing(skin.lift(0.08), size: size)
     }
 
     private var initials: String {

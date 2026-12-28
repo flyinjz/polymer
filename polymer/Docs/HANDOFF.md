@@ -10,15 +10,17 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   phase 2 (networking, Soulseek, online metadata, the crypto seal) has not started.
 - Windows: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- macOS (2026-12-28, Swift 6.2.3, arm64): both packages build, 154 polymer checks and 73 i2s
-  self-tests pass, all 134 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
+- macOS (2026-12-28, Swift 6.2.3, arm64): both packages build, 155 polymer checks and 83 i2s
+  self-tests pass, all 156 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
   ../i2s` fails on its one known line.
 - The Mac session also changed shared code, not built on Windows yet: input under inert drawings, stack
-  spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes and drag modifiers.
+  spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes, drag modifiers, the playback
+  engine's threads, `Animation.motionSpeed` and the light and dark helpers of `ThemeColors`.
 - Never compiled: the Linux backend (`PolymerPlatformLinux/Linux.swift`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
 - 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that
-  holds everything about how the app looks; see the last entry of `DECISIONS.md`.
+  holds everything about how the app looks, animations included. Every theme and flavor has a light side.
+  A crash in the playback engine is fixed. See the last entries of `DECISIONS.md`.
 
 ## Layout and commands
 
@@ -105,13 +107,14 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 - Text: wrapped `text.coretext` cases are judged against single-line ones (owner to decide); CFF2
   variable charstrings, bitmap emoji and COLR v1 are missing; no default font is bundled.
 - Shortcut labels on Windows and Linux now name Ctrl, Alt and Shift; the owner has not confirmed this yet.
-- All themes are dark; a light one needs its own pass over views that assume light text on dark.
 - `app.purity` fails on one line: `i2s/Package.swift` sets the 8 MB Windows stack with `.when(platforms:)`. A CRLF bug in the check used to hide it. Either the rule allows linker settings or the stack size moves into the engine; not decided.
 
 ## Invariants
 
 - Shared modules use the standard library only; `#if os` only in backends; apps are 100% Polymer.
 - Real-time audio never allocates, locks or does I/O. Damage redraws are bit-identical to full ones.
+- Views take whites and blacks from `skin.lift`, `sink`, `shade`, `veil`, never fixed ones, so light themes hold.
+- Every icon pack draws every role from its own family (`icons-packs`).
 - `PolymerToggle` is always a rounded pill (owner).
 - Never loosen a check to make it pass. If a tool or safety check refuses a step, stop and report.
 
@@ -122,11 +125,10 @@ The 2026-12-28 session built and checked everything (State above). For the next 
    the media overlay (SMTC) and work that pauses during a live resize.
 3. Resize speed: what is left is full-window pixel work on one core; drawing rows on several needs a
    thread interface in the platform layer. Rounded themes are measured and fixed (`DECISIONS.md`).
-4. A light theme, after a pass over the views that assume light text on dark.
-5. The comparison with `meimei`: 20 of the 49 screens with a reference were looked at side by side. Left:
+4. The comparison with `meimei`: 20 of the 49 screens with a reference were looked at side by side. Left:
    the other 29, and the places where `meimei` uses `fixedSize` and the port does not yet.
-6. Decide the `app.purity` question above.
-7. Phase 2 when the owner asks (`I2S_PORT.md` §6).
+5. Decide the `app.purity` question above.
+6. Phase 2 when the owner asks (`I2S_PORT.md` §6).
 
 ## Map of the docs
 

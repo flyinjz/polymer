@@ -55,7 +55,8 @@ struct I2S: PolymerApplication {
         customize.register(in: commands)
         customize.link(themes: themes, settings: settings)
         IconTheme.shared.apply(settings.data)
-        settings.onChange = { IconTheme.shared.apply($0) }
+        Motion.apply(settings.data)
+        settings.onChange = { IconTheme.shared.apply($0); Motion.apply($0) }
         let artwork = library.artwork
         themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? artwork.load(key).flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
     }
@@ -90,6 +91,10 @@ struct I2S: PolymerApplication {
     /// The live window: the saved library at once, then a rescan and the folder watch.
     func makeBody() -> some View {
         library.open(headless: Self.isHeadless)
+        if !Self.isHeadless {
+            let themes = themes, settings = settings
+            SystemLook.shared.follow { if settings.data.matchSystemAppearance { themes.setLight($0.colorScheme == .light, undoable: false) } }
+        }
         return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
     }
 
@@ -139,29 +144,54 @@ struct I2S: PolymerApplication {
                 }
             }
         }
-        // Every other surface in each look but the default: a look must hold everywhere.
-        for (k, look) in AppTheme.presets.enumerated().dropFirst() {
+        // Light: every theme, and the flavours on the same two.
+        for (k, preset) in AppTheme.presets.enumerated() {
+            screens.register(name: "main-light-\(k)", description: "\(preset.name), light", defaultSize: size) {
+                let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+                return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: preset.lit(true))
+            }
+        }
+        for flavor in Flavor.allCases where flavor != .album {
+            screens.register(name: "main-light-\(flavor.rawValue)", description: "i2s in \(flavor.title), light", defaultSize: size) {
+                let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+                return window(library, Player.preview(library: library, current: 0, position: 2, playing: true), theme: AppTheme.presets[0].flavored(flavor, light: true))
+            }
+        }
+        screens.register(name: "main-light-bright-cover", description: "Gallery, light, over a near-white cover", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
+            return window(library, Player.preview(library: library, current: 0, position: 2, playing: true),
+                          theme: AppTheme.presets[1].lit(true), cover: { _ in BackdropArtwork.brightFixtureCover() })
+        }
+        // Every other surface in each look but the default, and in two light ones: a look must hold everywhere.
+        let looks = AppTheme.presets.enumerated().dropFirst().map { ("look-\($0.offset)", $0.element) }
+            + [("look-light-0", AppTheme.presets[0].lit(true)), ("look-light-2", AppTheme.presets[2].lit(true))]
+        for (k, look) in looks {
             func themed(_ content: @escaping (CustomizeStore, ThemeManager, Player) -> some View) -> some View {
                 let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
                 let player = Player.preview(library: library, current: 0, position: 2, playing: true)
                 let customize = CustomizeStore(), themes = ThemeManager(theme: look)
-                if let style = look.style { customize.setTokens { style.apply(to: &$0) } }
+                if let style = look.style {
+                    var d = AppSettingsData()
+                    style.apply(to: &d)
+                    IconTheme.shared.apply(d)
+                    customize.setTokens { style.apply(to: &$0) }
+                }
                 themes.ingestNow(key: player.current?.coverKey)
                 return WindowRoot(customize: customize, fonts: fonts, themes: themes) { content(customize, themes, player) }
             }
-            screens.register(name: "look-\(k)-settings", description: "Settings in the \(look.name) theme", defaultSize: SettingsView.size) {
+            screens.register(name: "\(k)-settings", description: "Settings in the \(look.name) theme", defaultSize: SettingsView.size) {
                 themed { customize, themes, _ in SettingsView(models: SettingsScreens.models(customize: customize, themes: themes)) }
             }
-            screens.register(name: "look-\(k)-equalizer", description: "Equalizer in the \(look.name) theme", defaultSize: EqualizerView.size) {
+            screens.register(name: "\(k)-equalizer", description: "Equalizer in the \(look.name) theme", defaultSize: EqualizerView.size) {
                 themed { _, _, player in EqualizerView(eq: Equalizer(player: player), fonts: fonts) }
             }
-            screens.register(name: "look-\(k)-mini", description: "Mini Player in the \(look.name) theme", defaultSize: MiniPlayerView.size) {
+            screens.register(name: "\(k)-mini", description: "Mini Player in the \(look.name) theme", defaultSize: MiniPlayerView.size) {
                 themed { _, _, player in MiniPlayerView(player: player, fonts: fonts) }
             }
-            screens.register(name: "look-\(k)-customize", description: "Customize in the \(look.name) theme, a part selected", defaultSize: size) {
+            screens.register(name: "\(k)-customize", description: "Customize in the \(look.name) theme, a part selected", defaultSize: size) {
                 window(ScratchLibrary.musicLibrary(ScratchLibrary.library()), customize: CustomizeScreens.store(selected: true), theme: look)
             }
-            screens.register(name: "look-\(k)-palette", description: "Command palette in the \(look.name) theme", defaultSize: size) {
+            screens.register(name: "\(k)-palette", description: "Command palette in the \(look.name) theme", defaultSize: size) {
                 let ui = AppUI()
                 ui.palette.synchronous = true
                 ui.paletteOpen = true
@@ -195,7 +225,7 @@ struct I2S: PolymerApplication {
             model.lift(.playlists, layout: .standard, frames: PaneGeometry.frames(.standard, size: area, gap: 6, info: info))
             model.aim(.newColumn(index: 1))
             return WindowRoot(customize: CustomizeStore(), fonts: fonts) {
-                PaneShapes(model: model, fonts: fonts, gap: 6, info: info, size: area).padding(6)
+                PaneShapes(model: model, gap: 6, info: info, size: area).padding(6)
             }
         }
         screens.register(name: "window:equalizer", description: "Equalizer window, Rock preset, on", defaultSize: EqualizerView.size) {
@@ -235,7 +265,7 @@ struct I2S: PolymerApplication {
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             PerfSelfTests.main(fonts: fonts)
         }] + AppSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
-            + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
+            + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + LookSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
             + DownloadsSelfTests.all(fonts: fonts) + FeelSelfTests.all(fonts: fonts)
             + MonkeySelfTests.all { let r = ScreenRegistry(); registerScreens(in: r); return r }

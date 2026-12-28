@@ -126,8 +126,8 @@ struct QuickBar: View {
         .padding(3)
         .frame(height: Self.height)
         .background(FloatingGlass(radius: theme.radii.small))
-        .ring(Color(white: 1, opacity: 0.16), width: 1)
-        .shadow(color: Color(white: 0, opacity: 0.45), radius: 12, y: 5)
+        .ring(theme.colors.lift(0.16), width: 1)
+        .shadow(color: theme.colors.shade(0.45), radius: 12, y: 5)
         .contentShape(Rectangle())
         .accessibilityIdentifier("quick-bar")
     }

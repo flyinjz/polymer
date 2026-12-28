@@ -100,15 +100,18 @@ private struct MiniTimeline: View {
 private struct MiniBackdrop: View {
     let player: Player
     let fonts: UIFonts
+    @Environment(\.theme) private var theme
 
     var body: some View {
         ZStack {
-            Theme.i2s.colors.background
+            theme.colors.background
             if let track = player.current {
                 CoverView(library: player.library, key: track.coverKey, size: MiniPlayerView.size.width, type: PanelType(fonts: fonts), pixels: 128)
                     .opacity(0.55)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 BackdropBlur(radius: 40).frame(maxWidth: .infinity, maxHeight: .infinity)
+                // A light window washes the cover pale, so its dark ink reads.
+                if theme.colors.isLight { Color(white: 1, opacity: 0.72) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

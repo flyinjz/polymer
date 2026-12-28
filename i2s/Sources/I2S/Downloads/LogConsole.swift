@@ -185,7 +185,7 @@ struct RailNotice: View {
             .accessibilityIdentifier("dl-notice-close")
         }
         .padding(EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10))
-        .box(Color(white: 0, opacity: 0.42), line: n.warning ? skin.accent.opacity(0.5) : Color(white: 1, opacity: 0.12))
+        .box(skin.sink(0.42), line: n.warning ? skin.accent.opacity(0.5) : skin.lift(0.12))
         .contentShape(Rectangle())
         .onHover { inside in
             hovering = inside
@@ -246,7 +246,7 @@ struct LogConsole: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
-        .box(Color(white: 0, opacity: 0.34), line: Color(white: 1, opacity: 0.12))
+        .box(skin.sink(0.34), line: skin.lift(0.12))
         .accessibilityIdentifier("dl-log")
     }
 
@@ -285,7 +285,7 @@ struct LogConsole: View {
         }
         .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 6))
         .frame(height: Self.headerHeight)
-        .background(Color(white: 1, opacity: 0.03))
+        .background(skin.lift(0.03))
         .polymerContextMenu { [.action("Copy Log", copy), .action("Clear Log", destructive: true) { store.clearLog() },
                                .action("Hide Log", shortcut: "⌘J", onClose)] }
     }

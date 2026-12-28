@@ -126,7 +126,7 @@ private struct SegmentButton: View {
         Button(action: item.action) {
             Group {
                 if let glyph = item.glyph {
-                    Text(glyph).font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 11))
+                    Text(glyph).font(Font.icon(11))
                 } else {
                     Text(item.title ?? "").styledFont(DialogType.font(11)).lineLimit(1)
                 }

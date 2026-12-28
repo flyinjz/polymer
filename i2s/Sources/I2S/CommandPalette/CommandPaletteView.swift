@@ -192,7 +192,7 @@ struct CommandPaletteView: View {
         let r = theme.radii.medium
         ZStack(alignment: .top) {
             // The window recedes behind the palette.
-            Color(white: 0, opacity: 0.35)
+            theme.colors.shade(0.35)
                 .onTapGesture { ui.paletteOpen = false }
                 .accessibilityIdentifier("palette-scrim")
             PaletteCard(radius: r) {
@@ -201,12 +201,12 @@ struct CommandPaletteView: View {
                 PaletteFooter(count: results.count)
             }
             // meimei `PaletteSurface`: frosted glass over the window (a blur under the window's
-            // tint at 42 %), so the cover's colour carries into it.
-            .background(FloatingGlass(blur: 18, tint: skin.glassTint.opacity(0.42), radius: r))
-            .overlay(Color(white: 1, opacity: 0.07).frame(height: 1).padding(horizontal: max(1, r)).frame(maxHeight: .infinity, alignment: .top)
+            // tint at 42 %, 80 % in a light window, whose dark rows would show through).
+            .background(FloatingGlass(blur: 18, tint: skin.glassTint.opacity(skin.isLight ? 0.8 : 0.42), radius: r))
+            .overlay(theme.colors.lift(0.07).frame(height: 1).padding(horizontal: max(1, r)).frame(maxHeight: .infinity, alignment: .top)
                 .allowsHitTesting(false))
-            .ring(Color(white: 1, opacity: 0.14), width: 1, radius: r)
-            .shadow(color: Color(white: 0, opacity: 0.6), radius: 40, y: 18)
+            .ring(theme.colors.lift(0.14), width: 1, radius: r)
+            .shadow(color: theme.colors.shade(0.6), radius: 40, y: 18)
             .element(.commandPalette)
             .padding(EdgeInsets(top: 72, leading: 0, bottom: 0, trailing: 0))
         }
@@ -343,7 +343,7 @@ private struct PaletteFooter: View {
         HStack(spacing: 4) {
             Text(key).styledFont(SettingsType.font(9.5, bold: true)).foregroundStyle(skin.textSecondary)
                 .padding(EdgeInsets(top: 1, leading: 4, bottom: 1, trailing: 4))
-                .box(Color(white: 1, opacity: 0.08), radius: min(4, theme.radii.small))
+                .box(theme.colors.lift(0.08), radius: min(4, theme.radii.small))
             Text(label).styledFont(SettingsType.font(10)).foregroundStyle(skin.textTertiary)
         }
     }

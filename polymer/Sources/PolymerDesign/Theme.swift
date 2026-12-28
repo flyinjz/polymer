@@ -82,6 +82,15 @@ public struct ThemeColors: Equatable, Hashable, Sendable {
         self.stripe = stripe ?? Color(red: textPrimary.red, green: textPrimary.green, blue: textPrimary.blue, opacity: 0.03)
     }
 
+    /// A light window: its background is brighter than middle grey.
+    public var isLight: Bool { 0.2126 * background.red + 0.7152 * background.green + 0.0722 * background.blue > 0.5 }
+    /// A wash that raises what it covers off the window: white on a dark one, black on a light one.
+    public func lift(_ opacity: Double) -> Color { Color(white: isLight ? 0 : 1, opacity: opacity) }
+    /// A recess (a field, a well): darker than the window, only faintly so on a light one.
+    public func sink(_ opacity: Double) -> Color { Color(white: 0, opacity: isLight ? opacity * 0.16 : opacity) }
+    /// A shadow or scrim, softer on a light window.
+    public func shade(_ opacity: Double) -> Color { Color(white: 0, opacity: isLight ? opacity * 0.4 : opacity) }
+
     /// All semantic palette colours defined in this token set.
     public var allPaletteColors: [Color] {
         [

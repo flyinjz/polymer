@@ -168,7 +168,7 @@ private struct SectionPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch store.shownTab {
-            case .themes: LookSection(themes: themes, ui: ui)
+            case .themes: LookSection(themes: themes, settings: settings, ui: ui)
             case .color: ColorSection(themes: themes, ui: ui)
             case .type:
                 TypeSection(store: store, ui: ui)
@@ -185,6 +185,7 @@ private struct SectionPage: View {
             case .player: options([.player, .nowPlaying, .spectrum, .lyrics])
             case .library: options([.table, .filter, .covers])
             case .controls: options([.buttons, .windowButtons, .icons])
+            case .animations: AnimationsSection(settings: settings, ui: ui)
             case .parts:
                 ui.sheetSection("Parts", id: "parts", help: "Click a part here or in the window to style it.")
                 PolymerTextField("Search parts", text: Binding(get: { store.search }, set: { store.search = $0 })) {
@@ -207,6 +208,7 @@ private struct SectionPage: View {
 /// menu to save, rename, delete, export and import.
 private struct LookSection: View {
     let themes: ThemeManager
+    let settings: AppSettings
     let ui: InspectorUI
     @State private var renaming = false
     @State private var name = ""
@@ -215,7 +217,10 @@ private struct LookSection: View {
         let t = themes.theme
         let c = ui.theme.colors
         let flavor = Flavor.of(t)
-        let all = AppTheme.presets + themes.saved
+        let light = t.isLight, matches = settings.data.matchSystemAppearance
+        // Every built-in theme comes light and dark; the tiles show, and apply, the one in use.
+        let presets = AppTheme.presets.map { $0.lit(light) }
+        let all = presets + themes.saved
         // The theme in use, in whichever flavor: a flavor recolors a theme, it does not edit it.
         let current = all.first { $0.sameTheme(as: t) } ?? all.first { l in l.name == t.name && flavor.map { l.flavored($0).sameTheme(as: t) } ?? false }
         let now = themes.captureStyle?()
@@ -254,13 +259,18 @@ private struct LookSection: View {
                     .padding(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
                     .accessibilityIdentifier("look-rename")
             }
-            tiles(AppTheme.presets, current?.name)
+            ui.prop("Appearance") {
+                IconSegments(ui: ui, Appearance.allCases.map { ($0, $0.label, $0.label) }, selected: matches ? .system : light ? .light : .dark, isText: true,
+                             id: "appearance") { pick($0) }
+            }
+            .padding(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+            tiles(presets, current?.name)
             ui.sheetSection("Flavor", id: "flavor", help: "The same theme in other colors.")
             ui.tiles {
                 ForEach(Flavor.allCases, id: \.self) { f in
                     PictureTile(ui: ui, title: f.title, on: f == flavor, id: "flavor-\(f.rawValue)", height: 34,
                                 action: { themes.edit { f.apply(to: &$0) } }) {
-                        FlavorPicture(colors: f.colors, accent: f == .album ? ui.theme.colors.accent : f.colors.accent.color)
+                        FlavorPicture(colors: f.colors(light: light), accent: f == .album ? ui.theme.colors.accent : f.colors(light: light).accent.color)
                     }
                 }
             }
@@ -269,6 +279,16 @@ private struct LookSection: View {
                 tiles(themes.saved, current?.name)
             }
         }
+    }
+
+    private enum Appearance: CaseIterable {
+        case dark, light, system
+        var label: String { switch self { case .dark: "Dark"; case .light: "Light"; case .system: "System" } }
+    }
+
+    private func pick(_ a: Appearance) {
+        if settings.data.matchSystemAppearance != (a == .system) { settings.data.matchSystemAppearance = a == .system }
+        themes.setLight(a == .system ? SystemLook.shared.preferences.colorScheme == .light : a == .light)
     }
 
     private func tiles(_ list: [AppTheme], _ current: String?) -> some View {

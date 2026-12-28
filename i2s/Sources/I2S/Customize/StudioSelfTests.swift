@@ -226,6 +226,7 @@ enum StudioSelfTests {
             (.player, ["player-style-slim", "player-position-bottom", "slider-control-size", "toggle-format-strip", "toggle-spectrum", "slider-lyrics-offset"]),
             (.library, ["density-menu", "shows-column-genre", "toggle-filter-field", "slider-cover-size"]),
             (.controls, ["button-fill-solid", "toggle-system-frame", "icon-pack-menu"]),
+            (.animations, ["motion-full", "slider-motion-speed", "page-motion-slide", "hover-motion-quick", "lyrics-highlight-spotlight", "lyrics-hover-bright"]),
             (.parts, ["studio-search", "layer-browsePanel"]),
             (.saved, ["workspace-name"]),
         ]
@@ -312,12 +313,14 @@ enum StudioSelfTests {
                 p.expect(a.style?.layout != b.style?.layout, "\(a.name) and \(b.name) share a layout")
             }
             for f in Flavor.allCases {
-                let t = a.flavored(f)
+              for light in [false, true] {
+                let t = a.flavored(f, light: light), colors = f.colors(light: light)
                 p.expect(Flavor.of(t) == f, "\(a.name) in \(f.title) reads as \(String(describing: Flavor.of(t)))")
                 p.expect(t.style == a.style && t.name == a.name && t.radius == a.radius && t.lineWidth == a.lineWidth && t.pane == a.pane,
                          "\(f.title) changes more than the colors of \(a.name)")
-                p.expect(LookArt.contrast(f.colors.textPrimary.hex, f.colors.background.hex) >= 7
-                         && LookArt.contrast(f.colors.accentText.hex, f.colors.accent.hex) >= 4.5 || f == .album, "\(f.title) is hard to read")
+                p.expect(LookArt.contrast(colors.textPrimary.hex, colors.background.hex) >= 7
+                         && LookArt.contrast(colors.accentText.hex, colors.accent.hex) >= 4.5 || f == .album && !light, "\(f.title) is hard to read, light \(light)")
+              }
             }
         }
 
@@ -403,6 +406,7 @@ extension CustomizeScreens {
             let settings = AppSettings()
             if let style = theme.style {
                 style.apply(to: &settings.data)
+                IconTheme.shared.apply(settings.data)
                 store.setTokens { style.apply(to: &$0) }
                 store.setLayout(style.layout)
             }
@@ -437,6 +441,9 @@ extension CustomizeScreens {
         }
         screens.register(name: "studio-theme-glass", description: "Customize, Themes: Gallery (glass), playing", defaultSize: size) {
             window(store(.themes), theme: AppTheme.presets[1], playing: true)
+        }
+        screens.register(name: "studio-theme-light", description: "Customize, Themes: i2s, light", defaultSize: size) {
+            window(store(.themes), theme: AppTheme.presets[0].lit(true), playing: true)
         }
         for tab in InspectorTab.allCases where tab != .themes && tab != .saved {
             screens.register(name: "studio-section-\(tab.rawValue)", description: "Customize, \(tab.title)", defaultSize: size) {

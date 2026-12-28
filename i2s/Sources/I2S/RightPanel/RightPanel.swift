@@ -124,7 +124,7 @@ private struct PlaylistRow: View, Equatable {
                 } else {
                     Text(isSmart ? PanelGlyph.cog : PanelGlyph.playlist).font(type.icon(10)).foregroundStyle(theme.colors.textDisabled)
                         .frame(width: 31, height: 31)
-                        .box(Color(white: 0, opacity: 0.25), line: theme.colors.hairline)
+                        .box(skin.sink(0.25), line: theme.colors.hairline)
                 }
             }
             VStack(alignment: .leading, spacing: 0) {

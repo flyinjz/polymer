@@ -188,6 +188,24 @@ enum SettingsSelfTests {
         let missing = IconRoles.info.keys.filter { IconPackTables.material[$0] == nil }
         p.expect(missing.isEmpty, "roles without a Material code: \(missing.sorted())")
         for pack in IconPack.allCases where pack.table.isEmpty { p.expect(false, "\(pack.label) has no codes") }
+        // One family and one weight on a screen: every pack draws every role itself, from its own part
+        // of the symbol font. Octicons has no player controls, note or undo: those come as whole sets.
+        let families: [(IconPack, [ClosedRange<UInt32>], Set<String>)] = [
+            (.codicons, [0xEA60...0xECFF], []), (.fontAwesome, [0xED00...0xF2FF], []),
+            (.octicons, [0xF400...0xF533, 0x2665...0x2665, 0x26A1...0x26A1],
+             ["play.fill", "pause.fill", "playpause.fill", "backward.fill", "forward.fill", "music.note", "arrow.uturn.backward", "arrow.uturn.forward"]),
+            (.materialOutline, [0xF0001...0xF1AF0], []), (.materialFilled, [0xF0001...0xF1AF0], []),
+            (.materialCircle, [0xF0001...0xF1AF0], []), (.materialBox, [0xF0001...0xF1AF0], []),
+        ]
+        let face = Fonts.face("SymbolsNerdFont-Regular.ttf")
+        for (pack, ranges, borrowed) in families {
+            let lacks = IconTheme.roles.filter { pack.table[$0] == nil }
+            p.expect(lacks.isEmpty, "\(pack.label) lacks \(lacks)")
+            let foreign = pack.table.filter { e in !ranges.contains { $0.contains(e.value) } && !borrowed.contains(e.key) }.map(\.key).sorted()
+            p.expect(foreign.isEmpty, "\(pack.label) takes \(foreign) from another family")
+            let blank = pack.table.filter { Unicode.Scalar($0.value).map { face.glyph(for: $0) == 0 } ?? true }.map(\.key).sorted()
+            p.expect(blank.isEmpty, "\(pack.label) has no glyph for \(blank)")
+        }
         p.expect(IconRoles.name("play.fill") == "Play" && IconRoles.usedFor("gearshape") == "Playlists rail, palette" && IconRoles.name("x") == "x",
                  "role names")
         // The lookup: default pack keeps the stock glyphs; another pack and an override replace them.
@@ -200,9 +218,13 @@ enum SettingsSelfTests {
         var d = AppSettingsData()
         theme.apply(d)
         p.expect(Glyph.play == "\u{F040A}" && Glyph.previous == "\u{F048}", "default pack changed the stock glyphs")
+        p.expect(PanelGlyph.note == "\u{F0387}" && PageGlyph.person == "\u{F0004}" && EQGlyph.power == "\u{F0425}", "default pack changed the panels' glyphs")
         d.iconPack = .codicons
         theme.apply(d)
         p.expect(Glyph.play == IconPackTables.codicons["play.fill"]!.glyphString, "Codicons did not reach Glyph.play")
+        // The panels take the pack too, and draw as they always did in the default one.
+        p.expect(PanelGlyph.note == IconPackTables.codicons["music.note"]!.glyphString && EQGlyph.power == IconPackTables.codicons["power"]!.glyphString,
+                 "the panels' icons do not follow the pack")
         p.expect(theme.code(for: "badge.hires") == IconPackTables.codicons["badge.hires"] ?? IconPackTables.material["badge.hires"],
                  "a role a pack lacks falls back to Material")
         d.iconOverrides = ["play.fill": 0xF0F1B]

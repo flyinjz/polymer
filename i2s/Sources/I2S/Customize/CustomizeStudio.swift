@@ -47,6 +47,7 @@ extension InspectorTab {
         case .player: "\u{F040D}"     // play-circle-outline
         case .library: TweakIcon.table
         case .controls: "\u{F0A1A}"   // toggle-switch-outline
+        case .animations: "\u{F0A90}"  // animation-play-outline
         case .parts: "\u{F0328}"      // layers
         case .saved: "\u{F0818}"      // content-save-outline
         }
@@ -92,10 +93,10 @@ struct GlassPopover<Content: View>: View {
     var body: some View {
         content()
             .background(FloatingGlass(radius: theme.radii.medium))
-            .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: max(1, theme.radii.medium))
+            .overlay(theme.colors.lift(0.08).frame(height: 1).padding(horizontal: max(1, theme.radii.medium))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
-            .border(Color(white: 1, opacity: 0.16), width: 1, cornerRadius: theme.radii.medium)
-            .shadow(color: Color(white: 0, opacity: 0.5), radius: 16, y: 8)
+            .border(theme.colors.lift(0.16), width: 1, cornerRadius: theme.radii.medium)
+            .shadow(color: theme.colors.shade(0.5), radius: 16, y: 8)
             .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
             .opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : -3)

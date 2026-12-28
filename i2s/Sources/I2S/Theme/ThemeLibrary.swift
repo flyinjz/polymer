@@ -71,6 +71,9 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     var iconPack: IconPack = .material
     var windowControlStyle: WindowControlStyle = .outline
     var windowControlShape: WindowControlShape = .square
+    // Motion
+    var pageMotion: PageMotion = .slide
+    var lyrics: LyricsHighlight = .spotlight
 
     init() {}
 
@@ -96,6 +99,8 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
         windowControlStyle = d.windowControlStyle
         windowControlShape = d.windowControlShape
         accentProgress = d.accentProgress
+        pageMotion = d.pageMotion
+        lyrics = d.lyricsHighlight
     }
 
     func apply(to t: inout DesignTokens) {
@@ -120,17 +125,19 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
         d.windowControlStyle = windowControlStyle
         d.windowControlShape = windowControlShape
         d.accentProgress = accentProgress
+        d.pageMotion = pageMotion
+        d.lyricsHighlight = lyrics
     }
 }
 
-/// A colour variation, usable on every theme: what the theme is made of stays, only its colours
-/// change. `album` follows the playing cover; the others are fixed.
+/// A colour variation, usable on every theme, in a dark and a light version: what the theme is made
+/// of stays, only its colours change. `album` follows the playing cover; the others are fixed.
 enum Flavor: String, CaseIterable, Sendable {
     case album, graphite, midnight, forest, bordeaux, champagne
 
     var title: String { rawValue.capitalizedFirst }
 
-    var colors: AppTheme.Colors {
+    func colors(light: Bool) -> AppTheme.Colors {
         var c = AppTheme.Colors()
         func set(_ background: UInt32, _ surface: UInt32, _ raised: UInt32, text: UInt32, _ secondary: UInt32, _ muted: UInt32,
                  accent: UInt32, on: UInt32, line: ThemeColor) {
@@ -139,46 +146,80 @@ enum Flavor: String, CaseIterable, Sendable {
             c.textDisabled = ThemeColor(muted)
             c.accent = ThemeColor(accent); c.accentText = ThemeColor(on); c.line = line; c.tick = ThemeColor(secondary)
             c.selectionOpacity = 0.18
+            if light {
+                c.rowAlt = ThemeColor(text, alpha: 0.03)
+                c.hover = ThemeColor(text, alpha: 0.05)
+            }
         }
-        switch self {
-        case .album: break
-        case .graphite:
+        switch (self, light) {
+        case (.album, false): break
+        case (.album, true):
+            set(0xF3F3F5, 0xFBFBFC, 0xE8E8EC, text: 0x1A1A1D, 0x55555D, 0x75757E, accent: 0x6248CF, on: 0xFFFFFF, line: ThemeColor(0x000000, alpha: 0.1))
+        case (.graphite, false):
             set(0x0E0E10, 0x151517, 0x202023, text: 0xEDEDEF, 0x9C9CA3, 0x6C6C73, accent: 0xE4E4E8, on: 0x151517, line: ThemeColor(0xFFFFFF, alpha: 0.09))
-        case .midnight:
+        case (.graphite, true):
+            set(0xF1F1F3, 0xFBFBFC, 0xE6E6E9, text: 0x18181B, 0x55555C, 0x74747C, accent: 0x2B2B30, on: 0xFFFFFF, line: ThemeColor(0x000000, alpha: 0.1))
+        case (.midnight, false):
             set(0x0A0D14, 0x10151F, 0x1A2130, text: 0xE6EAF2, 0x97A1B5, 0x667085, accent: 0x7AA2F7, on: 0x0A0F1C, line: ThemeColor(0xB8C8F0, alpha: 0.1))
-        case .forest:
+        case (.midnight, true):
+            set(0xECF0F7, 0xF9FBFE, 0xDFE6F1, text: 0x131A29, 0x4A5872, 0x68758D, accent: 0x2C5CC5, on: 0xFFFFFF, line: ThemeColor(0x1B335F, alpha: 0.13))
+        case (.forest, false):
             set(0x0A0F0C, 0x111814, 0x1B251F, text: 0xE4EBE5, 0x95A39A, 0x66736B, accent: 0x8CC8A0, on: 0x0C160F, line: ThemeColor(0xC4E0CC, alpha: 0.09))
-        case .bordeaux:
+        case (.forest, true):
+            set(0xECF2ED, 0xF9FCF9, 0xDFE9E1, text: 0x132019, 0x475A4D, 0x66776B, accent: 0x2B7148, on: 0xFFFFFF, line: ThemeColor(0x1C4A2E, alpha: 0.13))
+        case (.bordeaux, false):
             set(0x12080B, 0x1C0E13, 0x2A161D, text: 0xF3E6E4, 0xB59A9C, 0x846B70, accent: 0xEBA9A0, on: 0x2B0F12, line: ThemeColor(0xF3C9C4, alpha: 0.09))
-        case .champagne:
+        case (.bordeaux, true):
+            set(0xF6EFEF, 0xFDFAFA, 0xEDE1E2, text: 0x2A1317, 0x6A4B50, 0x87696E, accent: 0x9E2F42, on: 0xFFFFFF, line: ThemeColor(0x5F1C28, alpha: 0.13))
+        case (.champagne, false):
             set(0x0A0908, 0x12100D, 0x1D1A15, text: 0xEFE8DC, 0xA39A8B, 0x736B5F, accent: 0xCDB07A, on: 0x17120A, line: ThemeColor(0xCDB07A, alpha: 0.16))
+        case (.champagne, true):
+            set(0xF5F0E6, 0xFDFAF4, 0xEBE3D4, text: 0x221C12, 0x635844, 0x7F735D, accent: 0x7E5E22, on: 0xFFFFFF, line: ThemeColor(0x7E5E22, alpha: 0.2))
         }
         return c
     }
 
     /// Recolours `t`. Glass keeps the cover behind it: in its own colours for `album`, nearly grey
-    /// and darker under a fixed flavour, so the flavour leads.
-    func apply(to t: inout AppTheme) {
-        let album = self == .album, d = AppTheme.Glass()
-        t.colors = colors
+    /// and quieter under a fixed flavour, so the flavour leads. `light` nil keeps the theme as
+    /// light or dark as it is.
+    func apply(to t: inout AppTheme, light: Bool? = nil) {
+        let album = self == .album, d = AppTheme.Glass(), light = light ?? t.isLight
+        t.colors = colors(light: light)
         t.accentMode = album ? .cover : .fixed
         t.glass.coverTint = album ? d.coverTint : 0
         t.backdrop = t.pane == .glass ? .art : .solid
-        t.glass.backdropSaturation = album ? d.backdropSaturation : 0.3
-        t.glass.backdropVeil = album ? d.backdropVeil : 0.5
+        t.glass.backdropSaturation = album ? (light ? 1.3 : d.backdropSaturation) : 0.3
+        t.glass.backdropVeil = album ? (light ? 0.2 : d.backdropVeil) : 0.5
     }
 
     /// The flavour `t` wears, if its colours are one's.
     static func of(_ t: AppTheme) -> Flavor? {
-        allCases.first { $0.colors == t.colors && ($0 == .album) == (t.accentMode == .cover) }
+        let light = t.isLight
+        return allCases.first { $0.colors(light: light) == t.colors && ($0 == .album) == (t.accentMode == .cover) }
     }
 }
 
 extension AppTheme {
-    /// This theme in `flavor`.
-    func flavored(_ flavor: Flavor) -> AppTheme {
+    /// This theme in `flavor`, as light or dark as it is unless told.
+    func flavored(_ flavor: Flavor, light: Bool? = nil) -> AppTheme {
         var t = self
-        flavor.apply(to: &t)
+        flavor.apply(to: &t, light: light)
+        return t
+    }
+
+    /// This theme light, or dark. A flavour has both; colours of one's own turn over: each keeps its
+    /// hue and trades its lightness for the opposite one.
+    func lit(_ light: Bool) -> AppTheme {
+        guard light != isLight else { return self }
+        if let flavor = Flavor.of(self) { return flavored(flavor, light: light) }
+        var t = self
+        func turned(_ c: ThemeColor) -> ThemeColor { ThemeColor(c.color.turnedOver().toHex(), alpha: c.alpha) }
+        for k: WritableKeyPath<Colors, ThemeColor> in [\.background, \.surface, \.surfaceElevated, \.textPrimary, \.textSecondary,
+                                                       \.textMuted, \.textDisabled, \.line, \.tick, \.rowAlt, \.hover] {
+            t.colors[keyPath: k] = turned(colors[keyPath: k])
+        }
+        // A background in the middle greys turns over to one just as grey: push it to its side.
+        if t.isLight != light { t.colors.background = Flavor.graphite.colors(light: light).background }
         return t
     }
 
@@ -204,6 +245,7 @@ extension AppTheme {
             $0.gap = 12; $0.typeface = .geist; $0.headingSize = 26; $0.density = .spacious; $0.alternatingRows = false
             $0.playerPosition = .bottom; $0.playerBar = .centred; $0.sliderStyle = .knob; $0.statusBar = false
             $0.buttonSize = .large; $0.iconPack = .materialFilled; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
+            $0.pageMotion = .rise; $0.lyrics = .card
         }) {
             $0.glass.panelOpacity = 0.42
             $0.glass.contentOpacity = 0.5
@@ -216,6 +258,7 @@ extension AppTheme {
             $0.gap = 8; $0.typeface = .inter; $0.headingSize = 28; $0.density = .spacious; $0.alternatingRows = false
             $0.playerPosition = .bottom; $0.playerBar = .centred; $0.statusBar = false
             $0.iconPack = .materialFilled; $0.windowControlStyle = .filled; $0.windowControlShape = .circle
+            $0.pageMotion = .rise; $0.lyrics = .card
         }),
         // No boxes and no lines: a large light heading, words for buttons, and room around them.
         AppTheme("Editorial", .graphite, radius: 0, line: 0, pane: .bare, style: LookStyle {
@@ -225,6 +268,7 @@ extension AppTheme {
             $0.density = .spacious; $0.selection = .text; $0.alternatingRows = false
             $0.playerPosition = .bottom; $0.playerBar = .compact; $0.statusBar = false
             $0.buttonFill = .text; $0.iconPack = .materialOutline; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+            $0.pageMotion = .fade
         }),
         // Monospaced and dense, edge to edge, every column ruled.
         AppTheme("Terminal", .graphite, radius: 0, line: 1, pane: .solid, style: LookStyle {
@@ -233,6 +277,7 @@ extension AppTheme {
             $0.gap = 0; $0.typeface = .jetBrainsMono; $0.headingSize = 15; $0.density = .compact; $0.gridLines = true; $0.alternatingRows = false
             $0.playerBar = .compact; $0.buttonFill = .outline; $0.buttonSize = .compact
             $0.iconPack = .codicons; $0.windowControlStyle = .bare
+            $0.pageMotion = .none; $0.lyrics = .accent
         }),
         // Hairlines and light type; panels meet edge to edge, the cover at the far side.
         AppTheme("Atelier", .champagne, radius: 0, line: 1, pane: .solid, style: LookStyle {
@@ -242,6 +287,7 @@ extension AppTheme {
             $0.density = .spacious; $0.selection = .bar; $0.alternatingRows = false; $0.statusBar = false
             $0.playerBar = .centred; $0.playerPosition = .top; $0.accentProgress = true
             $0.buttonFill = .outline; $0.iconPack = .materialOutline; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+            $0.pageMotion = .fade; $0.lyrics = .step
         }),
     ]
 
@@ -284,6 +330,13 @@ extension ThemeManager {
     }
 
     func endGesture() { lastCoalesce = nil }
+
+    /// Light or dark, keeping the theme and its flavour. Following the system is not an edit: no undo step.
+    func setLight(_ light: Bool, undoable: Bool = true) {
+        let next = theme.lit(light)
+        guard next != theme else { return }
+        if undoable { edit { $0 = next } } else { theme = next }
+    }
 
     var canUndo: Bool { _ = historyRevision; return !undoStack.isEmpty }
     var canRedo: Bool { _ = historyRevision; return !redoStack.isEmpty }

@@ -390,6 +390,11 @@ public let appAndDesignChecks: [Check] = [
     },
 
     Check("design.themes") { c in
+        // Washes and shadows follow the background's side.
+        let day = Theme.light.colors, night = Theme.dark.colors
+        c.expect(day.isLight && !night.isLight, "the background tells light from dark")
+        c.expect(day.lift(0.1) == Color(white: 0, opacity: 0.1) && night.lift(0.1) == Color(white: 1, opacity: 0.1), "a wash is black on light, white on dark")
+        c.expect(night.sink(0.5) == Color(white: 0, opacity: 0.5) && day.sink(0.5).opacity < 0.1 && day.shade(0.5).opacity < 0.25, "wells and shadows are softer on light")
         let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
 
         c.expect(Theme.pgr.isDark && Theme.pgr.glass.enabled && Theme.pgr.radii.medium == 0 && Theme.pgr.borders.hairlineWidth == 0,

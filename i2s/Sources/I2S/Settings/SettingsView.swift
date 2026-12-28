@@ -149,11 +149,11 @@ enum TitleBand {
 }
 
 extension View {
-    /// A pane of a secondary window, made like the main window's: dark at `tint` in a glass look,
+    /// A pane of a secondary window, made like the main window's: dark at `tint` in a glass look (white in a light one),
     /// the surface colour in a solid one, nothing in a bare one; the look's line and corners.
     func frostedPane(_ skin: Skin, tint: Double = 0.26) -> some View {
         let bare = skin.pane == .bare
-        return box(bare ? .clear : skin.pane == .solid ? skin.bgPanel : Color(white: 0, opacity: tint),
+        return box(bare ? .clear : skin.pane == .solid ? skin.bgPanel : skin.isLight ? Color(white: 1, opacity: 0.4 + tint) : skin.sink(tint),
                    line: bare || skin.borderWidth == 0 ? nil : skin.hairline, radius: skin.radius)
     }
 }

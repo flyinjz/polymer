@@ -608,3 +608,35 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
 - The engine has pointer shapes (`.pointerStyle`) and modifiers on drags. Windows stores the shape but
   does not show it yet. Check `ui.pointer-style`.
 - A switch on a light accent has a dark thumb.
+
+## 2026-12-28: No crash while a track is read ahead (owner's crash report)
+
+- The playback engine's reader and the main thread could change one resampler at once (seek, queue change,
+  stop), which ended in an index out of range. The producer is now under a lock, files are read outside
+  it and never on a click, and the ring, position and end of a stream belong to one generation.
+- Checks `audio.engine-threads`, `audio.engine-fixes`, and the self-tests `monkey-0` to `monkey-5`: random input on
+  every screen, repeatable with `I2S_MONKEY_SEED`, `I2S_MONKEY_STEPS` and `I2S_MONKEY_SCREEN`.
+- Headless runs never use the real clipboard, Finder, network or sound.
+
+## 2026-12-28: Light themes, whole icon packs, Animations, lyrics (owner's request)
+
+- **Light** is a side of every theme and flavor, not themes of its own: Customize, Themes has Dark, Light and
+  System. A theme is light when its background is; no flag is stored, so old files load. Applying a
+  theme or flavor keeps the side in use. Colors of one's own turn over in lightness and keep their hue.
+- Views ask for `skin.lift` (a wash: white on dark, black on light), `sink` (a well), `shade` (a shadow) and `veil`, or
+  the same on `ThemeColors`; a fixed white or black does not follow the theme. The cover backdrop is
+  washed pale to a mean brightness of 0.84 on light, as it is dimmed on dark.
+- Check `look-contrast`, light and dark, every theme and flavor over six covers: primary and selected text 7:1,
+  secondary and text on the accent 4.5:1, muted text and accent 3:1. It found white text on some dark
+  cover accents at 3.6:1; the ink is now chosen from the color as drawn.
+- **Icons**: every pack draws all 119 roles from one family; packs missed up to 100 and filled in with Material.
+  Octicons has no player controls, note or undo, so those come from Material as whole sets. The sidebar,
+  pages, equalizer and menus follow the pack; Font Awesome, Octicons and Codicons are drawn a little
+  smaller to match in weight. Customize's own tools stay Material. Check `icons-packs`.
+- **Animations** in Customize: amount (full, reduced, off), speed, page change, cover fade, hover, press and
+  lyrics. Speed and off are `Animation.motionSpeed` in the engine; reduced turns moves into fades,
+  also when the system asks for it. Themes set the page change and the lyric style. Check `look-motion`.
+- **Lyrics**: no line beside the text. The line being sung is a Spotlight (the others fade back), or steps in, sits
+  on a card, takes the accent, or lights word by word (`.lrc` times lines, so words share the line's time by
+  length). Hover is bright, step, card or none. No style moves another line. Check `look-lyrics`.
+- **Dragging a pane** shows shapes without names.

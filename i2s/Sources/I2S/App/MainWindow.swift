@@ -9,17 +9,21 @@ struct UIFonts: Equatable {
 
     /// Headings.
     let bold: Font
+    /// The icons' size against the design's: the setting and the pack's own (`IconTheme.drawnScale`).
+    let iconScale: Double
 
-    /// The fonts of the window's typeface, made once each.
+    /// The fonts of the window's typeface at the icon size in use, made once each.
     @MainActor static func of(_ family: AppFontFamily) -> UIFonts {
-        if let f = made[family] { return f }
-        let f = UIFonts(family)
+        let scale = IconTheme.shared.drawnScale
+        if let f = made[family], f.iconScale == scale { return f }
+        let f = UIFonts(family, iconScale: scale)
         made[family] = f
         return f
     }
     @MainActor private static var made: [AppFontFamily: UIFonts] = [:]
 
-    @MainActor init(_ family: AppFontFamily = .plexSans) {
+    @MainActor init(_ family: AppFontFamily = .plexSans, iconScale: Double = 1) {
+        self.iconScale = iconScale
         let fb = Fonts.fallbacks
         bold = Font(Fonts.face(family, .bold), size: 13, fallbacks: fb)
         let plex = Fonts.face(family, .regular), icons = Fonts.face("SymbolsNerdFont-Regular.ttf")
@@ -30,10 +34,10 @@ struct UIFonts: Equatable {
         search = Font(plex, size: 11.5, fallbacks: fb)
         time = Font(plex, size: 10, fallbacks: fb)
         status = Font(plex, size: 11, fallbacks: fb)
-        icon = Font(icons, size: 15)
-        iconSmall = Font(icons, size: 12)
-        step = Font(icons, size: 20)
-        iconLarge = Font(icons, size: 26)
+        icon = Font(icons, size: 15 * iconScale)
+        iconSmall = Font(icons, size: 12 * iconScale)
+        step = Font(icons, size: 20 * iconScale)
+        iconLarge = Font(icons, size: 26 * iconScale)
     }
 }
 
@@ -129,9 +133,11 @@ struct MainWindow: View {
             }
         }
         .font(Font(fonts.mono.face, size: 12))
+        .environment(\.accessibilityReduceMotion, SystemLook.shared.reducesMotion(settings.data.motion))
         .environment(\.menuLook, WindowRoot<EmptyView>.menuLook(t.typeface ?? .plexSans))
         .foregroundStyle(theme.colors.textPrimary)
-        .background(WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey))
+        .background(WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey,
+                                   fade: settings.data.coverFade))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .librarySheets(browser: browser)
         .theme(theme)
@@ -222,7 +228,7 @@ struct PaneArea: View {
                     }
                 }
                 if editing {
-                    PaneShapes(model: paneDrag, fonts: fonts, gap: gap, info: info, size: proxy.size)
+                    PaneShapes(model: paneDrag, gap: gap, info: info, size: proxy.size)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

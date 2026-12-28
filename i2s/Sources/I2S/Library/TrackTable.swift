@@ -41,7 +41,7 @@ struct TrackTable: View {
         let headings = browser.headingRows
         let layout = store?.tableColumns ?? TableColumns()
         let visible = Set(["title"] + settings.visibleColumns.map(\.rawValue))
-        let icons = Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: settings.density.rowFontSize)
+        let icons = Font.icon(settings.density.rowFontSize)
         let columns = Self.columns(layout, visible: visible, fontSize: settings.density.rowFontSize * look.textScale).map { Self.marked($0, icons: icons, hiResBadge: settings.showHiResBadge) }
         let playing = player.current.flatMap { browser.tableRow(of: $0.id) }
         let header = TextLook(style: store?.style(.tableHeaderText) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface)

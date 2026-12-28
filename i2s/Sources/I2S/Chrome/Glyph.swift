@@ -67,6 +67,10 @@ final class IconTheme {
         if overrides != d.iconOverrides { overrides = d.iconOverrides }
     }
 
+    /// How large icons draw against the design's size: the setting, times what evens out the packs
+    /// (Font Awesome and Octicons fill more of their box than Material).
+    var drawnScale: Double { scale * pack.opticalScale }
+
     /// meimei: the override, else the pack's code, else Material's.
     func code(for role: String) -> UInt32? {
         overrides[role] ?? pack.table[role] ?? IconPackTables.material[role]
@@ -82,7 +86,7 @@ final class IconTheme {
 }
 
 extension IconPack {
-    /// The pack's codes; roles it lacks fall back to Material (`IconTheme.code`).
+    /// The pack's codes, one for every role.
     var table: [String: UInt32] {
         switch self {
         case .material: IconPackTables.material
@@ -94,6 +98,24 @@ extension IconPack {
         case .fontAwesome: IconPackTables.fontAwesome
         case .octicons: IconPackTables.octicons
         }
+    }
+}
+
+extension IconPack {
+    var opticalScale: Double {
+        switch self {
+        case .fontAwesome: 0.84
+        case .octicons: 0.88
+        case .codicons: 0.96
+        default: 1
+        }
+    }
+}
+
+extension Font {
+    /// The icon font at `size`, in the pack's and the setting's scale.
+    @MainActor static func icon(_ size: Double) -> Font {
+        Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: size * IconTheme.shared.drawnScale)
     }
 }
 

@@ -108,7 +108,7 @@ struct SubwindowBackdrop: View {
                     .interpolation(.bilinear)
                     .aspectRatio(contentMode: .fill)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Color(white: 0, opacity: themes.theme.glass.backdropVeil)
+                skin.veil(themes.theme.glass.backdropVeil)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -120,18 +120,19 @@ struct SubwindowBackdrop: View {
 extension WindowRoot {
     /// Menus in the window's typeface with the icon pack's glyphs (meimei `AppMenu`).
     static func menuLook(_ family: AppFontFamily) -> MenuLook {
-        if let cached = MenuLooks.cache[family] { return cached }
-        let look = MenuLook(iconFont: Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 11),
+        let scale = IconTheme.shared.drawnScale
+        if let cached = MenuLooks.cache[family], cached.scale == scale { return cached.look }
+        let look = MenuLook(iconFont: Font.icon(11),
                             textFace: Fonts.face(family, .regular), boldFace: Fonts.face(family, .bold)) { role in
             IconTheme.shared.code(for: role)?.glyphString
         }
-        MenuLooks.cache[family] = look
+        MenuLooks.cache[family] = (scale, look)
         return look
     }
 }
 
 @MainActor private enum MenuLooks {
-    static var cache: [AppFontFamily: MenuLook] = [:]
+    static var cache: [AppFontFamily: (scale: Double, look: MenuLook)] = [:]
 }
 
 /// The app's own window buttons (meimei `WindowControls`): close, minimise and (optionally) zoom,
@@ -165,7 +166,7 @@ struct WindowSquares: View {
             }
         }
         .onHover { hoveringGroup = $0 }
-        .animation(.easeOut(duration: 0.12), value: glyphs)
+        .animation(Motion.hover, value: glyphs)
         .element(.windowControls)
     }
 
@@ -205,7 +206,7 @@ private struct WindowControlButton: View {
                     .opacity(showsGlyph ? 1 : 0)
             }
             .frame(width: side, height: side)
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(Motion.hover, value: hovering)
             .frame(width: side + 6, height: side + 6)
             .contentShape(Rectangle())
         }

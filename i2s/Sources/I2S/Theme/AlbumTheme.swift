@@ -42,7 +42,8 @@ enum AlbumColorExtractor {
     static func textOnAccent(_ accent: Color) -> Color {
         let l = relativeLuminance(accent)
         let white = 1.05 / (l + 0.05)
-        let dark = (l + 0.05) / (0.15 * l + 0.05)   // black at 85 % over the accent
+        // Black at 85 % over the accent, as the canvas blends it.
+        let dark = (l + 0.05) / (relativeLuminance(Color(red: accent.red * 0.15, green: accent.green * 0.15, blue: accent.blue * 0.15)) + 0.05)
         return dark >= white ? Color.black.opacity(0.85) : .white
     }
 
@@ -63,9 +64,10 @@ enum AlbumColorExtractor {
             : RGB.hsl(h: hsl.h, s: max(0.45, min(0.72, hsl.s)), l: max(0.66, min(0.74, hsl.l)))
     }
 
-    /// The cover's full palette: the accent, dark tinted surfaces, hairlines and text tones
-    /// (all in the cover's dominant hue), for a window that looks derived from the art.
-    static func palette(from image: Bitmap) -> CoverPalette? {
+    /// The cover's full palette: the accent, tinted surfaces, hairlines and text tones (all in the
+    /// cover's dominant hue), for a window that looks derived from the art. `light`: pale surfaces
+    /// with dark ink, and the accent deep enough to read on them.
+    static func palette(from image: Bitmap, light: Bool = false) -> CoverPalette? {
         let samples = samplePixels(image, dimension: 48)
         guard !samples.isEmpty else { return nil }
         let dominant = dominantColor(samples)
@@ -80,6 +82,27 @@ enum AlbumColorExtractor {
         let sat = monochrome ? 0.03 : max(0.18, dhsl.s, vhsl.s * 0.75)
         func tone(_ s: Double, _ l: Double, alpha: Double = 1) -> Color {
             RGB.hsl(h: hue, s: min(1, max(0, s)), l: min(1, max(0, l))).color(alpha: alpha)
+        }
+        if light {
+            let accent = lightAccent(vhsl.s < 0.12 ? RGB(r: 0.16, g: 0.16, b: 0.18)
+                                                   : RGB.hsl(h: vhsl.h, s: max(0.45, min(0.75, vhsl.s)), l: 0.46))
+            return CoverPalette(
+                accent: accent,
+                accentText: textOnAccent(accent),
+                background: tone(sat * 0.42, 0.935),
+                surface: tone(sat * 0.38, 0.972),
+                surfaceElevated: tone(sat * 0.36, 0.905),
+                glass: tone(sat * 0.42, 0.962),
+                line: tone(sat * 0.40, 0.18, alpha: 0.13),
+                tick: tone(sat * 0.30, 0.45, alpha: 0.85),
+                rowAlt: tone(sat * 0.35, 0.18, alpha: 0.03),
+                hover: tone(sat * 0.35, 0.18, alpha: 0.06),
+                textPrimary: tone(0.14, 0.11),
+                textSecondary: tone(0.12, 0.34),
+                textMuted: tone(0.09, 0.46),
+                textDisabled: tone(0.08, 0.56),
+                dominantHex: RGB(r: dominant.r, g: dominant.g, b: dominant.b).hex
+            )
         }
         let accent = accentRGB.color()
         return CoverPalette(
@@ -99,6 +122,17 @@ enum AlbumColorExtractor {
             textDisabled: tone(0.08, 0.44),
             dominantHex: RGB(r: dominant.r, g: dominant.g, b: dominant.b).hex
         )
+    }
+
+    /// `c` darkened until it stands out from a pale surface (contrast 4 against white): yellow needs
+    /// far more of it than blue.
+    private static func lightAccent(_ c: RGB) -> Color {
+        var hsl = c.hsl, out = c
+        while 1.05 / (relativeLuminance(out.color()) + 0.05) < 4.6, hsl.l > 0.08 {
+            hsl.l -= 0.02
+            out = RGB.hsl(h: hsl.h, s: hsl.s, l: hsl.l)
+        }
+        return out.color()
     }
 
     /// The most saturated well-populated hue: the color a person would call
@@ -269,6 +303,14 @@ private struct RGB {
     }
 }
 
+extension Color {
+    /// The same hue at the opposite lightness (black for white, a pale tint for a deep one).
+    func turnedOver() -> Color {
+        let hsl = RGB(r: red, g: green, b: blue).hsl
+        return RGB.hsl(h: hsl.h, s: hsl.s, l: 1 - hsl.l).color(alpha: opacity)
+    }
+}
+
 private extension Double {
     func clamped01() -> Double { min(1, max(0, self)) }
 }
@@ -294,12 +336,7 @@ enum BackdropArtwork {
     static func dimmed(_ image: Bitmap, cap: Double = 0.55) -> Bitmap {
         let count = image.width * image.height
         guard count > 0 else { return image }
-        var sum = 0.0
-        for i in 0..<count {
-            let o = i * 4
-            sum += 0.2126 * Double(image.pixels[o]) + 0.7152 * Double(image.pixels[o + 1]) + 0.0722 * Double(image.pixels[o + 2])
-        }
-        let mean = sum / Double(count) / 255
+        let mean = meanBrightness(image)
         guard mean > cap else { return image }
         let k = cap / mean
         var out = image
@@ -307,6 +344,30 @@ enum BackdropArtwork {
             for c in 0..<3 { out.pixels[i * 4 + c] = UInt8((Double(image.pixels[i * 4 + c]) * k).rounded()) }
         }
         return out
+    }
+
+    /// The cover washed toward white for a light window: its mean brightness at least `floor`, and
+    /// its darkest parts light enough for dark text over the glass.
+    static func lifted(_ image: Bitmap, floor: Double = 0.84) -> Bitmap {
+        let count = image.width * image.height
+        guard count > 0 else { return image }
+        let mean = meanBrightness(image)
+        let k = min(0.5, mean < 1 ? (1 - floor) / (1 - mean) : 0.5)
+        var out = image
+        for i in 0..<count {
+            for c in 0..<3 { out.pixels[i * 4 + c] = UInt8((255 - (255 - Double(image.pixels[i * 4 + c])) * k).rounded()) }
+        }
+        return out
+    }
+
+    private static func meanBrightness(_ image: Bitmap) -> Double {
+        let count = image.width * image.height
+        var sum = 0.0
+        for i in 0..<count {
+            let o = i * 4
+            sum += 0.2126 * Double(image.pixels[o]) + 0.7152 * Double(image.pixels[o + 1]) + 0.0722 * Double(image.pixels[o + 2])
+        }
+        return sum / Double(count) / 255
     }
 
     private static func process(_ image: Bitmap, side: Double, sigma: Double, saturation: Double, brightness: Double) -> Bitmap {

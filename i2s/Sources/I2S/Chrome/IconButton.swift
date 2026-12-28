@@ -23,7 +23,7 @@ struct IconButton: View, Equatable {
             Text(glyph).font(font).foregroundStyle(color ?? tint ?? theme.colors.textSecondary)
                 .frame(width: width, height: 28)
                 .box(theme.colors.textPrimary.opacity(hovering ? 0.08 : 0))
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(Motion.hover, value: hovering)
         }
         .onHover { hovering = $0 }
         .help(Glyph.help(glyph))
@@ -44,7 +44,7 @@ struct PillHover<Label: View>: View {
     }
 
     var body: some View {
-        let look = label(hovering && enabled).animation(.easeOut(duration: 0.12), value: hovering && enabled)
+        let look = label(hovering && enabled).animation(Motion.hover, value: hovering && enabled)
         Group {
             if let action {
                 Button(action: action) { look }.buttonStyle(PillPress()).disabled(!enabled)
@@ -59,7 +59,7 @@ struct PillHover<Label: View>: View {
 /// Sinks the label 1 pt while pressed, easing over 0.08 s (meimei `PillButtonStyle`).
 struct PillPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.offset(y: configuration.isPressed ? 1 : 0)
+        configuration.label.offset(y: configuration.isPressed ? Motion.press.sink : 0)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
@@ -81,7 +81,7 @@ struct HelpMark: View {
     init(_ text: String, size: Double = 11) { self.text = text; self.size = size }
 
     var body: some View {
-        Text("\u{F0625}").font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: size))
+        Text(IconTheme.shared.glyph("help", 0xF0625)).font(Font.icon(size))
             .foregroundStyle(theme.colors.textMuted)
             .frame(width: size + 5, height: size + 5)
             .contentShape(Rectangle())

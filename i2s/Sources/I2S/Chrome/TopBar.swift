@@ -80,7 +80,7 @@ struct TopBar: View {
         .box(look == .solid || hot ? c.textPrimary.opacity(hot ? 0.08 : 0.045) : Color(white: 0, opacity: 0.0001),
              line: look == .text ? nil : hot ? c.accent.opacity(0.7) : c.textPrimary.opacity(0.16))
         .contentShape(Rectangle())
-        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { searchHover = h } }
+        .onHover { h in withAnimation(Motion.hover) { searchHover = h } }
         .onTapGesture { ui?.paletteOpen = true }
         .accessibilityIdentifier("search")
         .help("Command Palette (⌘K)")

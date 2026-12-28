@@ -20,6 +20,14 @@ public struct Animation: Hashable, Sendable {
         self.curve = curve; self.delay = delay; self.speed = speed
     }
 
+    /// How fast every animation in the app runs: 1 as written, 2 twice as fast, 0 jumps to the end
+    /// (an app's own "no motion" setting). Delays keep their length.
+    public static var motionSpeed: Double {
+        get { Double(bitPattern: motionBits.load(ordering: .relaxed)) }
+        set { motionBits.store(max(0, newValue).bitPattern, ordering: .relaxed) }
+    }
+    private static let motionBits = Atomic<UInt64>((1.0).bitPattern)
+
     public static let `default` = Animation.easeInOut(duration: 0.25)
 
     public static func linear(duration: Double = 0.35) -> Animation {
@@ -58,7 +66,9 @@ public struct Animation: Hashable, Sendable {
     /// Returns progress (0 at start, 1 at end; springs may briefly overshoot)
     /// and whether the animation has settled.
     public func evaluate(at elapsed: Double) -> (progress: Double, finished: Bool) {
-        let t = (elapsed - delay) * speed
+        let motion = Self.motionSpeed
+        if motion == 0 { return elapsed >= delay ? (1, true) : (0, false) }
+        let t = (elapsed - delay) * speed * motion
         if t <= 0 { return (0, false) }
         switch curve {
         case .linear(let duration):

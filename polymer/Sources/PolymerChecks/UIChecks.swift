@@ -1185,6 +1185,14 @@ struct ChangeScreen: View {
             c.expect(s.evaluate(at: 0.1).progress > 0, "spring (\(damping)) moves forward")
             c.expect(s.evaluate(at: 5.0).finished, "spring (\(damping)) settles")
         }
+        // The global speed: twice as fast, and 0 is at the end at once; a delay keeps its length.
+        Animation.motionSpeed = 2
+        c.expectClose(linear.evaluate(at: 0.1).progress, 0.5, tolerance: 1e-6, "twice the speed reaches the middle in half the time")
+        c.expectEqual(delayed.evaluate(at: 0.09).progress, 0, "a delay keeps its length at another speed")
+        Animation.motionSpeed = 0
+        c.expect(linear.evaluate(at: 0.001).finished && Animation.spring(response: 0.3, dampingFraction: 0.6).evaluate(at: 0.001).finished, "speed 0 ends at once")
+        c.expect(!delayed.evaluate(at: 0.05).finished, "speed 0 still waits for the delay")
+        Animation.motionSpeed = 1
 
         // withAnimation + .opacity and .animation(_:value:) + .offset run on tick(dt) with zero body evaluations.
         let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)

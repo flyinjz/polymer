@@ -132,6 +132,12 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
 
     init() {}
 
+    /// A light theme: its background is brighter than middle grey. Everything that depends on it
+    /// (glass, veil, the cover's palette, shadows) follows, so a theme cannot half-switch.
+    var isLight: Bool { Self.luma(colors.background.color) > 0.5 }
+
+    static func luma(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
+
     /// The same theme, whatever controls and type it comes with.
     func sameTheme(as other: AppTheme) -> Bool {
         var a = self, b = other
@@ -163,7 +169,7 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
     }
 
     private func resolved(palette: CoverPalette?, coverAccent: Color?, tokens: DesignTokens) -> Skin {
-        let c = colors
+        let c = colors, light = isLight
         let usesCover = accentMode == .cover && coverAccent != nil
         var accent = c.accent.color, onAccent = c.accentText.color
         if usesCover, let coverAccent {
@@ -180,10 +186,11 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         var hairline = c.line.color, tick = c.tick.color, rowAlt = c.rowAlt.color, hover = c.hover.color
         var textPrimary = c.textPrimary.color, textSecondary = c.textSecondary.color
         var textMuted = c.textMuted.color, textDisabled = c.textDisabled.color
-        var glassTint = Color.black
+        var glassTint: Color = light ? .white : .black
         if accentMode == .fixed {
             // Untinted glass is the theme's own background, so a flavour colours the glass too.
-            glassTint = k > 0 ? Color(red: accent.red * k, green: accent.green * k, blue: accent.blue * k) : c.background.color
+            glassTint = k <= 0 ? c.background.color : light ? Self.colorMix(c.surface.color, accent, k * 0.25)
+                : Color(red: accent.red * k, green: accent.green * k, blue: accent.blue * k)
         }
         if usesCover, let p = palette {
             bgVoid = Self.colorMix(bgVoid, p.background, k)
@@ -201,17 +208,22 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
         }
         if pane != .glass { glassTint = bgPanel }
         // Text stays readable whatever was picked: the primary ink keeps a clear distance from
-        // the background (over the cover, which is dimmed to at most 55 %, it stays light).
-        textPrimary = Self.legible(textPrimary, over: backdrop == .art ? .black : bgVoid, distance: backdrop == .art ? 0.75 : 0.5)
+        // the background (over the cover, which is dimmed to at most 55 %, or washed pale in a
+        // light theme, it stays light, or dark).
+        textPrimary = Self.legible(textPrimary, over: backdrop == .art ? (light ? .white : .black) : bgVoid, distance: backdrop == .art ? 0.75 : 0.5)
         textSecondary = Self.legible(textSecondary, over: bgVoid, distance: 0.32)
         textMuted = Self.legible(textMuted, over: bgVoid, distance: 0.2)
+        if light, Self.luma(bgPanel) - Self.luma(accent) < 0.3 {
+            accent = Self.legible(accent, over: bgPanel, distance: 0.3)
+            onAccent = AlbumColorExtractor.textOnAccent(accent)
+        }
         if backdrop == .art {
             // Over the cover the glass can be any brightness: opaque greys tuned for black vanish
             // on a bright cover, so the quieter tones become the primary ink at partial strength
             // (meimei's glass skin: 68 %, 46 %), which keeps the same contrast on any backdrop.
-            textSecondary = Self.translucent(textSecondary, ink: textPrimary, over: bgVoid, floor: 0.68)
-            textMuted = Self.translucent(textMuted, ink: textPrimary, over: bgVoid, floor: 0.46)
-            textDisabled = Self.translucent(textDisabled, ink: textPrimary, over: bgVoid, floor: 0.34)
+            textSecondary = Self.translucent(textSecondary, ink: textPrimary, over: bgVoid, floor: light ? 0.74 : 0.68)
+            textMuted = Self.translucent(textMuted, ink: textPrimary, over: bgVoid, floor: light ? 0.6 : 0.46)
+            textDisabled = Self.translucent(textDisabled, ink: textPrimary, over: bgVoid, floor: light ? 0.44 : 0.34)
         }
         return Skin(
             id: name, name: name,
@@ -220,21 +232,20 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
             textPrimary: textPrimary, textSecondary: textSecondary, textTertiary: textMuted,
             textDisabled: textDisabled, textOnAccent: onAccent,
             accent: accent, accentDim: accent.opacity(0.45), accentGlow: accent,
-            lcdOn: textPrimary, lcdOff: Color(white: 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: 0.3),
+            lcdOn: textPrimary, lcdOff: Color(white: light ? 0 : 1, opacity: 0.12), lcdBackground: Color(white: 0, opacity: light ? 0.05 : 0.3),
             selection: Self.selectionTint(accent: accent, base: bgPanel, strength: c.selectionOpacity), hover: hover,
             backdrop: backdrop, panelOpacity: pane == .glass ? panel : 1, contentOpacity: pane == .glass ? glass.contentOpacity : 1,
             topHighlight: 0, borderWidth: lineWidth > 0 ? 1 : 0, radius: radius,
-            showTicks: false, tickLength: 0, glassTint: glassTint, pane: pane
+            showTicks: false, tickLength: 0, glassTint: glassTint, pane: pane, isLight: light
         )
     }
 
     /// `c`, moved toward white or black (away from `base`) until its brightness is at least
     /// `distance` from the base's.
     static func legible(_ c: Color, over base: Color, distance: Double) -> Color {
-        func luma(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
         let b = luma(base), l = luma(c)
         guard abs(l - b) < distance else { return c }
-        let up = b + distance <= 1
+        let up = b <= 0.5 && b + distance <= 1
         let target = up ? b + distance : max(0, b - distance)
         let end: Double = up ? 1 : 0
         let t = abs(end - l) < 0.001 ? 1 : min(1, max(0, (target - l) / (end - l)))
@@ -243,9 +254,8 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
 
     /// `tone` as `ink` at the strength that gives the same brightness over `base`, at least `floor`.
     static func translucent(_ tone: Color, ink: Color, over base: Color, floor: Double) -> Color {
-        func luma(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
         let span = luma(ink) - luma(base)
-        let strength = span > 0.05 ? (luma(tone) - luma(base)) / span : 1
+        let strength = abs(span) > 0.05 ? (luma(tone) - luma(base)) / span : 1
         return Color(red: ink.red, green: ink.green, blue: ink.blue, opacity: min(1, max(floor, strength)) * tone.opacity)
     }
 
@@ -256,16 +266,21 @@ struct AppTheme: LenientDecodable, Equatable, Sendable {
                      blue: a.blue + (b.blue - a.blue) * k, opacity: a.opacity + (b.opacity - a.opacity) * k)
     }
 
-    /// Selected-row fill: the accent mixed into the panel surface, capped to a dark tint so light
-    /// text stays readable, and the accent stays legible on top, even for a near-white accent from
+    /// Selected-row fill: the accent mixed into the panel surface, capped to a dark tint (a pale one
+    /// on a light panel) so the text stays readable, and the accent stays legible on top, even for a near-white accent from
     /// a bright or monochrome cover. The bright accent itself is still used for bars, icons and fills.
     static func selectionTint(accent: Color, base: Color, strength: Double) -> Color {
         let b = Color(red: base.red, green: base.green, blue: base.blue, opacity: 1)
         let k = min(0.5, max(0.14, strength * 1.35))
         var c = colorMix(b, accent, k)
-        func luma(_ x: Color) -> Double { 0.2126 * x.red + 0.7152 * x.green + 0.0722 * x.blue }
-        let baseL = luma(b), cap = 0.22, l = luma(c)
-        if l > cap && l > baseL { c = colorMix(b, c, (cap - baseL) / (l - baseL)) }
+        let baseL = luma(b), l = luma(c)
+        if baseL > 0.5 {
+            // On a light panel the tint stays pale, so dark text keeps its contrast.
+            let floor = min(baseL, 0.84)
+            if l < floor { c = colorMix(b, c, (baseL - floor) / (baseL - l)) }
+        } else if l > 0.22 && l > baseL {
+            c = colorMix(b, c, (0.22 - baseL) / (l - baseL))
+        }
         return Color(red: c.red, green: c.green, blue: c.blue, opacity: 1)
     }
 
@@ -320,8 +335,17 @@ struct Skin: Equatable, Sendable {
     /// The glass panes' colour under their opacity (black unless the theme tints it).
     var glassTint: Color = .black
     var pane: AppTheme.PaneStyle = .glass
+    /// Dark ink on pale surfaces (`AppTheme.isLight`).
+    var isLight = false
     /// How a list's chosen row shows (a setting the theme carries).
     var selectionStyle: SelectionStyle = .fill
+
+    /// `ThemeColors.lift`, `sink` and `shade` for views that read the skin.
+    func lift(_ opacity: Double) -> Color { Color(white: isLight ? 0 : 1, opacity: opacity) }
+    func sink(_ opacity: Double) -> Color { Color(white: 0, opacity: isLight ? opacity * 0.16 : opacity) }
+    func shade(_ opacity: Double) -> Color { Color(white: 0, opacity: isLight ? opacity * 0.4 : opacity) }
+    /// The veil over the cover behind the panes: black, or white in a light theme.
+    func veil(_ opacity: Double) -> Color { Color(white: isLight ? 1 : 0, opacity: opacity) }
 
     /// The theme with the default tokens and no cover.
     static let stock = AppTheme().resolved(coverAccent: nil, tokens: DesignTokens())
@@ -341,7 +365,7 @@ final class ThemeManager {
             let basis = Self.skinBasis(theme)
             if basis != skinTheme { skinTheme = basis }
             if needsArtwork(oldValue) != needsArtwork(theme) || oldValue.glass.backdropBlur != theme.glass.backdropBlur
-                || oldValue.glass.backdropSaturation != theme.glass.backdropSaturation {
+                || oldValue.glass.backdropSaturation != theme.glass.backdropSaturation || oldValue.isLight != theme.isLight {
                 ingestArtwork(key: artworkKey, force: true)
             }
         }
@@ -452,9 +476,9 @@ final class ThemeManager {
             set(image: nil, palette: nil)
             return
         }
-        let source = coverSource, glass = theme.glass
+        let source = coverSource, glass = theme.glass, light = theme.isLight
         Task.detached(priority: .userInitiated) { [weak self] in
-            let (image, palette) = Self.ingest(key, source, glass)
+            let (image, palette) = Self.ingest(key, source, glass, light: light)
             await self?.applyIngested(image: image, palette: palette, generation: generation)
         }
     }
@@ -464,7 +488,7 @@ final class ThemeManager {
         artworkKey = key
         ingestGeneration += 1
         guard needsArtwork(theme), let key else { set(image: nil, palette: nil); return }
-        let (image, palette) = Self.ingest(key, coverSource, theme.glass)
+        let (image, palette) = Self.ingest(key, coverSource, theme.glass, light: theme.isLight)
         set(image: image, palette: palette)
     }
 
@@ -476,11 +500,12 @@ final class ThemeManager {
         if accent != coverAccent { coverAccent = accent }
     }
 
-    nonisolated private static func ingest(_ key: String, _ source: (String) -> Bitmap?, _ glass: AppTheme.Glass) -> (RenderImage?, CoverPalette?) {
+    nonisolated private static func ingest(_ key: String, _ source: (String) -> Bitmap?, _ glass: AppTheme.Glass, light: Bool) -> (RenderImage?, CoverPalette?) {
         guard let cover = source(key) else { return (nil, nil) }
-        let palette = AlbumColorExtractor.palette(from: cover)
+        let palette = AlbumColorExtractor.palette(from: cover, light: light)
         let backdrop = BackdropArtwork.render(cover).map {
-            RenderImage(BackdropArtwork.dimmed(BackdropArtwork.blurredForWindow($0, sigma: glass.backdropBlur, saturation: glass.backdropSaturation)))
+            let blurred = BackdropArtwork.blurredForWindow($0, sigma: glass.backdropBlur, saturation: glass.backdropSaturation)
+            return RenderImage(light ? BackdropArtwork.lifted(blurred) : BackdropArtwork.dimmed(blurred))
         }
         return (backdrop, palette)
     }
@@ -517,7 +542,7 @@ struct Hairline: View {
 
 // The resolved theme (Theme/Theme.swift: `AppTheme.resolved`) as Polymer theme tokens, under the
 // names the views already read: background = bgVoid, surface = bgPanel, surfaceElevated = bgRaised,
-// surfaceGlass = black at the panel opacity, textMuted = textTertiary, accentText = textOnAccent,
+// surfaceGlass = black (white in a light theme) at the panel opacity, textMuted = textTertiary, accentText = textOnAccent,
 // border / hairline / separator = hairline.
 
 extension Theme {
@@ -531,7 +556,7 @@ extension Theme {
         t.colors.background = skin.bgVoid
         t.colors.surface = skin.bgPanel
         t.colors.surfaceElevated = skin.bgRaised
-        t.colors.surfaceGlass = (skin.pane == .glass ? Color.black : skin.bgPanel).opacity(skin.panelOpacity)
+        t.colors.surfaceGlass = (skin.pane == .glass ? (skin.isLight ? .white : .black) : skin.bgPanel).opacity(skin.panelOpacity)
         t.colors.textPrimary = skin.textPrimary
         t.colors.textSecondary = skin.textSecondary
         t.colors.textMuted = skin.textTertiary

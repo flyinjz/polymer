@@ -97,8 +97,8 @@ struct StyledText<Content: View>: View {
         switch (s.tracking, s.shadow == true) {
         case (nil, false): v
         case (let t?, false): v.tracking(t)
-        case (nil, true): v.shadow(color: Self.legibility, radius: 2, y: 1)
-        case (let t?, true): v.tracking(t).shadow(color: Self.legibility, radius: 2, y: 1)
+        case (nil, true): v.shadow(color: theme.colors.isLight ? Color(white: 1, opacity: 0.85) : Self.legibility, radius: 2, y: 1)
+        case (let t?, true): v.tracking(t).shadow(color: theme.colors.isLight ? Color(white: 1, opacity: 0.85) : Self.legibility, radius: 2, y: 1)
         }
     }
 

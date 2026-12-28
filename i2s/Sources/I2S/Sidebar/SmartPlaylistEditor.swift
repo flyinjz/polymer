@@ -117,7 +117,7 @@ struct PlaylistEditorForm: View {
                 ForEach(0..<draft.rules.count) { i in ruleRow(i) }
             }
             HStack(spacing: 5) {
-                Text(PanelGlyph.plus).font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 11))
+                Text(PanelGlyph.plus).font(Font.icon(11))
                 Text("Add Rule").styledFont(DialogType.font(11.5))
             }
             .foregroundStyle(skin.accent)
@@ -156,7 +156,7 @@ struct PlaylistEditorForm: View {
             } else {
                 Spacer(minLength: 0)
             }
-            Text(PanelGlyph.minusCircle).font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 12))
+            Text(PanelGlyph.minusCircle).font(Font.icon(12))
                 .foregroundStyle(skin.textTertiary)
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
@@ -204,7 +204,7 @@ private struct EditorMenu<T: Hashable>: View {
         HStack(spacing: 6) {
             Text(label(selection.wrappedValue)).styledFont(DialogType.font(12)).foregroundStyle(skin.textPrimary).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(PanelGlyph.chooser).font(Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: 9)).foregroundStyle(skin.textTertiary)
+            Text(PanelGlyph.chooser).font(Font.icon(9)).foregroundStyle(skin.textTertiary)
         }
         .padding(EdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 9))
         .frame(height: 26)

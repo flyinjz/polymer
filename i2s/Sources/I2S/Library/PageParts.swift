@@ -101,12 +101,12 @@ struct PageText: View {
 
 /// Lines on pages that sit on glass: no fill, only the 1px line (any veil stacks on the pane's own).
 enum PageLine {
-    static let color = Color(white: 1, opacity: 0.13)
+    static func color(_ skin: Skin) -> Color { skin.lift(0.13) }
 }
 
 extension View {
     /// A section's frame on a page already on glass: the 1px line and the corner ticks.
     func pageGlass(_ skin: Skin) -> some View {
-        border(PageLine.color)
+        border(PageLine.color(skin))
     }
 }

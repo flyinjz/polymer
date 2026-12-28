@@ -12,7 +12,7 @@ enum SettingsType {
     /// Every row in a card, so switches, sliders and values share one rhythm.
     static let rowHeight = 36.0
     static func font(_ size: Double, bold: Bool = false) -> Font { DialogType.font(size, bold: bold) }
-    static func icon(_ size: Double) -> Font { Font(Fonts.face("SymbolsNerdFont-Regular.ttf"), size: size) }
+    static func icon(_ size: Double) -> Font { Font.icon(size) }
 
     /// `text` in `font`, with ⌘ and ⌥ (which Geist Mono lacks; macOS drew them from a fallback
     /// face) in JetBrains Mono at the same size.

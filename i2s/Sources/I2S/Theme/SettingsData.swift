@@ -365,6 +365,23 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var useMonospacedNumbers = true
     var fontFamily: AppFontFamily = .plexSans
 
+    // Animations
+    var motion: MotionLevel = .full
+    /// How fast everything moves (1 as designed).
+    var motionSpeed: Double = 1
+    var hoverMotion: HoverMotion = .quick
+    var pressMotion: PressMotion = .soft
+    var pageMotion: PageMotion = .slide
+    /// Seconds the backdrop takes from one cover to the next.
+    var coverFade: Double = 0.8
+    var lyricsHighlight: LyricsHighlight = .spotlight
+    var lyricsHover: LyricsHover = .brighten
+    var lyricsFollow: LyricsFollow = .glide
+    /// How far the other lines fade back from the one being sung (0 not at all, 1 as designed).
+    var lyricsFade: Double = 1
+    /// Light or dark follows the operating system.
+    var matchSystemAppearance = false
+
     // Behavior
     var playOnSingleClick = false
     var confirmBeforeRemovingFromLibrary = true

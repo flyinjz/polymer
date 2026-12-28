@@ -101,7 +101,7 @@ private struct LibraryListRow: View {
         .padding(horizontal: 10)
         .frame(height: 27)
         .rowSelection(selected, skin, rest: hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(Motion.hover, value: hovering)
         .onHover { hovering = $0 }
         .onTapGesture { browser.open(target) }
         .sectionMenu(target, actions: actions, store: store, element: .sidebarRows)

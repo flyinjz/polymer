@@ -299,8 +299,8 @@ private struct VolumeControl: View {
     static func glyph(_ v: Double) -> String {
         switch v {
         case ..<0.001: Glyph.volumeOff
-        case ..<0.34: "\u{F057F}"
-        case ..<0.67: "\u{F0580}"
+        case ..<0.34: IconTheme.shared.glyph("speaker.wave.1.fill", 0xF057F)
+        case ..<0.67: IconTheme.shared.glyph("speaker.wave.2.fill", 0xF0580)
         default: Glyph.volume
         }
     }
@@ -339,7 +339,7 @@ struct TransportButton: View, Equatable {
 /// Dims the label while it is pressed, easing over 0.1 s (meimei `GlyphButtonStyle`).
 struct PressDip: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+        configuration.label.opacity(configuration.isPressed ? Motion.press.dim : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
@@ -364,6 +364,7 @@ struct BarSlider: View, Equatable {
     @State private var hovering = false
     @State private var dragging = false
     @State private var last = 0.0
+    @Environment(\.theme) private var theme
 
     /// Compared without its actions (each slider's actions are fixed).
     nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width && a.tint == b.tint && a.knob == b.knob }
@@ -377,16 +378,16 @@ struct BarSlider: View, Equatable {
         let active = hovering || dragging
         let thickness = active ? 4.0 : 3.0, x = width * fraction
         ZStack(alignment: .leading) {
-            Capsule().foregroundStyle(Color(white: 1, opacity: 0.16)).frame(width: width, height: thickness)
-            Capsule().foregroundStyle(tint ?? Color(white: 1, opacity: active ? 0.92 : 0.66)).frame(width: max(thickness, x), height: thickness)
+            Capsule().foregroundStyle(theme.colors.lift(0.16)).frame(width: width, height: thickness)
+            Capsule().foregroundStyle(tint ?? theme.colors.lift(active ? 0.92 : 0.66)).frame(width: max(thickness, x), height: thickness)
             if active || knob {
-                Circle().foregroundStyle(Color(white: 1)).frame(width: 12, height: 12)
+                Circle().foregroundStyle(theme.colors.isLight ? theme.colors.textPrimary : Color(white: 1)).frame(width: 12, height: 12)
                     .shadow(color: Color(white: 0, opacity: 0.35), radius: 2, x: 0, y: 1)
                     .offset(x: min(max(x - 6, -2), width - 10))
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: active)
+        .animation(Motion.hover, value: active)
         .frame(width: width, height: 14, alignment: .leading)
         .background(Color(white: 0, opacity: 0.0001))
         .frameAnchor(anchor)

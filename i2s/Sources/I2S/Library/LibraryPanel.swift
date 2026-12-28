@@ -18,11 +18,8 @@ struct LibraryPanel: View {
             // Back and forward (meimei `NavigationSlide`): the new page comes in 44 pt from the side
             // it comes from, settling with a spring while it fades in; the last page goes at once.
             // A new visit shows at once.
-            let move = Double(browser.navigationMove)
-            let slide: AnyTransition = move == 0 ? .identity : .asymmetric(
-                insertion: AnyTransition.offset(x: move * 44).animation(.spring(response: 0.42, dampingFraction: 0.84))
-                    .combined(with: AnyTransition.opacity.animation(.easeOut(duration: 0.24))),
-                removal: .identity)
+            // Customize's Animations has other ways in.
+            let slide = data.pageMotion.transition(move: Double(browser.navigationMove))
             ZStack(alignment: .topLeading) {
                 // One page per place: a new place inserts its page and removes the last one.
                 ForEach([browser.section.key], id: \.self) { _ in
@@ -263,7 +260,7 @@ private struct FilterField: View {
         }
         .padding(horizontal: 10)
         .frame(height: 25)
-        .box(Color(white: 1, opacity: 0.035))
+        .box(theme.colors.lift(0.035))
     }
 }
 

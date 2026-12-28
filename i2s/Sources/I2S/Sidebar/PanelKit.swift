@@ -3,14 +3,34 @@ import Polymer
 // Pieces the sidebar, library and right panels share: type, icons, the boxed panel frame and
 // the generated album covers.
 
-/// Nerd Symbols codepoints used by the panels.
+/// The panels' icons, through the icon pack like `Glyph`; the code is what the default pack draws.
+@MainActor
 enum PanelGlyph {
-    static let note = "\u{F0387}", album = "\u{F0025}", artist = "\u{F0CE9}", heart = "\u{F02D5}", heartFilled = "\u{F02D1}"
-    static let clock = "\u{F0150}", history = "\u{F02DA}", trending = "\u{F0535}"
-    static let filter = "\u{F0236}", group = "\u{F11D8}", shuffle = "\u{F049F}", play = "\u{F04B}"
-    static let speaker = "\u{F0580}", account = "\u{F0B55}", cog = "\u{F08BB}", plus = "\u{F0415}"
-    static let rules = "\u{F062E}", clear = "\u{F0159}", search = "\u{F0349}", playlist = "\u{F0CB8}", genre = "\u{F0273}"
-    static let chevronRight = "\u{F0142}", chevronDown = "\u{F0140}", minusCircle = "\u{F0377}", chooser = "\u{F054F}"
+    static var note: String { IconTheme.shared.glyph("music.note", 0xF0387) }
+    static var album: String { IconTheme.shared.glyph("opticaldisc", 0xF0025) }
+    static var artist: String { IconTheme.shared.glyph("music.mic", 0xF0CE9) }
+    static var heart: String { IconTheme.shared.glyph("heart", 0xF02D5) }
+    static var heartFilled: String { IconTheme.shared.glyph("heart.fill", 0xF02D1) }
+    static var clock: String { IconTheme.shared.glyph("clock.badge.checkmark", 0xF0150) }
+    static var history: String { IconTheme.shared.glyph("clock.arrow.circlepath", 0xF02DA) }
+    static var trending: String { IconTheme.shared.glyph("chart.line.uptrend", 0xF0535) }
+    static var filter: String { IconTheme.shared.glyph("line.3.horizontal.decrease", 0xF0236) }
+    static var group: String { IconTheme.shared.glyph("rectangle.3.group", 0xF11D8) }
+    static var shuffle: String { IconTheme.shared.glyph("shuffle", 0xF049F) }
+    static var play: String { IconTheme.shared.glyph("play.fill", 0xF04B) }
+    static var speaker: String { IconTheme.shared.glyph("speaker.wave.2.fill", 0xF0580) }
+    static var account: String { IconTheme.shared.glyph("person.crop.circle", 0xF0B55) }
+    static var cog: String { IconTheme.shared.glyph("gearshape", 0xF08BB) }
+    static var plus: String { IconTheme.shared.glyph("plus", 0xF0415) }
+    static var rules: String { IconTheme.shared.glyph("slider.horizontal.3", 0xF062E) }
+    static var clear: String { IconTheme.shared.glyph("xmark.circle.fill", 0xF0159) }
+    static var search: String { IconTheme.shared.glyph("magnifyingglass", 0xF0349) }
+    static var playlist: String { IconTheme.shared.glyph("music.note.list", 0xF0CB8) }
+    static var genre: String { IconTheme.shared.glyph("guitars", 0xF0273) }
+    static var chevronRight: String { IconTheme.shared.glyph("chevron.right", 0xF0142) }
+    static var chevronDown: String { IconTheme.shared.glyph("chevron.down", 0xF0140) }
+    static var minusCircle: String { IconTheme.shared.glyph("minus.circle", 0xF0377) }
+    static var chooser: String { IconTheme.shared.glyph("chevron.up.chevron.down", 0xF054F) }
 }
 
 /// Type for the panels: the window's typeface, bold for headings, Plex Bold on the drawn covers.
@@ -28,7 +48,7 @@ struct PanelType {
         return Font(face, size: d.headingSize, fallbacks: fonts.mono.fallbacks)
     }
     func cover(_ size: Double) -> Font { Font(Self.sansBold, size: size) }
-    func icon(_ size: Double) -> Font { Font(fonts.icon.face, size: size) }
+    func icon(_ size: Double) -> Font { Font(fonts.icon.face, size: size * fonts.iconScale) }
 }
 
 /// A panel's box: the theme's glass (Theme/Glass.swift: dark fill, 1px line, top highlight,

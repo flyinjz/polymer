@@ -145,10 +145,16 @@ enum AlbumSort: String, CaseIterable, Sendable {
     }
 }
 
-/// Glyphs the pages use beyond the panels' (Symbols Nerd Font, Material Design).
+/// Icons the pages use beyond the panels'.
+@MainActor
 enum PageGlyph {
-    static let chevronUp = "\u{F0143}", chevronLeft = "\u{F0141}", pencil = "\u{F03EB}"
-    static let shieldCheck = "\u{F0565}", shieldAlert = "\u{F0ECC}", disc = "\u{F0025}", person = "\u{F0004}"
+    static var chevronUp: String { IconTheme.shared.glyph("chevron.up", 0xF0143) }
+    static var chevronLeft: String { IconTheme.shared.glyph("chevron.left", 0xF0141) }
+    static var pencil: String { IconTheme.shared.glyph("pencil", 0xF03EB) }
+    static var shieldCheck: String { IconTheme.shared.glyph("shield.check", 0xF0565) }
+    static var shieldAlert: String { IconTheme.shared.glyph("shield.alert", 0xF0ECC) }
+    static var disc: String { IconTheme.shared.glyph("opticaldisc", 0xF0025) }
+    static var person: String { IconTheme.shared.glyph("person.fill", 0xF0004) }
 }
 
 // MARK: - Albums
@@ -790,6 +796,7 @@ private struct CoverStack: View {
     let size: Double
     /// How far the records fan out (1 is a wide fan).
     var spread = 0.45
+    @Environment(\.skin) private var skin
 
     init(library: MusicLibrary, keys: [String?], size: Double, type: PanelType) {
         self.library = library; self.keys = Array(keys.prefix(3)); self.size = size; self.type = type
@@ -802,7 +809,7 @@ private struct CoverStack: View {
                 CoverView(library: library, key: shown[i], size: size, type: type)
                     .frame(width: size, height: size)
                     .clipped()
-                    .coverRing(Color(white: 1, opacity: 0.14), size: size)
+                    .coverRing(skin.lift(0.14), size: size)
                     .offset(x: Double(i) * size * 0.12 * spread, y: Double(i) * -size * 0.04 * spread)
             }
         }

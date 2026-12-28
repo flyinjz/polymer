@@ -115,7 +115,7 @@ struct CustomColorPickerPanel: View {
                 .styledFont(SettingsType.font(11.5))
                 .padding(horizontal: 7)
                 .frame(height: 24)
-                .box(Color(white: 0, opacity: 0.35), line: skin.textPrimary.opacity(0.16))
+                .box(skin.sink(0.35), line: skin.textPrimary.opacity(0.16))
                 square("doc.on.doc", help: "Copy hex") { clipboard.setString(ColorField.hexString(hex)) }
                 square("plus", help: saved.count >= SavedColors.capacity ? "Saved colors are full (32)" : "Save this color",
                        enabled: saved.count < SavedColors.capacity || saved.contains(hex)) {
@@ -131,7 +131,7 @@ struct CustomColorPickerPanel: View {
             savedGrid(saved)
         }
         .padding(10)
-        .box(Color(white: 0, opacity: 0.35), line: skin.textPrimary.opacity(0.14))
+        .box(skin.sink(0.35), line: skin.textPrimary.opacity(0.14))
         .onChange(of: 0, initial: true) { _, _ in
             guard !didInit else { return }
             syncFromHex()

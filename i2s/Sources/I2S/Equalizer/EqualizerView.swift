@@ -123,17 +123,17 @@ struct ToolButton: View {
     @State private var hovered = false
 
     var body: some View {
-        let bg = on ? theme.colors.accent : (hovered ? Color(white: 1, opacity: 0.08) : Color(white: 0, opacity: 0.0001))
+        let bg = on ? theme.colors.accent : (hovered ? theme.colors.lift(0.08) : Color(white: 0, opacity: 0.0001))
         let fg = on ? theme.colors.accentText : (hovered ? theme.colors.textPrimary : theme.colors.textSecondary)
         let bd = on ? theme.colors.accent : (hovered ? theme.colors.textMuted : theme.colors.border)
         Button(action: action) {
             Text(title).font(font).foregroundStyle(fg)
                 .animation(.easeOut(duration: 0.10), value: on)
-                .animation(.easeOut(duration: 0.10), value: hovered)
+                .animation(Motion.hover, value: hovered)
                 .padding(horizontal: 12).frame(height: 26)
                 .box(bg, line: bd)
                 .animation(.easeOut(duration: 0.10), value: on)
-                .animation(.easeOut(duration: 0.10), value: hovered)
+                .animation(Motion.hover, value: hovered)
         }
         .onHover { hovered = $0 }
     }
@@ -153,7 +153,7 @@ private struct PeakMeter: View {
             let clip = db >= -0.3
             HStack(spacing: 6) {
                 ZStack(alignment: .leading) {
-                    Color(white: 1, opacity: 0.08).frame(width: 48, height: 4)
+                    theme.colors.lift(0.08).frame(width: 48, height: 4)
                     (clip ? Color(hex: 0xE05555) : theme.colors.accent).frame(width: 48 * frac, height: 4)
                 }
                 .frame(width: 48, height: 4)
@@ -218,7 +218,7 @@ private struct EqualizerGraph: View {
     }
 
     static func drawGrid(_ g: inout GraphicsContext, _ size: Size, _ c: ThemeColors) {
-        let line = Color(white: 1, opacity: 0.06)
+        let line = c.lift(0.06)
         for hz in gridHz {
             let x = x(hz, size.width).rounded()
             g.fill(Path(rect: Rect(x: x, y: 0, width: 1, height: size.height)), with: .color(line))
@@ -230,7 +230,7 @@ private struct EqualizerGraph: View {
             g.draw(Text(db > 0 ? "+\(Int(db))" : "\(Int(db))"), at: Point(x: 6, y: y - 7), anchor: .leading)
         }
         let zero = y(0, size.height).rounded()
-        g.fill(Path(rect: Rect(x: 0, y: zero, width: size.width, height: 1)), with: .color(Color(white: 1, opacity: 0.14)))
+        g.fill(Path(rect: Rect(x: 0, y: zero, width: size.width, height: 1)), with: .color(c.lift(0.14)))
         g.draw(Text("0"), at: Point(x: 6, y: zero - 7), anchor: .leading)
     }
 
@@ -344,9 +344,9 @@ private struct GainBar: View {
             let h = proxy.size.height, mid = h / 2
             let len = abs(value) / Equalizer.range * mid
             ZStack(alignment: .top) {
-                Color(white: 1, opacity: 0.10).frame(width: 3, height: h)
-                Color(white: 1, opacity: 0.3).frame(width: 11, height: 1).offset(y: mid)
-                (active ? theme.colors.accent : Color(white: 1, opacity: 0.55)).frame(width: 3, height: max(len, 1))
+                theme.colors.lift(0.10).frame(width: 3, height: h)
+                theme.colors.lift(0.3).frame(width: 11, height: 1).offset(y: mid)
+                (active ? theme.colors.accent : theme.colors.lift(0.55)).frame(width: 3, height: max(len, 1))
                     .offset(y: value >= 0 ? mid - len : mid)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -369,7 +369,10 @@ private struct GainBar: View {
     }
 }
 
-/// Nerd Symbols codepoints of the equalizer and mini player.
+/// The equalizer's and the mini player's icons.
+@MainActor
 enum EQGlyph {
-    static let power = "\u{F0425}", pin = "\u{F0403}", pinOff = "\u{F0404}"
+    static var power: String { IconTheme.shared.glyph("power", 0xF0425) }
+    static var pin: String { IconTheme.shared.glyph("pin", 0xF0403) }
+    static var pinOff: String { IconTheme.shared.glyph("pin.slash", 0xF0404) }
 }

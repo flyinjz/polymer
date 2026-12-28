@@ -72,6 +72,8 @@ struct WindowBackdrop: View {
     let player: Player
     /// The cover to theme with when nothing is playing, so the window is never a plain black void.
     var ambientKey: String? = nil
+    /// Seconds from one cover to the next.
+    var fade = 0.8
     @State private var previousArtwork: RenderImage?
 
     var body: some View {
@@ -98,8 +100,8 @@ struct WindowBackdrop: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.asymmetric(insertion: .opacity, removal: .identity))
                     .id(artwork)
-                    .animation(.easeInOut(duration: 0.8), value: artwork)
-                Color(white: 0, opacity: veil)
+                    .animation(.easeInOut(duration: fade), value: artwork)
+                skin.veil(veil)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

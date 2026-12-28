@@ -111,12 +111,11 @@ extension PaneID {
     var label: String { element.label }
 }
 
-/// What the window shows while a pane is held: every pane as a blank shape with its name, in the
-/// arrangement a release would give, the held one in the accent. The shapes glide to a new
+/// What the window shows while a pane is held: every pane as a blank shape in the arrangement
+/// a release would give, the held one in the accent. The shapes glide to a new
 /// arrangement; frame sizes do not animate in the view tree, so a canvas draws them.
 struct PaneShapes: View {
     let model: PaneDragModel
-    let fonts: UIFonts
     let gap: Double
     let info: Double
     let size: Size
@@ -131,7 +130,7 @@ struct PaneShapes: View {
             }
             let goal = preview?.frames ?? model.frames
             let start = model.frames, motion = motion, c = theme.colors
-            let radius = gap <= 0 ? 0 : skin.radius, name = fonts.title
+            let radius = gap <= 0 ? 0 : skin.radius
             let fill = skin.pane == .bare ? c.textPrimary.opacity(0.05) : skin.glassTint.opacity(skin.panelOpacity)
             TimelineView(.animation(minimumInterval: 1.0 / 60)) { timeline in
                 Canvas { g, _ in
@@ -144,14 +143,9 @@ struct PaneShapes: View {
                         let edge = Rect(x: f.minX + line / 2, y: f.minY + line / 2, width: max(0, f.width - line), height: max(0, f.height - line))
                         g.stroke(Path(roundedRect: edge, cornerRadius: max(0, r - line / 2)),
                                  with: .color(on ? c.accent : c.textPrimary.opacity(0.14)), lineWidth: line)
-                        g.opacity = on ? 1 : 0.5
-                        g.draw(Text(pane.label.capitalizedFirst), at: Point(x: f.midX, y: f.midY))
-                        g.opacity = 1
                     }
                 }
             }
-            .font(Font(name.face, size: 13, fallbacks: name.fallbacks))
-            .foregroundStyle(c.textPrimary)
             .frame(width: size.width, height: size.height)
             .allowsHitTesting(false)
             .accessibilityIdentifier("pane-shapes")
@@ -177,7 +171,8 @@ final class PaneShapesMotion {
     }
 
     private func current(_ now: Double) -> [PaneID: Rect] {
-        let t = min(1, max(0, (now - began) / Self.duration)), e = 1 - (1 - t) * (1 - t) * (1 - t)
+        let speed = Animation.motionSpeed
+        let t = speed == 0 ? 1 : min(1, max(0, (now - began) * speed / Self.duration)), e = 1 - (1 - t) * (1 - t) * (1 - t)
         guard e < 1 else { return to }
         return to.reduce(into: [:]) { out, item in
             let b = item.value, a = from[item.key] ?? b

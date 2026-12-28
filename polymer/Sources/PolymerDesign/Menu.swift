@@ -283,10 +283,10 @@ private struct MenuLevel: View {
         .frame(width: width, alignment: .topLeading)
         .background(surface)
         // A 1px top highlight inside the hairline, as on meimei's frosted panes.
-        .overlay(Color(white: 1, opacity: 0.08).frame(height: 1).padding(horizontal: max(1, theme.radii.medium))
+        .overlay(theme.colors.lift(0.08).frame(height: 1).padding(horizontal: max(1, theme.radii.medium))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
-        .border(Color(white: 1, opacity: 0.16), width: 1, cornerRadius: theme.radii.medium)
-        .shadow(color: Color(white: 0, opacity: 0.5), radius: 16, y: 8)
+        .border(theme.colors.lift(0.16), width: 1, cornerRadius: theme.radii.medium)
+        .shadow(color: theme.colors.shade(0.5), radius: 16, y: 8)
     }
 
     @ViewBuilder
@@ -302,7 +302,7 @@ private struct MenuLevel: View {
             }
         } else {
             ZStack {
-                ThemedSurfaceFill(color: .black, cornerRadius: theme.radii.medium)
+                ThemedSurfaceFill(color: theme.colors.isLight ? .white : .black, cornerRadius: theme.radii.medium)
                 ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: theme.radii.medium)
             }
         }

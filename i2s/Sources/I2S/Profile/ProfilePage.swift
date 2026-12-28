@@ -273,10 +273,10 @@ struct ProfilePage: View {
         return WithPageScale { k in
             VStack(spacing: 0) {
                 ForEach(Array(rowsOfCells.enumerated()), id: \.offset) { r, row in
-                    if r > 0 { PageLine.color.frame(height: 1) }
+                    if r > 0 { PageLine.color(skin).frame(height: 1) }
                     HStack(spacing: 0) {
                         ForEach(Array(row.enumerated()), id: \.offset) { i, cell in
-                            if i > 0 { PageLine.color.frame(width: 1) }
+                            if i > 0 { PageLine.color(skin).frame(width: 1) }
                             VStack(alignment: .leading, spacing: 3) {
                                 PageText(cell.0, .pageDetails, size: 11, color: skin.textTertiary).lineLimit(1)
                                 PageText(cell.1, .pageFigures, size: 22, color: skin.textPrimary).lineLimit(1)

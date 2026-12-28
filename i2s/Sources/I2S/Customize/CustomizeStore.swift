@@ -7,7 +7,7 @@ import Polymer
 
 /// The panel's sections.
 enum InspectorTab: String, CaseIterable, Sendable {
-    case themes, color, type, shape, layout, player, library, controls, parts, saved
+    case themes, color, type, shape, layout, player, library, controls, animations, parts, saved
 }
 
 @MainActor
