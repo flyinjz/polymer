@@ -418,6 +418,15 @@ public enum BiquadType: Equatable, Hashable, Sendable {
     case peaking(frequency: Double, q: Double, gainDB: Double)
     case lowShelf(frequency: Double, slope: Double, gainDB: Double)
     case highShelf(frequency: Double, slope: Double, gainDB: Double)
+
+    /// A bell or shelf at 0 dB: in theory it passes everything, but its arithmetic still rounds,
+    /// so an equalizer made only of these is left out of the signal path instead of run.
+    public var isFlat: Bool {
+        switch self {
+        case .peaking(_, _, let g), .lowShelf(_, _, let g), .highShelf(_, _, let g): g == 0
+        case .lowPass, .highPass, .bandPass, .notch: false
+        }
+    }
 }
 
 public struct BiquadCoefficients: Equatable, Sendable {
@@ -653,11 +662,22 @@ public final class ParametricEQ: AudioNode {
             self.bands.append(BiquadFilter(name: "Band \(i)", type: b, sampleRate: sampleRate, channelCount: self.currentChannels))
         }
         resizeLive()
+        flat.store(bands.allSatisfy(\.isFlat), ordering: .relaxed)
+    }
+
+    /// Every band is a bell or shelf at 0 dB (set with the bands, so the audio thread reads it
+    /// without a lock): the graph leaves the equalizer out and the samples pass untouched.
+    private let flat = Atomic<Bool>(true)
+    public var isTransparent: Bool { flat.load(ordering: .acquiring) }
+
+    private func updateFlat(_ types: [BiquadType?]) {
+        flat.store(types.allSatisfy { $0?.isFlat ?? false }, ordering: .releasing)
     }
 
     public func addBand(_ type: BiquadType) {
         bands.append(BiquadFilter(name: "Band \(bands.count)", type: type, sampleRate: currentSampleRate, channelCount: currentChannels))
         resizeLive()
+        updateFlat(bands.map(\.filterType))
     }
 
     /// One live slot per band (control thread, before playback; allocates).
@@ -672,10 +692,12 @@ public final class ParametricEQ: AudioNode {
     public func setBand(_ index: Int, type: BiquadType) {
         guard index >= 0 && index < bands.count else { return }
         bands[index].configure(type, sampleRate: currentSampleRate)
+        updateFlat(bands.map(\.filterType))
     }
 
     public func removeAllBands() {
         bands.removeAll()
+        updateFlat([])
     }
 
     public func prepare(sampleRate: Double, channelCount: Int, maxFrames: Int) {
@@ -710,6 +732,7 @@ public final class ParametricEQ: AudioNode {
         for i in 0..<types.count { liveTypes[i] = types[i] }
         livePending.store(true, ordering: .releasing)
         liveBusy.store(false, ordering: .releasing)
+        updateFlat(types)
     }
 
     private func takeLiveBands() {
@@ -1176,6 +1199,9 @@ public final class HeadphoneCrossfeed: AudioNode {
         self.preset = preset
         configure(preset: preset, sampleRate: sampleRate)
     }
+
+    /// Off: nothing crosses over, so the graph leaves it out.
+    public var isTransparent: Bool { Double(bitPattern: crossGainBits.load(ordering: .relaxed)) == 0 }
 
     public func configure(preset: Preset, sampleRate: Double) {
         self.preset = preset

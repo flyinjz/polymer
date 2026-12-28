@@ -384,6 +384,8 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var headphoneBlend: HeadphoneBlend = .off
     /// The output device's name; empty follows the system.
     var outputDevice = ""
+    /// Each file plays at its own sample rate and bit depth, untouched, with the device to itself.
+    var bitPerfect = true
     /// The sleep timer's fade-out, in seconds.
     var sleepFade: Double = 20
     /// The length the sleep timer's own choice starts on, in minutes.
@@ -722,6 +724,7 @@ final class AppSettings {
         { $0.sleepFade = $1.sleepFade }, { $0.sleepMinutes = $1.sleepMinutes }, { $0.showSleepButton = $1.showSleepButton },
         { $0.volumeLeveling = $1.volumeLeveling }, { $0.levelingBoost = $1.levelingBoost },
         { $0.headphoneBlend = $1.headphoneBlend }, { $0.outputDevice = $1.outputDevice },
+        { $0.bitPerfect = $1.bitPerfect },
     ]
 
     /// The Settings window's own preferences back to their defaults.

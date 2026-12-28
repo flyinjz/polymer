@@ -127,6 +127,10 @@ public final class AudioBufferStorage: @unchecked Sendable {
 public protocol AudioNode: AnyObject {
     var name: String { get }
     var isBypassed: Bool { get set }
+    /// The node would hand its input on unchanged as it is set now (a gain of 1, a flat
+    /// equalizer): the graph skips it, so the samples stay bit for bit, and resets it before it
+    /// runs again. Read on the audio thread: lock-free.
+    var isTransparent: Bool { get }
     func prepare(sampleRate: Double, channelCount: Int, maxFrames: Int)
     func process(input: AudioBufferView, output: AudioBufferView, frameCount: Int, sampleRate: Double)
     func reset()
@@ -134,6 +138,7 @@ public protocol AudioNode: AnyObject {
 
 extension AudioNode {
     public func prepare(sampleRate: Double, channelCount: Int, maxFrames: Int) {}
+    public var isTransparent: Bool { false }
 }
 
 /// Lock-free metering snapshot read from the UI or diagnostics thread.
@@ -167,6 +172,8 @@ public final class GainNode: AudioNode {
         self.gainBits = Atomic<UInt64>(gain.bitPattern)
     }
 
+    public var isTransparent: Bool { gain == 1.0 }
+
     public func process(input: AudioBufferView, output: AudioBufferView, frameCount: Int, sampleRate: Double) {
         let g = Double(bitPattern: gainBits.load(ordering: .relaxed))
         let count = frameCount * input.channelCount
@@ -192,6 +199,8 @@ public final class GainNode: AudioNode {
 /// zero heap allocations, zero locks, and zero I/O.
 public final class AudioGraph {
     private var entries: [any AudioNode] = []
+    /// Per entry: it was skipped as bypassed or transparent last block (audio thread only).
+    private var skipped: UnsafeMutableBufferPointer<Bool> = .allocate(capacity: 0)
     private var scratchA: AudioBufferStorage?
     private var scratchB: AudioBufferStorage?
 
@@ -206,6 +215,21 @@ public final class AudioGraph {
 
     public init() {}
 
+    deinit { skipped.deallocate() }
+
+    /// Nothing in the graph changes a sample as it is set now (every node is bypassed or
+    /// transparent, and the master gain is 1): what comes in goes out bit for bit.
+    public var isTransparent: Bool {
+        masterGain == 1.0 && entries.allSatisfy { $0.isBypassed || $0.isTransparent }
+    }
+
+    /// One skip flag per entry; off the audio thread, while it does not render.
+    private func resizeSkipped() {
+        skipped.deallocate()
+        skipped = .allocate(capacity: entries.count)
+        skipped.initialize(repeating: false)
+    }
+
     /// Master output linear gain (lock-free atomic update).
     public var masterGain: Double {
         get { Double(bitPattern: masterGainBits.load(ordering: .relaxed)) }
@@ -218,6 +242,7 @@ public final class AudioGraph {
     /// Appends a processing node to the chain. Call off the audio thread.
     public func addNode(_ node: any AudioNode) {
         entries.append(node)
+        resizeSkipped()
         if maxFrames > 0 {
             node.prepare(sampleRate: sampleRate, channelCount: channelCount, maxFrames: maxFrames)
         }
@@ -226,6 +251,7 @@ public final class AudioGraph {
     /// Removes all nodes from the chain. Call off the audio thread.
     public func removeAllNodes() {
         entries.removeAll()
+        resizeSkipped()
     }
 
     /// Sets bypass state for a node by index.
@@ -272,18 +298,22 @@ public final class AudioGraph {
             for i in 0..<entries.count { entries[i].reset() }
         }
 
-        // Count active (non-bypassed) nodes without allocating.
+        // Count the nodes that run (neither bypassed nor transparent) without allocating. A node
+        // that runs again after being skipped starts from a clean state, not from old history.
         var activeCount = 0
         for i in 0..<entries.count {
-            if !entries[i].isBypassed {
+            let skip = entries[i].isBypassed || entries[i].isTransparent
+            if !skip {
+                if skipped[i] { entries[i].reset() }
                 activeCount += 1
             }
+            skipped[i] = skip
         }
 
         if activeCount == 0 {
             destination.copy(from: source, frameCount: frames)
         } else if activeCount == 1 {
-            for i in 0..<entries.count where !entries[i].isBypassed {
+            for i in 0..<entries.count where !skipped[i] {
                 entries[i].process(input: source, output: destination, frameCount: frames, sampleRate: sampleRate)
                 break
             }
@@ -297,7 +327,7 @@ public final class AudioGraph {
             var processed = 0
             for i in 0..<entries.count {
                 let node = entries[i]
-                if node.isBypassed { continue }
+                if skipped[i] { continue }
                 processed += 1
                 let isLast = (processed == activeCount)
                 let currentOutput: AudioBufferView

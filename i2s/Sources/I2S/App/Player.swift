@@ -1,12 +1,15 @@
 import Polymer
 
 /// Plays library tracks through Polymer's gapless engine: each file is decoded in blocks by
-/// `library.source(for:)` and resampled to the output rate. The audio device opens on the first
-/// `play`, never in headless runs. A background task keeps the engine's read-ahead full; the
-/// audio callback only renders.
+/// `library.source(for:)`. Bit-perfect (the default setting), each file plays at its own rate
+/// with the device to itself, and the device is reopened when the rate changes; otherwise
+/// everything is resampled to `sampleRate`. The audio device opens on the first `play`, never
+/// in headless runs. A background task keeps the engine's read-ahead full; the audio callback
+/// only renders.
 @MainActor
 @Observable
 final class Player {
+    /// The output rate when playback is not bit-perfect (and before anything plays).
     static let sampleRate = 48_000.0
 
     enum Repeat: Sendable { case off, all, one }
@@ -33,6 +36,10 @@ final class Player {
     private(set) var devicesRevision = 0
     /// The Up Next sheet is open (its button and the sheet host read it).
     var showsUpNext = false
+    /// What happens to the playing track on its way to the device; nil while nothing plays.
+    private(set) var output: OutputStatus?
+    /// The rate the device runs at now.
+    var outputRate: Double { engine.outputFormat.sampleRate }
 
     @ObservationIgnored private let engine: GaplessPlaybackEngine
     @ObservationIgnored private let outputEnabled: Bool
@@ -98,9 +105,13 @@ final class Player {
         engine.crossfadeCurve = new.shape == .smooth ? .equalPower : .linear
         engine.fadesJoinedTracks = new.fadesAlbums
         engine.replayGainPreampDB = new.boost
-        blend.configure(preset: new.blend.preset, sampleRate: Self.sampleRate)
+        blend.configure(preset: new.blend.preset, sampleRate: outputRate)
         if new.leveling != old.leveling { requeue() }                 // the gain travels with each queued song
-        if new.device != old.device, stream != nil { openOutput() }
+        // Without a device (checks, screens) the engine keeps its one rate: nothing would reopen it.
+        if new.bitPerfect != old.bitPerfect, outputEnabled {
+            engine.trackRates = new.bitPerfect ? Self.nativeRates(outputDevice()?.sampleRates ?? []) : nil
+        }
+        if new.device != old.device || new.bitPerfect != old.bitPerfect, stream != nil { openOutput() }
         if new.notifies, !old.notifies, outputEnabled { Platform.notifications.requestAuthorization { _ in } }
     }
 
@@ -427,6 +438,8 @@ final class Player {
             lyrics.sync(position: p)
         }
         if stopped { isPlaying = false }
+        let status = OutputStatus(signal: engine.signal(), path: stream?.path, track: current, bitPerfectMode: options.bitPerfect)
+        if status != output { output = status }
         publish()
         noteAudible()
     }
@@ -592,13 +605,51 @@ final class Player {
     /// The id of the device the stream was opened on.
     @ObservationIgnored private var openDevice: String?
 
+    /// For bit-perfect playback: the output rate for each source rate, from the rates `device`
+    /// runs at. Its own rate when the device has it, else the device's nearest in the same family
+    /// (44.1 or 48 kHz multiples), which the engine resamples to.
+    static func nativeRates(_ device: [Double]) -> @Sendable (Double) -> Double {
+        { rate in
+            guard !device.isEmpty, !device.contains(rate) else { return rate }
+            let family = device.filter { a in
+                let (x, y) = a > rate ? (a, rate) : (rate, a)
+                return y > 0 && (x / y).rounded() == x / y
+            }
+            let pool = family.isEmpty ? device : family
+            return pool.filter { $0 <= rate }.max() ?? pool.min()!
+        }
+    }
+
+    /// (Re)opens the device: bit-perfect at the rate the playing track (or the one waiting for
+    /// the device) wants, with the device to itself; else shared at `sampleRate`.
     private func openOutput() {
         stream?.stop()
         stream = nil
         let engine = engine
         do {
-            let format = AudioStreamFormat(sampleRate: Self.sampleRate, channelCount: 2, maxFrames: 1024)
             let device = outputDevice()
+            var rate = Self.sampleRate, bits = 0
+            if options.bitPerfect {
+                let rates = Self.nativeRates(device?.sampleRates ?? [])
+                engine.trackRates = rates
+                if let needed = engine.outputRateNeeded {
+                    rate = needed
+                } else if let t = current {
+                    rate = rates(Double(t.sampleRate))
+                } else {
+                    rate = outputRate
+                }
+                if let t = current, t.isLossless, rates(Double(t.sampleRate)) == rate { bits = t.bitDepth }
+            } else {
+                engine.trackRates = nil
+            }
+            if rate != outputRate || engine.outputRateNeeded != nil {
+                engine.setOutputRate(rate)
+                blend.configure(preset: options.blend.preset, sampleRate: rate)
+                analyzer.sampleRate = rate
+            }
+            let format = AudioStreamFormat(sampleRate: rate, channelCount: 2, maxFrames: 1024,
+                                           exclusive: options.bitPerfect, sourceBits: bits)
             let s = try Platform.audioOutput.openStream(device: device, format: format) { samples, frames, channels in
                 engine.renderOutput(into: AudioBufferView(samples: samples, channelCount: channels, frameCapacity: frames), frameCount: frames)
             }
@@ -618,13 +669,61 @@ final class Player {
         guard stream != nil, !pumping else { return }
         pumping = true
         startRefreshing()
-        tasks.append(Task.detached { [engine] in
+        tasks.append(Task.detached { [engine, weak self] in
             while !Task.isCancelled {
                 engine.pumpReadAhead()
+                // The next track wants the device at another rate, and all before it has played.
+                if engine.outputRateNeeded != nil { await self?.followRate() }
                 // Quick while playing (a seek is heard within a few milliseconds), calm while paused.
                 try? await Task.sleep(for: .milliseconds(engine.state == .playing ? 5 : 25))
             }
         })
     }
     @ObservationIgnored private var pumping = false
+
+    /// Reopens the device at the rate the engine waits for (bit-perfect playback between rates).
+    private func followRate() {
+        guard stream != nil, engine.outputRateNeeded != nil else { return }
+        openOutput()
+    }
+}
+
+/// What happens to the playing track's samples on their way to the device, for the format line
+/// and Settings. Bit-perfect only when the engine hands the file's own samples on untouched and
+/// the OS gives them to the device as they are, at the file's rate, in a format that holds them.
+struct OutputStatus: Equatable {
+    var isBitPerfect: Bool
+    /// The device's rate and how it is fed, as in "96 kHz, 24-bit, exclusive".
+    var device: String
+    /// Why it is not bit-perfect, most important first, in plain words; empty when it is.
+    var reasons: [String]
+
+    init?(signal: PlaybackSignal?, path: AudioOutputPath?, track: MusicTrack?, bitPerfectMode: Bool) {
+        guard let signal, let track else { return nil }
+        var why: [String] = []
+        if !bitPerfectMode { why.append("Bit-perfect output is off") }
+        if let path, !path.refusal.isEmpty { why.append("i2s could not take the device for itself: \(path.refusal)") }
+        if signal.resampled { why.append("Resampled to \(Self.khz(signal.outputRate))") }
+        if let path, path.systemResamples { why.append("The system converts it to \(Self.khz(path.deviceRate))") }
+        if !track.isLossless { why.append("A lossy file has no original samples to keep") }
+        if signal.gainApplied { why.append("Volume leveling changes the level") }
+        if signal.processed { why.append("The volume, equalizer or headphone blend changes the sound") }
+        if signal.channelsChanged { why.append("Mono is spread to both channels") }
+        if let path, !path.encoding.holds(bits: track.bitDepth) { why.append("The device takes fewer than \(track.bitDepth) bits") }
+        if let path, !path.exclusive, path.refusal.isEmpty, bitPerfectMode { why.append("Other apps are mixed in") }
+        if path == nil { why.append("No output device is open") }
+        reasons = why
+        isBitPerfect = why.isEmpty && (path?.isBitPerfect(rate: signal.sourceRate, bits: track.bitDepth) ?? false)
+        if let path {
+            let bits = path.encoding.isFloat ? "32-bit float" : "\(path.encoding.validBits)-bit"
+            device = "\(Self.khz(path.deviceRate)), \(bits)" + (path.exclusive ? ", exclusive" : ", shared")
+        } else {
+            device = ""
+        }
+    }
+
+    static func khz(_ hz: Double) -> String {
+        let k = hz / 1000
+        return k == k.rounded() ? "\(Int(k)) kHz" : Format.decimal(k, places: 1) + " kHz"
+    }
 }

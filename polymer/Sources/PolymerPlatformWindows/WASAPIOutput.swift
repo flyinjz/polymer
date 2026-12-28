@@ -175,9 +175,10 @@ private enum Endpoint {
         withWaveFormat(f) { client.pointee.lpVtbl!.pointee.IsFormatSupported!(client, AUDCLNT_SHAREMODE_EXCLUSIVE, $0, nil) } == WASAPI.ok
     }
 
-    /// The first encoding the device takes in exclusive mode at this rate and channel count.
-    static func exclusiveFormat(_ client: UnsafeMutablePointer<IAudioClient>, rate: Int, channels: Int) -> WaveFormat? {
-        for enc in AudioSampleEncoding.exclusivePreference {
+    /// The first encoding the device takes in exclusive mode at this rate and channel count,
+    /// integer formats that keep every bit of a `sourceBits` source first.
+    static func exclusiveFormat(_ client: UnsafeMutablePointer<IAudioClient>, rate: Int, channels: Int, sourceBits: Int = 24) -> WaveFormat? {
+        for enc in AudioSampleEncoding.exclusivePreference(sourceBits: sourceBits) {
             let f = WaveFormat(sampleRate: rate, channelCount: channels, encoding: enc)
             if supportsExclusive(client, f) { return f }
         }
@@ -257,10 +258,19 @@ public struct WindowsAudioOutputBackend: AudioOutputBackend {
         monitor.setHandler(handler)
     }
 
+    /// `format.exclusive` (or an exclusive backend) asks for exclusive mode; when the device
+    /// refuses it, the stream opens shared and its `path.refusal` says why.
     public func openStream(
         device: AudioDeviceInfo?, format: AudioStreamFormat, render: @escaping AudioRenderCallback
     ) throws(AudioOutputError) -> any AudioOutputStream {
-        try openStream(device: device, format: format, mode: mode, render: render)
+        guard format.exclusive || mode == .exclusive else { return try openStream(device: device, format: format, mode: .shared, render: render) }
+        do {
+            return try openStream(device: device, format: format, mode: .exclusive, render: render)
+        } catch {
+            let shared = try openStream(device: device, format: format, mode: .shared, render: render)
+            shared.refusal = error.message
+            return shared
+        }
     }
 
     /// Opens a stream in `mode`. Exclusive mode never falls back to shared by itself: when
@@ -294,6 +304,15 @@ public final class WindowsAudioOutputStream: AudioOutputStream, @unchecked Senda
     public let deviceFormat: WaveFormat
     public let deviceID: String
     public let bufferFrames: Int
+    /// The shared-mode engine's rate (the device's own in exclusive mode).
+    public let engineRate: Int
+    /// Why exclusive mode was asked for and refused (set by the backend's fallback).
+    public internal(set) var refusal = ""
+
+    public var path: AudioOutputPath {
+        AudioOutputPath(deviceRate: Double(engineRate), encoding: deviceFormat.encoding, exclusive: mode == .exclusive,
+                        systemResamples: engineRate != deviceFormat.sampleRate, refusal: refusal)
+    }
 
     private let renderer: AudioEndpointRenderer
     private let endpoint: WASAPIEndpoint
@@ -357,12 +376,13 @@ public final class WindowsAudioOutputStream: AudioOutputStream, @unchecked Senda
         // Format and Initialize.
         let wave: WaveFormat
         if mode == .exclusive {
-            guard let f = Endpoint.exclusiveFormat(first, rate: rate, channels: format.channelCount) else {
+            guard let f = Endpoint.exclusiveFormat(first, rate: rate, channels: format.channelCount, sourceBits: format.sourceBits) else {
                 let caps = Endpoint.capabilities(device)
                 throw fail("\(name) does not take \(rate) Hz, \(format.channelCount) channels in exclusive mode "
                     + "(it plays \(caps.rates.map { Int($0) }) Hz, \(caps.channels) channels); use one of those or shared mode")
             }
             wave = f
+            engineRate = rate
             var defaultPeriod: Int64 = 0, minimumPeriod: Int64 = 0
             _ = first.pointee.lpVtbl!.pointee.GetDevicePeriod!(first, &defaultPeriod, &minimumPeriod)
             var period = defaultPeriod > 0 ? defaultPeriod : 100_000
@@ -390,6 +410,7 @@ public final class WindowsAudioOutputStream: AudioOutputStream, @unchecked Senda
         } else {
             wave = WaveFormat(sampleRate: rate, channelCount: format.channelCount, encoding: .float32)
             let mix = Endpoint.mixFormat(first)
+            engineRate = mix?.sampleRate ?? rate
             let hr = Self.initialize(first, .shared, wave, 0,
                                      convert: mix?.sampleRate != rate || mix?.channelCount != format.channelCount)
             guard hr == WASAPI.ok else {

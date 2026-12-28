@@ -132,6 +132,11 @@ struct SoundPage: View {
                 }
                 if let error = player?.error { SettingsNote(text: "No sound: \(error)", top: 2) }
                 SettingsRowDivider()
+                r.toggle("Bit-perfect", "Each file plays at its own sample rate and bit depth, untouched. i2s takes the device for itself, so other apps are silent while it plays.", \.bitPerfect)
+                if let o = player?.output, d.bitPerfect {
+                    SettingsNote(text: o.isBitPerfect ? "Bit-perfect now: \(o.device)." : "Not bit-perfect now: " + o.reasons.joined(separator: "; ") + ".", top: 2)
+                }
+                SettingsRowDivider()
                 r.toggle("Pause when headphones are unplugged", "Also when any other device i2s plays through goes away, so nothing blares from the speakers.", \.pauseOnDisconnect)
                 SettingsRowDivider()
                 r.choice("Headphone blend", "Lets each ear hear a little of the other side, as with speakers. Turn it off for speakers.",

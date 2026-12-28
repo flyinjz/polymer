@@ -32,51 +32,77 @@ public enum AudioSampleEncoding: Equatable, Hashable, Sendable {
 
     public var isFloat: Bool { self == .float32 }
 
-    /// Order tried when a device takes only its own formats (exclusive mode). Every entry
-    /// holds 24-bit sources exactly, except `int16`, the last resort.
-    public static let exclusivePreference: [AudioSampleEncoding] = [
-        .float32, .int32(validBits: 32), .int32(validBits: 24), .int24, .int16,
-    ]
+    /// Order tried when a device takes only its own formats (exclusive mode), for any source.
+    public static let exclusivePreference: [AudioSampleEncoding] = exclusivePreference(sourceBits: 24)
+
+    /// Order tried in exclusive mode for a source of `sourceBits` (0: unknown, taken as 24).
+    /// The device's own integer formats come first, widest first, then float32 (exact for
+    /// up to 24 bits, but the driver turns it into integers itself); a format that would drop
+    /// bits of the source comes only after every one that keeps them all.
+    public static func exclusivePreference(sourceBits: Int) -> [AudioSampleEncoding] {
+        let bits = sourceBits > 0 ? sourceBits : 24
+        let all: [AudioSampleEncoding] = [.int32(validBits: 32), .int32(validBits: 24), .int24, .int16, .float32]
+        return all.filter { $0.holds(bits: bits) } + all.filter { !$0.holds(bits: bits) }
+    }
+
+    /// Every sample of an integer source with `bits` significant bits reaches the device exactly.
+    public func holds(bits: Int) -> Bool {
+        isFloat ? bits <= 24 : bits <= validBits
+    }
 
     /// Writes `count` float samples (-1...1) to `dst` in this encoding, clamping out-of-range
     /// values. Integer encodings of sources with at most 24 significant bits are exact.
     /// Real-time safe: no allocation, locks or I/O.
     public func encode(_ src: UnsafePointer<Float>, count: Int, into dst: UnsafeMutableRawPointer) {
+        if self == .float32 {
+            dst.copyMemory(from: src, byteCount: count * 4)
+            return
+        }
+        var i = 0
+        while i < count {
+            store(Double(src[i]), at: i, into: dst)
+            i += 1
+        }
+    }
+
+    /// Writes `count` 64-bit samples (-1...1) in this encoding. Integer encodings are exact for
+    /// sources of up to `validBits` bits (32-bit sources included); float32 keeps 24 bits.
+    /// Real-time safe.
+    public func encode(_ src: UnsafePointer<Double>, count: Int, into dst: UnsafeMutableRawPointer) {
+        var i = 0
+        while i < count {
+            store(src[i], at: i, into: dst)
+            i += 1
+        }
+    }
+
+    @inline(__always)
+    private func store(_ x: Double, at i: Int, into dst: UnsafeMutableRawPointer) {
         switch self {
         case .float32:
-            dst.copyMemory(from: src, byteCount: count * 4)
+            dst.storeBytes(of: Float(x).bitPattern.littleEndian, toByteOffset: i * 4, as: UInt32.self)
         case .int16:
-            var i = 0
-            while i < count {
-                let v = Int16(Self.quantize(src[i], bits: 16))
-                dst.storeBytes(of: v.littleEndian, toByteOffset: i * 2, as: Int16.self)
-                i += 1
-            }
+            dst.storeBytes(of: Int16(Self.quantize(x, bits: 16)).littleEndian, toByteOffset: i * 2, as: Int16.self)
         case .int24:
-            var i = 0
-            while i < count {
-                let v = UInt32(bitPattern: Int32(Self.quantize(src[i], bits: 24)))
-                dst.storeBytes(of: UInt8(truncatingIfNeeded: v), toByteOffset: i * 3, as: UInt8.self)
-                dst.storeBytes(of: UInt8(truncatingIfNeeded: v >> 8), toByteOffset: i * 3 + 1, as: UInt8.self)
-                dst.storeBytes(of: UInt8(truncatingIfNeeded: v >> 16), toByteOffset: i * 3 + 2, as: UInt8.self)
-                i += 1
-            }
+            let v = UInt32(bitPattern: Int32(Self.quantize(x, bits: 24)))
+            dst.storeBytes(of: UInt8(truncatingIfNeeded: v), toByteOffset: i * 3, as: UInt8.self)
+            dst.storeBytes(of: UInt8(truncatingIfNeeded: v >> 8), toByteOffset: i * 3 + 1, as: UInt8.self)
+            dst.storeBytes(of: UInt8(truncatingIfNeeded: v >> 16), toByteOffset: i * 3 + 2, as: UInt8.self)
         case .int32(let bits):
-            let shift = Int32(32 - bits)
-            var i = 0
-            while i < count {
-                let v = Int32(Self.quantize(src[i], bits: bits)) << shift
-                dst.storeBytes(of: v.littleEndian, toByteOffset: i * 4, as: Int32.self)
-                i += 1
-            }
+            // Left-aligned; computed in 64 bits so a full-scale 32-bit sample does not overflow.
+            let v = Int32(truncatingIfNeeded: Self.quantize(x, bits: bits) << Int64(32 - bits))
+            dst.storeBytes(of: v.littleEndian, toByteOffset: i * 4, as: Int32.self)
         }
     }
 
     /// Nearest `bits`-bit signed integer to `x * 2^(bits-1)`, clamped to the integer range.
     @inline(__always)
-    static func quantize(_ x: Float, bits: Int) -> Int64 {
+    static func quantize(_ x: Float, bits: Int) -> Int64 { quantize(Double(x), bits: bits) }
+
+    @inline(__always)
+    static func quantize(_ x: Double, bits: Int) -> Int64 {
         let scale = Double(Int64(1) << (bits - 1))
-        let v = (Double(x) * scale).rounded(.toNearestOrEven)
+        let v = (x * scale).rounded(.toNearestOrEven)
         if !(v >= -scale) { return -Int64(scale) }  // also catches NaN
         if v >= scale { return Int64(scale) - 1 }
         return Int64(v)
@@ -227,7 +253,8 @@ public final class AudioEndpointRenderer: @unchecked Sendable {
     /// Exclusive mode: every event refills the whole buffer (no padding read).
     public let exclusive: Bool
     public let bridge: AudioRenderBridge
-    private let floats: UnsafeMutableBufferPointer<Float>
+    /// 64-bit samples for integer device formats, encoded straight from 64 bits.
+    private let doubles: UnsafeMutableBufferPointer<Double>
     private let underruns = Atomic<Int>(0)
     private let written = Atomic<Int>(0)
 
@@ -237,10 +264,10 @@ public final class AudioEndpointRenderer: @unchecked Sendable {
         bridge = AudioRenderBridge(
             format: AudioStreamFormat(sampleRate: Double(format.sampleRate), channelCount: format.channelCount, maxFrames: maxFrames),
             render: render)
-        floats = .allocate(capacity: format.encoding.isFloat ? 0 : bridge.maxFrames * bridge.channelCount)
+        doubles = .allocate(capacity: format.encoding.isFloat ? 0 : bridge.maxFrames * bridge.channelCount)
     }
 
-    deinit { floats.deallocate() }
+    deinit { doubles.deallocate() }
 
     /// Times the device ran dry (shared mode: the buffer was empty at an event) or the
     /// render thread waited too long for an event (`recordStall`).
@@ -271,8 +298,8 @@ public final class AudioEndpointRenderer: @unchecked Sendable {
             var done = 0
             while done < frames {
                 let n = min(chunk, frames - done)
-                bridge.render(into: floats.baseAddress!, frameCount: n)
-                format.encoding.encode(floats.baseAddress!, count: n * channels, into: out + done * bytesPerFrame)
+                bridge.render(doubles: doubles.baseAddress!, frameCount: n)
+                format.encoding.encode(UnsafePointer(doubles.baseAddress!), count: n * channels, into: out + done * bytesPerFrame)
                 done += n
             }
         }

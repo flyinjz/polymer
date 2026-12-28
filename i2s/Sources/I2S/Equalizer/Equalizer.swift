@@ -368,6 +368,9 @@ final class SpectrumAnalyzer {
 
     init(tap: SpectrumTap) { self.tap = tap }
 
+    /// The rate the tapped audio runs at (the output's; it follows the track in bit-perfect mode).
+    var sampleRate = Player.sampleRate
+
     /// `update()` at most once per display frame, for views sharing the analyzer (the equalizer
     /// graph and the player bar's spectrum both draw from it).
     func refresh() {
@@ -380,7 +383,8 @@ final class SpectrumAnalyzer {
     /// meimei's bar bands from the last `update()`: `count` log-spaced bands from 30 Hz to 16 kHz,
     /// the peak bin of each, +3 dB/octave tilt, -78…-12 dB scaled to 0…1. Allocates only when
     /// `count` changes.
-    func barLevels(count: Int, sampleRate: Double = Player.sampleRate) -> [Double] {
+    func barLevels(count: Int, sampleRate rate: Double? = nil) -> [Double] {
+        let sampleRate = rate ?? self.sampleRate
         if bands.count != count { bands = [Double](repeating: 0, count: count) }
         let binHz = sampleRate / Double(Self.size), low = 30.0, high = min(16_000, sampleRate / 2)
         let ratio = Math.log(high / low)
@@ -400,7 +404,8 @@ final class SpectrumAnalyzer {
 
     /// Reads what the tap wrote since the last call (keeping the last `size` samples) and
     /// recomputes the levels.
-    func update(sampleRate: Double = Player.sampleRate) {
+    func update(sampleRate rate: Double? = nil) {
+        let sampleRate = rate ?? self.sampleRate
         let n = chunk.withUnsafeMutableBufferPointer { tap.ring.read(into: $0) }
         if n == 0 {
             peakDB = max(-60, peakDB - 2.5)

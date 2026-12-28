@@ -63,6 +63,40 @@ public struct PlaybackSnapshot: Equatable, Sendable {
     }
 }
 
+/// What the engine does to the playing track's samples (`GaplessPlaybackEngine.signal()`).
+public struct PlaybackSignal: Equatable, Sendable {
+    public var sourceRate: Double
+    public var outputRate: Double
+    /// The source's bit depth as its format gives it.
+    public var sourceBits: Int
+    /// Converted to the output rate.
+    public var resampled: Bool
+    /// ReplayGain or its preamp changes the level.
+    public var gainApplied: Bool
+    /// A graph node (equalizer, crossfeed, preamp), the master volume or a play or pause fade
+    /// changes the samples.
+    public var processed: Bool
+    /// Mono spread to two channels, or the other way.
+    public var channelsChanged: Bool
+    /// Track changes crossfade (only the joins are touched; the rest of each track is not).
+    public var crossfades: Bool
+
+    public init(sourceRate: Double, outputRate: Double, sourceBits: Int, resampled: Bool, gainApplied: Bool,
+                processed: Bool, channelsChanged: Bool, crossfades: Bool) {
+        self.sourceRate = sourceRate
+        self.outputRate = outputRate
+        self.sourceBits = sourceBits
+        self.resampled = resampled
+        self.gainApplied = gainApplied
+        self.processed = processed
+        self.channelsChanged = channelsChanged
+        self.crossfades = crossfades
+    }
+
+    /// The engine hands the source's own samples on, bit for bit.
+    public var isUntouched: Bool { !resampled && !gainApplied && !processed && !channelsChanged }
+}
+
 // MARK: - Audio Track Source
 
 /// Represents a decoded or chunk-streamed PCM track queued for playback.
@@ -247,7 +281,8 @@ private struct Ramp {
 ///   zero I/O) and may execute concurrently on a real-time audio callback thread.
 /// - `snapshot()` is lock-free and safe to call from any thread.
 public final class GaplessPlaybackEngine: @unchecked Sendable {
-    public let outputFormat: AudioFormat
+    /// The rate and layout handed to the output. The rate changes only through `setOutputRate`.
+    public private(set) var outputFormat: AudioFormat
     public let maxCallbackFrames: Int
     public let audioGraph: AudioGraph
 
@@ -294,12 +329,26 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     /// The playlist.
     public var queue: [AudioTrackSource] { control.withLock { _ in tracks } }
 
+    /// Bit-perfect playback: the output rate each source rate should play at (the source's own
+    /// rate wherever the device takes it). A track wanting another rate than the output's is not
+    /// resampled: the engine plays what is buffered up to it, then `outputRateNeeded` asks the
+    /// app to reopen the device at that rate and call `setOutputRate`, which goes on from there.
+    /// Tracks at the same rate stay gapless; tracks at other rates never crossfade. Nil (the
+    /// default): one fixed output rate, everything else resampled, always gapless.
+    public var trackRates: (@Sendable (Double) -> Double)? {
+        get { control.withLock { _ in rates } }
+        set { control.withLock { _ in rates = newValue } }
+    }
+
     // Lock order: `pumping` (one pump at a time, held while files are read), then `control` (short).
     private let pumping = Mutex<Void>(())
     private let control = Mutex<Void>(())
 
     // Guarded by `control`: the playlist, the mix and the producer's place in it.
     private var mix = Mix()
+    private var rates: (@Sendable (Double) -> Double)?
+    /// Where the producer stopped because the track there wants another output rate.
+    private var rateBreak: (track: Int, frame: Int)?
     private var tracks: [AudioTrackSource] = []
     private var producerTrackIndex: Int = 0
     private var producerFrameCursor: Int = 0
@@ -341,6 +390,9 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     private let endOfStreamGeneration = Atomic<Int>(-1)
     private let seekInitialTrackFrame = Atomic<Int>(0)
     private let seekFileFramesPerOutputFrameBits = Atomic<UInt64>(1.0.bitPattern)
+    /// The generation whose producer stopped at a rate change (-1: none), and the rate wanted.
+    private let rateBreakGeneration = Atomic<Int>(-1)
+    private let rateBreakRateBits = Atomic<UInt64>(0)
 
     // Pre-allocated audio-thread scratch buffer and audio-thread-only consumer cursors.
     private let pullScratch: AudioBufferStorage
@@ -431,6 +483,59 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         return max(0, ring.availableToRead) / outputFormat.channelCount
     }
 
+    /// With `trackRates`: the output rate to reopen the device at, once everything before the
+    /// track that wants it has played (nil otherwise). Lock-free; poll it from the app.
+    public var outputRateNeeded: Double? {
+        let gen = generation.load(ordering: .acquiring)
+        guard rateBreakGeneration.load(ordering: .acquiring) == gen, ring(at: gen & 1).isEmpty else { return nil }
+        return Double(bitPattern: rateBreakRateBits.load(ordering: .acquiring))
+    }
+
+    /// Changes the output rate. Call it only while no output stream renders the engine (stop
+    /// the old stream, call this, open the new one). Playback goes on from where the producer
+    /// stopped for the rate change, else from the current place; what was buffered at the old
+    /// rate is dropped. The audio graph is prepared again for the new rate.
+    public func setOutputRate(_ rate: Double) {
+        precondition(rate > 0, "setOutputRate needs a positive rate")
+        pumping.withLock { _ in
+            control.withLock { _ in
+                let resume = rateBreak
+                rateBreak = nil
+                rateBreakGeneration.store(-1, ordering: .releasing)
+                let changed = rate != outputFormat.sampleRate
+                if changed {
+                    outputFormat.sampleRate = rate
+                    audioGraph.prepare(maxFrames: maxCallbackFrames, channelCount: outputFormat.channelCount, sampleRate: rate)
+                    resampler = nil
+                    fadeResampler = nil
+                }
+                guard !tracks.isEmpty, changed || resume != nil else { return }
+                let current = currentTrackIndex
+                let place = resume ?? (current, Stamped.value(currentFramePositionAtomic.load(ordering: .acquiring)))
+                let index = min(max(0, place.track), tracks.count - 1)
+                if index != current { trackChangeCounter.wrappingAdd(1, ordering: .relaxed) }
+                reset(track: index, frame: min(place.frame, tracks[index].totalFrames))
+            }
+        }
+    }
+
+    /// What happens to the playing track's samples on the way out, as set now.
+    public func signal() -> PlaybackSignal? {
+        let graphTransparent = audioGraph.isTransparent
+        let levelled = Ramp(word: ramp.load(ordering: .acquiring)).target != 1
+        return control.withLock { _ -> PlaybackSignal? in
+            let index = currentTrackIndex
+            guard tracks.indices.contains(index) else { return nil }
+            let t = tracks[index]
+            return PlaybackSignal(
+                sourceRate: t.format.sampleRate, outputRate: outputFormat.sampleRate, sourceBits: t.format.bitDepth,
+                resampled: !isNativeRate(t), gainApplied: gainLinear(for: t) != 1,
+                processed: !graphTransparent || levelled,
+                channelsChanged: t.format.channelCount != outputFormat.channelCount,
+                crossfades: mix.crossfadeSeconds > 0)
+        }
+    }
+
     /// Replaces the playlist queue and resets playback position to the start of `startIndex`.
     public func setQueue(_ tracks: [AudioTrackSource], startIndex: Int = 0) {
         var old = tracks
@@ -454,7 +559,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
                 return
             }
             // `advance` found no track here, so the boundary was never announced.
-            if producerTrackIndex == index { announce(index, frame: 0) }
+            if producerTrackIndex == index, wantedRate(track) == nil { announce(index, frame: 0) }
             endOfStreamGeneration.store(-1, ordering: .releasing)
             if state == .ended {
                 reset(track: index, frame: 0)
@@ -639,6 +744,8 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         resamplerPendingOut.removeAll(keepingCapacity: true)
         resamplerPendingOffset = 0
         fadeLength = 0
+        rateBreak = nil
+        rateBreakGeneration.store(-1, ordering: .releasing)
         endOfStreamGeneration.store(tracks.isEmpty ? next : -1, ordering: .releasing)
 
         let track = tracks.indices.contains(index) ? tracks[index] : nil
@@ -670,6 +777,15 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
         let track = tracks[producerTrackIndex], left = track.totalFrames - producerFrameCursor
         guard left > 0 else { advance(); return .wrote(0) }
+        // This track wants the device at another rate: nothing more until the app reopens it.
+        if let want = wantedRate(track) {
+            if rateBreak == nil {
+                rateBreak = (producerTrackIndex, producerFrameCursor)
+                rateBreakRateBits.store(want.bitPattern, ordering: .releasing)
+                rateBreakGeneration.store(gen, ordering: .releasing)
+            }
+            return .done
+        }
         var block = Block(generation: gen, track: track, start: producerFrameCursor, frames: 0, free: free)
         let next = producerTrackIndex + 1 < tracks.count ? tracks[producerTrackIndex + 1] : nil
         let fade = next.map { crossfadeFrames(from: track, to: $0) } ?? 0, ratio = fileFramesPerOutputFrame(track)
@@ -798,6 +914,13 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         return min(gain, max(1 / peak, min(1, gain)))
     }
 
+    /// With `trackRates`: the output rate `track` wants when it is not the output's now.
+    private func wantedRate(_ track: AudioTrackSource) -> Double? {
+        guard let rates else { return nil }
+        let want = rates(track.format.sampleRate)
+        return want > 0 && want != outputFormat.sampleRate ? want : nil
+    }
+
     private func isNativeRate(_ track: AudioTrackSource) -> Bool {
         abs(track.format.sampleRate - outputFormat.sampleRate) <= 1e-6
     }
@@ -810,6 +933,8 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     /// How long the crossfade between two tracks is, in output frames: at most half of either.
     private func crossfadeFrames(from a: AudioTrackSource, to b: AudioTrackSource) -> Int {
         guard mix.crossfadeSeconds > 0, mix.fadesJoined || !b.joinsPrevious, !pauseAtTrackEnd.load(ordering: .relaxed) else { return 0 }
+        // Tracks that play at different output rates are on opposite sides of a device reopen.
+        if let rates, rates(a.format.sampleRate) != rates(b.format.sampleRate) { return 0 }
         func length(_ t: AudioTrackSource) -> Int { Int(Double(t.totalFrames) / fileFramesPerOutputFrame(t)) }
         return min(Int((mix.crossfadeSeconds * outputFormat.sampleRate).rounded()), length(a) / 2, length(b) / 2)
     }
@@ -873,7 +998,8 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         guard producerTrackIndex < tracks.count else { return }
         let next = tracks[producerTrackIndex]
         resamplerTrackIndex = continues && next.format.sampleRate == tracks[last].format.sampleRate ? producerTrackIndex : -1
-        announce(producerTrackIndex, frame: 0)
+        // A track that wants another output rate is announced by `setOutputRate`'s new start.
+        if wantedRate(next) == nil { announce(producerTrackIndex, frame: 0) }
     }
 
     /// Tells the audio thread where in the stream track `index` begins.
@@ -1074,7 +1200,9 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
         // Distinguish true end-of-stream from real-time buffer underrun.
         if samplesRead < neededSamples && !endsHere {
-            if endOfStreamGeneration.load(ordering: .acquiring) == gen && ring.isEmpty {
+            if rateBreakGeneration.load(ordering: .acquiring) == gen && ring.isEmpty {
+                // Everything before a rate change has played; silence until the app reopens the device.
+            } else if endOfStreamGeneration.load(ordering: .acquiring) == gen && ring.isEmpty {
                 let playing = PlaybackState.playing.rawValue, ended = PlaybackState.ended.rawValue
                 _ = stateRaw.compareExchange(expected: playing, desired: ended, ordering: .acquiringAndReleasing)
                 // A seek or an appended track got in between: there is more to play after all.

@@ -582,3 +582,14 @@ mitred offset.
   bits on every OS); corrupt and truncated inputs must throw or decode,
   never crash.
 
+
+## Bit-perfect playback (PolymerAudio, PolymerPlatform)
+
+Decoders give integer PCM as n / 2^(bits-1) in doubles (exact). With `trackRates` set, the engine never resamples a track
+whose rate the device has: `nextStep` stops the producer at such a track (`rateBreak`), the consumer drains the ring and
+then plays silence, `outputRateNeeded` reports the rate, and `setOutputRate` (stream stopped) prepares the graph again and
+restarts from the break with a new generation. `AudioGraph.render` skips bypassed and transparent nodes (`skipped` flags,
+reset on reactivation). `AudioEndpointRenderer` encodes integer device formats straight from doubles
+(`AudioRenderBridge.render(doubles:)`). Each `AudioOutputStream` reports an `AudioOutputPath`; `PlaybackSignal` reports the
+engine's side. Checked by `audio.bit-perfect` (graph, engine rate breaks, encodings) and i2s `play-bit-perfect` (rate
+choice, status wording).

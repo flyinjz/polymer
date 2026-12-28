@@ -208,7 +208,7 @@ private func decode(_ bytes: [UInt8], _ i: Int, _ encoding: AudioSampleEncoding)
             }
             c.expectEqual(mismatches, 0, "\(enc): bit-perfect \(bits)-bit output")
         }
-        c.expectEqual(AudioSampleEncoding.exclusivePreference.first, .float32, "float32 is tried first")
+        c.expectEqual(AudioSampleEncoding.exclusivePreference.first, .int32(validBits: 32), "the device's own integer formats are tried first")
 
         c.note("shared float32 and exclusive int16/int24/int32/float32 paths bit-exact against a fake WASAPI device")
     },

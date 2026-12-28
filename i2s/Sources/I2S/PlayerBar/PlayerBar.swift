@@ -76,7 +76,7 @@ private struct PlayerSong: View {
 
     var body: some View {
         let track = player.current, c = theme.colors
-        let format = settings?.data.playerFormat == true ? track.map { PlayerFormat.label($0) } : nil
+        let format = settings?.data.playerFormat == true ? track.map { PlayerFormat.label($0, player.output) } : nil
         let title = Text(track?.title ?? "Not Playing").styledFont(fonts.title).foregroundStyle(track == nil ? c.textMuted : c.textPrimary)
             .lineLimit(1).element(.playerTitle)
         let artist = Text(track?.displayArtist ?? " ").styledFont(fonts.status).foregroundStyle(c.textSecondary).lineLimit(1)
@@ -173,7 +173,7 @@ private struct PlayerNowPlaying: View {
 
     var body: some View {
         let track = player.current
-        let format = settings?.data.playerFormat == true ? track.map { PlayerFormat.label($0) } : nil
+        let format = settings?.data.playerFormat == true ? track.map { PlayerFormat.label($0, player.output) } : nil
         return HStack(spacing: 14.5) {
             playerCover(track, player, fonts, size: 44, theme: theme, actions: actions)
             VStack(spacing: 0) {
@@ -537,13 +537,18 @@ enum PlayerCommands {
 }
 
 /// The playing file's format and resolution (Format under the title): "FLAC 24/96", and in its
-/// tooltip how it reaches the output, which runs at `Player.sampleRate`.
+/// tooltip how it reaches the device.
 @MainActor
 enum PlayerFormat {
-    static func label(_ t: MusicTrack) -> (text: String, help: String) {
-        let quality = TrackTable.quality(t), out = Int(Player.sampleRate / 1000)
+    /// The file's format and quality, and in the tooltip what happens to it on the way out
+    /// (`Player.output`): bit-perfect, or the first reason it is not.
+    static func label(_ t: MusicTrack, _ output: OutputStatus?) -> (text: String, help: String) {
+        let quality = TrackTable.quality(t)
         let text = t.format.isEmpty ? quality : "\(t.format) \(quality)"
-        let help = Double(t.sampleRate) == Player.sampleRate ? "Played at its own rate, \(out) kHz" : "Played resampled to \(out) kHz"
+        guard let output else { return (text, "") }
+        let help = output.isBitPerfect ? "Bit-perfect: \(output.device)"
+            : (output.reasons.first ?? "Not bit-perfect") + (output.device.isEmpty ? "" : " (\(output.device))")
         return (text, help)
     }
 }
+

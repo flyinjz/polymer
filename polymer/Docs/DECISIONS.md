@@ -861,3 +861,36 @@ Built on Linux (Swift 6.2.3): 156 checks pass in debug and release. The Windows 
 - Playback (not touched here; the audio work owns it): `AudioFileStream` keeps each compressed FLAC, MP3 or ALAC file
   whole in memory while it plays (a hi-res album track is 100 MB or more), the waveform reads the file once more, and the
   engine's queue keeps finished sources. Streaming those files from disk like WAV is the other large win.
+
+## 2026-12-28: Bit-perfect playback (owner: "lossless, perfect, studio-grade fidelity"; playback must not be limited)
+
+Before, every file was resampled to a fixed 48 kHz, the ten-band equalizer ran even when flat (its bells at 0 dB still
+round), and the Mac's output unit converted rates. Now, with **Bit-perfect** on (the default, Settings > Sound > Output),
+a file's own samples reach the device unchanged. Built and checked on Linux (Swift 6.2.3); the WASAPI and CoreAudio parts
+are written without their compilers and are marked UNVERIFIED in their files.
+
+- **Each track at its own rate.** `GaplessPlaybackEngine.trackRates` maps a source rate to the output rate it plays at.
+  The producer stops in front of a track that wants another rate (no resampling, no crossfade across it), the audio
+  thread plays what is buffered and then silence (not counted as underruns), `outputRateNeeded` turns non-nil, and the
+  app stops its stream, calls `setOutputRate` and opens the device at the new rate; playback goes on from that track's
+  first frame. Tracks at one rate stay gapless. i2s's pump task notices within 5 ms. A rate the device lacks goes to its
+  highest rate of the same family (DXD 352.8 kHz to 176.4 kHz on a 192 kHz DAC), resampled and labelled so.
+- **Transparent nodes are skipped, not run.** `AudioNode.isTransparent` (gain 1, an equalizer of 0 dB bells and shelves,
+  crossfeed off) makes `AudioGraph` leave a node out, so samples pass bit for bit; a node that runs again after being
+  skipped is reset first, so it never starts from stale history. The master gain at 1 already skipped its multiply.
+- **Integers straight from 64 bits.** Integer device formats are encoded from the engine's doubles, not through float32,
+  so 32-bit integer sources reach an int32 device exactly. Exclusive mode tries the device's own integer formats first
+  (32, 24-in-32, 24, 16, then float32), any format that would drop bits of the source last.
+- **Windows:** bit-perfect means WASAPI exclusive mode (`AudioStreamFormat.exclusive`). When the device refuses (in use,
+  not allowed), the stream opens shared and `path.refusal` says why; the status line then says it is not bit-perfect.
+- **Mac:** an exclusive stream switches the device's nominal rate to the file's, picks the physical format that holds the
+  source (widest integer), and takes the device in hog mode, so the AUHAL converts nothing and no other app mixes in.
+  The AUHAL still takes float32, which carries 24-bit samples exactly; 32-bit integer files are cut to 24 bits on the Mac.
+  The device's rate is not put back when i2s stops (switching back and forth on every track change clicks).
+- **An honest label.** `PlaybackSignal` (what the engine does: resampled, gain, graph or volume, channels) plus
+  `AudioOutputPath` (what the OS does: device rate, encoding, exclusive, system resampling) make i2s's `OutputStatus`:
+  bit-perfect only when nothing on either side touches the samples, else the reasons in plain words. A volume below 100%
+  is a reason: the level belongs on the amplifier or DAC. The format line's tooltip and the Settings note show it.
+
+Left for later: hardware volume from i2s's slider (IAudioEndpointVolume, kAudioDevicePropertyVolumeScalar); giving the
+device back to other apps while paused; DSD (DoP or native).

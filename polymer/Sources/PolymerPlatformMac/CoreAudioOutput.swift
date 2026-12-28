@@ -2,6 +2,7 @@
 #if os(macOS)
 import CoreAudio
 import AudioToolbox
+import Darwin
 import PolymerPlatform
 
 public struct MacAudioOutputBackend: AudioOutputBackend {
@@ -226,17 +227,160 @@ public struct MacAudioOutputBackend: AudioOutputBackend {
     }
 }
 
+/// HAL property reads and writes (UNVERIFIED: written without a Mac compiler).
+private enum HAL {
+    static func address(_ selector: AudioObjectPropertySelector,
+                        _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    static func get<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T,
+                       scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> T? {
+        var addr = address(selector, scope)
+        var value = initial
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value) == noErr ? value : nil
+    }
+
+    @discardableResult
+    static func set<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: T,
+                       scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> OSStatus {
+        var addr = address(selector, scope)
+        var v = value
+        return AudioObjectSetPropertyData(object, &addr, 0, nil, UInt32(MemoryLayout<T>.size), &v)
+    }
+
+    static func array<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ zero: T,
+                         scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [T] {
+        var addr = address(selector, scope)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var out = [T](repeating: zero, count: Int(size) / MemoryLayout<T>.stride)
+        let status = out.withUnsafeMutableBytes { raw -> OSStatus in
+            AudioObjectGetPropertyData(object, &addr, 0, nil, &size, raw.baseAddress!)
+        }
+        return status == noErr ? Array(out.prefix(Int(size) / MemoryLayout<T>.stride)) : []
+    }
+
+    static func defaultOutput() -> AudioDeviceID? {
+        let id = get(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioDeviceID(kAudioObjectUnknown))
+        return id.flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
+    }
+
+    /// How a physical stream format stores samples; nil for anything but linear PCM.
+    static func encoding(_ f: AudioStreamBasicDescription) -> AudioSampleEncoding? {
+        guard f.mFormatID == kAudioFormatLinearPCM, f.mChannelsPerFrame > 0 else { return nil }
+        let bytes = Int(f.mBytesPerFrame) / Int(f.mChannelsPerFrame), bits = Int(f.mBitsPerChannel)
+        if f.mFormatFlags & kAudioFormatFlagIsFloat != 0 { return bits == 32 ? .float32 : nil }
+        switch (bytes, bits) {
+        case (2, 16): return .int16
+        case (3, 24): return .int24
+        case (4, 24), (4, 32): return .int32(validBits: bits)
+        default: return nil
+        }
+    }
+}
+
+/// Puts a device in the state bit-perfect playback needs: its own clock at the stream's rate,
+/// a physical format that holds every bit of the source, and (hog mode) no other app mixed in.
+private enum BitPerfectSetup {
+    /// Switches the device's nominal rate to `rate` when it has that rate; waits up to a second
+    /// for the switch. Returns the rate the device runs at afterwards.
+    static func setRate(_ device: AudioDeviceID, _ rate: Double) -> Double {
+        let current = HAL.get(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
+        guard current != rate else { return current }
+        let ranges = HAL.array(device, kAudioDevicePropertyAvailableNominalSampleRates, AudioValueRange(mMinimum: 0, mMaximum: 0))
+        guard ranges.contains(where: { rate >= $0.mMinimum && rate <= $0.mMaximum }),
+              HAL.set(device, kAudioDevicePropertyNominalSampleRate, Float64(rate)) == noErr else { return current }
+        for _ in 0..<100 {
+            if let now = HAL.get(device, kAudioDevicePropertyNominalSampleRate, Float64(0)), now == rate { return now }
+            usleep(10_000)
+        }
+        return HAL.get(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? current
+    }
+
+    /// Picks the output stream's physical format at `rate` that keeps `bits`-bit samples whole
+    /// (the widest integer format, else float32), keeping its channel count. Returns how the
+    /// device is fed afterwards.
+    static func setPhysicalFormat(_ device: AudioDeviceID, rate: Double, bits: Int) -> AudioSampleEncoding? {
+        let streams = HAL.array(device, kAudioDevicePropertyStreams, AudioStreamID(0), scope: kAudioDevicePropertyScopeOutput)
+        guard let stream = streams.first,
+              let now = HAL.get(stream, kAudioStreamPropertyPhysicalFormat, AudioStreamBasicDescription()) else { return nil }
+        let zero = AudioStreamRangedDescription(mFormat: AudioStreamBasicDescription(), mSampleRateRange: AudioValueRange(mMinimum: 0, mMaximum: 0))
+        let wanted = bits > 0 ? bits : 24
+        func score(_ e: AudioSampleEncoding) -> Int {
+            (e.holds(bits: wanted) ? 1000 : 0) + (e.isFloat ? 0 : 100) + e.validBits
+        }
+        let candidates = HAL.array(stream, kAudioStreamPropertyAvailablePhysicalFormats, zero).filter {
+            rate >= $0.mSampleRateRange.mMinimum && rate <= $0.mSampleRateRange.mMaximum
+                && $0.mFormat.mChannelsPerFrame == now.mChannelsPerFrame && HAL.encoding($0.mFormat) != nil
+        }
+        guard let best = candidates.max(by: { score(HAL.encoding($0.mFormat)!) < score(HAL.encoding($1.mFormat)!) }) else {
+            return HAL.encoding(now)
+        }
+        var chosen = best.mFormat
+        chosen.mSampleRate = rate
+        if HAL.encoding(now) != HAL.encoding(chosen) || now.mSampleRate != rate {
+            HAL.set(stream, kAudioStreamPropertyPhysicalFormat, chosen)
+        }
+        let after = HAL.get(stream, kAudioStreamPropertyPhysicalFormat, AudioStreamBasicDescription())
+        return after.flatMap(HAL.encoding)
+    }
+
+    /// Takes the device for this process alone (hog mode). True when this process holds it.
+    static func hog(_ device: AudioDeviceID) -> Bool {
+        let me = getpid()
+        if HAL.get(device, kAudioDevicePropertyHogMode, pid_t(-1)) == me { return true }
+        guard HAL.get(device, kAudioDevicePropertyHogMode, pid_t(-1)) == -1 else { return false }
+        HAL.set(device, kAudioDevicePropertyHogMode, me)
+        return HAL.get(device, kAudioDevicePropertyHogMode, pid_t(-1)) == me
+    }
+
+    static func releaseHog(_ device: AudioDeviceID) {
+        if HAL.get(device, kAudioDevicePropertyHogMode, pid_t(-1)) == getpid() {
+            HAL.set(device, kAudioDevicePropertyHogMode, pid_t(-1))
+        }
+    }
+}
+
 /// A CoreAudio output stream: an AUHAL output unit taking 32-bit float interleaved samples
 /// (the unit converts to the device's rate and layout). Its render callback only runs
-/// `AudioRenderBridge.render`, which is allocation-, lock- and I/O-free.
+/// `AudioRenderBridge.render`, which is allocation-, lock- and I/O-free. An exclusive stream
+/// first switches the device to the stream's rate and a physical format that holds the source
+/// and takes it in hog mode, so the AUHAL converts nothing and no other app mixes in; float32
+/// carries 24-bit samples exactly and the HAL turns them back into the same integers.
 public final class MacAudioOutputStream: AudioOutputStream, @unchecked Sendable {
     public let format: AudioStreamFormat
+    public let path: AudioOutputPath
     private let bridge: AudioRenderBridge
     private let unit: AudioUnit
+    /// The device this stream holds in hog mode, released when the stream goes.
+    private let hogged: AudioDeviceID?
 
     init(deviceID: AudioDeviceID?, format: AudioStreamFormat, render: @escaping AudioRenderCallback) throws(AudioOutputError) {
         self.format = format
         bridge = AudioRenderBridge(format: format, render: render)
+
+        // The device's own state first, so the output unit opens on it as it will play.
+        let target = deviceID ?? HAL.defaultOutput()
+        var deviceRate = format.sampleRate, encoding = AudioSampleEncoding.float32, exclusive = false, refusal = ""
+        if let target {
+            if format.exclusive {
+                exclusive = BitPerfectSetup.hog(target)
+                if !exclusive { refusal = "another app has this device to itself" }
+                deviceRate = BitPerfectSetup.setRate(target, format.sampleRate)
+                if deviceRate != format.sampleRate && refusal.isEmpty {
+                    refusal = "the device does not run at \(Int(format.sampleRate)) Hz"
+                }
+                encoding = BitPerfectSetup.setPhysicalFormat(target, rate: deviceRate, bits: format.sourceBits) ?? .float32
+            } else {
+                deviceRate = HAL.get(target, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? format.sampleRate
+            }
+        }
+        let hog = exclusive ? target : nil
+        hogged = hog
+        path = AudioOutputPath(deviceRate: deviceRate, encoding: encoding, exclusive: exclusive,
+                               systemResamples: deviceRate != format.sampleRate, refusal: refusal)
 
         var desc = AudioComponentDescription(
             componentType: kAudioUnitType_Output,
@@ -246,10 +390,12 @@ public final class MacAudioOutputStream: AudioOutputStream, @unchecked Sendable 
             componentFlagsMask: 0
         )
         guard let component = AudioComponentFindNext(nil, &desc) else {
+            if let hog { BitPerfectSetup.releaseHog(hog) }
             throw AudioOutputError("CoreAudio has no HAL output unit")
         }
         var made: AudioUnit?
         guard AudioComponentInstanceNew(component, &made) == noErr, let made else {
+            if let hog { BitPerfectSetup.releaseHog(hog) }
             throw AudioOutputError("could not create the CoreAudio output unit")
         }
         unit = made
@@ -259,6 +405,7 @@ public final class MacAudioOutputStream: AudioOutputStream, @unchecked Sendable 
             let status = AudioUnitSetProperty(made, property, scope, 0, &v, UInt32(MemoryLayout<T>.size))
             guard status == noErr else {
                 AudioComponentInstanceDispose(made)
+                if let hog { BitPerfectSetup.releaseHog(hog) }
                 throw AudioOutputError("CoreAudio refused \(what) (status \(status))")
             }
         }
@@ -288,6 +435,7 @@ public final class MacAudioOutputStream: AudioOutputStream, @unchecked Sendable 
         let status = AudioUnitInitialize(made)
         guard status == noErr else {
             AudioComponentInstanceDispose(made)
+            if let hog { BitPerfectSetup.releaseHog(hog) }
             throw AudioOutputError("could not initialise the CoreAudio output unit (status \(status))")
         }
     }
@@ -296,6 +444,7 @@ public final class MacAudioOutputStream: AudioOutputStream, @unchecked Sendable 
         AudioOutputUnitStop(unit)
         AudioUnitUninitialize(unit)
         AudioComponentInstanceDispose(unit)
+        if let hogged { BitPerfectSetup.releaseHog(hogged) }
     }
 
     public func start() throws(AudioOutputError) {

@@ -689,11 +689,51 @@ public struct AudioStreamFormat: Equatable, Hashable, Sendable {
     public var sampleRate: Double
     public var channelCount: Int
     public var maxFrames: Int
+    /// Bit-perfect output: the device runs at `sampleRate` (its own rate is switched where the
+    /// OS allows it), takes the samples in a format that holds `sourceBits`, and only this
+    /// stream reaches it (WASAPI exclusive mode, CoreAudio hog mode). When the device refuses,
+    /// the stream opens shared and its `path` says so.
+    public var exclusive: Bool
+    /// Significant bits of the integer source (16, 24, 32), so the device format keeps them all;
+    /// 0 when unknown or not integer.
+    public var sourceBits: Int
 
-    public init(sampleRate: Double, channelCount: Int = 2, maxFrames: Int = 1024) {
+    public init(sampleRate: Double, channelCount: Int = 2, maxFrames: Int = 1024, exclusive: Bool = false, sourceBits: Int = 0) {
         self.sampleRate = sampleRate
         self.channelCount = channelCount
         self.maxFrames = maxFrames
+        self.exclusive = exclusive
+        self.sourceBits = sourceBits
+    }
+}
+
+/// What an open stream's samples go through on the way to the device, as the OS backend set
+/// it up: the base of an honest "bit-perfect" label.
+public struct AudioOutputPath: Equatable, Hashable, Sendable {
+    /// The rate the device itself runs at.
+    public var deviceRate: Double
+    /// How the samples are handed to the device (or to the OS mixer, when shared).
+    public var encoding: AudioSampleEncoding
+    /// Only this stream reaches the device: no OS mixer, effects or volume in between.
+    public var exclusive: Bool
+    /// The OS converts the stream's rate to the device's.
+    public var systemResamples: Bool
+    /// Why exclusive output was asked for and not given (empty otherwise), for the user.
+    public var refusal: String
+
+    public init(deviceRate: Double, encoding: AudioSampleEncoding = .float32, exclusive: Bool = false,
+                systemResamples: Bool = false, refusal: String = "") {
+        self.deviceRate = deviceRate
+        self.encoding = encoding
+        self.exclusive = exclusive
+        self.systemResamples = systemResamples
+        self.refusal = refusal
+    }
+
+    /// A source at `rate` with `bits` significant integer bits reaches the device bit for bit
+    /// through this path, provided the stream's own samples are the source's.
+    public func isBitPerfect(rate: Double, bits: Int) -> Bool {
+        exclusive && !systemResamples && deviceRate == rate && encoding.holds(bits: bits > 0 ? bits : 24)
     }
 }
 
@@ -723,6 +763,17 @@ public final class AudioRenderBridge: @unchecked Sendable {
 
     deinit { scratch.deallocate() }
 
+    /// Writes `frameCount` interleaved 64-bit frames straight to `output` (no 32-bit step),
+    /// calling the render callback in chunks of at most `maxFrames`. Real-time safe.
+    public func render(doubles output: UnsafeMutablePointer<Double>, frameCount: Int) {
+        var done = 0
+        while done < frameCount {
+            let n = min(maxFrames, frameCount - done)
+            callback(UnsafeMutableBufferPointer(start: output + done * channelCount, count: n * channelCount), n, channelCount)
+            done += n
+        }
+    }
+
     /// Writes `frameCount` interleaved frames to `output`, calling the render callback
     /// in chunks of at most `maxFrames`.
     public func render(into output: UnsafeMutablePointer<Float>, frameCount: Int) {
@@ -742,8 +793,15 @@ public final class AudioRenderBridge: @unchecked Sendable {
 /// An open output stream. Created stopped; `start()` begins pulling from the render callback.
 public protocol AudioOutputStream: AnyObject, Sendable {
     var format: AudioStreamFormat { get }
+    /// What the samples go through to reach the device.
+    var path: AudioOutputPath { get }
     func start() throws(AudioOutputError)
     func stop()
+}
+
+extension AudioOutputStream {
+    /// Backends that cannot tell: float32 through the OS mixer at the stream's rate.
+    public var path: AudioOutputPath { AudioOutputPath(deviceRate: format.sampleRate) }
 }
 
 /// Platform audio-output interface: device enumeration and real-time output streams.
@@ -793,6 +851,11 @@ public final class HeadlessAudioOutputStream: AudioOutputStream, @unchecked Send
     public init(format: AudioStreamFormat, render: @escaping AudioRenderCallback) {
         self.format = format
         bridge = AudioRenderBridge(format: format, render: render)
+    }
+
+    /// The null device takes any rate and format, and an exclusive stream gets it alone.
+    public var path: AudioOutputPath {
+        AudioOutputPath(deviceRate: format.sampleRate, encoding: format.exclusive ? .int32(validBits: 32) : .float32, exclusive: format.exclusive)
     }
 
     public var isRunning: Bool { running.load(ordering: .acquiring) }

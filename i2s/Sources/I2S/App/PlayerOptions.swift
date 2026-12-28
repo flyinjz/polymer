@@ -26,6 +26,9 @@ struct PlayerOptions: Equatable {
     var countPlay = CountPlay.start
     /// Pause when the output device goes away.
     var pausesOnLoss = false
+    /// Each file at its own rate, untouched, with the device to itself (off in checks and screens,
+    /// which play through a fixed-rate engine).
+    var bitPerfect = false
 
     static let crossfadeLimit = 12.0
 
@@ -47,6 +50,7 @@ struct PlayerOptions: Equatable {
         skip = min(max(1, d.skipSeconds), 120)
         countPlay = d.countPlay
         pausesOnLoss = d.pauseOnDisconnect
+        bitPerfect = d.bitPerfect
     }
 }
 

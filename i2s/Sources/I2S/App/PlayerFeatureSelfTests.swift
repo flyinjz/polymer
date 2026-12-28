@@ -14,6 +14,7 @@ enum PlayerFeatureSelfTests {
             AppSelfTest("play-session", description: "The queue, place, level and page come back paused; removed songs drop out; damaged files are ignored") { session() },
             AppSelfTest("play-commands", description: "Space plays but types in a text field; skip, mute; the sleep button and its menu") { commands(fonts) },
             AppSelfTest("play-settings", description: "Shuffle by albums, Previous, skip length, when a play counts, double clicks, unplugging") { choices() },
+            AppSelfTest("play-bit-perfect", description: "Each rate goes to the device's own or its nearest kin; the output status is bit-perfect only when nothing touches the samples") { bitPerfect() },
             AppSelfTest("library-sorting", description: "The, A and An are skipped in sorting when asked, and only then") { sorting() },
             AppSelfTest("data-backup", description: "A backup holds the data files and the history, never replaces another; the history clears and pauses") { backup() },
             AppSelfTest("play-lyrics-finder", description: "Finds missing lyrics, keeps .lrc files, passes over plain ones when asked, never replaces a file") { finder() },
@@ -31,6 +32,33 @@ enum PlayerFeatureSelfTests {
         var t = 0.0
         while player.currentIndex == from, t < limit, player.isPlaying { _ = player.renderForTest(frames: 960); t += 0.02 }
         return t
+    }
+
+    @MainActor static func bitPerfect() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let dac: [Double] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000]
+        let rates = Player.nativeRates(dac)
+        p.expect(rates(96_000) == 96_000 && rates(44_100) == 44_100, "a rate the device has is kept")
+        p.expect(rates(352_800) == 176_400 && rates(384_000) == 192_000, "DXD goes to the highest rate of its own family")
+        p.expect(rates(24_000) == 48_000 && rates(22_050) == 44_100, "a rate below the device's goes to the nearest of its family")
+        p.expect(Player.nativeRates([])(88_200) == 88_200, "a device that names no rates gets the track's own")
+        let (lib, _) = made()
+        guard var t = lib.tracks.first else { return ["no generated song"] }
+        t.sampleRate = 96_000; t.bitDepth = 24; t.format = "FLAC"
+        let clean = PlaybackSignal(sourceRate: 96_000, outputRate: 96_000, sourceBits: 24, resampled: false, gainApplied: false,
+                                   processed: false, channelsChanged: false, crossfades: false)
+        let alone = AudioOutputPath(deviceRate: 96_000, encoding: .int32(validBits: 24), exclusive: true)
+        let ok = OutputStatus(signal: clean, path: alone, track: t, bitPerfectMode: true)
+        p.expect(ok?.isBitPerfect == true && ok?.reasons == [], "untouched 24/96 to an exclusive 24-bit device: \(String(describing: ok))")
+        p.expect(ok?.device == "96 kHz, 24-bit, exclusive", "device line: \(ok?.device ?? "")")
+        var loud = clean; loud.processed = true
+        p.expect(OutputStatus(signal: loud, path: alone, track: t, bitPerfectMode: true)?.isBitPerfect == false, "a volume below 100% still reads bit-perfect")
+        let mixed = AudioOutputPath(deviceRate: 96_000, refusal: "it is in use by another app")
+        let shared = OutputStatus(signal: clean, path: mixed, track: t, bitPerfectMode: true)
+        p.expect(shared?.isBitPerfect == false && shared?.reasons.first?.contains("in use") == true, "a refused device is not explained: \(String(describing: shared))")
+        let narrow = AudioOutputPath(deviceRate: 96_000, encoding: .int16, exclusive: true)
+        p.expect(OutputStatus(signal: clean, path: narrow, track: t, bitPerfectMode: true)?.isBitPerfect == false, "a 16-bit device reads bit-perfect for 24-bit")
+        return p.list
     }
 
     @MainActor static func choices() -> [String] {
