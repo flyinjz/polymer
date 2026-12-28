@@ -65,7 +65,10 @@ Resizing (about 50 ms) is the slowest frame left. The perf limits are never loos
 For the next Mac session, in order:
 
 1. Build both packages and run every check and self-test. `MacWindow`, the shared performance work
-   and the merged files have not been compiled there since 2026-12-16.
+   and the merged files have not been compiled there since 2026-12-16. The `render.image` hashes
+   were pinned on Windows x86_64: if only a hash differs there, look for a last-bit rounding
+   difference before suspecting the decoder.
+   `PolymerPlatformLinux/Linux.swift` (four files merged) has only been parsed, not compiled.
 2. Go through the Mac list under "Needs a person".
 3. Refresh the CoreText reference images only if a case is added
    (`Tools/Reference/coretext_reference.swift`).
