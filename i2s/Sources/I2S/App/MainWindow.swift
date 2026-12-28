@@ -60,6 +60,7 @@ struct MainWindow: View {
     /// The command palette (⌘K) and the Settings page; commands reach the windows through it.
     var ui = AppUI()
     @State private var sidebarVisible = true
+    @State private var idleFade = IdleFade()
     @Environment(\.windowControl) private var windowControl
     @Environment(\.openWindow) private var openWindow
 
@@ -76,6 +77,7 @@ struct MainWindow: View {
         let theme = Theme.i2s(skin)
         ZStack(alignment: .topTrailing) {
             let d = settings.data
+            let dim = idleFade.idle && !customize.isCustomizing
             HStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
             // One gap everywhere: between the rows, between the panes and to the window's edges.
@@ -85,18 +87,20 @@ struct MainWindow: View {
             VStack(spacing: 0) {
                 TopBar(fonts: type, sidebarVisible: $sidebarVisible, customize: customize, themes: themes, settings: settings)
                     .frame(height: TopBar.height + t.gap)
+                    .idleDimmed(dim)
                 VStack(spacing: t.gap) {
                     if d.playerBarPosition == .top {
                         rowLine(seamless, skin)
-                        PlayerBar(player: player, fonts: type, style: d.playerBarStyle)
+                        PlayerBar(player: player, fonts: type, style: d.playerBarStyle).idleDimmed(dim)
                     }
                     rowLine(seamless, skin)
                     PaneArea(player: player, browser: browser, fonts: type, customize: customize, settings: settings,
                              sidebarVisible: sidebarVisible)
+                        .environment(\.idleDim, dim)
                         .frame(maxHeight: .infinity)
                     if d.playerBarPosition == .bottom {
                         rowLine(seamless, skin)
-                        PlayerBar(player: player, fonts: type, style: d.playerBarStyle)
+                        PlayerBar(player: player, fonts: type, style: d.playerBarStyle).idleDimmed(dim)
                     }
                     if d.showStatusBar {
                         rowLine(seamless, skin)
@@ -149,11 +153,13 @@ struct MainWindow: View {
         .metadataSheets(manager: LibraryManager.shared, settings: settings)
         .environment(\.coverInk, settings.data.coverInk)
         .environment(\.upNextClock, settings.data.upNextClock)
+        .environment(\.dotNumerals, settings.data.dotNumerals)
         .onChange(of: 0, initial: true) { _, _ in
             ui.openWindow = openWindow
             ui.run = run
             customize.link(themes: themes, settings: settings)
         }
+        .onChange(of: settings.data.idleFade, initial: true) { _, seconds in idleFade.run(after: seconds) }
         .onChange(of: settings.data.systemWindowFrame, initial: true) { _, sys in
             windowControl.setCornerStyle(sys ? .system : .square)
         }
@@ -197,6 +203,7 @@ struct PaneArea: View {
     @State private var paneDrag = PaneDragModel()
     @State private var areaAnchor = FrameAnchor()
     @Environment(\.skin) private var skin
+    @Environment(\.idleDim) private var idleDim
 
     var body: some View {
         var layout = customize.layout
@@ -248,10 +255,10 @@ struct PaneArea: View {
         let type = PanelType(fonts: fonts)
         switch p {
         case .nowPlaying: NowPlayingPanel(player: player, fonts: fonts)
-        case .browse: PanelBox(.browsePanel) { LibraryList(browser: browser, type: type) }
+        case .browse: PanelBox(.browsePanel) { LibraryList(browser: browser, type: type) }.idleDimmed(idleDim)
         case .library: LibraryPanel(player: player, browser: browser, fonts: fonts, settings: settings)
         case .lyrics: LyricsPanel(player: player)
-        case .playlists: RightPanel(browser: browser, fonts: fonts)
+        case .playlists: RightPanel(browser: browser, fonts: fonts).idleDimmed(idleDim)
         }
     }
 

@@ -67,20 +67,28 @@ private struct PlayerSong: View {
     let inline: Bool
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
+    @Environment(\.appSettings) private var settings
 
     var body: some View {
         let track = player.current, c = theme.colors
+        let format = settings?.data.playerFormat == true ? track.map { PlayerFormat.label($0) } : nil
         let title = Text(track?.title ?? "Not Playing").styledFont(fonts.title).foregroundStyle(track == nil ? c.textMuted : c.textPrimary)
             .lineLimit(1).element(.playerTitle)
         let artist = Text(track?.displayArtist ?? " ").styledFont(fonts.status).foregroundStyle(c.textSecondary).lineLimit(1)
             .onTapGesture { if let track { actions?.browser.section = .artist(track.displayArtist) } }
             .element(.playerSubtitle)
+        let under = HStack(spacing: 8) {
+            artist
+            if let format {
+                Text(format.text).styledFont(fonts.status).foregroundStyle(c.textMuted).lineLimit(1).help(format.help)
+            }
+        }
         HStack(spacing: 12) {
             playerCover(track, player, fonts, size: cover, theme: theme, actions: actions)
             if inline {
-                HStack(spacing: 8) { title.layoutPriority(1); artist }
+                HStack(spacing: 8) { title.layoutPriority(1); under }
             } else {
-                VStack(alignment: .leading, spacing: 3) { title; artist }
+                VStack(alignment: .leading, spacing: 3) { title; under }
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -156,19 +164,21 @@ private struct PlayerNowPlaying: View {
     let width: Double
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
+    @Environment(\.appSettings) private var settings
 
     var body: some View {
         let track = player.current
+        let format = settings?.data.playerFormat == true ? track.map { PlayerFormat.label($0) } : nil
         return HStack(spacing: 14.5) {
             playerCover(track, player, fonts, size: 44, theme: theme, actions: actions)
             VStack(spacing: 0) {
                 Text(track?.title ?? "Not Playing").styledFont(fonts.title)
                     .foregroundStyle(track == nil ? theme.colors.textMuted : theme.colors.textPrimary)
                     .lineLimit(1).frame(height: 17).element(.playerTitle)
-                Text(Self.subtitle(track)).styledFont(fonts.status)
+                Text(Self.subtitle(track) + (format.map { "  ·  " + $0.text } ?? "")).styledFont(fonts.status)
                     .foregroundStyle(theme.colors.textSecondary).lineLimit(1).frame(height: 17)
                     .onTapGesture { if let track { actions?.browser.section = .artist(track.displayArtist) } }
-                    .help(track == nil ? "" : "Show artist")
+                    .help(track == nil ? "" : format.map { "Show artist. " + $0.help } ?? "Show artist")
                     .element(.playerSubtitle)
                 PlayerTimeline(player: player, font: fonts.time, width: width - 77).element(.playerTimes).frame(height: 18)
             }
@@ -199,19 +209,27 @@ private struct PlayerTimeline: View {
 
     var body: some View {
         let duration = player.duration, position = seeking ?? player.position
+        let d = settings?.data, dot = d?.dotNumerals == true, flip = d?.flipDigits == true
+        let wave = d?.sliderStyle == .waveform ? Waveforms.shared.waveform(for: player.current, library: player.library) : nil
+        // Dot-matrix figures are drawn larger, so they keep their dots, and take more room.
+        let timeWidth = dot ? 40.0 : 30.0
         HStack(spacing: 8) {
-            Text(Format.clock(Int(position))).frame(width: 30, alignment: .trailing)
+            time(Format.clock(Int(position)), flip: flip).frame(width: timeWidth, alignment: .trailing)
             BarSlider(value: position, range: 0...max(duration, 0.001), width: width,
-                      tint: settings?.data.accentProgress == true ? theme.colors.accent : nil, knob: settings?.data.sliderStyle == .knob,
+                      tint: d?.accentProgress == true ? theme.colors.accent : nil, knob: d?.sliderStyle == .knob, waveform: wave,
                       editing: { seeking = $0 ? player.position : nil }) { v in
                 if seeking != nil { seeking = v } else { player.seek(v) }
             } commit: { player.seek($0) }
             .disabled(player.current == nil)
             .accessibilityIdentifier("seek")
-            Text("−" + Format.clock(Int(max(duration - position, 0)))).frame(width: 30, alignment: .leading)
+            time("−" + Format.clock(Int(max(duration - position, 0))), flip: flip).frame(width: timeWidth, alignment: .leading)
         }
-        .font(look.font(font, scale: scale))
+        .font(look.font(dot ? Fonts.dot(size: font.size * 1.25) : font, scale: scale))
         .foregroundStyle(look.color(theme.colors.textMuted, theme.colors))
+    }
+
+    @ViewBuilder private func time(_ text: String, flip: Bool) -> some View {
+        if flip { FlipText(text: text) } else { Text(text) }
     }
 }
 
@@ -383,6 +401,8 @@ struct BarSlider: View, Equatable {
     var tint: Color? = nil
     /// The knob shows at rest too.
     var knob = false
+    /// Drawn as the track's loudness instead of a line, when it is known.
+    var waveform: Waveform? = nil
     var editing: (@MainActor (Bool) -> Void)? = nil
     let set: @MainActor (Double) -> Void
     var commit: (@MainActor (Double) -> Void)? = nil
@@ -393,7 +413,7 @@ struct BarSlider: View, Equatable {
     @Environment(\.theme) private var theme
 
     /// Compared without its actions (each slider's actions are fixed).
-    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width && a.tint == b.tint && a.knob == b.knob }
+    nonisolated static func == (a: BarSlider, b: BarSlider) -> Bool { a.value == b.value && a.range == b.range && a.width == b.width && a.tint == b.tint && a.knob == b.knob && a.waveform === b.waveform }
 
     private var fraction: Double {
         let span = range.upperBound - range.lowerBound
@@ -403,9 +423,25 @@ struct BarSlider: View, Equatable {
     var body: some View {
         let active = hovering || dragging
         let thickness = active ? 4.0 : 3.0, x = width * fraction
+        let done = fraction
         ZStack(alignment: .leading) {
-            Capsule().foregroundStyle(theme.colors.lift(0.16)).frame(width: width, height: thickness)
-            Capsule().foregroundStyle(tint ?? theme.colors.lift(active ? 0.92 : 0.66)).frame(width: max(thickness, x), height: thickness)
+            if let waveform {
+                let played = tint ?? theme.colors.lift(active ? 0.92 : 0.66), rest = theme.colors.lift(0.22)
+                Canvas { g, size in
+                    // A bar every 3 pt, 2 pt wide, centred, at least 1 pt tall.
+                    let bars = max(1, Int(size.width / 3))
+                    for i in 0..<bars {
+                        let t = (Double(i) + 0.5) / Double(bars)
+                        let h = max(1, (waveform.level(at: t) * size.height).rounded())
+                        let rect = Rect(x: Double(i) * 3, y: ((size.height - h) / 2).rounded(), width: 2, height: h)
+                        g.fill(Path(rect: rect), with: .color(t <= done ? played : rest))
+                    }
+                }
+                .frame(width: width, height: 14)
+            } else {
+                Capsule().foregroundStyle(theme.colors.lift(0.16)).frame(width: width, height: thickness)
+                Capsule().foregroundStyle(tint ?? theme.colors.lift(active ? 0.92 : 0.66)).frame(width: max(thickness, x), height: thickness)
+            }
             if active || knob {
                 Circle().foregroundStyle(theme.colors.isLight ? theme.colors.textPrimary : Color(white: 1)).frame(width: 12, height: 12)
                     .shadow(color: Color(white: 0, opacity: 0.35), radius: 2, x: 0, y: 1)
@@ -490,5 +526,17 @@ enum PlayerCommands {
             .command("playback.shuffle"), .command("playback.repeat"), .separator, .command("playback.sleep"), .command("playback.sleepSong"),
             .separator, .command("playback.upNext"),
         ]))
+    }
+}
+
+/// The playing file's format and resolution (Format under the title): "FLAC 24/96", and in its
+/// tooltip how it reaches the output, which runs at `Player.sampleRate`.
+@MainActor
+enum PlayerFormat {
+    static func label(_ t: MusicTrack) -> (text: String, help: String) {
+        let quality = TrackTable.quality(t), out = Int(Player.sampleRate / 1000)
+        let text = t.format.isEmpty ? quality : "\(t.format) \(quality)"
+        let help = Double(t.sampleRate) == Player.sampleRate ? "Played at its own rate, \(out) kHz" : "Played resampled to \(out) kHz"
+        return (text, help)
     }
 }

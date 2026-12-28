@@ -713,6 +713,19 @@ stays, with snaps; dragging a pane should show blank shapes; spacing was uneven.
 - **Up next start times** (`upNextClock`, Customize → Player): each queued track shows the clock time it starts and the
   header shows when the queue ends. Recomputed from the player's position, so with the sheet open it updates as play goes on.
   12-hour times for now ("h:mm a"); following the system's 12/24-hour choice needs a platform setting we do not read yet.
-- Not done yet, from the studies: dot-matrix numerals (needs the Doto font bundled), flipping digits, the waveform seek bar
-  (needs loudness envelopes from the scan), the idle fade, Blackout's "format · bit-perfect" line, and Ledger grouped by
-  album (grouping is a user setting today, not part of a theme, and a theme setting it would reset it on every theme change).
+- **Dot-matrix times** (`dotNumerals`, Customize → Player): the player's times and Up next's in Doto (OFL 1.1, Google Fonts'
+  variable file in `Fonts/Families/Doto.ttf`, round dots at weight 500), 1.25 times larger so the dots stay whole. Added by
+  hand, not by `Tools/Fonts/make_fonts.py`: keep it if the families are made again. Geist Mono stands in if the file is missing.
+- **Flip digits** (`flipDigits`): a changed character of the player's times drops in over 120 ms (`FlipText`).
+- **Format under the title** (`playerFormat`): "FLAC 24/96" beside the artist in the player bar. Its tooltip says whether
+  the file plays at its own rate or is resampled to the engine's 48 kHz. No "bit-perfect" claim: the engine resamples
+  everything to 48 kHz and applies volume, so nothing is bit-perfect today.
+- **Waveform seek bar** (`SliderStyleOption.waveform`): the track's loudness (RMS of 240 slices) as 2 pt bars every 3 pt,
+  the played part in the progress colour. Read off the main actor the first time a track shows it, by decoding the file
+  once more, and kept for the last 64 tracks (`Waveforms`); a line until it is ready. Not stored in the library yet.
+- **Idle fade** (`idleFade` seconds, Customize → Player): after that long with no input in any window, the top bar, the
+  player bar and the browse and playlists panes dim to 35 % over 0.8 s; any input brings them back at once. Polymer now
+  keeps the time of the last input (`UserActivity`, set in `WindowHost.handle`); i2s looks twice a second while it is on.
+  Off while customizing.
+- **Ledger groups by album** (`LookStyle.groupByAlbum`): a theme can turn album grouping on but never turns the user's
+  grouping off, so changing themes keeps the grouping they chose.

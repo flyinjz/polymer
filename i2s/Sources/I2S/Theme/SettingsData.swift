@@ -51,7 +51,8 @@ enum TrackColumnKind: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum SliderStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
-    case line, knob
+    /// `waveform`: the track's loudness as thin bars, the played part in full ink (seek bar only; the volume is a line).
+    case line, knob, waveform
     var id: String { rawValue }
 
     /// Styles from older builds (e.g. "diamond") read as `.line`.
@@ -62,6 +63,7 @@ enum SliderStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .line: return "Line"
         case .knob: return "Knob"
+        case .waveform: return "Waveform"
         }
     }
 }
@@ -316,6 +318,14 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var upNextClock = false
     /// Covers drawn in the theme's accent with an ordered dither, as if printed in one ink.
     var coverInk = false
+    /// Times in the player bar and Up next in Doto's dot-matrix figures.
+    var dotNumerals = false
+    /// A changed digit of the player's times drops in on its own.
+    var flipDigits = false
+    /// The playing file's format and resolution under the title in the player bar ("FLAC 24/96").
+    var playerFormat = false
+    /// Seconds without input before the chrome dims (0: never).
+    var idleFade: Double = 0
 
     // Appearance (the look itself is the theme: Theme/Theme.swift)
     var sliderStyle: SliderStyleOption = .line

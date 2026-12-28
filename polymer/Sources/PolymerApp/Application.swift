@@ -235,6 +235,10 @@ public final class WindowHost {
     /// Routes a single platform `WindowEvent` to `CommandRegistry` and `ViewTree`.
     public func handle(_ event: WindowEvent) {
         lastEvent = event
+        switch event {
+        case .pointerMoved, .pointerDown, .pointerUp, .scroll, .key, .focusChanged: UserActivity.touched()
+        default: break
+        }
         if publishedMenuRevision >= 0, publishedMenuRevision != commands.revision { updateSystemMenu() }
         switch event {
         case .resized(let size, let scale):
@@ -417,4 +421,19 @@ extension CommandID {
     public static let goBack: CommandID = "go.back"
     /// Run by the mouse's forward side button (bind ⌘] to it too).
     public static let goForward: CommandID = "go.forward"
+}
+
+/// When someone last moved the pointer, clicked, scrolled, typed or brought a window forward, in
+/// `Platform.clock.uptime` seconds, across every window. Read it to tell when the app is left alone
+/// (i2s's idle fade); nothing is pushed, so it costs one store per event.
+@MainActor
+public enum UserActivity {
+    public private(set) static var lastInput = 0.0
+
+    static func touched() { lastInput = now }
+
+    /// Seconds since the last input.
+    public static var idleSeconds: Double { now - lastInput }
+
+    private static var now: Double { let d = Platform.clock.uptime; return Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18 }
 }

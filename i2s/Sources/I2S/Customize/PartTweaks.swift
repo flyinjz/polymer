@@ -282,6 +282,11 @@ struct OptionGroup: View, Equatable {
                 segments("Seek bar", SliderStyleOption.allCases, \.label, d.sliderStyle, id: "slider-style") { settings.data.sliderStyle = $0 }
                 ui.propSwitch("Accent progress", d.accentProgress, id: "accent-progress") { settings.data.accentProgress = $0 }
                 ui.propSwitch("Up next start times", d.upNextClock, id: "up-next-clock") { settings.data.upNextClock = $0 }
+                ui.propSwitch("Dot-matrix times", d.dotNumerals, id: "dot-numerals") { settings.data.dotNumerals = $0 }
+                ui.propSwitch("Flip digits", d.flipDigits, id: "flip-digits") { settings.data.flipDigits = $0 }
+                ui.propSwitch("Format under the title", d.playerFormat, id: "player-format") { settings.data.playerFormat = $0 }
+                ui.propSlider("Fade when idle", d.idleFade, 0...10, text: d.idleFade > 0 ? "\(Int(d.idleFade)) s" : "Off", id: "idle-fade",
+                              { settings.data.idleFade = $0.rounded() }, ended: {})
             case .nowPlaying:
                 ui.sheetSection("Now playing", id: "options-now-playing")
                 ui.propSwitch("Format and quality", d.showFormatStrip, id: "format-strip") { settings.data.showFormatStrip = $0 }

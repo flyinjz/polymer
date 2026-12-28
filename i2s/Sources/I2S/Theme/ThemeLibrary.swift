@@ -67,6 +67,12 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
     var sliderStyle: SliderStyleOption = .line
     var accentProgress = false
     var upNextClock = false
+    var dotNumerals = false
+    var flipDigits = false
+    var playerFormat = false
+    var idleFade = 0.0
+    // Lists: true groups the table by album; false leaves the grouping as the user set it.
+    var groupByAlbum = false
     // Covers
     var coverInk = false
     // Controls
@@ -105,6 +111,11 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
         windowControlShape = d.windowControlShape
         accentProgress = d.accentProgress
         upNextClock = d.upNextClock
+        dotNumerals = d.dotNumerals
+        flipDigits = d.flipDigits
+        playerFormat = d.playerFormat
+        idleFade = d.idleFade
+        groupByAlbum = d.groupBy == .album
         coverInk = d.coverInk
         pageMotion = d.pageMotion
         lyrics = d.lyricsHighlight
@@ -134,6 +145,11 @@ struct LookStyle: LenientDecodable, Equatable, Sendable {
         d.windowControlShape = windowControlShape
         d.accentProgress = accentProgress
         d.upNextClock = upNextClock
+        d.dotNumerals = dotNumerals
+        d.flipDigits = flipDigits
+        d.playerFormat = playerFormat
+        d.idleFade = idleFade
+        if groupByAlbum { d.groupBy = .album }
         d.coverInk = coverInk
         d.pageMotion = pageMotion
         d.lyricsHighlight = lyrics
@@ -320,7 +336,7 @@ extension AppTheme {
                                              PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.playlists], width: 240)], hidden: [.lyrics])
             $0.gap = 10; $0.typeface = .geist; $0.headingSize = 44; $0.headingWeight = .light
             $0.alternatingRows = false; $0.buttonFill = .outline; $0.windowControlStyle = .bare
-            $0.coverInk = true; $0.upNextClock = true; $0.pageMotion = .fade
+            $0.coverInk = true; $0.upNextClock = true; $0.dotNumerals = true; $0.flipDigits = true; $0.pageMotion = .fade
         }),
         // True black, no lines, lyrics open beside the songs; the chrome stays small.
         AppTheme("Blackout", .night, radius: 0, line: 0, pane: .bare, style: LookStyle {
@@ -328,7 +344,8 @@ extension AppTheme {
                                              PaneColumn(panes: [.lyrics], width: 340), PaneColumn(panes: [.playlists])], hidden: [.playlists])
             $0.gap = 14; $0.typeface = .geist; $0.headingSize = 22; $0.headingWeight = .light
             $0.alternatingRows = false; $0.statusBar = false
-            $0.playerBar = .compact; $0.buttonFill = .text; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
+            $0.playerBar = .compact; $0.sliderStyle = .waveform; $0.playerFormat = true; $0.idleFade = 4
+            $0.buttonFill = .text; $0.windowControlStyle = .bare; $0.windowControlShape = .circle
             $0.pageMotion = .fade; $0.lyrics = .spotlight
         }),
         // Light and table first: the browse list and one wide ruled table, the player below.
@@ -336,7 +353,7 @@ extension AppTheme {
             $0.layout = PaneLayout(columns: [PaneColumn(panes: [.browse, .playlists], width: 210), PaneColumn(panes: [.library]),
                                              PaneColumn(panes: [.lyrics]), PaneColumn(panes: [.nowPlaying], width: 280)], hidden: [.lyrics, .nowPlaying])
             $0.gap = 0; $0.typeface = .inter; $0.headingSize = 30; $0.headingWeight = .regular
-            $0.selection = .bar; $0.gridLines = true; $0.alternatingRows = false; $0.statusBar = false
+            $0.selection = .bar; $0.gridLines = true; $0.alternatingRows = false; $0.statusBar = false; $0.groupByAlbum = true
             $0.playerPosition = .bottom; $0.playerBar = .compact; $0.buttonFill = .text
             $0.windowControlStyle = .bare; $0.pageMotion = .none
         }),

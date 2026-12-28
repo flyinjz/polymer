@@ -28,6 +28,7 @@ struct Attribution: Identifiable, Equatable, Sendable {
         .init(name: "Commit Mono", by: "Eigil Nikolajsen", license: "OFL 1.1", file: "CommitMono"),
         .init(name: "SN Pro", by: "Supernotes", license: "OFL 1.1", file: "SNPro"),
         .init(name: "Monaspice Neon", by: "GitHub, patched by Nerd Fonts", license: "OFL 1.1", file: "Monaspace"),
+        .init(name: "Doto", by: "The Doto Project Authors", license: "OFL 1.1", file: "Doto"),
     ]
     /// Listed once it is installed: its license comes with it.
     static let satoshi = Attribution(name: "Satoshi", by: "Indian Type Foundry", license: "Fontshare FFL", file: "Satoshi")

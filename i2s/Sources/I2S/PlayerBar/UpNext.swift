@@ -12,6 +12,18 @@ extension EnvironmentValues {
     }
 }
 
+private enum DotNumeralsKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    /// Times in Doto's dot-matrix figures (`dotNumerals`).
+    var dotNumerals: Bool {
+        get { self[DotNumeralsKey.self] }
+        set { self[DotNumeralsKey.self] = newValue }
+    }
+}
+
 /// Player-bar button that opens the Up Next sheet (meimei `UpNextButton`).
 struct UpNextButton: View {
     let player: Player
@@ -158,11 +170,13 @@ private struct UpNextRow: View, Equatable {
     let type: PanelType
     @State private var hovering = false
     @Environment(\.theme) private var theme
+    @Environment(\.dotNumerals) private var dot
 
     nonisolated static func == (a: UpNextRow, b: UpNextRow) -> Bool { a.library === b.library && a.track == b.track && a.start == b.start }
 
     var body: some View {
-        HStack(spacing: 10) {
+        let timeFont = dot ? Fonts.dot(size: 12.5) : type.mono(10.5)
+        return HStack(spacing: 10) {
             CoverView(library: library, key: track.coverKey, size: 30, type: type)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title).font(type.mono(12)).foregroundStyle(theme.colors.textPrimary).lineLimit(1)
@@ -170,10 +184,10 @@ private struct UpNextRow: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let start {
-                Text(start).font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
+                Text(start).font(timeFont).foregroundStyle(theme.colors.textMuted)
                     .help("Starts at \(start), \(Format.clock(Int(track.duration))) long")
             } else {
-                Text(Format.clock(Int(track.duration))).font(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
+                Text(Format.clock(Int(track.duration))).font(timeFont).foregroundStyle(theme.colors.textMuted)
             }
         }
         .padding(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
