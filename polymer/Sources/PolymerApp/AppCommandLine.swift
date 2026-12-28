@@ -212,13 +212,18 @@ extension PolymerApplication {
     /// renders, prints or self-tests. The previous services are put back after.
     public static func runHeadless(_ cl: AppCommandLine) -> AppRunOutput {
         let saved = (Platform.paths, Platform.fileDialogs, Platform.mediaControls, Platform.systemMenu, Platform.notifications, Platform.power)
+        // Nothing a headless run does reaches the user's desktop: no Finder window, no clipboard, no sound, no request.
+        let desktop = (Platform.workspace, Platform.http, Platform.clipboard, Platform.audioOutput)
+        Platform.installServices(workspace: HeadlessWorkspace(), http: HeadlessHTTPClient())
+        Platform.installDesktop(clipboard: InMemoryClipboard(), audioOutput: HeadlessAudioOutputBackend())
         Platform.installServices(
             paths: cl.dataDirectory.map(AppPaths.scratch) ?? .headless, fileDialogs: HeadlessFileDialogs(),
             mediaControls: HeadlessMediaControls(), systemMenu: HeadlessSystemMenu(),
             notifications: HeadlessNotifications(), power: HeadlessPowerAssertion())
         defer {
             Platform.installServices(paths: saved.0, fileDialogs: saved.1, mediaControls: saved.2,
-                                     systemMenu: saved.3, notifications: saved.4, power: saved.5)
+                                     systemMenu: saved.3, notifications: saved.4, power: saved.5, workspace: desktop.0, http: desktop.1)
+            Platform.installDesktop(clipboard: desktop.2, audioOutput: desktop.3)
         }
 
         let app = Self()

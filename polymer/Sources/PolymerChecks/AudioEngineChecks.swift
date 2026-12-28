@@ -1,5 +1,6 @@
 // Headless deterministic checks for ALAC, MP3, and real-time gapless playback.
 import PolymerBase
+import Synchronization
 import PolymerAudio
 import PolymerPlatform
 
@@ -525,6 +526,79 @@ import PolymerPlatform
     },
 ]
 
+// Three threads at once, as in an app: a control thread seeks and changes the queue, a pump
+// thread decodes and resamples, an audio thread renders. A seek during a pump used to crash.
+
+@MainActor public let playbackEngineThreadChecks: [Check] = [
+    Check("audio.engine-threads") { c in
+        final class Flags: Sendable {
+            let done = Atomic<Bool>(false), running = Atomic<Int>(2), rendered = Atomic<Int>(0), broken = Atomic<Int>(0)
+        }
+        let out = AudioFormat(sampleRate: 48_000, channelCount: 2, bitDepth: 64)
+        func track(_ id: Int, rate: Double, frames: Int) -> AudioTrackSource {
+            AudioTrackSource(id: "\(id)", format: AudioFormat(sampleRate: rate, channelCount: 2, bitDepth: 64),
+                             samples: [Double](repeating: 0.25, count: frames * 2))
+        }
+        let tracks = [track(0, rate: 44_100, frames: 60_000), track(1, rate: 48_000, frames: 40_000), track(2, rate: 96_000, frames: 90_000),
+                      track(3, rate: 44_100, frames: 700), track(4, rate: 44_100, frames: 30_000), track(5, rate: 48_000, frames: 0)]
+        let engine = GaplessPlaybackEngine(outputFormat: out, readAheadFrames: 4096, maxCallbackFrames: 512)
+        let eq = ParametricEQ(bands: [.peaking(frequency: 1000, q: 1, gainDB: 0)])
+        engine.audioGraph.addNode(eq)
+        engine.setQueue(tracks)
+        engine.play()
+        let flags = Flags()
+        Task.detached { [engine] in
+            while !flags.done.load(ordering: .acquiring) { engine.pumpReadAhead() }
+            flags.running.wrappingSubtract(1, ordering: .acquiringAndReleasing)
+        }
+        Task.detached { [engine] in
+            let storage = AudioBufferStorage(frameCapacity: 512, channelCount: 2)
+            while !flags.done.load(ordering: .acquiring) {
+                engine.renderOutput(into: storage.view, frameCount: 512)
+                let ok = storage.view.samples.allSatisfy { $0.isFinite && abs($0) < 4 }
+                if !ok { flags.broken.wrappingAdd(1, ordering: .relaxed) }
+                flags.rendered.wrappingAdd(1, ordering: .relaxed)
+            }
+            flags.running.wrappingSubtract(1, ordering: .acquiringAndReleasing)
+        }
+        var seed: UInt64 = 7
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        let clock = ContinuousClock(), end = clock.now + .milliseconds(1500)
+        var steps = 0
+        while clock.now < end {
+            switch random(12) {
+            case 0: engine.setQueue(Array(tracks.shuffled().prefix(1 + random(6))), startIndex: random(6)); engine.play()
+            case 1: engine.enqueue(tracks[random(6)])
+            case 2: engine.stop(); engine.play()
+            case 3: engine.pause(); engine.play()
+            case 4: engine.nextTrack()
+            case 5: engine.previousTrack()
+            case 6: eq.setBandsLive([.peaking(frequency: 1000, q: 1, gainDB: Double(random(12)))])
+            default: engine.seek(toFrame: random(90_000), trackIndex: random(6))
+            }
+            let s = engine.snapshot()
+            c.expect(s.framePosition >= 0 && s.framePosition <= 90_000 && s.trackIndex >= 0, "snapshot in range: \(s)")
+            steps += 1
+        }
+        flags.done.store(true, ordering: .releasing)
+        while flags.running.load(ordering: .acquiring) > 0 {}
+        c.expectEqual(flags.broken.load(ordering: .relaxed), 0, "no broken samples while seeking")
+        c.expect(flags.rendered.load(ordering: .relaxed) > 10, "the audio thread kept rendering")
+
+        // What was asked for last is what plays: the position after a seek is never an older one.
+        engine.setQueue([tracks[0]]); engine.play(); engine.seek(toFrame: 30_000)
+        let storage = AudioBufferStorage(frameCapacity: 512, channelCount: 2)
+        engine.pumpReadAhead(); engine.renderOutput(into: storage.view, frameCount: 512)
+        let s = engine.snapshot()
+        c.expectEqual(s.trackIndex, 0, "the last queue's track plays")
+        c.expect(s.framePosition >= 30_000 && s.framePosition < 31_000, "from the last seek (\(s.framePosition))")
+        c.note("\(steps) control steps, \(flags.rendered.load(ordering: .relaxed)) callbacks")
+    },
+]
+
 // GaplessPlaybackEngine fixes found by i2s: unbounded read-ahead on resampled tracks,
 // tracks appended after the read-ahead reached the end, and position units after a seek.
 
@@ -588,6 +662,20 @@ import PolymerPlatform
         ap.renderOutput(into: storage.view, frameCount: cb)
         c.expectEqual(ap.snapshot().trackIndex, 2, "after the end, play continues into the appended track")
         c.expectEqual(ap.snapshot().framePosition, cb, "appended track plays from its start")
+
+        // 2c. A 44.1 kHz album cut mid-wave sounds the same as the uncut file.
+        let album = sine(8000, rate: 44_100, hz: 997)
+        func play(_ queue: [AudioTrackSource]) -> [Double] {
+            let e = GaplessPlaybackEngine(outputFormat: out, readAheadFrames: 4096, maxCallbackFrames: cb)
+            e.setQueue(queue); e.play()
+            var got: [Double] = []
+            for _ in 0..<30 { e.pumpReadAhead(); e.renderOutput(into: storage.view, frameCount: cb); got += storage.toArray(frameCount: cb) }
+            return got
+        }
+        let whole = play([AudioTrackSource(id: "w", format: f44, samples: album)])
+        let cut = play([AudioTrackSource(id: "1", format: f44, samples: Array(album[..<(3001 * 2)])),
+                        AudioTrackSource(id: "2", format: f44, samples: Array(album[(3001 * 2)...]))])
+        c.expect(whole == cut, "a resampled album is gapless, sample for sample")
 
         // 3. Position is in file frames and monotonic for a 44.1 kHz track in a 48 kHz engine.
         let ps = GaplessPlaybackEngine(outputFormat: out, readAheadFrames: 4096, maxCallbackFrames: cb)

@@ -200,6 +200,7 @@ public final class AudioGraph {
     public private(set) var sampleRate: Double = 48_000.0
 
     private let masterGainBits = Atomic<UInt64>(1.0.bitPattern)
+    private let resetRequested = Atomic<Bool>(false)
     private let meterPeakBits = Atomic<UInt64>(0.0.bitPattern)
     private let meterRMSBits = Atomic<UInt64>(0.0.bitPattern)
 
@@ -246,11 +247,10 @@ public final class AudioGraph {
         }
     }
 
-    /// Resets all node states and clears metering snapshots.
+    /// Resets all node states before the next render (on the audio thread, which may be inside a
+    /// node now) and clears the metering snapshots.
     public func reset() {
-        for node in entries {
-            node.reset()
-        }
+        resetRequested.store(true, ordering: .releasing)
         meterPeakBits.store(0.0.bitPattern, ordering: .releasing)
         meterRMSBits.store(0.0.bitPattern, ordering: .releasing)
     }
@@ -267,6 +267,10 @@ public final class AudioGraph {
     public func render(source: AudioBufferView, destination: AudioBufferView, frameCount: Int) {
         let frames = min(frameCount, min(maxFrames, min(source.frameCapacity, destination.frameCapacity)))
         guard frames > 0 else { return }
+
+        if resetRequested.exchange(false, ordering: .acquiringAndReleasing) {
+            for i in 0..<entries.count { entries[i].reset() }
+        }
 
         // Count active (non-bypassed) nodes without allocating.
         var activeCount = 0

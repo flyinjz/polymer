@@ -27,8 +27,8 @@ struct MusicDecodeError: Error, CustomStringConvertible {
     let description: String
 }
 
-/// The decoding state behind one source. Only the engine's producer (pump) reads
-/// it, one call at a time, which is why it needs no lock.
+/// The decoding state behind one source. Only the engine's pump reads it, one call at a time
+/// (`GaplessPlaybackEngine` allows one pump at once), which is why it needs no lock.
 final class AudioFileStream: @unchecked Sendable {
     let path: String
     let channels: Int
@@ -65,8 +65,9 @@ final class AudioFileStream: @unchecked Sendable {
         }
         let n = min(count, blockStart + frames - start)
         let lo = (start - blockStart) * channels
-        if let d = decoder, start + n == blockStart + frames, blockStart + frames >= d.totalFrames { decoder = nil }
-        return block[lo..<lo + n * channels]
+        let out = block[lo..<lo + n * channels]
+        if let d = decoder, start + n == blockStart + frames, blockStart + frames >= d.totalFrames { decoder = nil; block = [] }
+        return out
     }
 }
 

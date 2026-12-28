@@ -196,14 +196,33 @@ private struct TrackBoundaryEvent: Sendable {
     var fileFramesPerOutputFrame: Double
 }
 
+/// A telemetry value with the low 16 bits of the generation it was written in, in one atomic word.
+private enum Stamped {
+    static func pack(_ value: Int, _ generation: Int) -> UInt64 {
+        UInt64(generation & 0xFFFF) << 48 | UInt64(max(0, value)) & 0xFFFF_FFFF_FFFF
+    }
+    static func value(_ word: UInt64) -> Int { Int(word & 0xFFFF_FFFF_FFFF) }
+
+    /// Writes from the audio thread unless a control call has moved on to another generation.
+    @inline(__always)
+    static func publish(_ value: Int, _ generation: Int, to word: borrowing Atomic<UInt64>) {
+        let old = word.load(ordering: .relaxed)
+        guard old >> 48 == UInt64(generation & 0xFFFF) else { return }
+        _ = word.compareExchange(expected: old, desired: pack(value, generation), ordering: .acquiringAndReleasing)
+    }
+}
+
 // MARK: - Gapless Playback Engine
 
 /// Real-time gapless playback controller bridging a playlist of `AudioTrackSource`s
 /// into pre-allocated lock-free `SPSCRingBuffer<Double>` read-ahead queues and `AudioGraph`.
 ///
 /// Threading contract:
-/// - Control & decode methods (`setQueue`, `enqueue`, `play`, `pause`, `stop`, `seek`,
-///   `nextTrack`, `previousTrack`, `pumpReadAhead`) are called off the audio thread.
+/// - Control and decode methods (`setQueue`, `enqueue`, `play`, `pause`, `stop`, `seek`,
+///   `nextTrack`, `previousTrack`, `pumpReadAhead`) may be called from any thread but the audio
+///   thread, at the same time. A control call waits at most for one short block to be resampled,
+///   never for a file: tracks are read outside the lock, and a block read for a position that a
+///   seek has since left is dropped.
 /// - `renderOutput(into:frameCount:)` is real-time safe (zero heap allocations, zero locks,
 ///   zero I/O) and may execute concurrently on a real-time audio callback thread.
 /// - `snapshot()` is lock-free and safe to call from any thread.
@@ -212,31 +231,64 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     public let maxCallbackFrames: Int
     public let audioGraph: AudioGraph
 
-    public var enableReplayGain: Bool = false
-    public var replayGainPreampDB: Double = 0.0
-    public var crossfadeSeconds: Double = 0.0
-    public var crossfadeCurve: CrossfadeCurve = .equalPower
+    /// How tracks are mixed into the read-ahead.
+    private struct Mix {
+        var replayGain = false
+        var preampDB = 0.0
+        var crossfadeSeconds = 0.0
+        var curve = CrossfadeCurve.equalPower
+    }
+    public var enableReplayGain: Bool {
+        get { control.withLock { _ in mix.replayGain } }
+        set { control.withLock { _ in mix.replayGain = newValue } }
+    }
+    public var replayGainPreampDB: Double {
+        get { control.withLock { _ in mix.preampDB } }
+        set { control.withLock { _ in mix.preampDB = newValue } }
+    }
+    public var crossfadeSeconds: Double {
+        get { control.withLock { _ in mix.crossfadeSeconds } }
+        set { control.withLock { _ in mix.crossfadeSeconds = newValue } }
+    }
+    public var crossfadeCurve: CrossfadeCurve {
+        get { control.withLock { _ in mix.curve } }
+        set { control.withLock { _ in mix.curve = newValue } }
+    }
+    /// Whether `seek` fills the read-ahead before it returns, which reads the file on the calling
+    /// thread. Apps with a pump task turn it off: the task fills it within its next turn.
+    public let prefillsOnSeek: Bool
 
-    // Playlist & producer-side cursor (control/decode thread only).
-    public private(set) var queue: [AudioTrackSource] = []
+    /// The playlist.
+    public var queue: [AudioTrackSource] { control.withLock { _ in tracks } }
+
+    // Lock order: `pumping` (one pump at a time, held while files are read), then `control` (short).
+    private let pumping = Mutex<Void>(())
+    private let control = Mutex<Void>(())
+
+    // Guarded by `control`: the playlist, the mix and the producer's place in it.
+    private var mix = Mix()
+    private var tracks: [AudioTrackSource] = []
     private var producerTrackIndex: Int = 0
     private var producerFrameCursor: Int = 0
     private var producerStreamFramesWritten: Int = 0
-    private var activeResampler: SincResampler?
+    /// The track the resampler's history belongs to; -1 after a seek (it starts from silence).
     private var resamplerTrackIndex: Int = -1
     private var resamplerPendingOut: [Double] = []
     private var resamplerPendingOffset: Int = 0
     private var producerChunkScratch: [Double] = []
     private var resamplerInScratch: [Double] = []
     private var resamplerOutScratch: [Double] = []
+    /// Guarded by `pumping`. Kept between tracks and seeks: its filter table takes a while to make.
+    private var resampler: SincResampler?
 
     // Ping-pong pre-allocated SPSC ring buffers so seek/reset never race with renderOutput.
+    // `generation` counts resets; its low bit names the ring in use.
     private let ringBuffers: (SPSCRingBuffer<Double>, SPSCRingBuffer<Double>)
     private let boundaryRings: (SPSCRingBuffer<TrackBoundaryEvent>, SPSCRingBuffer<TrackBoundaryEvent>)
-    private let activeRingIndex = Atomic<Int>(0)
-    private let activeRingGeneration = Atomic<Int>(0)
+    private let generation = Atomic<Int>(0)
     private let consumerReadingRing = Atomic<Int>(-1)
-    private let producerEndOfStream = Atomic<Bool>(false)
+    /// The generation whose last track has been read to its end; -1 while there is more to read.
+    private let endOfStreamGeneration = Atomic<Int>(-1)
     private let seekInitialTrackFrame = Atomic<Int>(0)
     private let seekFileFramesPerOutputFrameBits = Atomic<UInt64>(1.0.bitPattern)
 
@@ -253,10 +305,11 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
     // Lock-free atomic transport & telemetry state.
     private let stateRaw = Atomic<Int>(PlaybackState.stopped.rawValue)
-    private let atomicSeekTarget = Atomic<Int>(-1)
-    private let currentTrackIndexAtomic = Atomic<Int>(0)
-    private let currentFramePositionAtomic = Atomic<Int>(0)
-    private let currentTotalFramesAtomic = Atomic<Int>(0)
+    // Written by control calls and by the audio thread, so each carries its generation: a callback
+    // that was already running during a seek cannot overwrite the new position.
+    private let currentTrackIndexAtomic = Atomic<UInt64>(0)
+    private let currentFramePositionAtomic = Atomic<UInt64>(0)
+    private let currentTotalFramesAtomic = Atomic<UInt64>(0)
     private let trackChangeCounter = Atomic<Int>(0)
     private let underrunCounter = Atomic<Int>(0)
     private let peakLBits = Atomic<UInt64>(0.0.bitPattern)
@@ -268,11 +321,13 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
         outputFormat: AudioFormat = AudioFormat(sampleRate: 48_000.0, channelCount: 2, bitDepth: 64),
         readAheadFrames: Int = 16_384,
         maxCallbackFrames: Int = 4096,
+        prefillsOnSeek: Bool = true,
         audioGraph: AudioGraph = AudioGraph()
     ) {
         precondition(outputFormat.sampleRate > 0 && outputFormat.channelCount > 0 && maxCallbackFrames > 0)
         self.outputFormat = outputFormat
         self.maxCallbackFrames = maxCallbackFrames
+        self.prefillsOnSeek = prefillsOnSeek
         self.audioGraph = audioGraph
         self.audioGraph.prepare(
             maxFrames: maxCallbackFrames,
@@ -302,7 +357,7 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
     /// Current track index (lock-free atomic load).
     public var currentTrackIndex: Int {
-        currentTrackIndexAtomic.load(ordering: .acquiring)
+        Stamped.value(currentTrackIndexAtomic.load(ordering: .acquiring))
     }
 
     /// Number of gapless/crossfaded track transitions observed so far.
@@ -317,97 +372,98 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
     /// Number of frames currently buffered in the active read-ahead ring buffer.
     public var bufferedFrames: Int {
-        let ring = activeRing()
-        return ring.availableToRead / outputFormat.channelCount
+        let ring = ring(at: generation.load(ordering: .acquiring) & 1)
+        return max(0, ring.availableToRead) / outputFormat.channelCount
     }
 
     /// Replaces the playlist queue and resets playback position to the start of `startIndex`.
     public func setQueue(_ tracks: [AudioTrackSource], startIndex: Int = 0) {
-        queue = tracks
-        let clampedIdx = tracks.isEmpty ? 0 : min(max(0, startIndex), tracks.count - 1)
-        resetStreamPosition(trackIndex: clampedIdx, frame: 0, prefill: false)
+        var old = tracks
+        control.withLock { _ in
+            swap(&self.tracks, &old)
+            reset(track: min(max(0, startIndex), max(0, tracks.count - 1)), frame: 0)
+        }
+        // The old sources (and their files) go here, outside the lock.
     }
 
     /// Appends a track to the end of the playlist queue. If read-ahead had already passed the
     /// end of the queue, it continues gaplessly into the new track; if playback had already
     /// ended, the engine pauses at the start of the new track, so `play()` continues from it.
     public func enqueue(_ track: AudioTrackSource) {
-        let wasEmpty = queue.isEmpty
-        queue.append(track)
-        if wasEmpty {
-            resetStreamPosition(trackIndex: 0, frame: 0, prefill: false)
-            return
-        }
-        let index = queue.count - 1
-        if producerTrackIndex == index {
-            // advanceProducerTrack found no track here, so the boundary was never announced.
-            let idx = activeRingIndex.load(ordering: .acquiring)
-            _ = boundaryRing(at: idx).push(TrackBoundaryEvent(
-                streamFrame: producerStreamFramesWritten,
-                trackIndex: index,
-                totalFrames: track.totalFrames,
-                initialTrackFrame: 0,
-                fileFramesPerOutputFrame: fileFramesPerOutputFrame(track)
-            ))
-        }
-        producerEndOfStream.store(false, ordering: .releasing)
-        if state == .ended {
-            resetStreamPosition(trackIndex: index, frame: 0, prefill: false)
-            stateRaw.store(PlaybackState.paused.rawValue, ordering: .releasing)
+        control.withLock { _ in
+            let index = tracks.count
+            tracks.append(track)
+            if index == 0 {
+                reset(track: 0, frame: 0)
+                return
+            }
+            // `advance` found no track here, so the boundary was never announced.
+            if producerTrackIndex == index { announce(index, frame: 0) }
+            endOfStreamGeneration.store(-1, ordering: .releasing)
+            if state == .ended {
+                reset(track: index, frame: 0)
+                stateRaw.store(PlaybackState.paused.rawValue, ordering: .releasing)
+            }
         }
     }
 
     /// Starts or resumes playback.
     public func play() {
-        guard !queue.isEmpty else { return }
-        if state == .ended {
-            resetStreamPosition(trackIndex: 0, frame: 0, prefill: true)
+        let restarted: Bool? = control.withLock { _ in
+            guard !tracks.isEmpty else { return nil }
+            guard state == .ended else { return false }
+            reset(track: 0, frame: 0)
+            return true
         }
+        guard let restarted else { return }
+        if restarted && prefillsOnSeek { pumpReadAhead() }
         stateRaw.store(PlaybackState.playing.rawValue, ordering: .releasing)
     }
 
     /// Pauses playback while preserving buffered position for instantaneous resume.
     public func pause() {
-        if state == .playing {
-            stateRaw.store(PlaybackState.paused.rawValue, ordering: .releasing)
-        }
+        _ = stateRaw.compareExchange(expected: PlaybackState.playing.rawValue, desired: PlaybackState.paused.rawValue,
+                                     ordering: .acquiringAndReleasing)
     }
 
     /// Stops playback and rewinds to frame 0 of the current track.
     public func stop() {
         stateRaw.store(PlaybackState.stopped.rawValue, ordering: .releasing)
-        resetStreamPosition(trackIndex: min(currentTrackIndex, max(0, queue.count - 1)), frame: 0, prefill: false)
+        control.withLock { _ in reset(track: min(currentTrackIndex, max(0, tracks.count - 1)), frame: 0) }
         audioGraph.reset()
         clearMeters()
     }
 
     /// Seeks to `frame` within `trackIndex` (or the current track if `nil`).
-    /// Swaps the ping-pong read-ahead ring buffer lock-free so the very next `renderOutput`
-    /// begins immediately at the seek target without racing the audio thread.
+    /// Swaps the ping-pong read-ahead ring buffer so the audio thread never waits, and drops what
+    /// a pump was reading for the old place. With `prefillsOnSeek` the very next `renderOutput`
+    /// begins at the seek target; without it the output is silent until the next pump.
     public func seek(toFrame frame: Int, trackIndex: Int? = nil) {
-        guard !queue.isEmpty else { return }
-        let targetTrack = min(max(0, trackIndex ?? currentTrackIndex), queue.count - 1)
-        let clampedFrame = min(max(0, frame), queue[targetTrack].totalFrames)
-        atomicSeekTarget.store(clampedFrame, ordering: .releasing)
-        resetStreamPosition(trackIndex: targetTrack, frame: clampedFrame, prefill: true)
-        atomicSeekTarget.store(-1, ordering: .releasing)
+        let moved = control.withLock { _ in seekLocked(toFrame: frame, trackIndex: trackIndex ?? currentTrackIndex) }
+        if moved && prefillsOnSeek { pumpReadAhead() }
+    }
+
+    private func seekLocked(toFrame frame: Int, trackIndex: Int) -> Bool {
+        guard !tracks.isEmpty else { return false }
+        let target = min(max(0, trackIndex), tracks.count - 1)
+        reset(track: target, frame: min(max(0, frame), tracks[target].totalFrames))
+        return true
     }
 
     /// Advances to the next queued track (if available).
-    public func nextTrack() {
-        let next = currentTrackIndex + 1
-        guard next < queue.count else { return }
-        trackChangeCounter.wrappingAdd(1, ordering: .relaxed)
-        seek(toFrame: 0, trackIndex: next)
-    }
+    public func nextTrack() { skip(1) }
 
     /// Returns to the previous queued track (if available).
-    public func previousTrack() {
-        let prev = max(0, currentTrackIndex - 1)
-        if prev != currentTrackIndex {
-            trackChangeCounter.wrappingAdd(1, ordering: .relaxed)
+    public func previousTrack() { skip(-1) }
+
+    private func skip(_ by: Int) {
+        let moved = control.withLock { _ in
+            let from = currentTrackIndex, to = max(0, from + by)
+            guard to < tracks.count else { return false }
+            if to != from { trackChangeCounter.wrappingAdd(1, ordering: .relaxed) }
+            return seekLocked(toFrame: 0, trackIndex: to)
         }
-        seek(toFrame: 0, trackIndex: prev)
+        if moved && prefillsOnSeek { pumpReadAhead() }
     }
 
     /// Returns a lock-free snapshot of transport state, position, metering, and underrun telemetry.
@@ -416,9 +472,9 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     public func snapshot() -> PlaybackSnapshot {
         PlaybackSnapshot(
             state: state,
-            trackIndex: currentTrackIndexAtomic.load(ordering: .acquiring),
-            framePosition: currentFramePositionAtomic.load(ordering: .acquiring),
-            totalFrames: currentTotalFramesAtomic.load(ordering: .acquiring),
+            trackIndex: currentTrackIndex,
+            framePosition: Stamped.value(currentFramePositionAtomic.load(ordering: .acquiring)),
+            totalFrames: Stamped.value(currentTotalFramesAtomic.load(ordering: .acquiring)),
             peakL: Double(bitPattern: peakLBits.load(ordering: .acquiring)),
             peakR: Double(bitPattern: peakRBits.load(ordering: .acquiring)),
             rmsL: Double(bitPattern: rmsLBits.load(ordering: .acquiring)),
@@ -430,346 +486,259 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
 
     // MARK: Producer Read-Ahead (Off Audio Thread)
 
-    /// Pumps decoded audio from the playlist into the read-ahead `SPSCRingBuffer<Double>`.
-    /// Call periodically off the audio thread (or before `renderOutput` in deterministic tests).
-    /// Returns the number of output frames written during this call.
-    @discardableResult
-    public func pumpReadAhead(maxFrames: Int = .max) -> Int {
-        let idx = activeRingIndex.load(ordering: .acquiring)
-        return pump(into: ring(at: idx), boundaries: boundaryRing(at: idx), maxFrames: maxFrames)
+    /// What a pump does next: nothing, count what was already written, or read a block of a track.
+    private enum Step {
+        case done
+        case wrote(Int)
+        case read(Block)
     }
 
-    private func resetStreamPosition(trackIndex: Int, frame: Int, prefill: Bool) {
-        let currentIdx = activeRingIndex.load(ordering: .acquiring)
-        let nextIdx = 1 - currentIdx
-        // Wait only if an active audio callback is currently reading the inactive ring.
-        while consumerReadingRing.load(ordering: .acquiring) == nextIdx {}
+    /// A block to read outside the lock, with the generation it is for.
+    private struct Block {
+        var generation: Int
+        var track: AudioTrackSource
+        var start: Int
+        var frames: Int
+        /// Room for output frames.
+        var free: Int
+        /// The next track, when this block lies in the crossfade.
+        var next: AudioTrackSource?
+        var fadeOffset = 0
+        var fadeFrames = 0
+        var resamples = false
+    }
 
-        let nextRing = ring(at: nextIdx)
-        let nextBoundaries = boundaryRing(at: nextIdx)
-        nextRing.reset()
-        nextBoundaries.reset()
+    /// Pumps decoded audio from the playlist into the read-ahead ring until it is full or
+    /// `maxFrames` output frames were written. Call it periodically off the audio thread (or
+    /// before `renderOutput` in deterministic tests). Returns the number of frames written.
+    @discardableResult
+    public func pumpReadAhead(maxFrames: Int = .max) -> Int {
+        pumping.withLock { _ in
+            var total = 0
+            while total < maxFrames {
+                switch control.withLock({ _ in nextStep(limit: maxFrames - total) }) {
+                case .done: return total
+                case .wrote(let n): total += n
+                case .read(let block):
+                    // Files are read and the filter table is made here, with `control` free.
+                    let a = block.track.readFrames(startFrame: block.start, frameCount: block.frames)
+                    let b = block.next?.readFrames(startFrame: block.fadeOffset, frameCount: block.frames)
+                    if block.resamples, resampler?.sourceRate != block.track.format.sampleRate {
+                        resampler = SincResampler(sourceRate: block.track.format.sampleRate, targetRate: outputFormat.sampleRate,
+                                                  channelCount: outputFormat.channelCount)
+                        control.withLock { _ in resamplerTrackIndex = -1 }
+                    }
+                    total += control.withLock { _ in
+                        // A seek or a new queue since: this block belongs nowhere now.
+                        guard block.generation == generation.load(ordering: .relaxed) else { return 0 }
+                        if let next = block.next, let b { return mixFade(block, a, next, b) }
+                        return block.resamples ? resample(block, a) : copy(block, a)
+                    }
+                }
+            }
+            return total
+        }
+    }
 
-        producerTrackIndex = trackIndex
+    // Everything below down to the pull path runs with `control` held.
+
+    /// Moves the producer to `frame` of `track` on the other ring, which the audio thread takes over.
+    private func reset(track index: Int, frame: Int) {
+        let next = generation.load(ordering: .relaxed) &+ 1, side = next & 1
+        // Wait only if a running audio callback still reads the ring to be cleared.
+        while consumerReadingRing.load(ordering: .sequentiallyConsistent) == side {}
+        ring(at: side).reset()
+        boundaryRing(at: side).reset()
+
+        producerTrackIndex = index
         producerFrameCursor = frame
         producerStreamFramesWritten = 0
-        activeResampler = nil
         resamplerTrackIndex = -1
         resamplerPendingOut.removeAll(keepingCapacity: true)
         resamplerPendingOffset = 0
-        producerEndOfStream.store(queue.isEmpty, ordering: .releasing)
+        endOfStreamGeneration.store(tracks.isEmpty ? next : -1, ordering: .releasing)
 
-        let valid = trackIndex >= 0 && trackIndex < queue.count
-        let total = valid ? queue[trackIndex].totalFrames : 0
-        let ratio = valid ? fileFramesPerOutputFrame(queue[trackIndex]) : 1.0
-        seekFileFramesPerOutputFrameBits.store(ratio.bitPattern, ordering: .releasing)
-        currentTrackIndexAtomic.store(trackIndex, ordering: .releasing)
-        currentFramePositionAtomic.store(frame, ordering: .releasing)
-        currentTotalFramesAtomic.store(total, ordering: .releasing)
+        let track = tracks.indices.contains(index) ? tracks[index] : nil
+        seekFileFramesPerOutputFrameBits.store((track.map(fileFramesPerOutputFrame) ?? 1).bitPattern, ordering: .releasing)
         seekInitialTrackFrame.store(frame, ordering: .releasing)
-
-        if prefill && !queue.isEmpty {
-            _ = pump(into: nextRing, boundaries: nextBoundaries, maxFrames: .max)
-        }
-
-        activeRingIndex.store(nextIdx, ordering: .releasing)
-        activeRingGeneration.wrappingAdd(1, ordering: .releasing)
+        currentTrackIndexAtomic.store(Stamped.pack(index, next), ordering: .releasing)
+        currentFramePositionAtomic.store(Stamped.pack(frame, next), ordering: .releasing)
+        currentTotalFramesAtomic.store(Stamped.pack(track?.totalFrames ?? 0, next), ordering: .releasing)
+        generation.store(next, ordering: .sequentiallyConsistent)
     }
 
-    private func pump(
-        into ring: SPSCRingBuffer<Double>,
-        boundaries: SPSCRingBuffer<TrackBoundaryEvent>,
-        maxFrames: Int
-    ) -> Int {
-        let ch = outputFormat.channelCount
-        guard ch > 0, maxFrames > 0 else { return 0 }
-        if queue.isEmpty {
-            producerEndOfStream.store(true, ordering: .releasing)
-            return 0
+    private func nextStep(limit: Int) -> Step {
+        let ch = outputFormat.channelCount, gen = generation.load(ordering: .relaxed), ring = ring(at: gen & 1)
+        guard producerTrackIndex < tracks.count else {
+            if resamplerPendingOffset >= resamplerPendingOut.count {
+                endOfStreamGeneration.store(gen, ordering: .releasing)
+                return .done
+            }
+            return flushPending(ring, limit: limit)
         }
+        // First what the resampler made beyond the room there was.
+        if resamplerPendingOffset < resamplerPendingOut.count { return flushPending(ring, limit: limit) }
 
-        var framesWrittenTotal = 0
+        // Each step may announce one track; with no room to announce it, wait for the audio thread.
+        let free = min(ring.availableToWrite / ch, limit)
+        guard free > 0, boundaryRing(at: gen & 1).availableToWrite > 0 else { return .done }
 
-        // First flush any previously resampled overflow frames.
-        if resamplerPendingOffset < resamplerPendingOut.count {
-            let remainingSamples = resamplerPendingOut.count - resamplerPendingOffset
-            let maxSamples = min(remainingSamples, min(ring.availableToWrite / ch, maxFrames) * ch)
-            let alignedSamples = (maxSamples / ch) * ch
-            if alignedSamples > 0 {
-                let written = resamplerPendingOut.withUnsafeBufferPointer { buf in
-                    let slice = UnsafeBufferPointer(
-                        start: buf.baseAddress?.advanced(by: resamplerPendingOffset),
-                        count: alignedSamples
-                    )
-                    return ring.write(from: slice)
-                }
-                resamplerPendingOffset += written
-                let wf = written / ch
-                framesWrittenTotal += wf
-                producerStreamFramesWritten += wf
-            }
-            if resamplerPendingOffset < resamplerPendingOut.count {
-                return framesWrittenTotal
-            }
+        let track = tracks[producerTrackIndex], left = track.totalFrames - producerFrameCursor
+        guard left > 0 else { advance(); return .wrote(0) }
+        var block = Block(generation: gen, track: track, start: producerFrameCursor, frames: 0, free: free)
+        if !isNativeRate(track) {
+            block.resamples = true
+            block.frames = min(resamplerInScratch.count / ch, left)
+            return .read(block)
+        }
+        let next = producerTrackIndex + 1 < tracks.count ? tracks[producerTrackIndex + 1] : nil
+        let fade = next.map { effectiveCrossfadeFrames(trackA: track, trackB: $0) } ?? 0
+        let room = min(free, producerChunkScratch.count / ch)
+        if left > fade {
+            block.frames = min(room, left - fade)
+        } else {
+            block.frames = min(room, left)
+            block.next = next
+            block.fadeFrames = fade
+            block.fadeOffset = fade - left
+        }
+        return .read(block)
+    }
+
+    private func flushPending(_ ring: SPSCRingBuffer<Double>, limit: Int) -> Step {
+        let ch = outputFormat.channelCount
+        let frames = min((resamplerPendingOut.count - resamplerPendingOffset) / ch, min(ring.availableToWrite / ch, limit))
+        guard frames > 0 else { return .done }
+        let offset = resamplerPendingOffset
+        write(resamplerPendingOut, from: offset, frames: frames, to: ring)
+        resamplerPendingOffset += frames * ch
+        if resamplerPendingOffset >= resamplerPendingOut.count {
             resamplerPendingOut.removeAll(keepingCapacity: true)
             resamplerPendingOffset = 0
         }
-
-        while framesWrittenTotal < maxFrames {
-            let freeFrames = min(ring.availableToWrite / ch, maxFrames - framesWrittenTotal)
-            if freeFrames <= 0 { break }
-
-            guard producerTrackIndex < queue.count else {
-                producerEndOfStream.store(true, ordering: .releasing)
-                break
-            }
-
-            let track = queue[producerTrackIndex]
-            let needsResample = abs(track.format.sampleRate - outputFormat.sampleRate) > 1e-6
-
-            if needsResample {
-                let written = pumpResampled(track: track, freeFrames: freeFrames, into: ring, boundaries: boundaries)
-                framesWrittenTotal += written
-                if written == 0 && producerTrackIndex < queue.count && ring.availableToWrite < ch {
-                    break
-                }
-            } else {
-                let written = pumpNativeRate(track: track, freeFrames: freeFrames, into: ring, boundaries: boundaries)
-                framesWrittenTotal += written
-                if written == 0 && producerTrackIndex < queue.count && ring.availableToWrite < ch {
-                    break
-                }
-            }
-        }
-
-        return framesWrittenTotal
+        return .wrote(frames)
     }
 
+    /// Writes frames that are known to fit (only this side adds to the ring).
+    private func write(_ samples: [Double], from offset: Int, frames: Int, to ring: SPSCRingBuffer<Double>) {
+        let ch = outputFormat.channelCount
+        samples.withUnsafeBufferPointer { _ = ring.write(from: UnsafeBufferPointer(rebasing: $0[offset..<offset + frames * ch])) }
+        producerStreamFramesWritten += frames
+    }
+
+    private func activeRing() -> SPSCRingBuffer<Double> { ring(at: generation.load(ordering: .relaxed) & 1) }
+
     private func gainLinear(for track: AudioTrackSource) -> Double {
-        guard enableReplayGain, let rgDB = track.replayGainDB else { return 1.0 }
-        return AudioMath.dbToLinear(rgDB + replayGainPreampDB)
+        guard mix.replayGain, let rgDB = track.replayGainDB else { return 1.0 }
+        return AudioMath.dbToLinear(rgDB + mix.preampDB)
+    }
+
+    private func isNativeRate(_ track: AudioTrackSource) -> Bool {
+        abs(track.format.sampleRate - outputFormat.sampleRate) <= 1e-6
     }
 
     /// File frames advanced per output frame: exactly 1 at the native rate.
     private func fileFramesPerOutputFrame(_ track: AudioTrackSource) -> Double {
-        if abs(track.format.sampleRate - outputFormat.sampleRate) <= 1e-6 { return 1.0 }
-        return track.format.sampleRate / outputFormat.sampleRate
+        isNativeRate(track) ? 1.0 : track.format.sampleRate / outputFormat.sampleRate
     }
 
     private func effectiveCrossfadeFrames(trackA: AudioTrackSource, trackB: AudioTrackSource) -> Int {
-        guard crossfadeSeconds > 0.0 else { return 0 }
         // Crossfade requires matching native sample rates on both tracks.
-        guard abs(trackA.format.sampleRate - outputFormat.sampleRate) <= 1e-6,
-              abs(trackB.format.sampleRate - outputFormat.sampleRate) <= 1e-6 else {
-            return 0
-        }
-        let requested = Int((crossfadeSeconds * outputFormat.sampleRate).rounded())
+        guard mix.crossfadeSeconds > 0.0, isNativeRate(trackA), isNativeRate(trackB) else { return 0 }
+        let requested = Int((mix.crossfadeSeconds * outputFormat.sampleRate).rounded())
         guard requested > 0 else { return 0 }
         return min(requested, min(trackA.totalFrames / 2, trackB.totalFrames / 2))
     }
 
-    private func pumpNativeRate(
-        track: AudioTrackSource,
-        freeFrames: Int,
-        into ring: SPSCRingBuffer<Double>,
-        boundaries: SPSCRingBuffer<TrackBoundaryEvent>
-    ) -> Int {
-        let ch = outputFormat.channelCount
-        let nextTrack: AudioTrackSource? = (producerTrackIndex + 1 < queue.count) ? queue[producerTrackIndex + 1] : nil
-        let fadeFrames = nextTrack.map { effectiveCrossfadeFrames(trackA: track, trackB: $0) } ?? 0
-        let fadeStartFrame = track.totalFrames - fadeFrames
-
-        // Handle empty tracks seamlessly.
-        if producerFrameCursor >= track.totalFrames {
-            advanceProducerTrack(initialNextFrame: 0, boundaries: boundaries)
-            return 0
-        }
-
-        let gainA = gainLinear(for: track)
-        let chunkLimit = min(freeFrames, producerChunkScratch.count / ch)
-        guard chunkLimit > 0 else { return 0 }
-
-        if producerFrameCursor < fadeStartFrame {
-            // Normal gapless segment before crossfade region (or entire track when fadeFrames == 0).
-            let toRead = min(chunkLimit, fadeStartFrame - producerFrameCursor)
-            let srcSlice = track.readFrames(startFrame: producerFrameCursor, frameCount: toRead)
-            let srcCh = track.format.channelCount
-            let actualFrames = srcCh > 0 ? min(toRead, srcSlice.count / srcCh) : 0
-            guard actualFrames > 0 else {
-                advanceProducerTrack(initialNextFrame: 0, boundaries: boundaries)
-                return 0
-            }
-
-            adaptAndGain(
-                source: srcSlice,
-                sourceChannels: srcCh,
-                destination: &producerChunkScratch,
-                destChannels: ch,
-                frames: actualFrames,
-                gain: gainA
-            )
-            let writtenSamples = producerChunkScratch.withUnsafeBufferPointer { buf in
-                ring.write(from: UnsafeBufferPointer(start: buf.baseAddress, count: actualFrames * ch))
-            }
-            let writtenFrames = writtenSamples / ch
-            producerFrameCursor += writtenFrames
-            producerStreamFramesWritten += writtenFrames
-
-            if fadeFrames == 0 && producerFrameCursor >= track.totalFrames {
-                advanceProducerTrack(initialNextFrame: 0, boundaries: boundaries)
-            }
-            return writtenFrames
-        } else if let next = nextTrack, fadeFrames > 0 {
-            // Active equal-power / linear crossfade region between `track` tail and `next` head.
-            let remainingFade = track.totalFrames - producerFrameCursor
-            let toMix = min(chunkLimit, remainingFade)
-            let fadeStartOffset = producerFrameCursor - fadeStartFrame
-
-            let sliceA = track.readFrames(startFrame: producerFrameCursor, frameCount: toMix)
-            let sliceB = next.readFrames(startFrame: fadeStartOffset, frameCount: toMix)
-            let chA = track.format.channelCount
-            let chB = next.format.channelCount
-            let framesA = chA > 0 ? (sliceA.count / chA) : 0
-            let framesB = chB > 0 ? (sliceB.count / chB) : 0
-            let actualFrames = min(toMix, min(framesA, framesB))
-            guard actualFrames > 0 else {
-                advanceProducerTrack(initialNextFrame: fadeFrames, boundaries: boundaries)
-                return 0
-            }
-
-            let gainB = gainLinear(for: next)
-            let invDen = fadeFrames > 1 ? (1.0 / Double(fadeFrames - 1)) : 0.0
-            let baseA = sliceA.startIndex
-            let baseB = sliceB.startIndex
-
-            for f in 0..<actualFrames {
-                let t = fadeFrames > 1 ? Double(fadeStartOffset + f) * invDen : 1.0
-                let (gA, gB) = Crossfader.gains(position: t, curve: crossfadeCurve)
-                let wA = gainA * gA
-                let wB = gainB * gB
-                let dstBase = f * ch
-                for c in 0..<ch {
-                    let sA = sampleAt(sliceA, base: baseA, frame: f, channel: c, srcChannels: chA, dstChannels: ch)
-                    let sB = sampleAt(sliceB, base: baseB, frame: f, channel: c, srcChannels: chB, dstChannels: ch)
-                    producerChunkScratch[dstBase + c] = sA * wA + sB * wB
-                }
-            }
-
-            let writtenSamples = producerChunkScratch.withUnsafeBufferPointer { buf in
-                ring.write(from: UnsafeBufferPointer(start: buf.baseAddress, count: actualFrames * ch))
-            }
-            let writtenFrames = writtenSamples / ch
-            producerFrameCursor += writtenFrames
-            producerStreamFramesWritten += writtenFrames
-
-            if producerFrameCursor >= track.totalFrames {
-                advanceProducerTrack(initialNextFrame: fadeFrames, boundaries: boundaries)
-            }
-            return writtenFrames
-        } else {
-            advanceProducerTrack(initialNextFrame: 0, boundaries: boundaries)
-            return 0
-        }
+    /// Whole frames in what a source returned for `block`.
+    private func frames(in samples: ArraySlice<Double>, of track: AudioTrackSource, _ block: Block) -> Int {
+        let ch = track.format.channelCount
+        return ch > 0 ? min(block.frames, samples.count / ch) : 0
     }
 
-    private func pumpResampled(
-        track: AudioTrackSource,
-        freeFrames: Int,
-        into ring: SPSCRingBuffer<Double>,
-        boundaries: SPSCRingBuffer<TrackBoundaryEvent>
-    ) -> Int {
-        let ch = outputFormat.channelCount
-        if resamplerTrackIndex != producerTrackIndex || activeResampler == nil {
-            activeResampler = SincResampler(
-                sourceRate: track.format.sampleRate,
-                targetRate: outputFormat.sampleRate,
-                channelCount: ch
-            )
+    /// A block at the output rate; a source that returns nothing ends its track.
+    private func copy(_ block: Block, _ samples: ArraySlice<Double>) -> Int {
+        let n = frames(in: samples, of: block.track, block)
+        guard n > 0 else { advance(); return 0 }
+        adaptAndGain(source: samples, sourceChannels: block.track.format.channelCount, destination: &producerChunkScratch,
+                     destChannels: outputFormat.channelCount, frames: n, gain: gainLinear(for: block.track))
+        write(producerChunkScratch, from: 0, frames: n, to: activeRing())
+        producerFrameCursor += n
+        if producerFrameCursor >= block.track.totalFrames { advance() }
+        return n
+    }
+
+    /// A block of the crossfade between the tail of one track and the head of the next.
+    private func mixFade(_ block: Block, _ a: ArraySlice<Double>, _ next: AudioTrackSource, _ b: ArraySlice<Double>) -> Int {
+        let ch = outputFormat.channelCount, chA = block.track.format.channelCount, chB = next.format.channelCount
+        let n = min(frames(in: a, of: block.track, block), frames(in: b, of: next, block))
+        guard n > 0 else { advance(startingAt: block.fadeFrames); return 0 }
+        let gainA = gainLinear(for: block.track), gainB = gainLinear(for: next)
+        let invDen = block.fadeFrames > 1 ? (1.0 / Double(block.fadeFrames - 1)) : 0.0
+        for f in 0..<n {
+            let t = block.fadeFrames > 1 ? Double(block.fadeOffset + f) * invDen : 1.0
+            let (gA, gB) = Crossfader.gains(position: t, curve: mix.curve)
+            let wA = gainA * gA
+            let wB = gainB * gB
+            for c in 0..<ch {
+                let sA = sampleAt(a, base: a.startIndex, frame: f, channel: c, srcChannels: chA, dstChannels: ch)
+                let sB = sampleAt(b, base: b.startIndex, frame: f, channel: c, srcChannels: chB, dstChannels: ch)
+                producerChunkScratch[f * ch + c] = sA * wA + sB * wB
+            }
+        }
+        write(producerChunkScratch, from: 0, frames: n, to: activeRing())
+        producerFrameCursor += n
+        if producerFrameCursor >= block.track.totalFrames { advance(startingAt: block.fadeFrames) }
+        return n
+    }
+
+    /// A block at another rate; output beyond the room there is waits in `resamplerPendingOut`.
+    private func resample(_ block: Block, _ samples: ArraySlice<Double>) -> Int {
+        let ch = outputFormat.channelCount, n = frames(in: samples, of: block.track, block)
+        guard n > 0, let resampler else { advance(); return 0 }
+        if resamplerTrackIndex != producerTrackIndex {
+            resampler.reset()
             resamplerTrackIndex = producerTrackIndex
         }
-        guard let resampler = activeResampler else { return 0 }
-
-        let gain = gainLinear(for: track)
-        let inChunkFrames = min(512, max(0, track.totalFrames - producerFrameCursor))
-        if inChunkFrames == 0 {
-            activeResampler = nil
-            resamplerTrackIndex = -1
-            advanceProducerTrack(initialNextFrame: 0, boundaries: boundaries)
-            return 0
-        }
-
-        let srcSlice = track.readFrames(startFrame: producerFrameCursor, frameCount: inChunkFrames)
-        let srcCh = track.format.channelCount
-        let actualIn = srcCh > 0 ? min(inChunkFrames, srcSlice.count / srcCh) : 0
-        guard actualIn > 0 else {
-            activeResampler = nil
-            resamplerTrackIndex = -1
-            advanceProducerTrack(initialNextFrame: 0, boundaries: boundaries)
-            return 0
-        }
-
-        adaptAndGain(
-            source: srcSlice,
-            sourceChannels: srcCh,
-            destination: &resamplerInScratch,
-            destChannels: ch,
-            frames: actualIn,
-            gain: gain
-        )
-
-        let outCapFrames = resamplerOutScratch.count / ch
+        adaptAndGain(source: samples, sourceChannels: block.track.format.channelCount, destination: &resamplerInScratch,
+                     destChannels: ch, frames: n, gain: gainLinear(for: block.track))
+        let capacity = resamplerOutScratch.count / ch
         let (consumed, produced) = resamplerInScratch.withUnsafeBufferPointer { inBuf in
             resamplerOutScratch.withUnsafeMutableBufferPointer { outBuf in
-                resampler.process(
-                    input: inBuf,
-                    inputFrames: actualIn,
-                    output: outBuf,
-                    outputFrameCapacity: outCapFrames
-                )
+                resampler.process(input: inBuf, inputFrames: n, output: outBuf, outputFrameCapacity: capacity)
             }
         }
         producerFrameCursor += consumed
-
-        let toWriteFrames = min(produced, freeFrames)
-        var writtenFrames = 0
-        if toWriteFrames > 0 {
-            let writtenSamples = resamplerOutScratch.withUnsafeBufferPointer { buf in
-                ring.write(from: UnsafeBufferPointer(start: buf.baseAddress, count: toWriteFrames * ch))
-            }
-            writtenFrames = writtenSamples / ch
-            producerStreamFramesWritten += writtenFrames
+        let fits = min(produced, block.free)
+        if fits > 0 { write(resamplerOutScratch, from: 0, frames: fits, to: activeRing()) }
+        if produced > fits {
+            resamplerPendingOut.append(contentsOf: resamplerOutScratch[fits * ch..<produced * ch])
         }
-
-        if produced > writtenFrames {
-            let leftoverStart = writtenFrames * ch
-            let leftoverEnd = produced * ch
-            resamplerPendingOut = Array(resamplerOutScratch[leftoverStart..<leftoverEnd])
-            resamplerPendingOffset = 0
-        }
-
-        if producerFrameCursor >= track.totalFrames && resamplerPendingOut.isEmpty {
-            activeResampler = nil
-            resamplerTrackIndex = -1
-            advanceProducerTrack(initialNextFrame: 0, boundaries: boundaries)
-        }
-        return writtenFrames
+        if producerFrameCursor >= block.track.totalFrames && resamplerPendingOut.isEmpty { advance() }
+        return fits
     }
 
-    private func advanceProducerTrack(initialNextFrame: Int, boundaries: SPSCRingBuffer<TrackBoundaryEvent>) {
+    /// On to the next track. At the same rate the resampler keeps its history, so an album stays
+    /// gapless whatever the output rate.
+    private func advance(startingAt frame: Int = 0) {
+        let last = producerTrackIndex, continues = resamplerTrackIndex == last
         producerTrackIndex += 1
-        producerFrameCursor = initialNextFrame
-        if producerTrackIndex < queue.count {
-            let next = queue[producerTrackIndex]
-            _ = boundaries.push(TrackBoundaryEvent(
-                streamFrame: producerStreamFramesWritten,
-                trackIndex: producerTrackIndex,
-                totalFrames: next.totalFrames,
-                initialTrackFrame: initialNextFrame,
-                fileFramesPerOutputFrame: fileFramesPerOutputFrame(next)
-            ))
-        } else {
-            producerEndOfStream.store(true, ordering: .releasing)
-        }
+        producerFrameCursor = frame
+        guard producerTrackIndex < tracks.count else { return }
+        let next = tracks[producerTrackIndex]
+        resamplerTrackIndex = continues && next.format.sampleRate == tracks[last].format.sampleRate ? producerTrackIndex : -1
+        announce(producerTrackIndex, frame: frame)
+    }
+
+    /// Tells the audio thread where in the stream track `index` begins.
+    private func announce(_ index: Int, frame: Int) {
+        _ = boundaryRing(at: generation.load(ordering: .relaxed) & 1).push(TrackBoundaryEvent(
+            streamFrame: producerStreamFramesWritten,
+            trackIndex: index,
+            totalFrames: tracks[index].totalFrames,
+            initialTrackFrame: frame,
+            fileFramesPerOutputFrame: fileFramesPerOutputFrame(tracks[index])
+        ))
     }
 
     @inline(__always)
@@ -871,28 +840,28 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
             return
         }
 
-        // Pin active ping-pong ring index so a concurrent seek cannot reset it mid-read.
-        var idx = activeRingIndex.load(ordering: .acquiring)
-        consumerReadingRing.store(idx, ordering: .releasing)
-        let confirmedIdx = activeRingIndex.load(ordering: .acquiring)
-        if confirmedIdx != idx {
-            idx = confirmedIdx
-            consumerReadingRing.store(idx, ordering: .releasing)
+        // Pin the ring in use so a concurrent seek cannot clear it mid-read. The pin counts only
+        // if the generation is still the same after it was set.
+        var gen = generation.load(ordering: .sequentiallyConsistent)
+        while true {
+            consumerReadingRing.store(gen & 1, ordering: .sequentiallyConsistent)
+            let now = generation.load(ordering: .sequentiallyConsistent)
+            if now == gen { break }
+            gen = now
         }
 
-        let gen = activeRingGeneration.load(ordering: .acquiring)
         if gen != consumerGeneration {
             consumerGeneration = gen
             consumedStreamFrames = 0
             consumerBaseFrame = seekInitialTrackFrame.load(ordering: .acquiring)
             consumerOutFrames = 0
             consumerRatio = Double(bitPattern: seekFileFramesPerOutputFrameBits.load(ordering: .acquiring))
-            consumerTotalFrames = currentTotalFramesAtomic.load(ordering: .acquiring)
+            consumerTotalFrames = Stamped.value(currentTotalFramesAtomic.load(ordering: .acquiring))
             pendingBoundary = nil
         }
 
-        let ring = ring(at: idx)
-        let boundaries = boundaryRing(at: idx)
+        let ring = ring(at: gen & 1)
+        let boundaries = boundaryRing(at: gen & 1)
         let ch = outputFormat.channelCount
         let neededSamples = frames * ch
 
@@ -919,8 +888,8 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
             }
             guard let ev = pendingBoundary else { break }
             if ev.streamFrame <= consumedStreamFrames {
-                currentTrackIndexAtomic.store(ev.trackIndex, ordering: .releasing)
-                currentTotalFramesAtomic.store(ev.totalFrames, ordering: .releasing)
+                Stamped.publish(ev.trackIndex, gen, to: currentTrackIndexAtomic)
+                Stamped.publish(ev.totalFrames, gen, to: currentTotalFramesAtomic)
                 trackChangeCounter.wrappingAdd(1, ordering: .relaxed)
                 consumerBaseFrame = ev.initialTrackFrame
                 consumerOutFrames = consumedStreamFrames - ev.streamFrame
@@ -932,16 +901,17 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
             }
         }
         let position = min(consumerTotalFrames, consumerBaseFrame + Int(Double(consumerOutFrames) * consumerRatio))
-        currentFramePositionAtomic.store(position, ordering: .releasing)
+        Stamped.publish(position, gen, to: currentFramePositionAtomic)
 
         // Distinguish true end-of-stream from real-time buffer underrun.
         if samplesRead < neededSamples {
-            if producerEndOfStream.load(ordering: .acquiring) && ring.isEmpty {
-                _ = stateRaw.compareExchange(
-                    expected: PlaybackState.playing.rawValue,
-                    desired: PlaybackState.ended.rawValue,
-                    ordering: .acquiringAndReleasing
-                )
+            if endOfStreamGeneration.load(ordering: .acquiring) == gen && ring.isEmpty {
+                let playing = PlaybackState.playing.rawValue, ended = PlaybackState.ended.rawValue
+                _ = stateRaw.compareExchange(expected: playing, desired: ended, ordering: .acquiringAndReleasing)
+                // A seek or an appended track got in between: there is more to play after all.
+                if endOfStreamGeneration.load(ordering: .acquiring) != gen {
+                    _ = stateRaw.compareExchange(expected: ended, desired: playing, ordering: .acquiringAndReleasing)
+                }
             } else {
                 underrunCounter.wrappingAdd(1, ordering: .relaxed)
             }
@@ -999,11 +969,6 @@ public final class GaplessPlaybackEngine: @unchecked Sendable {
     @inline(__always)
     private func boundaryRing(at index: Int) -> SPSCRingBuffer<TrackBoundaryEvent> {
         index == 0 ? boundaryRings.0 : boundaryRings.1
-    }
-
-    @inline(__always)
-    private func activeRing() -> SPSCRingBuffer<Double> {
-        ring(at: activeRingIndex.load(ordering: .acquiring))
     }
 
     @inline(__always)

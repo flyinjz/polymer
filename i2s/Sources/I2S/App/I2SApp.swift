@@ -238,5 +238,6 @@ struct I2S: PolymerApplication {
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
             + DownloadsSelfTests.all(fonts: fonts) + FeelSelfTests.all(fonts: fonts)
+            + MonkeySelfTests.all { let r = ScreenRegistry(); registerScreens(in: r); return r }
     }
 }

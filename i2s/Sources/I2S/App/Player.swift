@@ -62,7 +62,8 @@ final class Player {
         self.library = library
         self.outputEnabled = outputEnabled
         lyrics = LyricsStore(files: library.files)
-        engine = GaplessPlaybackEngine(outputFormat: AudioFormat(sampleRate: Self.sampleRate, channelCount: 2, bitDepth: 64))
+        // The pump task reads the files; a click never waits for one.
+        engine = GaplessPlaybackEngine(outputFormat: AudioFormat(sampleRate: Self.sampleRate, channelCount: 2, bitDepth: 64), prefillsOnSeek: false)
         engine.audioGraph.addNode(preamp)
         engine.audioGraph.addNode(eq)
         engine.audioGraph.addNode(tap)
@@ -342,7 +343,8 @@ final class Player {
         tasks.append(Task.detached { [engine] in
             while !Task.isCancelled {
                 engine.pumpReadAhead()
-                try? await Task.sleep(nanoseconds: 5_000_000)
+                // Quick while playing (a seek is heard within a few milliseconds), calm while paused.
+                try? await Task.sleep(nanoseconds: engine.state == .playing ? 5_000_000 : 25_000_000)
             }
         })
         tasks.append(Task { [weak self] in

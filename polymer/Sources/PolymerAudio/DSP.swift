@@ -198,16 +198,21 @@ public final class SincResampler {
             let row1 = (phaseIdx + 1) * nTaps
 
             let outBaseOffset = outIndex * ch
-            for c in 0..<ch {
-                var acc = 0.0
-                var hPos = historyWritePos // oldest sample in ring
-                for k in 0..<nTaps {
-                    let w = table[row0 + k] * oneMinusAlpha + table[row1 + k] * alpha
-                    acc += history[hPos * ch + c] * w
-                    hPos += 1
-                    if hPos == nTaps { hPos = 0 }
+            // The oldest sample is at the write position; the ring is read in its two straight parts.
+            let split = nTaps - historyWritePos, oldest = historyWritePos
+            table.withUnsafeBufferPointer { t in
+                history.withUnsafeBufferPointer { h in
+                    for c in 0..<ch {
+                        var acc = 0.0
+                        for k in 0..<split {
+                            acc += h[(oldest + k) * ch + c] * (t[row0 + k] * oneMinusAlpha + t[row1 + k] * alpha)
+                        }
+                        for k in split..<nTaps {
+                            acc += h[(k - split) * ch + c] * (t[row0 + k] * oneMinusAlpha + t[row1 + k] * alpha)
+                        }
+                        outBase[outBaseOffset + c] = acc
+                    }
                 }
-                outBase[outBaseOffset + c] = acc
             }
 
             outIndex += 1
@@ -685,10 +690,15 @@ public final class ParametricEQ: AudioNode {
         for band in bands { band.reset() }
     }
 
-    // Live changes from a control thread (seqlock): odd while being written.
-    private let liveSequence = Atomic<Int>(0)
-    private var liveApplied = 0
+    // Live changes from a control thread. `liveBusy` is held for a few copies at most: the control
+    // thread waits for it, the audio thread never does (it takes the change at its next block).
+    private let liveBusy = Atomic<Bool>(false)
+    private let livePending = Atomic<Bool>(false)
     private var liveTypes = UnsafeMutableBufferPointer<BiquadType>(start: nil, count: 0)
+
+    private func tryLive() -> Bool {
+        liveBusy.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing).exchanged
+    }
 
     /// Sets every band from a control thread while `process` may be running on the audio
     /// thread; the audio thread takes the new settings at its next block (lock-free, no
@@ -696,17 +706,17 @@ public final class ParametricEQ: AudioNode {
     /// `bands.count`. Not for use together with `setBand` on the same EQ while it plays.
     public func setBandsLive(_ types: [BiquadType]) {
         precondition(types.count == bands.count, "setBandsLive needs one type per band (\(bands.count)), got \(types.count)")
-        liveSequence.wrappingAdd(1, ordering: .acquiringAndReleasing)
+        while !tryLive() {}
         for i in 0..<types.count { liveTypes[i] = types[i] }
-        liveSequence.wrappingAdd(1, ordering: .releasing)
+        livePending.store(true, ordering: .releasing)
+        liveBusy.store(false, ordering: .releasing)
     }
 
     private func takeLiveBands() {
-        let s1 = liveSequence.load(ordering: .acquiring)
-        guard s1 != liveApplied, s1 & 1 == 0 else { return }
+        guard livePending.load(ordering: .acquiring), tryLive() else { return }
+        livePending.store(false, ordering: .relaxed)
         for i in 0..<min(liveTypes.count, bands.count) { bands[i].configure(liveTypes[i], sampleRate: currentSampleRate) }
-        // A write that overlapped this read is taken again at the next block.
-        if liveSequence.load(ordering: .acquiring) == s1 { liveApplied = s1 }
+        liveBusy.store(false, ordering: .releasing)
     }
 
     public func process(input: AudioBufferView, output: AudioBufferView, frameCount: Int, sampleRate: Double) {
