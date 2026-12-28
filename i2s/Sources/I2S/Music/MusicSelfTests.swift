@@ -277,8 +277,12 @@ enum MusicSelfTests {
         let (lib, fs, _, _) = makeLibrary()
         populate(fs)
         lib.rescanNow()
+        // Once as playback reads, once with a 4 kB scan window, so frame headers fall across its edges.
+        for span in [FileWindow.span, 4096] {
+        FileWindow.span = span
+        defer { FileWindow.span = 1 << 20 }
         for t in lib.tracks {
-            let name = Path.fileName(t.path)
+            let name = Path.fileName(t.path) + (span == 4096 ? " (small window)" : "")
             guard let bytes = try? fs.read(t.path), let full = try? AudioTrackSource.decode(fromBytes: bytes).samples else {
                 p.expect(false, "\(name): Polymer cannot decode the fixture"); continue
             }
@@ -294,6 +298,7 @@ enum MusicSelfTests {
                          "\(name): seek to \(start) gives \(got.count / ch) wrong frames")
             }
             p.expect(source.readFrames(startFrame: frames + 10, frameCount: 100).isEmpty, "\(name): frames past the end")
+        }
         }
         // Through the engine: plays, seeks, and goes on to the next file.
         guard let f = track(lib, "02 Song.flac"), let m = track(lib, "03.mp3") else { return p.list + ["fixtures missing"] }

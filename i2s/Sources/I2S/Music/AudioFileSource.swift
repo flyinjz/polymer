@@ -1,9 +1,11 @@
 // Library files as GaplessPlaybackEngine sources. `MusicPlayback.source(for:)`
 // does no I/O: the file opens on the engine's pump task at the first read and
 // is decoded there one block (about 16k frames) at a time, so the main actor
-// never decodes. WAV and AIFF stream from disk; FLAC, MP3 and ALAC keep the
-// compressed file in memory, find every frame or packet once, and decode only
-// the block asked for, so a seek decodes one block. A source lets go of its
+// never decodes. Every format streams from disk: FLAC, MP3 and ALAC find every
+// frame or packet once (FLAC and MP3 by reading the file through a 1 MB window),
+// keep only that index, and read and decode the block asked for, so a playing
+// song holds about a block of samples, whatever the file's size, and a seek
+// decodes one block. A source lets go of its
 // file after serving the last block (the engine's queue keeps old sources).
 // A block that fails to decode plays as silence; a file that can't be opened
 // ends the track at once. Polymer's decoders do the decoding; this file only
@@ -86,14 +88,14 @@ enum AudioFileDecoders {
         let r = try files.openForReading(path)
         let head = try r.read(at: 0, count: min(r.size, 64))
         let format = AudioMetadataParser.detectFormat(head)
-        if format == .wav || format == .aiff { return try PCMBlockDecoder(r) }
-        let bytes = try r.read(at: 0, count: r.size)
-        r.close()
         switch format {
-        case .flac: return try FLACBlockDecoder(bytes)
-        case .mp3: return try MP3BlockDecoder(bytes)
-        case .mp4, .alac: return try ALACBlockDecoder(bytes)
-        default: throw MusicDecodeError(description: "\(path): not a WAV, AIFF, FLAC, ALAC or MP3 file")
+        case .wav, .aiff: return try PCMBlockDecoder(r)
+        case .flac: return try FLACBlockDecoder(r)
+        case .mp3: return try MP3BlockDecoder(r)
+        case .mp4, .alac: return try ALACBlockDecoder(r)
+        default:
+            r.close()
+            throw MusicDecodeError(description: "\(path): not a WAV, AIFF, FLAC, ALAC or MP3 file")
         }
     }
 
@@ -182,10 +184,39 @@ final class PCMBlockDecoder: BlockDecoder {
     }
 }
 
+/// A file read through a moving window, so frame headers can be found without holding the file.
+final class FileWindow {
+    let reader: any FileReader
+    let size: Int
+    private(set) var base = 0
+    private(set) var bytes: [UInt8] = []
+    /// Bytes read at once while scanning; `music-decode` makes it small to cross many window edges.
+    nonisolated(unsafe) static var span = 1 << 20
+
+    init(_ r: any FileReader) { reader = r; size = r.size }
+
+    /// Makes the window hold `need` bytes from `pos` (fewer at the end of the file); `bytes[pos - base]` is then `pos`.
+    @discardableResult
+    func hold(_ pos: Int, _ need: Int) -> Bool {
+        let n = min(need, size - pos)
+        guard n > 0 else { return false }
+        if pos >= base && pos + n <= base + bytes.count { return true }
+        base = pos
+        bytes = (try? reader.read(at: pos, count: max(Self.span, n))) ?? []
+        return bytes.count >= n
+    }
+
+    /// Bytes `range` of the file, read now (empty when it cannot be read).
+    func read(_ range: Range<Int>) -> [UInt8] { (try? reader.read(at: range.lowerBound, count: range.count)) ?? [] }
+
+    /// Lets the window go once the scan is over.
+    func drop() { bytes = []; base = 0 }
+}
+
 /// FLAC: finds every frame by its sync code, header CRC-8 and running frame or
 /// sample number, then decodes runs of whole frames behind the file's STREAMINFO.
 final class FLACBlockDecoder: BlockDecoder {
-    private let bytes: [UInt8]
+    private let file: FileWindow
     private let header: [UInt8]
     /// Byte offset and first frame of each FLAC frame; one extra entry for the end.
     private var offsets: [Int] = []
@@ -193,24 +224,32 @@ final class FLACBlockDecoder: BlockDecoder {
     let channels: Int
     let totalFrames: Int
 
-    init(_ b: [UInt8]) throws {
-        bytes = b
-        guard b.count > 42, b[0] == 0x66, b[1] == 0x4C, b[2] == 0x61, b[3] == 0x43 else { throw MusicDecodeError(description: "not FLAC") }
+    init(_ r: any FileReader) throws {
+        let file = FileWindow(r), size = file.size
+        self.file = file
+        let magic = file.read(0..<4)
+        guard size > 42, magic == [0x66, 0x4C, 0x61, 0x43] else { throw MusicDecodeError(description: "not FLAC") }
+        // Metadata blocks, header by header: a large picture is stepped over, never read.
         var pos = 4, info: [UInt8]?
-        while pos + 4 <= b.count {
-            let last = b[pos] & 0x80 != 0, type = b[pos] & 0x7F, len = ByteIO.u24be(b, pos + 1)
-            if type == 0, len == 34, pos + 38 <= b.count { info = Array(b[pos + 4..<pos + 38]) }
+        while pos + 4 <= size {
+            let h = file.read(pos..<pos + 4)
+            guard h.count == 4 else { break }
+            let last = h[0] & 0x80 != 0, type = h[0] & 0x7F, len = ByteIO.u24be(h, 1)
+            if type == 0, len == 34, pos + 38 <= size { info = file.read(pos + 4..<pos + 38) }
             pos += 4 + len
             if last { break }
         }
-        guard var si = info, pos < b.count else { throw MusicDecodeError(description: "no STREAMINFO") }
+        guard var si = info, si.count == 34, pos < size else { throw MusicDecodeError(description: "no STREAMINFO") }
         channels = Int((si[12] >> 1) & 7) + 1
         let minFrame = ByteIO.u24be(si, 4)
         si[13] &= 0xF0; si[14] = 0; si[15] = 0; si[16] = 0; si[17] = 0     // total samples unknown: decode whatever is given
         header = [0x66, 0x4C, 0x61, 0x43, 0x80, 0, 0, 34] + si
         var sample = 0, number = 0
-        while pos + 6 <= b.count {
-            if b[pos] == 0xFF, let f = Self.frameHeader(b, at: pos), f.number == (f.variable ? sample : number) {
+        while pos + 6 <= size {
+            // A frame header is at most 16 bytes; the window holds them (or the rest of the file).
+            guard file.hold(pos, 32) else { break }
+            let w = file.bytes, o = pos - file.base
+            if w[o] == 0xFF, let f = Self.frameHeader(w, at: o), f.number == (f.variable ? sample : number) {
                 offsets.append(pos); firsts.append(sample)
                 sample += f.blockSize; number += 1
                 pos += max(f.length + 2, minFrame)
@@ -218,8 +257,9 @@ final class FLACBlockDecoder: BlockDecoder {
                 pos += 1
             }
         }
+        file.drop()
         guard !offsets.isEmpty else { throw MusicDecodeError(description: "no FLAC frames") }
-        offsets.append(b.count); firsts.append(sample)
+        offsets.append(size); firsts.append(sample)
         totalFrames = sample
     }
 
@@ -272,7 +312,7 @@ final class FLACBlockDecoder: BlockDecoder {
         var j = i + 1
         while j < firsts.count - 1, firsts[j] - firsts[i] < AudioFileDecoders.blockFrames { j += 1 }
         let want = (firsts[j] - firsts[i]) * channels
-        let decoded = try? FLACDecoder.decode(header + bytes[offsets[i]..<offsets[j]])
+        let decoded = try? FLACDecoder.decode(header + file.read(offsets[i]..<offsets[j]))
         guard let s = decoded?.samples, s.count == want else { return (firsts[i], [Double](repeating: 0, count: want)) }
         return (firsts[i], s)
     }
@@ -281,37 +321,59 @@ final class FLACBlockDecoder: BlockDecoder {
 /// MP3: walks the frame headers as Polymer's decoder does, then decodes runs of
 /// frames with ten frames of lead-in (bit reservoir and filter state) dropped.
 final class MP3BlockDecoder: BlockDecoder {
-    private let bytes: [UInt8]
+    private let file: FileWindow
     private var offsets: [Int] = []
     private var firsts: [Int] = []
     let channels: Int
     let totalFrames: Int
     static let leadIn = 10
 
-    init(_ b: [UInt8]) throws {
-        bytes = b
-        let (start, end) = MP3Decoder.locateAudioBounds(in: b)
+    init(_ r: any FileReader) throws {
+        let file = FileWindow(r)
+        self.file = file
+        let (start, end) = Self.audioBounds(file)
+        // A frame is under 3 kB, so the window always holds one and the next one's header.
         var pos = start
         var firstHeader: MP3FrameHeader?
         while pos + 4 <= end {
-            if let h = MP3FrameHeader.parse(from: b, at: pos), pos + h.frameSizeBytes <= end {
+            guard file.hold(pos, 4096) else { break }
+            let w = file.bytes, o = pos - file.base
+            if let h = MP3FrameHeader.parse(from: w, at: o), pos + h.frameSizeBytes <= end {
                 let next = pos + h.frameSizeBytes
-                if next == end || end - next < 4 || MP3FrameHeader.parse(from: b, at: next) != nil { firstHeader = h; break }
+                if next == end || end - next < 4 || MP3FrameHeader.parse(from: w, at: o + h.frameSizeBytes) != nil { firstHeader = h; break }
             }
             pos += 1
         }
-        guard let firstHeader else { throw MusicDecodeError(description: "no MP3 frames") }
+        guard let firstHeader else { file.drop(); throw MusicDecodeError(description: "no MP3 frames") }
         channels = firstHeader.channelCount
         var sample = 0
         while pos + 4 <= end {
-            guard let h = MP3FrameHeader.parse(from: b, at: pos) else { pos += 1; continue }
+            guard file.hold(pos, 4096) else { break }
+            guard let h = MP3FrameHeader.parse(from: file.bytes, at: pos - file.base) else { pos += 1; continue }
             guard pos + h.frameSizeBytes <= end else { break }
             offsets.append(pos); firsts.append(sample)
             sample += h.samplesPerFrame
             pos += h.frameSizeBytes
         }
+        file.drop()
         offsets.append(pos); firsts.append(sample)
         totalFrames = sample
+    }
+
+    /// Where the frames are: past any ID3v2 tags, before an ID3v1 tag (as `MP3Decoder.locateAudioBounds`).
+    static func audioBounds(_ file: FileWindow) -> (start: Int, end: Int) {
+        var pos = 0, end = file.size
+        while pos + 10 <= end {
+            let h = file.read(pos..<pos + 10)
+            guard h.count == 10, h[0] == 0x49, h[1] == 0x44, h[2] == 0x33,
+                  h[6] & 0x80 == 0, h[7] & 0x80 == 0, h[8] & 0x80 == 0, h[9] & 0x80 == 0 else { break }
+            let size = Int(h[6]) << 21 | Int(h[7]) << 14 | Int(h[8]) << 7 | Int(h[9])
+            let next = pos + 10 + size + (h[5] & 0x10 != 0 ? 10 : 0)
+            guard next <= end else { pos = end; break }
+            pos = next
+        }
+        if end - pos >= 128, file.read(end - 128..<end - 125) == [0x54, 0x41, 0x47] { end -= 128 }
+        return (pos, end)
     }
 
     func block(containing frame: Int) -> (start: Int, samples: [Double]) {
@@ -321,7 +383,7 @@ final class MP3BlockDecoder: BlockDecoder {
         var j = i + 1
         while j < firsts.count - 1, firsts[j] - firsts[i] < AudioFileDecoders.blockFrames { j += 1 }
         let drop = (firsts[i] - firsts[from]) * channels, want = (firsts[j] - firsts[i]) * channels
-        let decoded = try? MP3Decoder.decode(Array(bytes[offsets[from]..<offsets[j]]))
+        let decoded = try? MP3Decoder.decode(file.read(offsets[from]..<offsets[j]))
         guard let s = decoded?.samples, s.count == drop + want else { return (firsts[i], [Double](repeating: 0, count: want)) }
         return (firsts[i], Array(s[drop...]))
     }
@@ -330,7 +392,7 @@ final class MP3BlockDecoder: BlockDecoder {
 /// ALAC in MP4: reads the sample tables (`stsz`, `stco`/`co64`, `stsc`, `stts`)
 /// and decodes a few packets at a time with `ALACDecoder.decodePacket`.
 final class ALACBlockDecoder: BlockDecoder {
-    private let bytes: [UInt8]
+    private let file: FileWindow
     private let config: ALACConfig
     private var offsets: [Int] = []
     private var sizes: [Int] = []
@@ -338,8 +400,15 @@ final class ALACBlockDecoder: BlockDecoder {
     let channels: Int
     let totalFrames: Int
 
-    init(_ b: [UInt8]) throws {
-        bytes = b
+    init(_ r: any FileReader) throws {
+        let file = FileWindow(r), fileSize = file.size
+        self.file = file
+        // Only the movie box is read (the sample tables); the sound stays on disk.
+        guard let top = try? ByteIO.boxes(r, in: 0..<fileSize), let box = top.first(where: { $0.type == "moov" }) else {
+            throw MusicDecodeError(description: "no moov box")
+        }
+        let b = file.read(box.start..<box.end)
+        guard b.count == box.end - box.start else { throw MusicDecodeError(description: "moov box cut off") }
         func child(_ box: ByteIO.Box, _ type: String) -> ByteIO.Box? {
             ByteIO.boxes(b, in: box.payload..<box.end).first { $0.type == type }
         }
@@ -364,7 +433,7 @@ final class ALACBlockDecoder: BlockDecoder {
               let stco = child(stbl, "stco") ?? child(stbl, "co64") else { throw MusicDecodeError(description: "no sample tables") }
         func u32(_ i: Int) -> Int { i + 4 <= b.count ? ByteIO.u32be(b, i) : 0 }
         let uniform = u32(stsz.payload + 4), count = u32(stsz.payload + 8)
-        guard count < b.count else { throw MusicDecodeError(description: "bad stsz") }
+        guard count < fileSize else { throw MusicDecodeError(description: "bad stsz") }
         let packetSizes = (0..<count).map { uniform != 0 ? uniform : u32(stsz.payload + 12 + 4 * $0) }
         let wide = stco.type == "co64", chunkCount = min(u32(stco.payload + 4), b.count)
         let chunkOffsets = (0..<chunkCount).map { wide ? ByteIO.u64be(b, stco.payload + 8 + 8 * $0) : u32(stco.payload + 8 + 4 * $0) }
@@ -375,7 +444,7 @@ final class ALACBlockDecoder: BlockDecoder {
             while run + 1 < runs.count, runs[run + 1].first <= c + 1 { run += 1 }
             var o = start
             for _ in 0..<(runs.isEmpty ? 0 : runs[run].perChunk) where k < count {
-                if o >= 0, o + packetSizes[k] <= b.count { offsets.append(o); sizes.append(packetSizes[k]) }
+                if o >= 0, o + packetSizes[k] <= fileSize { offsets.append(o); sizes.append(packetSizes[k]) }
                 o += packetSizes[k]; k += 1
             }
         }
@@ -407,7 +476,7 @@ final class ALACBlockDecoder: BlockDecoder {
         out.reserveCapacity((firsts[j] - firsts[i]) * channels)
         for p in i..<j {
             let want = (firsts[p + 1] - firsts[p]) * channels
-            if let ints = try? ALACDecoder.decodePacket(Array(bytes[offsets[p]..<offsets[p] + sizes[p]]), config: config) {
+            if let ints = try? ALACDecoder.decodePacket(file.read(offsets[p]..<offsets[p] + sizes[p]), config: config) {
                 for k in 0..<want { out.append(k < ints.count ? Double(ints[k]) * scale : 0) }
             } else {
                 out += repeatElement(0, count: want)

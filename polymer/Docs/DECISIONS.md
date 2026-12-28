@@ -894,3 +894,13 @@ are written without their compilers and are marked UNVERIFIED in their files.
 
 Left for later: hardware volume from i2s's slider (IAudioEndpointVolume, kAudioDevicePropertyVolumeScalar); giving the
 device back to other apps while paused; DSD (DoP or native).
+
+## 2026-12-28: FLAC, MP3 and ALAC stream from disk
+
+`AudioFileStream` used to read a whole FLAC, MP3 or ALAC file into memory before its first block, and keep it while the
+song played (100 MB and more for a hi-res track). Now each decoder keeps its file open and holds only its index: FLAC and
+MP3 find their frames by reading the file through a 1 MB window (`FileWindow`) that is let go after the scan, ALAC reads
+only its movie box. Each block then reads just its own bytes. A playing song holds one decoded block (16k frames, 256 kB
+for stereo) and the index, whatever the file's size. Decoding is unchanged, so the samples are the same, and gapless and
+seeking work as before (`music-decode` compares every block with a whole-file decode, also with a 4 kB window so frame
+headers fall across its edges). A FLAC picture block is stepped over without being read.
