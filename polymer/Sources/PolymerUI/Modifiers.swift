@@ -596,6 +596,39 @@ final class ZIndexNode: Node {
     override func hitTest(_ p: Point) -> Node? { children[0].hitTest(p) }
 }
 
+extension View {
+    /// Keeps the view at its ideal size in the given directions, whatever room it is offered:
+    /// `.fixedSize(horizontal: false, vertical: true)` lets a text wrap but never cuts its lines.
+    public func fixedSize(horizontal: Bool = true, vertical: Bool = true) -> some View {
+        FixedSizeView(content: self, horizontal: horizontal, vertical: vertical)
+    }
+}
+
+struct FixedSizeView<Content: View>: View, PrimitiveView {
+    let content: Content
+    let horizontal: Bool, vertical: Bool
+    func resolve(_ existing: Node?, _ c: ResolveContext) -> Node {
+        let n = (existing as? FixedSizeNode) ?? FixedSizeNode()
+        n.horizontal = horizontal; n.vertical = vertical
+        n.setChild(0, content, c)
+        return n
+    }
+}
+
+final class FixedSizeNode: Node {
+    var horizontal = true, vertical = true
+    override var layoutPriority: Double { children[0].layoutPriority }
+    override var zIndex: Double { children[0].zIndex }
+    override var isElement: Bool { false }
+    override func sizeThatFits(_ p: ProposedViewSize) -> Size {
+        children[0].measure(ProposedViewSize(width: horizontal ? nil : p.width, height: vertical ? nil : p.height))
+    }
+    override func placeChildren(in r: Rect) {
+        let s = sizeThatFits(ProposedViewSize(r.size))
+        children[0].place(Rect(origin: Alignment.center.origin(of: s, in: r), size: s))
+    }
+}
+
 struct LayoutPriorityView<Content: View>: View, PrimitiveView {
     let content: Content
     let value: Double

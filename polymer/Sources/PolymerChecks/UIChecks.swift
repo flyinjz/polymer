@@ -874,6 +874,36 @@ struct ChangeScreen: View {
         c.expect(tree.click(text: "Save"), "and it runs")
         c.expectEqual(model.saves, 2, "two saves")
     },
+    Check("ui.spacer-yields") { c in
+        // A text beside a spacer keeps its full width while it fits; the spacer takes the rest.
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        @MainActor func textWidth(_ width: Double?) -> Double? {
+            let tree = ViewTree(HStack(spacing: 4) { Spacer(minLength: 0); Text("Quality") }.font(font).frame(width: width))
+            guard let line = tree.elementTree.split(separator: "\n").first(where: { $0.contains("Text (") }),
+                  let size = line.split(separator: " ").first(where: { $0.contains("x") && $0.hasSuffix(")") }) else { return nil }
+            return Double(size.split(separator: "x")[0])
+        }
+        guard let full = textWidth(400) else { c.fail("no text in the tree"); return }
+        c.expectEqual(textWidth(full + 6), full, "a text that just fits beside a spacer is not cut")
+        c.expect((textWidth(full - 10) ?? full) < full, "one that does not fit still is")
+    },
+    Check("ui.fixed-size") { c in
+        // A wrapping text beside something that fills the height keeps all its lines.
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        let words = "Soulseek has no encryption, so use a password that you use nowhere else at all."
+        @MainActor func height(fixed: Bool) -> Double? {
+            let tree = ViewTree(VStack(spacing: 0) {
+                if fixed { Text(words).fixedSize(horizontal: false, vertical: true) } else { Text(words) }
+                Rectangle().frame(maxHeight: .infinity)
+            }.font(font).frame(width: 120, height: 60))
+            guard let line = tree.elementTree.split(separator: "\n").first(where: { $0.contains("Text (") }),
+                  let size = line.split(separator: " ").first(where: { $0.contains("x") && $0.hasSuffix(")") }) else { return nil }
+            return Double(size.split(separator: "x")[1].dropLast())
+        }
+        guard let cut = height(fixed: false), let whole = height(fixed: true) else { c.fail("no text in the tree"); return }
+        c.expect(cut <= 60, "without it the text is cut to the room it has (\(cut))")
+        c.expect(whole > 60, "with it every line stays (\(whole))")
+    },
     Check("ui.hit-testing-off") { c in
         // A drawing laid over other views with `.allowsHitTesting(false)` is not in their way.
         let model = DisabledModel()

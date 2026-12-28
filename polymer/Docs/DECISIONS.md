@@ -563,3 +563,14 @@ Resizing: the clear is skipped when the first item covers the canvas opaquely, w
 drawn in bands of 64 rows, and the backdrop image blends without a branch on its alpha. About 9 % (24.0
 to 21.8 ms); every screen is pixel-identical. What is left is full-window pixel work on one core, so the
 next real step is drawing rows on several cores, which needs a thread interface in the platform layer.
+
+Found by comparing screens with `meimei`:
+
+- A stack offers its `Spacer`s room last, as SwiftUI does; until then they only keep their minimum. An
+  equal share cut texts that fitted ("Fo…", "Qu…" over the search results) and wrapped descriptions at half
+  the width. Check `ui.spacer-yields`.
+- `fixedSize(horizontal:vertical:)` exists now. The port had dropped it, so the security notes on the first
+  downloads setup page were cut in mid-sentence, at the real window size too. Check `ui.fixed-size`.
+- The Transfers column header no longer stretches (a `Color.clear` with a width but no height).
+
+Fonts, sentence case, accent, corners and the Settings cards differ from the references on purpose.

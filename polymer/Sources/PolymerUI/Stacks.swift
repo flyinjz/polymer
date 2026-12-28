@@ -187,9 +187,16 @@ final class StackNode: FlatNode {
 
         let hasPriorities = items.contains { $0.layoutPriority != 0 }
         if !hasPriorities {
-            let order = (0..<n).sorted(by: lessFlexible)
+            // Spacers come last and only keep their minimum until then: a text beside one is
+            // offered the room it needs, not an equal share with empty space.
+            var spacers = 0, reserved = 0.0
+            for i in 0..<n where items[i] is SpacerNode { spacers += 1; reserved += range[i].lo }
+            let order = (0..<n).sorted {
+                let a = items[$0] is SpacerNode, b = items[$1] is SpacerNode
+                return a == b ? lessFlexible($0, $1) : b
+            }
             for (k, i) in order.enumerated() {
-                let share = remaining / Double(n - k)
+                let share = k < n - spacers ? max(0, remaining - reserved) / Double(n - spacers - k) : remaining / Double(n - k)
                 let s = items[i].measure(proposal(main: share, cross: crossP))
                 sizes[i] = s
                 remaining = max(0, remaining - main(s))

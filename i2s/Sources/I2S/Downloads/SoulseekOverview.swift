@@ -23,6 +23,7 @@ struct SoulseekOverview: View {
                     OverviewPoint(text: "Anonymous or encrypted")
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             LibraryGroupBox(title: "relationship to i2s") {
                 DocText("Soulseek is an optional source, separate from the player. Completed downloads are ordinary files in the download folder on this Mac; add that folder to the library to play them. Nothing in your library is sent to Soulseek unless its folder is shared.")
             }
@@ -54,6 +55,7 @@ private struct DocText: View {
     @Environment(\.skin) private var skin
     var body: some View {
         Text(text).styledFont(TypeScale.body).foregroundStyle(skin.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
             .polymerContextMenu { [.action("Copy Text") { Platform.clipboard.setString(text) }] }
     }
 }

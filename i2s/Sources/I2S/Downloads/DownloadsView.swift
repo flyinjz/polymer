@@ -383,7 +383,7 @@ private struct TransferColumnsHeader: View {
             Text("Size").frame(width: TransferColumns.size, alignment: .trailing)
             Text("Speed").frame(width: TransferColumns.speed, alignment: .trailing)
             Text("Status").frame(width: TransferColumns.status, alignment: .trailing)
-            Color.clear.frame(width: TransferColumns.actions)
+            Color.clear.frame(width: TransferColumns.actions, height: 1)
         }
         .styledFont(TypeScale.caption)
         .foregroundStyle(skin.textTertiary)

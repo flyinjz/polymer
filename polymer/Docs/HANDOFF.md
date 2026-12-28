@@ -10,9 +10,11 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   phase 2 (networking, Soulseek, online metadata, the crypto seal) has not started.
 - Windows: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- macOS (2026-12-28, Swift 6.2.3, arm64): both packages compile without changes, 150 polymer checks
+- macOS (2026-12-28, Swift 6.2.3, arm64): both packages compile without changes, 153 polymer checks
   and 73 i2s self-tests pass, all 119 screens draw, `i2s/dist/i2s.app` builds. `app.purity --path
   ../i2s` fails on its one known line.
+- The Mac session also changed shared code, not built on Windows yet: input under inert drawings, stack
+  spacers, `fixedSize`, the rasteriser and the canvas loops (`DECISIONS.md`, "Mac pass").
 - Never compiled: the Linux backend (`PolymerPlatformLinux/Linux.swift`).
 - 2026-12-27: large performance pass and file consolidation; see `DECISIONS.md`.
 - 2026-12-28: five new looks, a tabbed Customize panel, softer Settings; see `DECISIONS.md`. The
@@ -50,16 +52,19 @@ Resizing (about 50 ms) is the slowest frame left. The perf limits are never loos
 
 The same test on the owner's Mac (12 cores), 2026-12-28, best of three; not comparable with Windows.
 
-| Frame | Mac |
-|---|---|
-| First frame | 64.4 |
-| Scroll | 4.1 |
-| Click a row | 1.5 |
-| Filter typing | 3.8 |
-| Filter clear | 9.7 |
-| Open albums page | 15.7 |
-| Open all music | 11.8 |
-| Resize by 1 px | 22.0 |
+| Frame | Before | After |
+|---|---|---|
+| First frame | 64.4 | 63.5 |
+| Scroll | 4.1 | 4.0 |
+| Click a row | 1.5 | 1.5 |
+| Filter typing | 3.8 | 3.9 |
+| Filter clear | 9.7 | 10.2 |
+| Open albums page | 15.7 | 16.1 |
+| Open all music | 11.8 | 12.3 |
+| Resize by 1 px | 22.0 | 20.5 |
+
+`I2S_PERF_LOOK=<1-5>` measures another look. Scroll / resize there: Tonal 6.0 / 14.4, Plain Text
+3.7 / 10.0, Pebble 4.3 / 22.8, Noir 5.1 / 13.1, Bordeaux 6.8 / 15.2.
 
 ## Needs a person (cannot be proven headless)
 
@@ -113,10 +118,11 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 1. The owner's Mac list under "Needs a person".
 2. The Windows gaps: `FileWatcher` and `Workspace` first (the library should update by itself), then
    the media overlay (SMTC) and work that pauses during a live resize.
-3. Resize speed, the slowest frame left, and the cost of the rounded looks (Tonal, Pebble), which has
-   not been measured.
+3. Resize speed: what is left is full-window pixel work on one core; drawing rows on several needs a
+   thread interface in the platform layer. Rounded looks are measured and fixed (`DECISIONS.md`).
 4. A light look, after a pass over the views that assume light text on dark.
-5. The screen-by-screen comparison with `meimei`, then the other look items above.
+5. The comparison with `meimei`: 20 of the 49 screens with a reference were looked at side by side. Left:
+   the other 29, and the places where `meimei` uses `fixedSize` and the port does not yet.
 6. Decide the `app.purity` question above.
 7. Phase 2 when the owner asks (`I2S_PORT.md` §6).
 
