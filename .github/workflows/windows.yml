@@ -53,6 +53,16 @@ jobs:
         shell: bash
         working-directory: polymer
         run: bash Tools/check.sh debug
+      - name: Live window probe
+        # A hidden Win32 window driven through input, a DPI change and a present compared pixel by pixel.
+        # Allowed to fail until it has passed on GitHub's machines once (it needs a desktop session).
+        continue-on-error: true
+        shell: bash
+        working-directory: polymer
+        run: |
+          bin=".build/out/Products/Debug-windows-x86_64/polymer.exe"
+          [ -x "$bin" ] || bin="$(swift build --show-bin-path)/polymer"
+          "$bin" probe
       - name: Build i2s
         shell: pwsh
         working-directory: i2s
