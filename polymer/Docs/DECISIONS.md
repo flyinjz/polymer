@@ -1056,6 +1056,9 @@ From using i2s as a listener would, with a self-test for each (`use-*`):
 - Windows scrolled the wrong way, by reading: `WM_MOUSEWHEEL` is positive for a turn away from the user (up) and
   `WM_MOUSEHWHEEL` for a tilt right, but they became dy +40 (toward the bottom) and dx −40 (toward the left). The Mac's
   `-scrollingDeltaY` sets the meaning (dy negative toward the top). Both are turned round; not yet tried on a Windows PC.
+- Show in Explorer did nothing on Windows (no `Workspace` there). `WindowsWorkspace` starts `explorer.exe /select,"…"` to
+  reveal and `explorer.exe "…"` to open, without waiting, through `CreateProcessW` as `WindowsProcess` does, so no new
+  library is linked. Never compiled.
 - A song whose file has gone ends at once and play goes on (`use-missing`; it already did, now checked).
 - Playlists move between players: M3U and M3U8 files (`PlaylistFile`) come in by a drop on the window or Import Playlist…
   (Library menu, search) and become a playlist of the file's name, which opens; entries the library lacks bring their folder in

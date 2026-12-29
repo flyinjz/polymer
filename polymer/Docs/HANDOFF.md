@@ -85,7 +85,7 @@ Editorial 2.9 / 10.1, Terminal 5.7 / 13.6, Atelier 4.8 / 13.1.
 
 - The pointer keeps its arrow: `Win32Window` stores the shape a view asks for but never sets it.
 - No `FileWatcher`: the library does not update by itself; restart or choose the folder again.
-- No `Workspace`: reveal and open in Explorer do nothing.
+- `WindowsWorkspace` (Show in Explorer, open with the default app) is written but never compiled (2026-12-29).
 - Now playing appears only in the tray tooltip, not in the Windows media overlay (SMTC).
 - Main-actor tasks pause during a live resize and while the tray menu is open; playback goes on.
 - Windows present through GDI; the D3D12 swap chain exists but was never shown to work live.

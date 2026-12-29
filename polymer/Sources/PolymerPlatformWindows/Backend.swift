@@ -11,7 +11,7 @@ public enum WindowsBackend {
         // UNVERIFIED: written without a Windows compiler (see WindowsServices.swift).
         Platform.installServices(
             paths: WindowsAppPaths.current(), fileDialogs: WindowsFileDialogs(), mediaControls: WindowsMediaControls(),
-            systemMenu: WindowsSystemMenu(), notifications: WindowsNotifications(), power: WindowsPowerAssertion(),
+            systemMenu: WindowsSystemMenu(), notifications: WindowsNotifications(), power: WindowsPowerAssertion(), workspace: WindowsWorkspace(),
             clock: WindowsClock.make(), operatingSystem: .windows,
             resourcesPath: WindowsAppLocation.resourcesPath(files: Platform.files),
             parallel: WindowsParallelWork())
