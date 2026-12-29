@@ -95,6 +95,16 @@ enum PhoneGestures {
             if player.current?.id == before { p.append("swiping the cover right did not go back a song") }
             if tree.point(ofID: "phone-np-play") == nil { p.append("swiping the cover sideways put Now Playing away") }
         } else { p.append("no cover on Now Playing") }
+        // On the lyrics a finger scrolls them and leaves Now Playing up.
+        _ = tree.click(id: "phone-np-lyrics"); settle()
+        if let pane = tree.point(ofID: "phone-np-lyrics-pane") {
+            let touch = TouchTracker()
+            touch.handle(.began, at: pane, time: 0, tree: tree)
+            for k in 1...10 { touch.handle(.moved, at: Point(x: pane.x, y: pane.y - Double(k) * 18), time: Double(k) / 60, tree: tree) }
+            touch.handle(.ended, at: Point(x: pane.x, y: pane.y - 180), time: 11.0 / 60, tree: tree)
+            settle()
+            if tree.point(ofID: "phone-np-play") == nil { p.append("a finger on the lyrics put Now Playing away") }
+        } else { p.append("no lyrics pane") }
         return p
     }
 }

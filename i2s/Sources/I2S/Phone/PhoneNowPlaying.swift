@@ -137,6 +137,8 @@ struct PhoneNowPlaying: View {
                     ink!.ink.opacity(0.35).frame(width: 38, height: 5).clipShape(RoundedRectangle(cornerRadius: 2.5))
                 }
                 .padding(EdgeInsets(top: safe.top - 4, leading: 14, bottom: 6, trailing: 14))
+                .contentShape(Rectangle())
+                .gesture(pullGesture)
                 Group {
                     switch mode {
                     case .art:
@@ -144,6 +146,7 @@ struct PhoneNowPlaying: View {
                             .offset(x: shift)
                             .opacity(max(0.35, 1 - abs(shift) / 300))
                             .onTapGesture { if let k = track?.albumKey { show(.album(k)) } }
+                            .gesture(pullGesture)
                             .accessibilityIdentifier("phone-np-cover")
                             .frame(width: size.width, height: side)
                     case .lyrics:
@@ -154,23 +157,6 @@ struct PhoneNowPlaying: View {
                 }
                 .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
             }
-            .gesture(DragGesture(minimumDistance: 8)
-                .onChanged { v in
-                    let across = sideways ?? (abs(v.translation.width) > abs(v.translation.height))
-                    sideways = across
-                    if across { if mode == .art { shift = v.translation.width } } else { pulled(v.translation.height) }
-                }
-                .onEnded { v in
-                    let across = sideways ?? false
-                    sideways = nil
-                    if across {
-                        let dx = v.translation.width
-                        if mode == .art && abs(dx) > 80 { if dx < 0 { player.next() } else { player.previous() } }
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { shift = 0 }
-                    } else {
-                        released(v.translation.height, (v.predictedEndLocation.y - v.location.y) * 15)
-                    }
-                })
             Spacer(minLength: 22)
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -219,6 +205,28 @@ struct PhoneNowPlaying: View {
         .padding(EdgeInsets(top: 0, leading: 0, bottom: safe.bottom, trailing: 0))
         .frame(width: size.width, height: size.height)
         .background(ZStack { ink!.ground; backdrop; ink!.ground.opacity(0.18) }.contentShape(Rectangle()).onTapGesture {})
+    }
+
+    /// Down on the grabber or the cover puts Now Playing away; sideways on the cover skips. The
+    /// lyrics and the queue keep their own scrolling, so the gesture is not on them.
+    private var pullGesture: DragGesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { v in
+                let across = sideways ?? (abs(v.translation.width) > abs(v.translation.height))
+                sideways = across
+                if across { if mode == .art { shift = v.translation.width } } else { pulled(v.translation.height) }
+            }
+            .onEnded { v in
+                let across = sideways ?? false
+                sideways = nil
+                if across {
+                    let dx = v.translation.width
+                    if mode == .art && abs(dx) > 80 { if dx < 0 { player.next() } else { player.previous() } }
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { shift = 0 }
+                } else {
+                    released(v.translation.height, (v.predictedEndLocation.y - v.location.y) * 15)
+                }
+            }
     }
 
     private func toggle(_ glyph: String, _ id: String, on: Bool, _ action: @escaping () -> Void) -> some View {
@@ -347,7 +355,7 @@ private struct PhoneLyrics: View {
             // The sung line a third of the way down, gliding there with a spring.
             .onChange(of: current, initial: true) { _, line in
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) {
-                    if let line { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.3)) } else { proxy.scrollTo(0, anchor: .top) }
+                    if let line { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.3)) } else if !store.lines.isEmpty { proxy.scrollTo(0, anchor: .top) }
                 }
             }
         }
