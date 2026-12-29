@@ -159,7 +159,13 @@ struct LibraryPanel: View {
             let labels = showsWords && field + words <= geo.size.width
             HStack(spacing: 10) {
                 if field > 0 {
-                    FilterField(browser: browser, type: type).frame(width: labels ? field : min(field, max(90, geo.size.width - icons)))
+                    FilterField(browser: browser, type: type) {
+                        // Return plays the first song the filter leaves, as a click on it would.
+                        guard let first = browser.rows.first else { return }
+                        browser.selection = [first.id]
+                        player.open(first, in: browser.rows, as: data.songClick)
+                    }
+                    .frame(width: labels ? field : min(field, max(90, geo.size.width - icons)))
                 }
                 if smart, case .playlist(let id) = browser.section {
                     toolButton(PanelGlyph.rules, labels ? "Rules" : nil, type, data) { browser.editPlaylist(id) }
@@ -225,10 +231,11 @@ struct LibraryPanel: View {
 }
 
 /// The library's live filter (meimei FilterField): every word must match; a clear button while
-/// it holds text; Escape clears it.
+/// it holds text; Escape clears it; Return runs `onReturn` (plays the first song shown).
 private struct FilterField: View {
     let browser: Browser
     let type: PanelType
+    var onReturn: @MainActor () -> Void = {}
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
 
@@ -239,7 +246,7 @@ private struct FilterField: View {
                 .foregroundStyle(browser.filter.isEmpty ? theme.colors.textMuted : theme.colors.accent)
             ZStack(alignment: .leading) {
                 if browser.filter.isEmpty { Text("Filter").font(type.mono(12)).foregroundStyle(theme.colors.textSecondary) }
-                TextField("", text: Binding(get: { browser.filter }, set: { browser.filter = $0 }))
+                TextField("", text: Binding(get: { browser.filter }, set: { browser.filter = $0 }), onSubmit: { if !browser.filter.isEmpty { onReturn() } })
                     .font(type.mono(12)).foregroundStyle(theme.colors.textPrimary)
                     .accessibilityIdentifier("filter")
                     .focused($focused)

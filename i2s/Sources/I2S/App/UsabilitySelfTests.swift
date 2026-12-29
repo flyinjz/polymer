@@ -10,7 +10,7 @@ enum UsabilitySelfTests {
             AppSelfTest("use-like", description: "⌥⌘L and the search like and unlike the playing song") { like() },
             AppSelfTest("use-playlist-files", description: "M3U and M3U8 playlists read (relative, Windows, file:// paths) and written; a dropped one becomes a playlist") { playlistFiles() },
             AppSelfTest("use-space", description: "Space plays and pauses after a click on a song in the table") { space(fonts) },
-            AppSelfTest("use-find", description: "⌘F puts the keyboard in the filter; on the grids it opens the search") { find(fonts) },
+            AppSelfTest("use-find", description: "⌘F puts the keyboard in the filter, where Return plays the first song; on the grids it opens the search") { find(fonts) },
         ]
     }
 
@@ -130,7 +130,7 @@ enum UsabilitySelfTests {
     @MainActor static func find(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
         let (lib, _) = AppSelfTests.generated(seconds: 1)
-        let (tree, _, browser) = AppSelfTests.window(lib, fonts)
+        let (tree, player, browser) = AppSelfTests.window(lib, fonts)
         let ui = AppUI(), commands = CommandRegistry()
         LibraryCommands.register(in: commands, browser: browser, ui: ui)
         p.expect(commands.command(for: "library.find")?.shortcut == KeyShortcut("f", modifiers: .command), "⌘F is not Find")
@@ -139,6 +139,8 @@ enum UsabilitySelfTests {
         p.expect(tree.focusedElement?.hasPrefix("TextField") == true, "⌘F left focus on \(tree.focusedElement ?? "nothing")")
         for k in ["b", "r"] { tree.key(k) }
         p.expect(browser.filter == "br" && browser.rows.map(\.title) == ["Bravo"], "typing after ⌘F: \"\(browser.filter)\", \(browser.rows.map(\.title))")
+        tree.key("return")
+        p.expect(player.current?.title == "Bravo" && browser.selection == [lib.tracks[3].id], "Return in the filter played \(player.current?.title ?? "nothing")")
         tree.key("escape")
         p.expect(browser.filter.isEmpty, "Escape kept the filter \(browser.filter)")
         browser.open(.albums)
