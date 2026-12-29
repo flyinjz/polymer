@@ -143,13 +143,15 @@ final class Win32WindowState: WindowSession {
     private var pacerTried = false
     var lastTickCounter: Int64 = 0
     var perfFrequency: Double = 1.0
-    /// The last rendered frame as top-down BGRA, kept between frames: only damage is converted.
-    var bgraScratch: [UInt8] = []
+    /// A few rows of the frame as BGRA, on their way to GDI (`present`); about 1 MB at any width.
+    /// The window keeps no copy of the frame: the view tree's kept image is the only one, and a
+    /// repaint asks for it again (`renderFrame()` with nothing changed draws nothing).
+    var stripScratch: [UInt8] = []
+    static let stripScratchBytes = 1 << 20
     var closedDispatched: Bool = false
-    /// The size of the last rendered frame; nil when it must be rendered again in full (first
-    /// paint, resize). Its pixels live on in `bgraScratch` only: keeping the frame itself shared its
-    /// pixels with the view tree's kept image, so the next render copied the whole image (a fresh
-    /// allocation and a full-window memcpy every frame).
+    /// The size of the last frame on screen; nil when it must be presented in full (first paint,
+    /// resize). Keeping the frame itself would share its pixels with the view tree's kept image, so
+    /// the next render would copy the whole image (a fresh allocation and a full-window memcpy).
     var frameSize: (width: Int, height: Int)?
     var renderScheduled = false
 
@@ -203,58 +205,116 @@ final class Win32WindowState: WindowSession {
         _ = InvalidateRect(hwnd, nil, false)
     }
 
-    /// Renders once, then invalidates only the damaged pixels (nothing when nothing changed).
+    /// Renders once and puts the damaged pixels straight on screen (nothing when nothing changed).
     func renderNow() {
         renderScheduled = false
         guard let hwnd else { return }
-        let old = frameSize
-        let fb = renderFrame()
-        frameSize = (fb.width, fb.height)
+        let (fb, rects) = takeFrame()
+        guard !rects.isEmpty, let hdc = GetDC(hwnd) else { return }
+        present(fb, rects: rects, hdc: hdc)
+        _ = ReleaseDC(hwnd, hdc)
+    }
+
+    /// WM_PAINT: the damage of a render it brings, and the area Windows asks for, from the view
+    /// tree's kept image. Both go through a window DC: the paint DC is clipped to `area`.
+    func paint(area: RECT) {
+        renderScheduled = false
+        guard let hwnd else { return }
+        let taken = takeFrame()
+        let fb = taken.0
+        var rects = taken.1
         guard !fb.isEmpty else { return }
-        guard let old, old.width == fb.width, old.height == fb.height, let damage = fb.damage,
-              bgraScratch.count >= fb.width * fb.height * 4 else {
-            convert(fb, x0: 0, y0: 0, x1: fb.width, y1: fb.height)
-            _ = InvalidateRect(hwnd, nil, false)
-            return
-        }
         var client = RECT()
         _ = GetClientRect(hwnd, &client)
         let sx = Double(max(1, client.right - client.left)) / Double(fb.width)
         let sy = Double(max(1, client.bottom - client.top)) / Double(fb.height)
-        for r in damage {
-            let x0 = max(0, r.x), y0 = max(0, r.y)
-            let x1 = min(fb.width, r.x + r.width), y1 = min(fb.height, r.y + r.height)
-            guard x0 < x1, y0 < y1 else { continue }
-            convert(fb, x0: x0, y0: y0, x1: x1, y1: y1)
-            var rc = RECT(
-                left: LONG((Double(x0) * sx).rounded(.down)), top: LONG((Double(y0) * sy).rounded(.down)),
-                right: LONG((Double(x1) * sx).rounded(.up)), bottom: LONG((Double(y1) * sy).rounded(.up))
-            )
-            _ = InvalidateRect(hwnd, &rc, false)
+        let x0 = max(0, Int((Double(area.left) / sx).rounded(.down)))
+        let y0 = max(0, Int((Double(area.top) / sy).rounded(.down)))
+        let x1 = min(fb.width, Int((Double(area.right) / sx).rounded(.up)))
+        let y1 = min(fb.height, Int((Double(area.bottom) / sy).rounded(.up)))
+        if x0 < x1, y0 < y1 {
+            // A damage rect inside the asked area is presented with it.
+            rects = rects.filter { $0.x < x0 || $0.y < y0 || $0.x + $0.width > x1 || $0.y + $0.height > y1 }
+            rects.append(PixelRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
         }
+        guard !rects.isEmpty, let hdc = GetDC(hwnd) else { return }
+        present(fb, rects: rects, hdc: hdc)
+        _ = ReleaseDC(hwnd, hdc)
     }
 
-    /// Converts RGBA8 to the top-down BGRA8 GDI expects, for one pixel rect.
-    private func convert(_ fb: FrameBuffer, x0: Int, y0: Int, x1: Int, y1: Int) {
-        let byteCount = fb.width * fb.height * 4
-        if bgraScratch.count != byteCount {
-            bgraScratch = [UInt8](repeating: 0, count: byteCount)
+    /// The current frame and the rects of it that the screen lacks: its damage, or all of it after
+    /// a resize or a first paint. The caller drops the frame before the next render.
+    func takeFrame() -> (FrameBuffer, [PixelRect]) {
+        let old = frameSize
+        let fb = renderFrame()
+        frameSize = (fb.width, fb.height)
+        guard !fb.isEmpty else { return (fb, []) }
+        if let old, old.width == fb.width, old.height == fb.height, let damage = fb.damage {
+            return (fb, damage)
         }
-        // One 32-bit load and store per pixel, swapping the R and B bytes (little-endian
-        // RGBA reads as 0xAABBGGRR); the same bytes as four byte copies, and it vectorises.
+        return (fb, [PixelRect(x: 0, y: 0, width: fb.width, height: fb.height)])
+    }
+
+    /// Copies pixel rects of an RGBA8 frame to `hdc`, a band of rows at a time: each band is
+    /// converted to the top-down BGRA GDI expects in `stripScratch`, then StretchDIBits copies it
+    /// (stretched to the client area if the frame's size differs from it).
+    func present(_ fb: FrameBuffer, rects: [PixelRect], hdc: HDC) {
+        guard !fb.isEmpty, let hwnd else { return }
+        var client = RECT()
+        _ = GetClientRect(hwnd, &client)
+        let cw = max(1, Int(client.right - client.left)), ch = max(1, Int(client.bottom - client.top))
+        let stretched = cw != fb.width || ch != fb.height
+        let sx = Double(cw) / Double(fb.width), sy = Double(ch) / Double(fb.height)
         let w = fb.width
+        var bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = DWORD(MemoryLayout<BITMAPINFOHEADER>.size)
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = DWORD(BI_RGB)
         fb.pixels.withUnsafeBytes { srcBuf in
-            bgraScratch.withUnsafeMutableBytes { dstBuf in
-                guard let src = srcBuf.baseAddress, let dst = dstBuf.baseAddress else { return }
-                for y in y0..<y1 {
-                    var i = (y * w + x0) * 4
-                    let end = (y * w + x1) * 4
-                    while i < end {
-                        let p = src.loadUnaligned(fromByteOffset: i, as: UInt32.self)
-                        let q = (p & 0xFF00_FF00) | ((p & 0x0000_00FF) << 16) | ((p >> 16) & 0x0000_00FF)
-                        dst.storeBytes(of: q, toByteOffset: i, as: UInt32.self)
-                        i &+= 4
+            guard let src = srcBuf.baseAddress else { return }
+            for r in rects {
+                let x0 = max(0, r.x), y0 = max(0, r.y)
+                let x1 = min(fb.width, r.x + r.width), y1 = min(fb.height, r.y + r.height)
+                guard x0 < x1, y0 < y1 else { continue }
+                let rw = x1 - x0
+                let rows = max(1, min(y1 - y0, Self.stripScratchBytes / (rw * 4)))
+                if stripScratch.count < rw * rows * 4 {
+                    stripScratch = [UInt8](repeating: 0, count: max(rw * rows * 4, min(Self.stripScratchBytes, w * fb.height * 4)))
+                }
+                bmi.bmiHeader.biWidth = LONG(rw)
+                var y = y0
+                while y < y1 {
+                    let n = min(rows, y1 - y)
+                    bmi.bmiHeader.biHeight = -LONG(n) // Negative height = top-down DIB.
+                    var dx = x0, dy = y, dw = rw, dh = n
+                    if stretched {
+                        // Bands and rects meet on the same rounded edges, so they tile.
+                        dx = Int((Double(x0) * sx).rounded(.down)); dw = Int((Double(x1) * sx).rounded(.down)) - dx
+                        dy = Int((Double(y) * sy).rounded(.down)); dh = Int((Double(y + n) * sy).rounded(.down)) - dy
                     }
+                    stripScratch.withUnsafeMutableBytes { dstBuf in
+                        guard let dst = dstBuf.baseAddress else { return }
+                        // One 32-bit load and store per pixel, swapping the R and B bytes (little-endian
+                        // RGBA reads as 0xAABBGGRR); the same bytes as four byte copies, and it vectorises.
+                        var o = 0
+                        for row in y..<(y + n) {
+                            var i = (row * w + x0) * 4
+                            let end = (row * w + x1) * 4
+                            while i < end {
+                                let p = src.loadUnaligned(fromByteOffset: i, as: UInt32.self)
+                                let q = (p & 0xFF00_FF00) | ((p & 0x0000_00FF) << 16) | ((p >> 16) & 0x0000_00FF)
+                                dst.storeBytes(of: q, toByteOffset: o, as: UInt32.self)
+                                i &+= 4; o &+= 4
+                            }
+                        }
+                        if dw > 0, dh > 0 {
+                            _ = StretchDIBits(hdc, Int32(dx), Int32(dy), Int32(dw), Int32(dh),
+                                              0, 0, Int32(rw), Int32(n), dst, &bmi,
+                                              UINT(DIB_RGB_COLORS), DWORD(SRCCOPY))
+                        }
+                    }
+                    y += n
                 }
             }
         }
@@ -416,40 +476,6 @@ final class Win32WindowState: WindowSession {
         // (and it also renders inside modal loops: live resize, menus).
         renderNow()
         syncAnimationTimer()
-    }
-
-    /// Blits the kept frame; BeginPaint clips this to the invalidated rects, so GDI copies
-    /// only those pixels.
-    func presentFrame(hdc: HDC) {
-        if frameSize == nil { renderNow() }
-        guard let fb = frameSize, fb.width > 0, fb.height > 0, bgraScratch.count >= fb.width * fb.height * 4 else { return }
-
-        var bmi = BITMAPINFO()
-        bmi.bmiHeader.biSize = DWORD(MemoryLayout<BITMAPINFOHEADER>.size)
-        bmi.bmiHeader.biWidth = LONG(fb.width)
-        bmi.bmiHeader.biHeight = -LONG(fb.height) // Negative height = top-down DIB.
-        bmi.bmiHeader.biPlanes = 1
-        bmi.bmiHeader.biBitCount = 32
-        bmi.bmiHeader.biCompression = DWORD(BI_RGB)
-
-        var client = RECT()
-        if let hwnd {
-            _ = GetClientRect(hwnd, &client)
-        }
-        let dstW = max(1, Int32(client.right - client.left))
-        let dstH = max(1, Int32(client.bottom - client.top))
-
-        bgraScratch.withUnsafeBytes { raw in
-            _ = StretchDIBits(
-                hdc,
-                0, 0, dstW, dstH,
-                0, 0, Int32(fb.width), Int32(fb.height),
-                raw.baseAddress,
-                &bmi,
-                UINT(DIB_RGB_COLORS),
-                DWORD(SRCCOPY)
-            )
-        }
     }
 }
 
@@ -762,8 +788,8 @@ enum Win32WindowHost {
 
         case UINT(WM_PAINT):
             var ps = PAINTSTRUCT()
-            if let hdc = BeginPaint(hwnd, &ps) {
-                state.presentFrame(hdc: hdc)
+            if BeginPaint(hwnd, &ps) != nil {
+                state.paint(area: ps.rcPaint)
                 _ = EndPaint(hwnd, &ps)
             }
             return 0

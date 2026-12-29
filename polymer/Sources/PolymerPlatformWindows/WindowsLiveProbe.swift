@@ -137,8 +137,10 @@ public enum WindowsLiveProbe {
 
     @MainActor
     private static func presentProbe(state: Win32WindowState, notes: inout [String]) -> Bool {
-        guard let hwnd = state.hwnd, let fb = state.frameSize, fb.width > 0, fb.height > 0,
-              state.bgraScratch.count >= fb.width * fb.height * 4 else {
+        // The window keeps no copy of the frame: ask for it as a repaint does (nothing changed, so
+        // nothing is drawn) and present all of it.
+        let fb = state.renderFrame()
+        guard let hwnd = state.hwnd, !fb.isEmpty else {
             notes.append("no frame to present"); return false
         }
         var client = RECT()
@@ -162,20 +164,26 @@ public enum WindowsLiveProbe {
         }
         defer { _ = DeleteObject(dib) }
         let old = SelectObject(dc, dib)
-        state.presentFrame(hdc: dc)
+        state.present(fb, rects: [PixelRect(x: 0, y: 0, width: fb.width, height: fb.height)], hdc: dc)
         _ = GdiFlush()
         _ = SelectObject(dc, old)
         let dst = bits.assumingMemoryBound(to: UInt8.self)
+        // Every pixel: the frame goes out a band of rows at a time, so seams would show here.
         var mismatches = 0
-        for (x, y) in [(w / 2, h / 2), (3, 3), (w - 4, h - 4), (w / 3, h / 4)] {
-            let i = (y * w + x) * 4
-            // The converted frame, BGRA like the DIB.
-            let b = state.bgraScratch[i], g = state.bgraScratch[i + 1], r = state.bgraScratch[i + 2]
-            if dst[i] != b || dst[i + 1] != g || dst[i + 2] != r {
-                mismatches += 1
-                notes.append("pixel (\(x),\(y)): presented BGR \(dst[i]),\(dst[i + 1]),\(dst[i + 2]), frame RGB \(r),\(g),\(b)")
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                // The frame is RGBA, the DIB BGRA.
+                let r = fb.pixels[i], g = fb.pixels[i + 1], b = fb.pixels[i + 2]
+                if dst[i] != b || dst[i + 1] != g || dst[i + 2] != r {
+                    mismatches += 1
+                    if mismatches <= 4 {
+                        notes.append("pixel (\(x),\(y)): presented BGR \(dst[i]),\(dst[i + 1]),\(dst[i + 2]), frame RGB \(r),\(g),\(b)")
+                    }
+                }
             }
         }
+        if mismatches > 4 { notes.append("\(mismatches) pixels differ in all") }
         return mismatches == 0
     }
 }

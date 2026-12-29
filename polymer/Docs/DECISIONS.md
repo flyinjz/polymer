@@ -1077,3 +1077,16 @@ machines on every push, with the swift.org Swift 6.2.3 installer and the Visual 
 found main not compiling on Windows (`ParallelWork` without `import PolymerBase` in the backend); fixed, then all 159 checks
 passed and i2s built (2026-12-29). `check.sh` asks SwiftPM for the tool's folder when it is not where Swift Build puts it.
 
+
+## 2026-12-29: Windows keeps no copy of the frame
+
+The Windows window kept the whole frame as BGRA (`bgraScratch`, 4 bytes a pixel: 15.5 MB at 2480 x 1560) beside the
+view tree's kept image, only so WM_PAINT could copy from it. It now keeps none. A render puts its damage on screen
+straight away through a window DC (`renderNow`): the rects are converted to BGRA a band of rows at a time into a 1 MB
+`stripScratch`, and StretchDIBits copies each band. WM_PAINT (first show, resize, uncovering) asks for the frame again;
+with nothing changed `renderFrame()` draws nothing and hands back the kept image, which goes out the same way
+(`paint(area:)`). The frame is dropped before the next render, so nothing shares its pixels (no copy on write). The
+conversion is the same one-word R/B swap per pixel, now over the damage only, as before. The live probe
+(`polymer probe`) presents a frame through `present` into a DIB section and now compares every pixel, so band seams
+would show; GitHub's Windows job runs it. Not measured on Windows yet: by size, peak memory there drops by the frame's
+4 bytes a pixel, to about what Linux measures (72 MB with today's strips).
