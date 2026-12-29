@@ -59,6 +59,8 @@ struct PhoneMiniPlayer: View {
     let player: Player
     let width: Double
     let open: () -> Void
+    /// The song's line follows a sideways swipe; past 60 pt it skips.
+    @State private var slide = 0.0
     @Environment(\.phoneType) private var type
     @Environment(\.phoneInk) private var ink
 
@@ -72,7 +74,10 @@ struct PhoneMiniPlayer: View {
                     Text(track?.title ?? "").styledFont(type!.strong(14.5)).lineLimit(1)
                     Text(track?.displayArtist ?? "").styledFont(type!.text(13)).foregroundStyle(ink!.ink2).lineLimit(1)
                 }
+                .offset(x: slide)
+                .opacity(max(0.2, 1 - abs(slide) / 140))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
                 PhoneIconButton(glyph: player.isPlaying ? Glyph.pause : Glyph.play, size: 21, box: 42, id: "phone-mini-play") { player.toggle() }
                 PhoneIconButton(glyph: Glyph.next, size: 19, box: 42, id: "phone-mini-next") { player.next() }
             }
@@ -85,6 +90,13 @@ struct PhoneMiniPlayer: View {
         .background(PhoneGlass(radius: 28))
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
+        .gesture(DragGesture(minimumDistance: 10)
+            .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) { slide = v.translation.width * 0.6 } }
+            .onEnded { v in
+                let dx = v.translation.width
+                if abs(dx) > 60 && abs(dx) > abs(v.translation.height) { if dx < 0 { player.next() } else { player.previous() } }
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { slide = 0 }
+            })
         .accessibilityIdentifier("phone-mini-player")
     }
 }
@@ -105,6 +117,10 @@ struct PhoneNowPlaying: View {
     @Environment(\.phoneType) private var type
     @Environment(\.phoneInk) private var ink
     @Environment(\.safeAreaInsets) private var safe
+    /// The cover follows a sideways swipe; past 80 pt it skips to the next or previous song.
+    @State private var shift = 0.0
+    /// The axis a drag on the top half settled on: true sideways (skip), false down (put away).
+    @State private var sideways: Bool?
 
     var body: some View {
         let track = player.current
@@ -125,6 +141,8 @@ struct PhoneNowPlaying: View {
                     switch mode {
                     case .art:
                         PhoneCover(library: player.library, key: track?.coverKey, size: side, radius: 16)
+                            .offset(x: shift)
+                            .opacity(max(0.35, 1 - abs(shift) / 300))
                             .onTapGesture { if let k = track?.albumKey { show(.album(k)) } }
                             .accessibilityIdentifier("phone-np-cover")
                             .frame(width: size.width, height: side)
@@ -137,8 +155,22 @@ struct PhoneNowPlaying: View {
                 .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
             }
             .gesture(DragGesture(minimumDistance: 8)
-                .onChanged { pulled($0.translation.height) }
-                .onEnded { v in released(v.translation.height, (v.predictedEndLocation.y - v.location.y) * 15) })
+                .onChanged { v in
+                    let across = sideways ?? (abs(v.translation.width) > abs(v.translation.height))
+                    sideways = across
+                    if across { if mode == .art { shift = v.translation.width } } else { pulled(v.translation.height) }
+                }
+                .onEnded { v in
+                    let across = sideways ?? false
+                    sideways = nil
+                    if across {
+                        let dx = v.translation.width
+                        if mode == .art && abs(dx) > 80 { if dx < 0 { player.next() } else { player.previous() } }
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { shift = 0 }
+                    } else {
+                        released(v.translation.height, (v.predictedEndLocation.y - v.location.y) * 15)
+                    }
+                })
             Spacer(minLength: 22)
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {

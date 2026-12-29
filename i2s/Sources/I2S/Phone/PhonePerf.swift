@@ -55,3 +55,46 @@ enum PhonePerf {
         return problems
     }
 }
+
+/// The phone's gestures, driven headless as a finger would: a swipe from the left edge takes a
+/// page back, a sideways swipe on the mini player skips, and on Now Playing's cover too.
+@MainActor
+enum PhoneGestures {
+    static func run(fonts: UIFonts) -> [String] {
+        var p: [String] = []
+        let key = PhoneShowcase.library().albums.first?.key ?? ""
+        let made = PhoneScreens.make(PhoneStart(route: .album(key)), fonts: fonts)
+        var env = EnvironmentValues()
+        env.displayScale = 2
+        let tree = ViewTree(made.view, environment: env)
+        tree.proposedSize = ProposedViewSize(PhoneScreens.size)
+        tree.update()
+        func settle() { for _ in 0..<90 { _ = tree.tick(1.0 / 60) }; tree.update() }
+        func swipe(_ from: Point, _ dx: Double, _ dy: Double = 0) {
+            _ = tree.pointerDown(at: from)
+            for k in 1...10 { tree.pointerMoved(to: Point(x: from.x + dx * Double(k) / 10, y: from.y + dy * Double(k) / 10)); _ = tree.tick(1.0 / 60) }
+            _ = tree.pointerUp(at: Point(x: from.x + dx, y: from.y + dy))
+            settle()
+        }
+        // A short pull from the edge springs back; a long one goes back.
+        swipe(Point(x: 8, y: 400), 60)
+        if tree.point(ofID: "phone-play") == nil && tree.point(ofText: "Play") == nil { p.append("a short edge swipe left the album") }
+        swipe(Point(x: 8, y: 400), 220)
+        if tree.point(ofID: "phone-edge-back") != nil { p.append("a long edge swipe did not go back") }
+        // The mini player: left plays the next song.
+        let player = made.player, first = player.current?.id
+        if let mini = tree.point(ofID: "phone-mini-player") {
+            swipe(Point(x: mini.x - 40, y: mini.y), -120)
+            if player.current?.id == first { p.append("swiping the mini player left did not skip") }
+        } else { p.append("no mini player") }
+        // Now Playing: the cover, swiped right, goes back a song.
+        let before = player.current?.id
+        _ = tree.click(id: "phone-mini-player"); settle()
+        if let cover = tree.point(ofID: "phone-np-cover") {
+            swipe(cover, 140)
+            if player.current?.id == before { p.append("swiping the cover right did not go back a song") }
+            if tree.point(ofID: "phone-np-play") == nil { p.append("swiping the cover sideways put Now Playing away") }
+        } else { p.append("no cover on Now Playing") }
+        return p
+    }
+}

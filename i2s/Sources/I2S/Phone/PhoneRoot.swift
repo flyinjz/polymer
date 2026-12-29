@@ -117,6 +117,8 @@ private struct PhoneShell: View {
     @State var query: String
     /// How far a downward swipe has pulled Now Playing, in points.
     @State private var pull = 0.0
+    /// How far a page pushed over the tabs is being dragged back from the left edge.
+    @State private var edge = 0.0
     @Environment(\.safeAreaInsets) private var safe
 
     init(player: Player, library: MusicLibrary, type: PhoneType, ink: PhoneInk, backdrop: WindowBackdrop, start: PhoneStart) {
@@ -131,7 +133,7 @@ private struct PhoneShell: View {
 
     var body: some View {
         // Read here, not inside the reader, so a change re-evaluates this view.
-        let tab = tab, view = view, route = route, nowPlaying = nowPlaying, mode = mode, pull = pull, query = query
+        let tab = tab, view = view, route = route, nowPlaying = nowPlaying, mode = mode, pull = pull, query = query, edge = edge
         let playing = player.hasTrack
         return GeometryReader { proxy in
             let size = proxy.size
@@ -143,6 +145,7 @@ private struct PhoneShell: View {
                 Group {
                     if let route {
                         PhoneRoutePage(player: player, library: library, route: route, width: size.width, nav: nav)
+                            .offset(x: edge)
                             .transition(.move(edge: .trailing).animation(Self.push))
                     } else {
                         switch tab {
@@ -160,6 +163,24 @@ private struct PhoneShell: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
+                // Swiping from the left edge takes a pushed page back, following the finger.
+                if route != nil && !nowPlaying {
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: 22, height: size.height).contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 6)
+                                .onChanged { v in self.edge = max(0, v.translation.width) }
+                                .onEnded { v in
+                                    let fling = v.predictedEndLocation.x - v.location.x
+                                    withAnimation(Self.push) {
+                                        if v.translation.width > size.width * 0.3 || fling > 120 { self.route = nil }
+                                        self.edge = 0
+                                    }
+                                })
+                            .accessibilityIdentifier("phone-edge-back")
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: size.width, height: size.height)
+                }
                 if !nowPlaying {
                     PhoneDock(player: player, tab: tab, width: size.width, playing: playing, nav: nav) {
                         withAnimation(Self.open) { self.nowPlaying = true; self.pull = 0 }

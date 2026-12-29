@@ -301,6 +301,9 @@ struct I2S: PolymerApplication {
         AppSelfTest("phone-perf", description: "Frame costs of the iPhone app: a tick, scrolling, Now Playing's spring, lyrics") {
             PhonePerf.run(fonts: fonts)
         },
+        AppSelfTest("phone-gestures", description: "iPhone: edge swipe back, sideways swipes on the mini player and the cover skip") {
+            PhoneGestures.run(fonts: fonts)
+        },
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             PerfSelfTests.main(fonts: fonts)
         }] + AppSelfTests.all(fonts: fonts) + PlayerFeatureSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
