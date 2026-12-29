@@ -108,3 +108,48 @@ enum PhoneGestures {
         return p
     }
 }
+
+/// Up next by finger: a row swiped left leaves the list, a vertical finger on a row scrolls
+/// and removes nothing, a grip dragged down two rows moves its song two places.
+@MainActor
+enum PhoneQueueGestures {
+    static func run(fonts: UIFonts) -> [String] {
+        var p: [String] = []
+        let made = PhoneScreens.make(PhoneStart(nowPlaying: true, mode: .queue), fonts: fonts)
+        let player = made.player
+        var env = EnvironmentValues()
+        env.displayScale = 2
+        let tree = ViewTree(made.view, environment: env)
+        tree.proposedSize = ProposedViewSize(PhoneScreens.size)
+        tree.update()
+        let touch = TouchTracker()
+        func settle() { for _ in 0..<60 { _ = tree.tick(1.0 / 60) }; tree.update() }
+        func finger(_ from: Point, _ dx: Double, _ dy: Double) {
+            touch.handle(.began, at: from, time: 0, tree: tree)
+            for k in 1...10 { touch.handle(.moved, at: Point(x: from.x + dx * Double(k) / 10, y: from.y + dy * Double(k) / 10), time: Double(k) / 60, tree: tree) }
+            touch.handle(.ended, at: Point(x: from.x + dx, y: from.y + dy), time: 0.5, tree: tree)
+            settle()
+        }
+        let titles = { player.upNext.prefix(4).map(\.title) }
+        let start = titles()
+
+        guard let row = tree.point(ofID: "phone-queue-row-1") else { return ["no Up next rows"] }
+        finger(row, 0, -90)
+        if titles() != start { p.append("a vertical finger on a row changed Up next: \(titles())") }
+        guard let row1 = tree.point(ofID: "phone-queue-row-1") else { return p + ["rows gone after scrolling"] }
+        finger(row1, -220, 4)
+        if player.upNext.contains(where: { $0.title == start[1] }) { p.append("a row swiped left stayed: \(titles())") }
+        let now = titles()
+        // Back to the top of the list, so the first row's grip is in view.
+        if let any = tree.point(ofID: "phone-queue-row-3") { finger(any, 0, 200) }
+        if let grip = tree.point(ofID: "phone-queue-grip-0") {
+            touch.handle(.began, at: grip, time: 0, tree: tree)
+            let mode = touch.mode
+            touch.handle(.cancelled, at: grip, time: 0, tree: tree)
+            if mode != .dragging { p.append("the grip does not take the finger (\(mode))") }
+            finger(grip, 0, 120)
+            if titles().firstIndex(of: now[0]) != 2 { p.append("the grip did not move the song down two rows: \(titles())") }
+        } else { p.append("no grip") }
+        return p
+    }
+}

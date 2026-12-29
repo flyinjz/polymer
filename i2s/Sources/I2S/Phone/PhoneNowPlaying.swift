@@ -389,23 +389,82 @@ private struct PhoneQueue: View {
                 }
                 .padding(EdgeInsets(top: 4, leading: 28, bottom: 10, trailing: 28))
                 ForEach(Array(next.prefix(60).enumerated()), id: \.offset) { i, t in
-                    Button { player.jumpUpNext(to: i) } label: {
-                        HStack(spacing: 12) {
-                            PhoneCover(library: player.library, key: t.coverKey, size: 44, radius: 6)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(t.title).styledFont(type!.text(15)).lineLimit(1)
-                                Text(t.displayArtist).styledFont(type!.text(13)).foregroundStyle(ink!.ink2).lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(PhoneTime.clock(t.duration)).styledFont(type!.mono(12)).foregroundStyle(ink!.ink3)
-                        }
-                        .padding(EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 24))
-                        .frame(width: width, height: 60)
-                    }
-                    .polymerContextMenu { [MenuEntry.action("Remove from Up Next", icon: "minus.circle") { player.removeUpNext(at: i) }] }
+                    PhoneQueueRow(player: player, track: t, index: i, count: min(60, next.count), width: width)
                 }
             }
         }
         .accessibilityIdentifier("phone-np-queue-pane")
+    }
+}
+
+/// One song in Up next. A tap plays it; swiped left past a third of the row it leaves the
+/// list; its grip, dragged up or down, moves it, one row per 60 pt; held, it has a menu.
+private struct PhoneQueueRow: View {
+    let player: Player
+    let track: MusicTrack
+    let index: Int
+    let count: Int
+    let width: Double
+    @State private var swipe = 0.0
+    @State private var lift = 0.0
+    @Environment(\.phoneType) private var type
+    @Environment(\.phoneInk) private var ink
+    static let height = 60.0
+
+    var body: some View {
+        let i = index, removeAt = -width / 3
+        ZStack(alignment: .trailing) {
+            // What a swipe uncovers: the remove mark, brighter once a release would remove.
+            Text(IconTheme.shared.glyph("minus.circle", 0xF0377)).styledFont(type!.icon(20))
+                .foregroundStyle(swipe < removeAt ? ink!.accent : ink!.ink3)
+                .frame(width: 72, height: Self.height)
+                .opacity(swipe < -8 ? 1 : 0)
+            HStack(spacing: 12) {
+                Button { player.jumpUpNext(to: i) } label: {
+                    HStack(spacing: 12) {
+                        PhoneCover(library: player.library, key: track.coverKey, size: 44, radius: 6)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(track.title).styledFont(type!.text(15)).lineLimit(1)
+                            Text(track.displayArtist).styledFont(type!.text(13)).foregroundStyle(ink!.ink2).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(PhoneTime.clock(track.duration)).styledFont(type!.mono(12)).foregroundStyle(ink!.ink3)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .gesture(DragGesture(minimumDistance: 10).touchAxis(.horizontal)
+                    .onChanged { v in swipe = min(0, v.translation.width) }
+                    .onEnded { v in
+                        if v.translation.width < removeAt || v.predictedEndTranslation.width < -width * 0.8 {
+                            withAnimation(.easeOut(duration: 0.18)) { swipe = -width }
+                            player.removeUpNext(at: i)
+                            swipe = 0
+                        } else {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { swipe = 0 }
+                        }
+                    })
+                .accessibilityIdentifier("phone-queue-row-\(i)")
+                // The grip: three short lines, drawn (no icon pack has the same mark).
+                VStack(spacing: 4) {
+                    ForEach(0..<3) { _ in RoundedRectangle(cornerRadius: 1).foregroundStyle(ink!.ink3).frame(width: 18, height: 2) }
+                }
+                    .frame(width: 40, height: Self.height)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in lift = v.translation.height }
+                        .onEnded { v in
+                            let to = min(max(0, i + Int((v.translation.height / Self.height).rounded())), count - 1)
+                            lift = 0
+                            if to != i { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { player.moveUpNext(from: i, to: to) } }
+                        })
+                    .accessibilityIdentifier("phone-queue-grip-\(i)")
+            }
+            .padding(EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 12))
+            .frame(width: width, height: Self.height)
+            .background(lift != 0 ? ink!.fill2 : Color.clear)
+            .offset(x: swipe, y: lift)
+        }
+        .frame(width: width, height: Self.height)
+        .polymerContextMenu { [MenuEntry.action("Remove from Up Next", icon: "minus.circle") { player.removeUpNext(at: i) }] }
     }
 }
