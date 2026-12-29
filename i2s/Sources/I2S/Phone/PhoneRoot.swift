@@ -79,6 +79,8 @@ struct PhoneRoot: View {
             .font(type.text(16))
             .foregroundStyle(ink.ink)
             .buttonStyle(PhonePressStyle())
+            // The menu panel draws its own glass; no square plate behind it.
+            .environment(\.drawsMenuSurface, false)
             .environment(\.phoneType, type)
             .environment(\.phoneInk, ink)
             .environment(\.skin, skin)
