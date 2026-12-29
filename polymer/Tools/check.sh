@@ -40,5 +40,7 @@ if [ "$lines" -gt 150 ]; then
     echo "warning: Docs/HANDOFF.md is $lines lines (limit 150). Move finished notes to Docs/ARCHITECTURE.md and decisions to Docs/DECISIONS.md."
 fi
 
+# SwiftPM's own build system puts the tool elsewhere than Swift Build does; ask it where.
+[ -x "$bin" ] || [ -x "$bin.exe" ] || bin="$(swift build $flag --show-bin-path)/polymer"
 "$bin" check $filter 2>&1 | grep -v "^pass"
 exit "${PIPESTATUS[0]}"
