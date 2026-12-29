@@ -108,7 +108,9 @@ struct I2S: PolymerApplication {
         // On iPhone and iPad the same app shows its phone screens (Phone/).
         return AppRoot(phone: Platform.operatingSystem == .iOS,
                        desktop: MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui),
-                       mobile: PhoneRoot(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings))
+                       mobile: PhoneRoot(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings),
+                       showcase: Platform.operatingSystem == .iOS && Platform.process.environment("I2S_SHOWCASE") != nil
+                           ? PhoneScreens.make(fonts: fonts).view : nil)
     }
 
     /// Everything still waiting to be written is written before the app ends.
@@ -295,6 +297,9 @@ struct I2S: PolymerApplication {
             let ok = tracks.count == 12 && tracks.first == FixtureTrack(artist: "Artist 1", album: "Record 1-1", title: "Echo 1 1 1", number: 1)
                 && tracks.last?.title == "Echo 2 2 3"
             return ok ? [] : ["got \(tracks.count) tracks, first \(String(describing: tracks.first))"]
+        },
+        AppSelfTest("phone-perf", description: "Frame costs of the iPhone app: a tick, scrolling, Now Playing's spring, lyrics") {
+            PhonePerf.run(fonts: fonts)
         },
         AppSelfTest("perf", description: "Frame costs of the playing main window; a position tick re-evaluates only what shows it") {
             PerfSelfTests.main(fonts: fonts)

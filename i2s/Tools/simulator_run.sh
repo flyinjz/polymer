@@ -68,13 +68,17 @@ done
 date -u +"%H:%M:%S opening the app"
 # The live app: UIKit, the display link, Metal and the audio session.
 START="$(date -u +%Y-%m-%dT%H:%M:%S)"
+# POLYMER_TOUCH_DEMO: the app swipes and taps itself and logs what its frames cost;
+# I2S_SHOWCASE: on the showcase library, so there are covers and long lists to draw.
+export SIMCTL_CHILD_POLYMER_TOUCH_DEMO=1 SIMCTL_CHILD_I2S_SHOWCASE=1
 limit 120 xcrun simctl launch "$DEV" "$ID" | tee "$OUT/launch.txt"
-sleep 12
+sleep 20
 limit 60 xcrun simctl io "$DEV" screenshot "$OUT/live.png" || true
 PID="$(awk -F': ' '{print $2}' "$OUT/launch.txt" | tr -d ' ')"
 if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then echo "i2s is running (pid $PID)" | tee "$OUT/status.txt"
 else echo "i2s is not running after launch" | tee "$OUT/status.txt"; fi
 limit 120 xcrun simctl spawn "$DEV" log show --start "${START/T/ }" --predicate 'process == "I2S"' --style compact > "$OUT/log.txt" 2>&1 || true
+grep -i "polymer" "$OUT/log.txt" | cut -c1-220 | tail -20 || true
 cp ~/Library/Logs/DiagnosticReports/I2S* "$OUT/" 2>/dev/null || true
 # What the run made, readable in the job's log (artifacts need a download).
 ls -la "$OUT"

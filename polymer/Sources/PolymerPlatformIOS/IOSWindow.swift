@@ -164,6 +164,8 @@ final class IOSPolymerView: UIView {
     private var keyboardHeight = 0.0
     /// The keyboard frame observer, made the first time a field asks for the keyboard.
     var keyboardObserver: NSObjectProtocol?
+    /// What frames cost, logged every couple of seconds while frames are drawn.
+    private var stats = IOSFrameStats()
 
     init(session: IOSWindowSession) {
         self.session = session
@@ -195,6 +197,7 @@ final class IOSPolymerView: UIView {
         sendSafeArea()
         pendingResize = true
         markDirty()
+        if ProcessInfo.processInfo.environment["POLYMER_TOUCH_DEMO"] != nil { IOSTouchDemo(view: self).start() }
     }
 
     override func layoutSubviews() {
@@ -244,8 +247,12 @@ final class IOSPolymerView: UIView {
         frameDirty = false
         let pw = Int((Double(bounds.width) * s).rounded()), ph = Int((Double(bounds.height) * s).rounded())
         guard pw > 0, ph > 0 else { return }
-        if let renderGPU = session.handlers.renderGPU, renderGPU(pw, ph, s) { return }
-        presenter.present(session.handlers.renderFrame())
+        let t0 = CACurrentMediaTime()
+        var gpu = false
+        if let renderGPU = session.handlers.renderGPU, renderGPU(pw, ph, s) { gpu = true } else {
+            presenter.present(session.handlers.renderFrame())
+        }
+        stats.record(ms: (CACurrentMediaTime() - t0) * 1000, gpu: gpu, at: t0)
     }
 
     // MARK: Touches
@@ -278,6 +285,72 @@ final class IOSPolymerView: UIView {
         let p = t.location(in: self)
         emit(.touch(phase, Point(x: Double(p.x), y: Double(p.y)), time: Double(t.timestamp)))
         markDirty()
+    }
+
+    /// A made-up touch, as a finger would send it (the touch demo).
+    func sendSynthetic(_ phase: TouchPhase, _ p: Point) {
+        emit(.touch(phase, p, time: CACurrentMediaTime()))
+        markDirty()
+    }
+}
+
+/// Frame costs on the device: how many frames, how many went through Metal, the mean and the
+/// worst, logged (unified log, `I2S` process) after two seconds of drawing.
+struct IOSFrameStats {
+    private var count = 0, gpu = 0, total = 0.0, worst = 0.0, start = 0.0
+
+    mutating func record(ms: Double, gpu used: Bool, at now: Double) {
+        if count == 0 { start = now }
+        count += 1; total += ms; worst = max(worst, ms)
+        if used { gpu += 1 }
+        guard now - start >= 2 else { return }
+        NSLog("polymer frames: %d in %.1f s, %d on the GPU, %d on the CPU, mean %.2f ms, worst %.2f ms",
+              count, now - start, gpu, count - gpu, total / Double(count), worst)
+        self = IOSFrameStats()
+    }
+}
+
+/// `POLYMER_TOUCH_DEMO=1`: three seconds after launch, a finger swipes up, then down, three
+/// times, then taps the middle of the screen, so a run with no hands (the Simulator in CI)
+/// draws scrolls, flings and a page change and logs what they cost.
+@MainActor
+final class IOSTouchDemo {
+    private weak var view: IOSPolymerView?
+    private var steps: [(at: Double, phase: TouchPhase, point: Point)] = []
+    private var begun = 0.0
+    private var link: CADisplayLink?
+
+    init(view: IOSPolymerView) { self.view = view }
+
+    func start() {
+        // Points as fractions of the view: the view may not be laid out yet.
+        let w = 1.0, h = 1.0
+        var t = 3.0
+        func swipe(from y0: Double, to y1: Double) {
+            steps.append((t, .began, Point(x: w / 2, y: y0)))
+            for k in 1...12 { steps.append((t + Double(k) / 60, .moved, Point(x: w / 2, y: y0 + (y1 - y0) * Double(k) / 12))) }
+            steps.append((t + 13.0 / 60, .ended, Point(x: w / 2, y: y1)))
+            t += 1.6
+        }
+        for _ in 0..<3 { swipe(from: h * 0.7, to: h * 0.3); swipe(from: h * 0.3, to: h * 0.7) }
+        steps.append((t, .began, Point(x: w / 2, y: h * 0.5)))
+        steps.append((t + 0.08, .ended, Point(x: w / 2, y: h * 0.5)))
+        begun = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        NSLog("polymer touch demo: %d steps", steps.count)
+    }
+
+    @objc private func step() {
+        let now = CACurrentMediaTime() - begun
+        while let first = steps.first, first.at <= now {
+            steps.removeFirst()
+            guard let view else { break }
+            let p = Point(x: first.point.x * Double(view.bounds.width), y: first.point.y * Double(view.bounds.height))
+            view.sendSynthetic(first.phase, p)
+        }
+        if steps.isEmpty { link?.invalidate(); link = nil; NSLog("polymer touch demo: done") }
     }
 }
 
