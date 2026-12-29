@@ -89,6 +89,8 @@ final class IOSWindowSession: WindowSession {
         guard let view else { return nil }
         return WindowSurfaceHandle(Unmanaged.passUnretained(view.metalLayer).toOpaque())
     }
+    /// A field took focus: the keyboard comes up; it let go: the keyboard goes down.
+    func setTextInputActive(_ active: Bool) { view?.setKeyboard(active) }
 }
 
 @objc(PolymerAppDelegate)
@@ -156,6 +158,12 @@ final class IOSPolymerView: UIView {
     /// The finger being followed; others are ignored (`isMultipleTouchEnabled` is off).
     private var finger: UITouch?
     private lazy var presenter = IOSFramePresenter(layer: metalLayer)
+    /// True while a Polymer text field has focus: the view is then first responder and takes the keyboard.
+    private var wantsKeyboard = false
+    /// How much of the view the on-screen keyboard covers, in points.
+    private var keyboardHeight = 0.0
+    /// The keyboard frame observer, made the first time a field asks for the keyboard.
+    var keyboardObserver: NSObjectProtocol?
 
     init(session: IOSWindowSession) {
         self.session = session
@@ -201,9 +209,14 @@ final class IOSPolymerView: UIView {
         markDirty()
     }
 
+    func sendSafeAreaForKeyboard() { sendSafeArea(); markDirty() }
+
     private func sendSafeArea() {
         let i = safeAreaInsets
-        emit(.safeAreaChanged(EdgeInsets(top: Double(i.top), leading: Double(i.left), bottom: Double(i.bottom), trailing: Double(i.right))))
+        // The keyboard is part of the bottom inset while it is up, so the dock and a
+        // focused field rise above it.
+        let bottom = max(Double(i.bottom), keyboardHeight)
+        emit(.safeAreaChanged(EdgeInsets(top: Double(i.top), leading: Double(i.left), bottom: bottom, trailing: Double(i.right))))
     }
 
     /// One display frame: the latest size, animations stepped by the frame clock, then a
@@ -356,3 +369,70 @@ final class IOSFramePresenter {
     }
 }
 #endif
+
+// MARK: - The on-screen keyboard
+
+extension IOSPolymerView: UIKeyInput {
+    override var canBecomeFirstResponder: Bool { wantsKeyboard }
+
+    func setKeyboard(_ up: Bool) {
+        guard up != wantsKeyboard else { return }
+        wantsKeyboard = up
+        if up {
+            if keyboardObserver == nil { observeKeyboard() }
+            becomeFirstResponder()
+        } else {
+            resignFirstResponder()
+        }
+    }
+
+    var hasText: Bool { true }
+
+    /// Each typed character goes in as the key press a hardware keyboard would send, so text
+    /// fields edit the same way on every platform.
+    func insertText(_ text: String) {
+        for ch in text {
+            let s = String(ch)
+            let event: WindowKeyEvent = switch s {
+            case "\n", "\r": WindowKeyEvent(key: "return", characters: "\r")
+            case " ": WindowKeyEvent(key: "space", characters: " ")
+            default: WindowKeyEvent(key: s.lowercased().count == 1 ? s.lowercased() : s, characters: s,
+                                    shift: s != s.lowercased())
+            }
+            press(event)
+        }
+    }
+
+    func deleteBackward() { press(WindowKeyEvent(key: "delete", characters: "\u{7F}")) }
+
+    var keyboardAppearance: UIKeyboardAppearance { get { .dark } set {} }
+    var returnKeyType: UIReturnKeyType { get { .search } set {} }
+    var autocorrectionType: UITextAutocorrectionType { get { .no } set {} }
+    var autocapitalizationType: UITextAutocapitalizationType { get { .none } set {} }
+
+    private func press(_ event: WindowKeyEvent) {
+        emit(.key(event))
+        var up = event
+        up.isDown = false
+        emit(.key(up))
+        markDirty()
+    }
+
+    private func observeKeyboard() {
+        keyboardObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+            MainActor.assumeIsolated { self?.keyboardMoved(to: end) }
+        }
+    }
+
+    private func keyboardMoved(to screenFrame: CGRect) {
+        guard let window else { return }
+        let local = convert(window.convert(screenFrame, from: nil), from: nil)
+        let covered = max(0, Double(bounds.maxY - local.minY))
+        guard covered != keyboardHeight else { return }
+        keyboardHeight = covered
+        sendSafeAreaForKeyboard()
+    }
+}

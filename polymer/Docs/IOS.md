@@ -32,6 +32,7 @@ asset catalog; the build script makes plain PNG icons for now.
 
 Lock Screen and Control Center controls are written (`IOSMediaControls`) but only seen to build, not used on a phone.
 
-The phone shows the library (albums, songs), an album, the mini player and Now Playing. Not yet: search, playlists,
-artists, the queue and lyrics on the phone, the keyboard for text fields, a light status bar for light themes, two-finger gestures, and Polymer's other windows
-(equalizer, settings) on iOS.
+The phone shows the library (albums, artists, songs), an album, an artist, playlists, search with the on-screen
+keyboard, the mini player and Now Playing with lyrics and up next. The keyboard is only seen to build, not used on a
+phone. Not yet: a light status bar for light themes, two-finger gestures, and Polymer's other windows (equalizer,
+settings) on iOS.

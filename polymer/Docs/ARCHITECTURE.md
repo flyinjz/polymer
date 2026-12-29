@@ -609,3 +609,7 @@ damage from `PresentDamage`, a blit to the drawable). `WindowHost` hands touches
 tree's existing pointer, scroll, fling and secondary-click entry points, plus `ViewTree.pressHasDrag` and `cancelPress()`.
 Audio: `IOSAudioOutputStream` is the Mac stream's RemoteIO twin; route changes and the end of an interruption reach the
 player as `.devicesChanged` and `.streamLost`. Files, process and `MetalGPUDevice` are the Mac's, built for iOS too.
+Keyboard: after every event `WindowHost` asks `ViewTree.isEditingText` and, when it changes, calls
+`WindowSession.setTextInputActive` (a no-op on desktops). The iOS view then becomes first responder (`UIKeyInput`):
+typed characters arrive as the same `.key` presses a hardware keyboard sends, and the keyboard's height joins the
+bottom safe-area inset so the dock rises above it.

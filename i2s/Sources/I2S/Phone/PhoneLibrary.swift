@@ -535,21 +535,28 @@ private struct PhoneArtistPage: View {
                 PhoneCover(library: library, key: albums.first?.coverKey, size: width, radius: 0)
                     .frame(width: width, height: 380, alignment: .center)
                     .clipped()
+                // The name on frosted glass over the lower part of the cover, not on a dark band.
                 ZStack(alignment: .leading) {
-                    Color(white: 0, opacity: 0.32)
-                    HStack {
-                        Text(name).styledFont(type!.strong(36)).foregroundStyle(Color(white: 1)).lineLimit(1)
+                    BackdropBlur(radius: 30)
+                    ink!.ground.opacity(0.22)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(name).styledFont(type!.strong(34)).foregroundStyle(Color(white: 1)).lineLimit(1)
+                                .shadow(color: Color(white: 0, opacity: 0.35), radius: 8)
+                            Text("\(albums.count) \(albums.count == 1 ? "album" : "albums") · \(tracks.count) songs")
+                                .styledFont(type!.text(14)).foregroundStyle(Color(white: 1, opacity: 0.78))
+                        }
                         Spacer(minLength: 8)
                         Button { player.playShuffled(tracks) } label: {
                             Text(Glyph.play).styledFont(type!.icon(22)).foregroundStyle(ink!.onAccent)
-                                .frame(width: 52, height: 52)
-                                .background(RoundedRectangle(cornerRadius: 26).foregroundStyle(ink!.accent))
+                                .frame(width: 54, height: 54)
+                                .background(RoundedRectangle(cornerRadius: 27).foregroundStyle(ink!.accent))
                         }
                         .accessibilityIdentifier("phone-artist-play")
                     }
                     .padding(horizontal: margin)
                 }
-                .frame(width: width, height: 84)
+                .frame(width: width, height: 104)
             }
             .frame(width: width, height: 380)
             PhoneSection(title: "Top songs")

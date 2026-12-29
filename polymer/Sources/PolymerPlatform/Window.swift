@@ -300,6 +300,9 @@ public protocol WindowSession: AnyObject {
     var cornerStyle: WindowCornerStyle { get }
     /// Native GPU surface handle for direct GPU presentation, or nil when unavailable.
     var nativeSurfaceHandle: WindowSurfaceHandle? { get }
+    /// A text field or editor took focus (true) or gave it up (false). A touch platform raises or
+    /// lowers its on-screen keyboard; a desktop with a physical keyboard has nothing to do.
+    func setTextInputActive(_ active: Bool)
 }
 
 extension WindowSession {
@@ -316,6 +319,7 @@ extension WindowSession {
     public func setCornerStyle(_ style: WindowCornerStyle) {}
     public var cornerStyle: WindowCornerStyle { .system }
     public var nativeSurfaceHandle: WindowSurfaceHandle? { nil }
+    public func setTextInputActive(_ active: Bool) {}
 }
 
 /// Opens and drives a window event/render loop until closed.

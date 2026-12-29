@@ -240,6 +240,7 @@ public final class WindowHost {
 
     /// Routes a single platform `WindowEvent` to `CommandRegistry` and `ViewTree`.
     public func handle(_ event: WindowEvent) {
+        defer { updateTextInput() }
         lastEvent = event
         switch event {
         case .pointerMoved, .pointerDown, .pointerUp, .scroll, .key, .focusChanged, .touch: UserActivity.touched()
@@ -336,6 +337,15 @@ public final class WindowHost {
             onClosed?()
             session = nil
         }
+    }
+
+    /// Tells the window when a text field gains or loses focus, only when that changes, so a
+    /// phone raises its keyboard for search and lowers it when the field lets go.
+    private var textInputActive = false
+    private func updateTextInput() {
+        guard let session else { return }
+        let editing = tree.isEditingText
+        if editing != textInputActive { textInputActive = editing; session.setTextInputActive(editing) }
     }
 
     /// Gives the window the pointer shape the views ask for (`pointerStyle`), only when it changes.

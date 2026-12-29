@@ -54,9 +54,14 @@ PY
 # The phone screens, drawn headless by the iOS build (the same code as the live app).
 limit 120 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --list-screens > "$OUT/screens.txt" 2>&1 || echo "listing screens failed or timed out"
 date -u +"%H:%M:%S drawing the phone screens"
-for s in $(awk '$1 ~ /^phone-/ && $1 !~ /preset/ {print $1}' "$OUT/screens.txt" | sort -u); do
+# Three screens, the whole loop held to ten minutes, so the live launch below always runs.
+# Every phone screen is drawn on Linux and on the Mac; here they prove the iOS build draws.
+LOOP_END=$(( $(date +%s) + 600 ))
+for s in phone-now-playing phone-library phone-lyrics; do
+    grep -q "^ *$s\b" "$OUT/screens.txt" || { echo "no screen $s"; continue; }
+    [ "$(date +%s)" -lt "$LOOP_END" ] || { echo "out of time before $s"; break; }
     echo "drawing $s"
-    limit 180 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --screen "$s" --size 393x852 --scale 3 --headless-render "$OUT/headless-$s.png" \
+    limit 200 xcrun simctl spawn "$DEV" "$APPDIR/I2S" --screen "$s" --size 393x852 --scale 3 --headless-render "$OUT/headless-$s.png" \
         > "$OUT/headless-$s.txt" 2>&1 || echo "headless $s failed: $(tail -3 "$OUT/headless-$s.txt")"
 done
 

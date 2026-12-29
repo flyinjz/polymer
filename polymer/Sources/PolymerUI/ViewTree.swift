@@ -849,6 +849,9 @@ public final class ViewTree {
         return key(press)
     }
 
+    /// True while a text field or editor has focus: where a touch platform shows its keyboard.
+    public var isEditingText: Bool { state.focused is any TextEditableNode }
+
     /// The focused element's line from the element tree, followed by the
     /// first text inside it (`Button (0, 25, 24x17) focused "Add"`), or nil
     /// when nothing has focus.

@@ -65,8 +65,11 @@ enum PhoneShowcase {
     [01:19.50]Out past the harbour, out to sea
     """
 
-    /// The library, its covers stored and decoded, the first song playing.
-    static func library() -> MusicLibrary {
+    @MainActor private static var built: MusicLibrary?
+
+    /// The library, its covers stored and decoded; built once per run.
+    @MainActor static func library() -> MusicLibrary {
+        if let built { return built }
         let lib = MusicLibrary(dataFolder: "/showcase/Data", musicFolder: "/showcase/Music",
                                files: InMemoryFileSystem(), watcher: HeadlessFileWatcher())
         let now = MusicLibrary.now().timeIntervalSinceReferenceDate
@@ -88,19 +91,22 @@ enum PhoneShowcase {
         }
         lib.preview(tracks: tracks)
         // Decoded now, so a single headless frame has them.
-        for album in lib.albums { for px in [96, 192, 384, 768, 1200] { _ = lib.coverNow(album.coverKey, pixels: px) } }
+        for album in lib.albums { for px in [96, 192, 384, 768] { _ = lib.coverNow(album.coverKey, pixels: px) } }
+        built = lib
         return lib
     }
 
-    /// A flat geometric cover at 512 px, a little grain over it.
+    /// A flat geometric cover at 384 px, a little grain over it. Each shape is painted only inside
+    /// its own box, so a debug build on a slow Simulator draws all twelve in seconds.
     static func cover(_ album: Album, seed: Int) -> Bitmap {
-        let n = 512, s = Double(n)
+        let n = 384, s = Double(n)
         func rgb(_ c: UInt32) -> (UInt8, UInt8, UInt8) { (UInt8(c >> 16 & 0xFF), UInt8(c >> 8 & 0xFF), UInt8(c & 0xFF)) }
         let back = rgb(album.colors[0]), fore = rgb(album.colors[1]), fore2 = rgb(album.colors.count > 2 ? album.colors[2] : album.colors[1])
         var b = Bitmap(width: n, height: n, fill: (back.0, back.1, back.2, 255))
-        func paint(_ c: (UInt8, UInt8, UInt8), _ inside: (Double, Double) -> Bool) {
-            for y in 0..<n {
-                for x in 0..<n {
+        func paint(_ c: (UInt8, UInt8, UInt8), box: (Double, Double, Double, Double) = (0, 0, 1, 1), _ inside: (Double, Double) -> Bool) {
+            func span(_ a: Double, _ b: Double) -> Range<Int> { max(0, Int((a * s).rounded(.down)) - 1)..<min(n, Int((b * s).rounded(.up)) + 1) }
+            for y in span(box.1, box.3) {
+                for x in span(box.0, box.2) {
                     var hits = 0
                     for sy in 0..<2 { for sx in 0..<2 where inside((Double(x) + 0.25 + Double(sx) * 0.5) / s, (Double(y) + 0.25 + Double(sy) * 0.5) / s) { hits += 1 } }
                     guard hits > 0 else { continue }
@@ -110,20 +116,22 @@ enum PhoneShowcase {
                 }
             }
         }
-        func disc(_ cx: Double, _ cy: Double, _ r: Double) -> (Double, Double) -> Bool { { x, y in (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r } }
+        func disc(_ c: (UInt8, UInt8, UInt8), _ cx: Double, _ cy: Double, _ r: Double) {
+            paint(c, box: (cx - r, cy - r, cx + r, cy + r)) { x, y in (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r }
+        }
         var rand = UInt32(truncatingIfNeeded: seed &* 2654435761 &+ 12345)
         func next() -> Double { rand = rand &* 1664525 &+ 1013904223; return Double(rand >> 8) / Double(1 << 24) }
         switch album.pattern {
-        case "sun": paint(fore, disc(0.5, 0.53, 0.22))
-        case "block": paint(fore) { x, y in x >= 0.14 && x <= 0.86 && y >= 0.4 && y <= 0.74 }
+        case "sun": disc(fore, 0.5, 0.53, 0.22)
+        case "block": paint(fore, box: (0.14, 0.4, 0.86, 0.74)) { x, y in x >= 0.14 && x <= 0.86 && y >= 0.4 && y <= 0.74 }
         case "stripes":
             for i in 0..<9 where i % 2 == 1 || i % 4 == 0 {
                 let h = 1.0 / 9, top = Double(i) * h + h * 0.18
-                paint(i % 2 == 1 ? fore : fore2) { _, y in y >= top && y <= top + h * 0.64 }
+                paint(i % 2 == 1 ? fore : fore2, box: (0, top, 1, top + h * 0.64)) { _, y in y >= top && y <= top + h * 0.64 }
             }
         case "thin": paint(fore) { _, y in var t = 0.06; while t < 1 { if y >= t && y <= t + 0.026 { return true }; t += 0.085 }; return false }
         case "split": paint(fore) { x, y in y >= 0.38 + (1 - x) * 0.62 }
-        case "low": paint(fore) { x, y in x >= 0.16 && x <= 0.5 && y >= 0.7 && y <= 0.82 }
+        case "low": paint(fore, box: (0.16, 0.7, 0.5, 0.82)) { x, y in x >= 0.16 && x <= 0.5 && y >= 0.7 && y <= 0.82 }
         case "rings":
             paint(fore) { x, y in
                 let d = ((x - 0.5) * (x - 0.5) + (y - 0.62) * (y - 0.62)).squareRoot()
@@ -138,24 +146,24 @@ enum PhoneShowcase {
                 return abs(d - (0.06 + k * 0.075)) <= 0.017 && Int(k) % 2 == 1
             }
         case "dots":
-            for i in 1...7 { for j in 1...7 { paint(i == 5 && j == 3 ? fore2 : fore, disc(Double(i) / 8, Double(j) / 8, 0.18 / 8)) } }
+            for i in 1...7 { for j in 1...7 { disc(i == 5 && j == 3 ? fore2 : fore, Double(i) / 8, Double(j) / 8, 0.18 / 8) } }
         case "arc":
-            paint(fore2) { _, y in y >= 0.64 }
-            paint(fore) { x, y in y <= 0.64 && (x - 0.5) * (x - 0.5) + (y - 0.64) * (y - 0.64) <= 0.24 * 0.24 }
-            for i in 0..<5 { let top = 0.68 + Double(i) * 0.06, h = 0.008 + Double(i) * 0.004; paint(back) { _, y in y >= top && y <= top + h } }
+            paint(fore2, box: (0, 0.64, 1, 1)) { _, y in y >= 0.64 }
+            paint(fore, box: (0.26, 0.4, 0.74, 0.64)) { x, y in y <= 0.64 && (x - 0.5) * (x - 0.5) + (y - 0.64) * (y - 0.64) <= 0.24 * 0.24 }
+            for i in 0..<5 { let top = 0.68 + Double(i) * 0.06, h = 0.008 + Double(i) * 0.004; paint(back, box: (0, top, 1, top + h)) { _, y in y >= top && y <= top + h } }
         case "bars":
             for i in 0..<11 {
                 let w = 1.0 / 11, h = 0.18 + next() * 0.62, left = Double(i) * w + w * 0.14
-                paint(i % 3 == 1 ? fore2 : fore) { x, y in x >= left && x <= left + w * 0.72 && y >= 1 - h }
+                paint(i % 3 == 1 ? fore2 : fore, box: (left, 1 - h, left + w * 0.72, 1)) { x, y in x >= left && x <= left + w * 0.72 && y >= 1 - h }
             }
         case "checker":
             for i in 0..<6 { for j in 2..<6 where (i + j) % 2 == 1 {
                 let c = i == 4 && j == 3 ? fore2 : fore, l = Double(i) / 6, t = Double(j) / 6
-                paint(c) { x, y in x >= l && x <= l + 1.0 / 6 && y >= t && y <= t + 1.0 / 6 }
+                paint(c, box: (l, t, l + 1.0 / 6, t + 1.0 / 6)) { x, y in x >= l && x <= l + 1.0 / 6 && y >= t && y <= t + 1.0 / 6 }
             } }
         case "offset":
-            paint(fore) { x, y in x >= 0.16 && x <= 0.62 && y >= 0.2 && y <= 0.66 }
-            paint(fore2) { x, y in x >= 0.38 && x <= 0.84 && y >= 0.38 && y <= 0.84 }
+            paint(fore, box: (0.16, 0.2, 0.62, 0.66)) { x, y in x >= 0.16 && x <= 0.62 && y >= 0.2 && y <= 0.66 }
+            paint(fore2, box: (0.38, 0.38, 0.84, 0.84)) { x, y in x >= 0.38 && x <= 0.84 && y >= 0.38 && y <= 0.84 }
         default: break
         }
         for i in stride(from: 0, to: b.pixels.count, by: 4) {
