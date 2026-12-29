@@ -132,8 +132,9 @@ final class LibraryFolders {
 
     // MARK: Folders
 
-    /// Adds folders (ignoring ones already covered) and scans them.
-    func addFolders(_ paths: [String]) {
+    /// Adds folders (ignoring ones already covered) and scans them; the scan, if one started.
+    @discardableResult
+    func addFolders(_ paths: [String]) -> Task<Void, Never>? {
         var added: [String] = []
         for raw in paths {
             let path = raw.count > 1 && raw.hasSuffix("/") ? String(raw.dropLast()) : raw
@@ -146,7 +147,7 @@ final class LibraryFolders {
         folders.sort { Collation.compare($0.path, $1.path) == .less }
         save()
         applyOptions()
-        if !added.isEmpty { scan(only: added) }
+        return added.isEmpty ? nil : scan(only: added)
     }
 
     /// Forgets a folder; with `removingTracks`, its tracks leave the library too (files untouched).

@@ -20,6 +20,8 @@ final class Browser {
     }
     /// Every word must match the title, artist, album, album artist, genre or composer.
     var filter = ""
+    /// Counts ⌘F presses; the filter field takes the keyboard each time it changes.
+    private(set) var findRequests = 0
     /// The clicked column, nil for the section's own order.
     private(set) var sort: MusicSort?
     private(set) var ascending = true
@@ -58,6 +60,15 @@ final class Browser {
     @ObservationIgnored private var forwardPlaces: [LibrarySection] = []
     @ObservationIgnored private var movingThroughHistory = false
     private static let historyLimit = 100
+
+    /// ⌘F: puts the keyboard in the filter when this view shows one (track lists, with the field
+    /// on in Settings); false on the album and artist grids, where the app's search does the job.
+    @discardableResult
+    func find() -> Bool {
+        guard !section.isGrid, section != .profile, settings?.data.showSearchField ?? true else { return false }
+        findRequests += 1
+        return true
+    }
 
     private struct Key: Equatable {
         let revision: Int, playlists: Int, section: LibrarySection, filter: String, sort: MusicSort?, ascending: Bool,

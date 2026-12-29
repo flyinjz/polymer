@@ -230,6 +230,7 @@ private struct FilterField: View {
     let browser: Browser
     let type: PanelType
     @Environment(\.theme) private var theme
+    @FocusState private var focused: Bool
 
     var body: some View {
         let browser = browser
@@ -241,6 +242,7 @@ private struct FilterField: View {
                 TextField("", text: Binding(get: { browser.filter }, set: { browser.filter = $0 }))
                     .font(type.mono(12)).foregroundStyle(theme.colors.textPrimary)
                     .accessibilityIdentifier("filter")
+                    .focused($focused)
                     .onKeyPress(.escape) {
                         guard !browser.filter.isEmpty else { return .ignored }
                         browser.filter = ""
@@ -258,6 +260,7 @@ private struct FilterField: View {
         .padding(horizontal: 10)
         .frame(height: 25)
         .box(theme.colors.lift(0.035))
+        .onChange(of: browser.findRequests) { _, _ in focused = true }
     }
 }
 
@@ -317,7 +320,7 @@ private struct EmptySection: View {
     }
 }
 
-/// No songs yet: the folder being read and Choose Folder…, or how far the first scan has got.
+/// No songs yet: the folder being read, Choose Folder… and the drop it takes, or how far the first scan has got.
 private struct EmptyLibrary: View {
     let library: MusicLibrary
     let type: PanelType
@@ -342,6 +345,7 @@ private struct EmptyLibrary: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("choose-folder")
                 .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+                Text("or drop a folder of music on this window").font(type.mono(11)).foregroundStyle(theme.colors.textMuted)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

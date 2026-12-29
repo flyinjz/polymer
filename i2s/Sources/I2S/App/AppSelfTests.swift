@@ -173,7 +173,8 @@ enum AppSelfTests {
         let (lib, _) = generated(folder: "/scratch/Other")                                  // nothing in the music folder
         lib.rescanNow()
         let (tree, _, _) = window(lib, fonts)
-        p.expect(shows(tree, "Your library is empty") && shows(tree, MusicSelfTests.root), "empty state with the folder is missing")
+        p.expect(shows(tree, "Your library is empty") && shows(tree, MusicSelfTests.root) && shows(tree, "or drop a folder of music on this window"),
+                 "empty state with the folder and the drop is missing")
         p.expect(!shows(tree, "Echo 1 1 1") && !shows(tree, "Echo 0 0"), "fixture songs in the live window")
         guard let dialogs = Platform.fileDialogs as? HeadlessFileDialogs else { return p.list + ["file dialogs are not headless"] }
         let before = dialogs.requests.count

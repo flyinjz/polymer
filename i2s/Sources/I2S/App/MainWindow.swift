@@ -147,6 +147,7 @@ struct MainWindow: View {
         .background(WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey,
                                    fade: settings.data.coverFade))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .dropDestination { paths, _ in MusicDrop.perform(paths, player: player, folders: LibraryManager.shared?.folders).accepted }
         .librarySheets(browser: browser)
         .theme(theme)
         .upNextSheet(player: player)

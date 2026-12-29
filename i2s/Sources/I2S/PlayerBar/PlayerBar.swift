@@ -524,6 +524,10 @@ enum PlayerCommands {
             Command(id: "playback.upNext", title: "Up Next", category: "Playback", isEnabled: { player.current != nil }) {
                 player.showsUpNext = true
             },
+            Command(id: "playback.like", title: "Like Playing Song", category: "Playback", shortcut: KeyShortcut("l", modifiers: [.command, .option]),
+                    isEnabled: { player.current != nil }, isChecked: { player.current?.liked ?? false }) {
+                player.toggleLike()
+            },
         ]
         registry.register(commands)
         registry.registerGroup(CommandGroup(id: group, title: "Playback", items: [
@@ -531,7 +535,7 @@ enum PlayerCommands {
             .command("playback.skipForward"), .command("playback.skipBack"), .separator,
             .command("playback.volumeUp"), .command("playback.volumeDown"), .command("playback.mute"), .separator,
             .command("playback.shuffle"), .command("playback.repeat"), .separator, .command("playback.sleep"), .command("playback.sleepSong"),
-            .separator, .command("playback.upNext"),
+            .separator, .command("playback.like"), .command("playback.upNext"),
         ]))
     }
 }

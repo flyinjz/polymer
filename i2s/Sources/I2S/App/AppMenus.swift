@@ -206,7 +206,7 @@ extension EnvironmentValues {
 }
 
 /// meimei's library shortcuts as commands: ⌘N New Playlist (with the selection when rows are
-/// selected), ⌘[ / ⌘] back and forward through the visited views.
+/// selected), ⌘[ / ⌘] back and forward through the visited views; ⌘F finds in the view shown.
 @MainActor
 enum LibraryCommands {
     static let group = "library"
@@ -225,13 +225,16 @@ enum LibraryCommands {
             Command(id: "library.newPlaylist", title: "New Playlist…", category: "Library", shortcut: KeyShortcut("n", modifiers: .command)) {
                 browser.newPlaylist(with: browser.selectedRows.map(\.id))
             },
+            Command(id: "library.find", title: "Find in View", category: "Library", shortcut: KeyShortcut("f", modifiers: .command)) {
+                if !browser.find() { ui.paletteOpen = true }
+            },
             Command(id: "library.back", title: "Back", category: "Library", shortcut: KeyShortcut("[", modifiers: .command),
                     isEnabled: { browser.canGoBack }) { browser.goBack() },
             Command(id: "library.forward", title: "Forward", category: "Library", shortcut: KeyShortcut("]", modifiers: .command),
                     isEnabled: { browser.canGoForward }) { browser.goForward() },
         ])
         registry.registerGroup(CommandGroup(id: group, title: "Library", items: [
-            .command("library.newPlaylist"), .command("library.add"), .command("library.window"), .separator, .command("library.current"), .command("library.back"), .command("library.forward"),
+            .command("library.newPlaylist"), .command("library.add"), .command("library.window"), .separator, .command("library.find"), .command("library.current"), .command("library.back"), .command("library.forward"),
         ]))
     }
 }

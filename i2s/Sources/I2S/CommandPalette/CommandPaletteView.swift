@@ -273,7 +273,12 @@ struct CommandPaletteView: View {
             PaletteItem(id: "cmd:" + id, section: .commands, title: title, subtitle: nil, shortcut: shortcut, thumbnail: .symbol(icon), run: run)
         }
         let playing = player.isPlaying
+        let liked = player.current?.liked ?? false
         let repeatNext: Player.Repeat = switch player.repeatMode { case .off: .all; case .all: .one; case .one: .off }
+        // Liking needs a playing song.
+        let like = player.current == nil ? [] : [
+            item("like", liked ? "heart.fill" : "heart", liked ? "Unlike Playing Song" : "Like Playing Song", "⌥⌘L") { player.toggleLike() },
+        ]
         return [
             item("play", playing ? "pause.fill" : "play.fill", playing ? "Pause" : "Play", "Space") { player.toggle() },
             item("next", "forward.fill", "Next Track", "⌘→") { player.next() },
@@ -284,6 +289,7 @@ struct CommandPaletteView: View {
                 if player.sleep.isOn { player.sleep.turnOff() } else { player.sleep.set(.minutes(player.sleep.usual)) }
             },
             item("sleep-song", "moon.zzz", "Stop After This Song") { player.sleep.set(.song) },
+        ] + like + [
             item("current", "scope", "Go to Current Song", "⌘L") { onCommand(.goToCurrent) },
             item("info", "info.circle", "Get Info for Selection") { onCommand(.getInfo) },
             item("playlist", "music.note.list", "New Playlist…", "⌘N") { onCommand(.newPlaylist) },

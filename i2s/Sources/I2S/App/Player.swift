@@ -352,6 +352,11 @@ final class Player {
     /// Silent, or back to the level before (at least a tenth).
     func toggleMute() { setVolume(volume > 0.001 ? 0 : max(0.1, unmuted)) }
 
+    /// Likes the playing song, or unlikes it if it is liked (⌥⌘L).
+    func toggleLike() {
+        if let t = current { library.setLiked([t.id], !t.liked) }
+    }
+
     /// Tells the listen tracker whether the track is heard (playing, volume above zero).
     private func noteAudible() { tracker?.setAudible(isPlaying && volume > 0) }
 

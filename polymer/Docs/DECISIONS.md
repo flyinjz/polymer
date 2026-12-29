@@ -1035,3 +1035,19 @@ searched for, and a view type's name is made only when asked for. Linux, two cor
 Most of what is left in `update` is the Swift runtime looking up types of modifier chains. Building with
 `-Xswiftc -cross-module-optimization` took another 10 to 20 % off `update` before this change; not turned on, as it was only
 tried on Linux with Swift 6.1.
+
+## 2026-12-29: Everyday use: drop, find, Space, like
+
+From using i2s as a listener would, with a self-test for each (`use-*`):
+
+- Music dragged from Finder or Explorer onto the main window did nothing (meimei took it; the port never put a
+  `.dropDestination` on the window). `MusicDrop`: a folder joins the library and is scanned; songs play in the order dropped,
+  at once when the library has them, else after the folder holding them is added (or, inside a library folder, rescanned).
+  Anything else is refused. The empty library says the window takes a drop. `LibraryFolders.addFolders` returns its scan.
+- ⌘F (`library.find`, "Find in View") puts the keyboard in the filter; on the album and artist grids and the profile, which
+  have none, it opens the search (⌘K).
+- Space did nothing once a song in the table had been clicked: the table's type-select took every printable key, even with
+  no match. A space with nothing typed before it is now left to the app (`design.table` checks it). A space after letters
+  still types on, as in Finder.
+- ⌥⌘L (`playback.like`) likes or unlikes the playing song; the search offers it while a song plays.
+- A song whose file has gone ends at once and play goes on (`use-missing`; it already did, now checked).

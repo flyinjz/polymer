@@ -18,7 +18,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   engine's threads and crossfade, the headphone crossfeed, `Animation.motionSpeed` and the light and dark helpers of `ThemeColors`.
 - The Linux backend compiles; i2s builds and renders headless there (2026-12-28, Swift 6.1.3, with the tools version lowered and
   three actor-isolation lines adapted in a scratch copy only). 82 i2s self-tests pass in debug. No window or audio was tried.
-- The overview, settings, About, icon and typeface work of 2026-12-28 was built only on Linux: build and check it on Windows and macOS.
+- Built only on Linux (build and check on Windows and macOS): 2026-12-28's overview, settings, About, icon and typeface work; 2026-12-29's music drop, ⌘F, Space and ⌥⌘L (`DECISIONS.md`).
 - iOS (2026-12-28): an iOS backend and i2s phone screens, built and run in the Simulator by GitHub, never on a phone (`IOS.md`).
 - 2026-12-27: performance pass and file consolidation; 2026-12-28: frames drawn in 32-row float strips, peak memory 235 to 65 MB (`DECISIONS.md`).
 - 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that

@@ -309,7 +309,7 @@ struct I2S: PolymerApplication {
         }] + AppSelfTests.all(fonts: fonts) + PlayerFeatureSelfTests.all(fonts: fonts) + TableSelfTests.all(fonts: fonts) + LibrarySelfTests.all(fonts: fonts) + CustomizeSelfTests.all(fonts: fonts)
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + LookSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
-            + FeelSelfTests.all(fonts: fonts) + TypefaceSelfTests.all(fonts: fonts)
+            + FeelSelfTests.all(fonts: fonts) + TypefaceSelfTests.all(fonts: fonts) + UsabilitySelfTests.all(fonts: fonts)
             + MonkeySelfTests.all { let r = ScreenRegistry(); registerScreens(in: r); return r }
     }
 }
