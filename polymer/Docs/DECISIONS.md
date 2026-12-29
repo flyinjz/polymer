@@ -1050,6 +1050,12 @@ From using i2s as a listener would, with a self-test for each (`use-*`):
   no match. A space with nothing typed before it is now left to the app (`design.table` checks it). A space after letters
   still types on, as in Finder.
 - ⌥⌘L (`playback.like`) likes or unlikes the playing song; the search offers it while a song plays.
+- Return in the filter plays the first song it leaves, as a click on it would (Settings' song click), so ⌘F, a few
+  letters and Return play a song without the mouse.
+- The wheel over the volume control sets the volume, 5 % a notch (40 pt), finer on a trackpad (`use-volume-wheel`).
+- Windows scrolled the wrong way, by reading: `WM_MOUSEWHEEL` is positive for a turn away from the user (up) and
+  `WM_MOUSEHWHEEL` for a tilt right, but they became dy +40 (toward the bottom) and dx −40 (toward the left). The Mac's
+  `-scrollingDeltaY` sets the meaning (dy negative toward the top). Both are turned round; not yet tried on a Windows PC.
 - A song whose file has gone ends at once and play goes on (`use-missing`; it already did, now checked).
 - Playlists move between players: M3U and M3U8 files (`PlaylistFile`) come in by a drop on the window or Import Playlist…
   (Library menu, search) and become a playlist of the file's name, which opens; entries the library lacks bring their folder in

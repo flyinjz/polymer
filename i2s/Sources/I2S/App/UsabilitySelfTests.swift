@@ -10,6 +10,7 @@ enum UsabilitySelfTests {
             AppSelfTest("use-like", description: "⌥⌘L and the search like and unlike the playing song") { like() },
             AppSelfTest("use-playlist-files", description: "M3U and M3U8 playlists read (relative, Windows, file:// paths) and written; a dropped one becomes a playlist") { playlistFiles() },
             AppSelfTest("use-space", description: "Space plays and pauses after a click on a song in the table") { space(fonts) },
+            AppSelfTest("use-volume-wheel", description: "The wheel over the volume control turns it up and down, 5 % a notch") { volumeWheel(fonts) },
             AppSelfTest("use-find", description: "⌘F puts the keyboard in the filter, where Return plays the first song; on the grids it opens the search") { find(fonts) },
         ]
     }
@@ -124,6 +125,20 @@ enum UsabilitySelfTests {
         // The window offers a key to the views first and to the commands when no view takes it.
         p.expect(!tree.key("space"), "the table kept Space, so it never reaches Play / Pause")
         p.expect(tree.key("b") && tree.key("space") == true, "a space typed after a letter is part of the table's type-select")
+        return p.list
+    }
+
+    @MainActor static func volumeWheel(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let (lib, _) = AppSelfTests.generated(seconds: 1)
+        let (tree, player, _) = AppSelfTests.window(lib, fonts)
+        player.setVolume(0.5)
+        guard let at = tree.point(ofID: "volume") else { return ["no volume control"] }
+        p.expect(tree.scroll(at: at, dy: -40) && abs(player.volume - 0.55) < 1e-9, "a notch up gives \(player.volume)")
+        tree.scroll(at: at, dy: 80)
+        p.expect(abs(player.volume - 0.45) < 1e-9, "two notches down give \(player.volume)")
+        for _ in 0..<30 { tree.scroll(at: at, dy: 40) }
+        p.expect(player.volume == 0, "the volume went below silence: \(player.volume)")
         return p.list
     }
 

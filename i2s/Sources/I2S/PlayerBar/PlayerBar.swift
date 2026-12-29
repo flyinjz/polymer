@@ -326,7 +326,7 @@ private struct EqualizerButton: View {
     }
 }
 
-/// Speaker glyph (click to mute / restore, at least 10 %) and the volume line.
+/// Speaker glyph (click to mute / restore, at least 10 %) and the volume line; the wheel over them sets the volume.
 private struct VolumeControl: View {
     let player: Player
     let font: Font
@@ -343,6 +343,13 @@ private struct VolumeControl: View {
             .padding(EdgeInsets(top: 0, leading: 3.5, bottom: 0, trailing: 0))
             BarSlider(value: volume, range: 0...1, width: width, knob: knob) { player.setVolume($0) }
                 .accessibilityIdentifier("volume")
+        }
+        // The wheel over the speaker or the line: 5 % a notch (40 pt), finer on a trackpad.
+        .onScrollWheel { wheel in
+            let delta = abs(wheel.dy) >= abs(wheel.dx) ? -wheel.dy : wheel.dx
+            guard delta != 0 else { return false }
+            player.setVolume(player.volume + delta / 800)
+            return true
         }
     }
 

@@ -858,10 +858,12 @@ enum Win32WindowHost {
             let wheelDelta = Int16(truncatingIfNeeded: Int(truncatingIfNeeded: wParam >> 16))
             let step = Double(wheelDelta) / 120.0 * 40.0
             let loc = Point(x: Double(pt.x) / state.scale, y: Double(pt.y) / state.scale)
+            // Windows counts a turn away from the user (up) and a tilt right as positive; a scroll's
+            // dy is negative toward the top and dx positive toward the right, as on the Mac.
             if uMsg == UINT(WM_MOUSEWHEEL) {
-                state.onEvent(.scroll(at: loc, dx: 0, dy: step))
+                state.onEvent(.scroll(at: loc, dx: 0, dy: -step))
             } else {
-                state.onEvent(.scroll(at: loc, dx: -step, dy: 0))
+                state.onEvent(.scroll(at: loc, dx: step, dy: 0))
             }
             state.scheduleRender()
             state.syncAnimationTimer()
