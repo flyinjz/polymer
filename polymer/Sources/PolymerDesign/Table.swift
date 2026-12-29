@@ -372,10 +372,12 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     }
 
     /// Type-select: the next row (from the cursor, wrapping) whose text starts with what was typed.
+    /// A space with nothing typed before it is not taken, so it reaches the app (play and pause).
     private func typeSelect(_ characters: String) -> Bool {
         guard let typeSelect else { return false }
         let now = Platform.clock.uptime
         if now - typedAt > .seconds(1) { typed = "" }
+        if typed.isEmpty, characters.allSatisfy({ $0 == " " }) { return false }
         typedAt = now
         let fresh = typed.isEmpty
         typed += Collation.fold(characters)

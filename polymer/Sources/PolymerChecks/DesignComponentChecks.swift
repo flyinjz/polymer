@@ -713,6 +713,8 @@ public let designWidgetChecks: [Check] = [
         c.expectEqual(model.selection, [2], "a click starts afresh; a letter finds the next row after the cursor")
         for k in ["r", "a", "c", "k", "space", "3"] { tree.key(k) }
         c.expectEqual(model.selection, [3], "typing on narrows to the row with that prefix")
+        tree.click(text: "Track 4")
+        c.expect(!tree.key("space") && model.selection == [4], "a space with nothing typed is left to the app (play and pause)")
         tree.key("end")
         c.expectEqual(model.selection, [99_999], "End selects the last row")
         let last = tree.elementTree
