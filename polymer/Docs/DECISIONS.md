@@ -1073,5 +1073,7 @@ From using i2s as a listener would, with a self-test for each (`use-*`):
 Windows code is written on other machines (the Windows backends, frame pacing, WASAPI exclusive, the wheel and Explorer of
 2026-12-29) and first compiled on the owner's PC. `.github/workflows/windows.yml` builds both packages on GitHub's Windows
 machines on every push, with the swift.org Swift 6.2.3 installer and the Visual Studio tools already on them, and runs
-`Tools/check.sh debug`. No third-party actions; nothing leaves the job.
+`Tools/check.sh debug`, then the i2s self-tests but the monkeys. No third-party actions; nothing leaves the job. Its first run
+found main not compiling on Windows (`ParallelWork` without `import PolymerBase` in the backend); fixed, then all 159 checks
+passed and i2s built (2026-12-29). `check.sh` asks SwiftPM for the tool's folder when it is not where Swift Build puts it.
 

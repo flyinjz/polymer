@@ -1,5 +1,5 @@
 # Builds Polymer and i2s on GitHub's Windows machines on every push, with the official Swift
-# toolchain from swift.org, and runs the Polymer checks: the Windows backends are written on
+# toolchain from swift.org, and runs the Polymer checks and the i2s self-tests: the Windows backends are written on
 # other machines and this is where they first compile. Nothing here signs, uploads or installs
 # anything outside the job's own machine.
 name: Windows
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - name: Swift 6.2.3 and the Visual Studio tools
@@ -57,3 +57,16 @@ jobs:
         shell: pwsh
         working-directory: i2s
         run: swift build -c debug
+      - name: i2s self-tests
+        shell: bash
+        working-directory: i2s
+        run: |
+          bin="$(swift build -c debug --show-bin-path)/I2S"
+          failed=0
+          # Everything but the long random walks (monkey-*), to keep the run short.
+          for t in $("$bin" --list-screens | sed -n '/self-tests:/,$p' | awk 'NR>1 {print $1}' | grep -v '^monkey-'); do
+            data="$RUNNER_TEMP/i2s-$t"
+            if out="$("$bin" --data "$data" --self-test "$t" 2>&1)"; then echo "pass $t"; else failed=1; echo "FAIL $t"; echo "$out" | tail -20; fi
+          done
+          exit $failed
+
