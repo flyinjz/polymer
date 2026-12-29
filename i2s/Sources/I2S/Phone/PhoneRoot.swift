@@ -78,6 +78,7 @@ struct PhoneRoot: View {
         PhoneShell(player: player, library: browser.library, type: type, ink: ink, backdrop: backdrop, start: start)
             .font(type.text(16))
             .foregroundStyle(ink.ink)
+            .buttonStyle(PhonePressStyle())
             .environment(\.phoneType, type)
             .environment(\.phoneInk, ink)
             .environment(\.skin, skin)
@@ -339,5 +340,15 @@ enum PhoneTime {
     static func span(_ seconds: Double) -> String {
         let m = Int((seconds / 60).rounded())
         return m >= 60 ? "\(m / 60) hr \(m % 60) min" : "\(m) min"
+    }
+}
+
+/// A finger on a button dims it at once and it comes back softly when lifted: the touch
+/// answer a phone gives, where a desktop shows hover.
+struct PhonePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.22), value: configuration.isPressed)
     }
 }
