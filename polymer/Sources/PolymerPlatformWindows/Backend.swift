@@ -1,6 +1,7 @@
 // Installs every Windows backend; called by `PolymerBackends.installDefault()`.
 #if os(Windows)
 import Dispatch
+import PolymerBase
 import PolymerPlatform
 import WinSDK
 
