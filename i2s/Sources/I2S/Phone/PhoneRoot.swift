@@ -134,7 +134,7 @@ private struct PhoneShell: View {
 
     var body: some View {
         // Read here, not inside the reader, so a change re-evaluates this view.
-        let tab = tab, view = view, route = route, nowPlaying = nowPlaying, mode = mode, pull = pull, query = query, edge = edge
+        let tab = tab, view = view, route = route, nowPlaying = nowPlaying, mode = mode, pull = pull, edge = edge
         let playing = player.hasTrack
         return GeometryReader { proxy in
             let size = proxy.size

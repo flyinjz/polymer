@@ -32,9 +32,11 @@ jobs:
       - name: Build for iPhone (unsigned)
         working-directory: i2s
         run: bash Tools/build_ios_app.sh device release
+      # Release, as on a phone: a debug build draws a frame 50 times slower, so its timings and
+      # even its first screen (seconds of covers on the main thread) say nothing about the app.
       - name: Build for the Simulator
         working-directory: i2s
-        run: bash Tools/build_ios_app.sh simulator debug
+        run: bash Tools/build_ios_app.sh simulator release
       - name: Run in the Simulator
         timeout-minutes: 25
         working-directory: i2s
