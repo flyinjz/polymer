@@ -84,7 +84,7 @@ struct PhoneRoot: View {
             .environment(\.skin, skin)
             .environment(\.appActions, AppActions(player: player, browser: browser))
             .environment(\.appSettings, settings)
-            .environment(\.menuLook, WindowRoot<EmptyView>.menuLook(t.typeface ?? .plexSans, t.variant))
+            .environment(\.menuLook, Self.touchMenu(WindowRoot<EmptyView>.menuLook(t.typeface ?? .plexSans, t.variant)))
             .environment(\.accessibilityReduceMotion, SystemLook.shared.reducesMotion(settings.data.motion))
             .environment(\.coverInk, settings.data.coverInk)
             .background(ZStack { ink.ground; backdrop })
@@ -340,6 +340,17 @@ enum PhoneTime {
     static func span(_ seconds: Double) -> String {
         let m = Int((seconds / 60).rounded())
         return m >= 60 ? "\(m / 60) hr \(m % 60) min" : "\(m) min"
+    }
+}
+
+extension PhoneRoot {
+    /// The desktop's menu look at finger size: 36 pt rows, 16.7 pt type, a 319 pt panel with
+    /// round corners.
+    static func touchMenu(_ look: MenuLook) -> MenuLook {
+        var l = look
+        l.scale = 1.45
+        l.cornerRadius = 16
+        return l
     }
 }
 
