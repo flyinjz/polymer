@@ -87,14 +87,21 @@ public struct MenuLook: Equatable {
     /// The text face of rows and labels (nil: the environment font's).
     public var textFace: FontFace?
     public var boldFace: FontFace?
+    /// Every size of the menu (rows, type, icons, insets, corners, width) times this: 1 on a
+    /// desktop; about 1.45 on a phone, where a finger chooses the row.
+    public var scale: Double
+    /// The panel's corner radius in place of the theme's (nil: the theme's medium radius, scaled).
+    public var cornerRadius: Double?
 
-    public init(iconFont: Font? = nil, textFace: FontFace? = nil, boldFace: FontFace? = nil,
-                glyph: @escaping @MainActor (String) -> String? = { _ in nil }) {
-        self.iconFont = iconFont; self.textFace = textFace; self.boldFace = boldFace; self.glyph = glyph
+    public init(iconFont: Font? = nil, textFace: FontFace? = nil, boldFace: FontFace? = nil, scale: Double = 1,
+                cornerRadius: Double? = nil, glyph: @escaping @MainActor (String) -> String? = { _ in nil }) {
+        self.iconFont = iconFont; self.textFace = textFace; self.boldFace = boldFace; self.scale = scale
+        self.cornerRadius = cornerRadius; self.glyph = glyph
     }
 
     public static func == (a: MenuLook, b: MenuLook) -> Bool {
-        a.iconFont == b.iconFont && a.textFace === b.textFace && a.boldFace === b.boldFace
+        a.iconFont == b.iconFont && a.textFace === b.textFace && a.boldFace === b.boldFace && a.scale == b.scale
+            && a.cornerRadius == b.cornerRadius
     }
 }
 
@@ -130,24 +137,25 @@ enum MenuMetrics {
     static let titleWithSubtitle = 44.0
 
     /// The title block sits above the inset rows.
-    static func titleBlock(_ entries: [MenuEntry]) -> Double {
+    static func titleBlock(_ entries: [MenuEntry], scale: Double = 1) -> Double {
         guard case .title(_, let sub)? = entries.first else { return 0 }
-        return sub == nil ? titleHeight : titleWithSubtitle
+        return (sub == nil ? titleHeight : titleWithSubtitle) * scale
     }
 
-    static func height(_ e: MenuEntry, first: Bool) -> Double {
-        switch e {
+    static func height(_ e: MenuEntry, first: Bool, scale: Double = 1) -> Double {
+        let h: Double = switch e {
         case .item: rowHeight
         case .divider: groupGap
         case .header: labelHeight + (first ? 4 : 10)
         case .title: 0
         }
+        return h * scale
     }
 
     /// Top of row `index`, from the panel's top edge.
-    static func top(of index: Int, in entries: [MenuEntry]) -> Double {
-        var y = titleBlock(entries) + inset
-        for i in 0..<min(index, entries.count) { y += height(entries[i], first: i == firstRow(entries)) }
+    static func top(of index: Int, in entries: [MenuEntry], scale: Double = 1) -> Double {
+        var y = titleBlock(entries, scale: scale) + inset * scale
+        for i in 0..<min(index, entries.count) { y += height(entries[i], first: i == firstRow(entries), scale: scale) }
         return y
     }
 
@@ -267,8 +275,11 @@ private struct MenuLevel: View {
             .overlay(submenu(highlighted: highlighted))
     }
 
+    private var k: Double { look?.scale ?? 1 }
+
     private func panel(highlighted: Int?) -> some View {
         let start = MenuMetrics.firstRow(entries)
+        let r = look?.cornerRadius ?? theme.radii.medium * k
         return VStack(alignment: .leading, spacing: 0) {
             if case .title(let title, let subtitle)? = entries.first {
                 MenuTitle(title: title, subtitle: subtitle)
@@ -278,32 +289,33 @@ private struct MenuLevel: View {
                     row(i, highlighted: highlighted == i, first: i == start)
                 }
             }
-            .padding(MenuMetrics.inset)
+            .padding(MenuMetrics.inset * k)
         }
-        .frame(width: width, alignment: .topLeading)
+        .frame(width: width * k, alignment: .topLeading)
         .background(surface)
         // A 1px top highlight inside the hairline, as on meimei's frosted panes.
-        .overlay(theme.colors.lift(0.08).frame(height: 1).padding(horizontal: max(1, theme.radii.medium))
+        .overlay(theme.colors.lift(0.08).frame(height: 1).padding(horizontal: max(1, r))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
-        .border(theme.colors.lift(0.16), width: 1, cornerRadius: theme.radii.medium)
+        .border(theme.colors.lift(0.16), width: 1, cornerRadius: r)
         .shadow(color: theme.colors.shade(0.5), radius: 16, y: 8)
     }
 
     @ViewBuilder
     private var surface: some View {
+        let r = look?.cornerRadius ?? theme.radii.medium * k
         if theme.glass.enabled && theme.glass.blurRadius > 0 {
             ZStack {
-                if theme.radii.medium > 0 {
-                    BackdropBlur(radius: theme.glass.blurRadius).clipShape(RoundedRectangle(cornerRadius: theme.radii.medium))
+                if r > 0 {
+                    BackdropBlur(radius: theme.glass.blurRadius).clipShape(RoundedRectangle(cornerRadius: r))
                 } else {
                     BackdropBlur(radius: theme.glass.blurRadius)
                 }
-                ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: theme.radii.medium)
+                ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: r)
             }
         } else {
             ZStack {
-                ThemedSurfaceFill(color: theme.colors.isLight ? .white : .black, cornerRadius: theme.radii.medium)
-                ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: theme.radii.medium)
+                ThemedSurfaceFill(color: theme.colors.isLight ? .white : .black, cornerRadius: r)
+                ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: r)
             }
         }
     }
@@ -317,16 +329,16 @@ private struct MenuLevel: View {
         case .title:
             EmptyView()
         case .divider:
-            Color.clear.frame(height: MenuMetrics.groupGap)
+            Color.clear.frame(height: MenuMetrics.groupGap * k)
         case .header(let title):
             // Headers are sentence case, as given (first letter capitalised).
             let label = Text(title.prefix(1).uppercased() + title.dropFirst())
-            (font.menu(look, 9.5).map { label.font($0) } ?? label)
+            (font.menu(look, 9.5 * k).map { label.font($0) } ?? label)
                 .foregroundStyle(theme.colors.textMuted)
                 .lineLimit(1)
-                .padding(EdgeInsets(top: 0, leading: 10, bottom: 3, trailing: 10))
-                .frame(maxWidth: .infinity, minHeight: MenuMetrics.height(entries[i], first: first),
-                       maxHeight: MenuMetrics.height(entries[i], first: first), alignment: .bottomLeading)
+                .padding(EdgeInsets(top: 0, leading: 10 * k, bottom: 3 * k, trailing: 10 * k))
+                .frame(maxWidth: .infinity, minHeight: MenuMetrics.height(entries[i], first: first, scale: k),
+                       maxHeight: MenuMetrics.height(entries[i], first: first, scale: k), alignment: .bottomLeading)
         case .item(let item):
             MenuRow(item: item, highlighted: highlighted)
                 .onHover { inside in
@@ -350,7 +362,8 @@ private struct MenuLevel: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                 MenuLevel(entries: sub, level: level + 1, width: width, path: $path)
-                    .offset(x: width - 1, y: MenuMetrics.top(of: h, in: entries) - MenuMetrics.inset - MenuMetrics.titleBlock(sub))
+                    .offset(x: width * k - 1, y: MenuMetrics.top(of: h, in: entries, scale: k) - MenuMetrics.inset * k
+                        - MenuMetrics.titleBlock(sub, scale: k))
             }
         }
     }
@@ -366,22 +379,22 @@ private struct MenuTitle: View {
     @Environment(\.menuLook) private var look
 
     var body: some View {
-        let c = theme.colors
-        VStack(alignment: .leading, spacing: 2) {
+        let c = theme.colors, k = look?.scale ?? 1
+        VStack(alignment: .leading, spacing: 2 * k) {
             let t = Text(title)
-            (font.menu(look, 11.5, bold: true).map { t.font($0) } ?? t)
+            (font.menu(look, 11.5 * k, bold: true).map { t.font($0) } ?? t)
                 .foregroundStyle(c.textPrimary)
                 .lineLimit(1)
             if let subtitle {
                 let s = Text(subtitle)
-                (font.menu(look, 10).map { s.font($0) } ?? s)
+                (font.menu(look, 10 * k).map { s.font($0) } ?? s)
                     .foregroundStyle(c.textMuted)
                     .lineLimit(1)
             }
         }
-        .padding(EdgeInsets(top: 10, leading: 14, bottom: 9, trailing: 14))
-        .frame(maxWidth: .infinity, minHeight: subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle,
-               maxHeight: subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle, alignment: .topLeading)
+        .padding(EdgeInsets(top: 10 * k, leading: 14 * k, bottom: 9 * k, trailing: 14 * k))
+        .frame(maxWidth: .infinity, minHeight: (subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle) * k,
+               maxHeight: (subtitle == nil ? MenuMetrics.titleHeight : MenuMetrics.titleWithSubtitle) * k, alignment: .topLeading)
         .background(ThemedSurfaceFill(color: theme.radii.medium > 0 ? .clear : c.textPrimary.opacity(0.04), cornerRadius: 0))
     }
 }
@@ -395,44 +408,44 @@ private struct MenuRow: View {
     @Environment(\.menuLook) private var look
 
     var body: some View {
-        let c = theme.colors
+        let c = theme.colors, k = look?.scale ?? 1
         let text = item.isDestructive ? (highlighted ? c.accent : c.accent.opacity(0.85))
             : (highlighted ? c.textPrimary : c.textSecondary)
         let iconColor = item.isChecked ? c.accent : item.isDestructive ? c.accent.opacity(0.85) : (highlighted ? c.textPrimary : c.textMuted)
-        HStack(spacing: 9) {
+        HStack(spacing: 9 * k) {
             ZStack {
                 if item.isChecked {
-                    Rectangle().foregroundStyle(c.accent).frame(width: 6, height: 6)
+                    Rectangle().foregroundStyle(c.accent).frame(width: 6 * k, height: 6 * k)
                 } else if let name = item.icon, let look, let iconFont = look.iconFont, let g = look.glyph(name) {
-                    Text(g).font(Font(iconFont.face, size: 11, fallbacks: iconFont.fallbacks)).foregroundStyle(iconColor)
+                    Text(g).font(Font(iconFont.face, size: 11 * k, fallbacks: iconFont.fallbacks)).foregroundStyle(iconColor)
                 }
             }
-            .frame(width: 14, height: 14)
+            .frame(width: 14 * k, height: 14 * k)
             let titleText = Text(item.title)
-            (item.font.map { titleText.font($0) } ?? font.menu(look, 11.5).map { titleText.font($0) } ?? titleText)
+            (item.font.map { titleText.font($0) } ?? font.menu(look, 11.5 * k).map { titleText.font($0) } ?? titleText)
                 .foregroundStyle(text)
                 .lineLimit(1)
                 .layoutPriority(1)
-            Spacer(minLength: 18)
+            Spacer(minLength: 18 * k)
             if let shortcut = item.shortcut {
                 let d = Text(KeyShortcut.label(shortcut))
-                (font.menu(look, 10).map { d.font($0) } ?? d)
+                (font.menu(look, 10 * k).map { d.font($0) } ?? d)
                     .foregroundStyle(c.textMuted)
                     .lineLimit(1)
                     .layoutPriority(1)
             }
             if item.submenu != nil {
                 if let look, let iconFont = look.iconFont, let g = look.glyph("chevron.right") {
-                    Text(g).font(Font(iconFont.face, size: 8, fallbacks: iconFont.fallbacks))
+                    Text(g).font(Font(iconFont.face, size: 8 * k, fallbacks: iconFont.fallbacks))
                         .foregroundStyle(highlighted ? c.textPrimary : c.textMuted)
                 } else {
                     Text("›").foregroundStyle(highlighted ? c.textPrimary : c.textMuted)
                 }
             }
         }
-        .padding(horizontal: 8)
-        .frame(maxWidth: .infinity, minHeight: MenuMetrics.rowHeight, maxHeight: MenuMetrics.rowHeight, alignment: .leading)
-        .background(ThemedSurfaceFill(color: highlighted && item.isEnabled ? c.textPrimary.opacity(0.09) : .clear, cornerRadius: theme.radii.small))
+        .padding(horizontal: 8 * k)
+        .frame(maxWidth: .infinity, minHeight: MenuMetrics.rowHeight * k, maxHeight: MenuMetrics.rowHeight * k, alignment: .leading)
+        .background(ThemedSurfaceFill(color: highlighted && item.isEnabled ? c.textPrimary.opacity(0.09) : .clear, cornerRadius: theme.radii.small * k))
         .contentShape(Rectangle())
         .opacity(item.isEnabled ? 1 : 0.35)
         .animation(.easeOut(duration: 0.08), value: highlighted)
