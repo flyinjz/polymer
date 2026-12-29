@@ -1056,6 +1056,8 @@ From using i2s as a listener would, with a self-test for each (`use-*`):
 - Windows scrolled the wrong way, by reading: `WM_MOUSEWHEEL` is positive for a turn away from the user (up) and
   `WM_MOUSEHWHEEL` for a tilt right, but they became dy +40 (toward the bottom) and dx −40 (toward the left). The Mac's
   `-scrollingDeltaY` sets the meaning (dy negative toward the top). Both are turned round; not yet tried on a Windows PC.
+- A track's menu has Refresh from File (Refresh N Tracks from Files): tags edited in another app are read again at once,
+  through `LibraryFolders.refreshFromFiles`; plays, likes and dates added stay.
 - Show in Explorer did nothing on Windows (no `Workspace` there). `WindowsWorkspace` starts `explorer.exe /select,"…"` to
   reveal and `explorer.exe "…"` to open, without waiting, through `CreateProcessW` as `WindowsProcess` does, so no new
   library is linked. Never compiled.
@@ -1065,3 +1067,11 @@ From using i2s as a listener would, with a self-test for each (`use-*`):
   first, and paths match in any case (Windows and macOS disks ignore it). A playlist's menu has Export Playlist…, which writes
   M3U8 with absolute paths and `#EXTINF` lines. Relative entries, Windows separators and `file://` addresses are read;
   streams are skipped. Duplicates in a file are kept once (a playlist holds a track once).
+
+## 2026-12-29: Windows builds on GitHub
+
+Windows code is written on other machines (the Windows backends, frame pacing, WASAPI exclusive, the wheel and Explorer of
+2026-12-29) and first compiled on the owner's PC. `.github/workflows/windows.yml` builds both packages on GitHub's Windows
+machines on every push, with the swift.org Swift 6.2.3 installer and the Visual Studio tools already on them, and runs
+`Tools/check.sh debug`. No third-party actions; nothing leaves the job.
+

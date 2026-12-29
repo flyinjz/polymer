@@ -1,0 +1,59 @@
+# Builds Polymer and i2s on GitHub's Windows machines on every push, with the official Swift
+# toolchain from swift.org, and runs the Polymer checks: the Windows backends are written on
+# other machines and this is where they first compile. Nothing here signs, uploads or installs
+# anything outside the job's own machine.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A run in progress finishes; pushes during it wait as one run of the newest commit.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift 6.2.3 and the Visual Studio tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://download.swift.org/swift-6.2.3-release/windows10/swift-6.2.3-RELEASE/swift-6.2.3-RELEASE-windows10.exe'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\swift.exe"
+          $p = Start-Process "$env:RUNNER_TEMP\swift.exe" -ArgumentList '/quiet', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Swift installer exit code $($p.ExitCode)" }
+          # The installer sets these for new sessions only; hand them to the next steps.
+          foreach ($scope in 'Machine', 'User') {
+            $vars = [Environment]::GetEnvironmentVariables($scope)
+            foreach ($k in $vars.Keys) {
+              if ($k -eq 'Path') {
+                $vars[$k].Split(';') | Where-Object { $_ -match 'Swift' } | ForEach-Object { $_ >> $env:GITHUB_PATH }
+              } elseif ($k -match 'SDKROOT|SWIFT') {
+                "$k=$($vars[$k])" >> $env:GITHUB_ENV
+              }
+            }
+          }
+          # The MSVC linker and the Windows SDK, as in a "x64 Native Tools" prompt.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | ForEach-Object {
+            if ($_ -match '^(INCLUDE|LIB|LIBPATH|UCRTVersion|UniversalCRTSdkDir|VCToolsInstallDir|VCToolsVersion|VSINSTALLDIR|VCINSTALLDIR|WindowsSdkDir|WindowsSDKVersion|WindowsSdkBinPath|WindowsSDKLibVersion)=(.*)$') {
+              "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV
+            }
+          }
+      - name: Swift version
+        shell: pwsh
+        run: swift --version
+      - name: Polymer checks
+        shell: bash
+        working-directory: polymer
+        run: bash Tools/check.sh debug
+      - name: Build i2s
+        shell: pwsh
+        working-directory: i2s
+        run: swift build -c debug
