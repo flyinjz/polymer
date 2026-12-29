@@ -25,11 +25,22 @@ public struct DragGesture {
     }
 
     public var minimumDistance: Double
+    /// For touch: the direction this drag wants. A finger that moves mostly the other way
+    /// scrolls the list under it instead, so a row can swipe sideways inside a vertical list.
+    /// Nil: the drag takes any touch that starts on it. A pointer is not affected.
+    public var touchAxis: Axis?
     var onChangedAction: (@MainActor (Value) -> Void)?
     var onEndedAction: (@MainActor (Value) -> Void)?
 
     public init(minimumDistance: Double = 10) {
         self.minimumDistance = max(0, minimumDistance)
+    }
+
+    /// Takes a touch only when the finger moves along `axis`; see `touchAxis`.
+    public func touchAxis(_ axis: Axis) -> DragGesture {
+        var copy = self
+        copy.touchAxis = axis
+        return copy
     }
 
     public func onChanged(_ action: @escaping @MainActor (Value) -> Void) -> DragGesture {

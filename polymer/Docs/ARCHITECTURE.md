@@ -607,6 +607,8 @@ and one finger's `.touch` (coalesced samples, the OS timestamp). Its display lin
 `needsAnimation`: the GPU surface first, else the CPU frame through `IOSFramePresenter` (three shared BGRA textures,
 damage from `PresentDamage`, a blit to the drawable). `WindowHost` hands touches to `TouchTracker`, which drives the
 tree's existing pointer, scroll, fling and secondary-click entry points, plus `ViewTree.pressHasDrag` and `cancelPress()`.
+A drag with `DragGesture.touchAxis` (`ViewTree.pressDragAxis`) waits for the first move past the slop: along its axis the
+finger drags it, across it the list under it scrolls (a row that swipes sideways in a vertical list).
 Audio: `IOSAudioOutputStream` is the Mac stream's RemoteIO twin; route changes and the end of an interruption reach the
 player as `.devicesChanged` and `.streamLost`. Files, process and `MetalGPUDevice` are the Mac's, built for iOS too.
 Keyboard: after every event `WindowHost` asks `ViewTree.isEditingText` and, when it changes, calls

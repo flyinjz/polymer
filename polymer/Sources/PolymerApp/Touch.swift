@@ -28,6 +28,9 @@ public final class TouchTracker {
     public private(set) var mode: Mode = .idle
     private var start = Point.zero, last = Point.zero
     private var held = 0.0
+    /// The axis of a drag under the finger that wants one direction only: it waits for the
+    /// first move past the slop to see whether the finger goes its way or scrolls.
+    private var pendingAxis: Axis?
     /// Recent (point, time) samples for the release velocity; a small fixed ring.
     private var samples: [(Point, Double)] = []
     private var sampleNext = 0
@@ -49,13 +52,23 @@ public final class TouchTracker {
             _ = tree.fling(at: p, vx: 0, vy: 0)
             tree.pointerMoved(to: p)
             tree.pointerDown(at: p)
-            if tree.pressHasDrag { mode = .dragging }
+            pendingAxis = nil
+            if tree.pressHasDrag {
+                if let axis = tree.pressDragAxis { pendingAxis = axis } else { mode = .dragging }
+            }
         case .moved:
             record(p, time)
             switch mode {
             case .pressed:
                 let dx = p.x - start.x, dy = p.y - start.y
                 guard dx * dx + dy * dy >= Self.slop * Self.slop else { return }
+                if let axis = pendingAxis, axis == .horizontal ? abs(dx) > abs(dy) : abs(dy) > abs(dx) {
+                    pendingAxis = nil
+                    mode = .dragging
+                    tree.pointerMoved(to: p)
+                    return
+                }
+                pendingAxis = nil
                 tree.cancelPress()
                 mode = .scrolling
                 // The content follows the finger from where it went down.

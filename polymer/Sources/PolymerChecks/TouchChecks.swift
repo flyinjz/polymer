@@ -96,4 +96,39 @@ final class TouchProbe {
         host.handle(.safeAreaChanged(EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)))
         c.expectEqual(host.tree.environment.safeAreaInsets, EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0), "safe area insets reach the environment")
     },
+    Check("ui.touch-axis") { c in
+        // Rows that swipe sideways in a list that scrolls up and down.
+        let probe = TouchProbe()
+        let host = WindowHost(windowConfig: WindowConfig(initialSize: Size(width: 200, height: 200))) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(0..<40) { i in
+                        Rectangle().frame(width: 200, height: 40)
+                            .gesture(DragGesture(minimumDistance: 10).touchAxis(.horizontal).onChanged { probe.drags.append($0.translation) })
+                            .onTapGesture { probe.taps.append(i) }
+                    }
+                }
+            }
+            .frame(width: 200, height: 200)
+        }
+        host.handle(.resized(size: Size(width: 200, height: 200), scale: 2))
+        @MainActor func touch(_ phase: TouchPhase, _ x: Double, _ y: Double, _ t: Double) { host.handle(.touch(phase, Point(x: x, y: y), time: t)) }
+        // Up and down: the list scrolls and no row is dragged.
+        touch(.began, 100, 150, 0)
+        c.expectEqual(host.touch.mode, .pressed, "a sideways-only drag waits to see the finger's way")
+        touch(.moved, 102, 120, 0.02); touch(.moved, 102, 70, 0.05)
+        c.expectEqual(host.touch.mode, .scrolling, "a vertical finger scrolls the list")
+        touch(.ended, 102, 70, 0.3)
+        c.expect(probe.drags.isEmpty, "no row was dragged: \(probe.drags)")
+        // Sideways: the row under the finger is dragged.
+        touch(.began, 150, 20, 1.0)
+        touch(.moved, 120, 22, 1.02); touch(.moved, 80, 23, 1.05)
+        c.expectEqual(host.touch.mode, .dragging, "a sideways finger drags the row")
+        touch(.ended, 80, 23, 1.07)
+        c.expectEqual(probe.drags.last, Size(width: -70, height: 3), "the drag follows the finger from where it went down")
+        // A tap still taps.
+        let before = probe.taps.count
+        touch(.began, 100, 100, 2.0); touch(.ended, 100, 100, 2.05)
+        c.expectEqual(probe.taps.count, before + 1, "a tap on a swipeable row runs it")
+    },
 ]

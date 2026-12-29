@@ -660,6 +660,8 @@ public final class ViewTree {
     /// pointer moves its minimum distance, or at once when that is 0). A touch that a drag
     /// takes moves it rather than scrolling.
     public var pressHasDrag: Bool { activeDrag?.node != nil }
+    /// The direction the drag under the press wants (`DragGesture.touchAxis`), nil for any.
+    public var pressDragAxis: Axis? { activeDrag?.node?.gesture.touchAxis }
 
     /// Ends the press under way without running anything: the button under it stops showing
     /// as pressed, and a drag that had started ends. A touch calls it when it turns into a
