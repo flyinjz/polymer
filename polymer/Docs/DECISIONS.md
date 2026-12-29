@@ -1036,7 +1036,7 @@ Most of what is left in `update` is the Swift runtime looking up types of modifi
 `-Xswiftc -cross-module-optimization` took another 10 to 20 % off `update` before this change; not turned on, as it was only
 tried on Linux with Swift 6.1.
 
-## 2026-12-29: Everyday use: drop, find, Space, like
+## 2026-12-29: Everyday use: drop, find, Space, like, playlist files
 
 From using i2s as a listener would, with a self-test for each (`use-*`):
 
@@ -1051,3 +1051,8 @@ From using i2s as a listener would, with a self-test for each (`use-*`):
   still types on, as in Finder.
 - ⌥⌘L (`playback.like`) likes or unlikes the playing song; the search offers it while a song plays.
 - A song whose file has gone ends at once and play goes on (`use-missing`; it already did, now checked).
+- Playlists move between players: M3U and M3U8 files (`PlaylistFile`) come in by a drop on the window or Import Playlist…
+  (Library menu, search) and become a playlist of the file's name, which opens; entries the library lacks bring their folder in
+  first, and paths match in any case (Windows and macOS disks ignore it). A playlist's menu has Export Playlist…, which writes
+  M3U8 with absolute paths and `#EXTINF` lines. Relative entries, Windows separators and `file://` addresses are read;
+  streams are skipped. Duplicates in a file are kept once (a playlist holds a track once).

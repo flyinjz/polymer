@@ -147,7 +147,7 @@ struct MainWindow: View {
         .background(WindowBackdrop(skin: skin, themes: themes, player: player, ambientKey: browser.library.ambientCoverKey,
                                    fade: settings.data.coverFade))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .dropDestination { paths, _ in MusicDrop.perform(paths, player: player, folders: LibraryManager.shared?.folders).accepted }
+        .dropDestination { paths, _ in MusicDrop.perform(paths, player: player, browser: browser, folders: LibraryManager.shared?.folders).accepted }
         .librarySheets(browser: browser)
         .theme(theme)
         .upNextSheet(player: player)
@@ -179,6 +179,7 @@ struct MainWindow: View {
         case .miniPlayer: openWindow(id: AppWindows.mini)
         case .goToCurrent: if let t = player.current { browser.open(.album(t.albumKey)); browser.selection = [t.id] }
         case .newPlaylist: browser.newPlaylist(with: browser.selectedRows.map(\.id))
+        case .importPlaylist: MusicDrop.importPlaylists(player: player, browser: browser)
         case .getInfo: LibraryManager.shared?.showInfo(browser.selection.first)
         case .library: openWindow(id: AppWindows.library)
         case .addMusic:

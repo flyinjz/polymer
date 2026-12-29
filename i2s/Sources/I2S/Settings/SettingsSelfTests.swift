@@ -291,12 +291,12 @@ enum SettingsSelfTests {
         p.expect(artists <= 5 && albums <= 8 && songs <= 12, "limits: \(artists) artists, \(albums) albums, \(songs) songs")
         // Accents and case fold.
         p.expect(!index.search(PaletteIndex.normalize("ÉCHO")).isEmpty, "folded search found nothing")
-        // Rows: the empty query lists the 15 commands; a query adds the matching ones after the hits.
+        // Rows: the empty query lists the 16 commands (with nothing playing); a query adds the matching ones after the hits.
         let model = PaletteModel()
         model.synchronous = true
         model.prepare(library)
         let player = Player(library: library, outputEnabled: false), browser = Browser(library: library)
-        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 15, "empty query rows")
+        p.expect(CommandPaletteView.items(model, player: player, browser: browser) { _ in }.count == 16, "empty query rows")
         model.query = "equal"
         let rows = CommandPaletteView.items(model, player: player, browser: browser) { _ in }
         p.expect(rows.map(\.title) == ["Equalizer"], "\"equal\" rows: \(rows.map(\.title))")
@@ -332,7 +332,7 @@ enum SettingsSelfTests {
         _ = registry.execute(AppUI.paletteCommand)
         tree.update()
         p.expect(ui.paletteOpen && tree.point(ofID: "palette-field") != nil, "⌘K did not open the palette")
-        p.expect(tree.point(ofText: "15 results") != nil, "footer does not say 15 results")
+        p.expect(tree.point(ofText: "16 results") != nil, "footer does not say 16 results")
         // Typing: only the palette re-evaluates.
         tree.bodyLog = []
         for c in "echo 2" { _ = tree.key(c == " " ? "space" : String(c)) }

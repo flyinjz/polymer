@@ -8,7 +8,7 @@ import Polymer
 // `AppUI.paletteOpen`); results are a lazy list of at most 38 rows.
 
 /// Commands the palette hands back to the window to perform.
-enum PaletteCommand: Sendable { case settings, equalizer, addMusic, miniPlayer, getInfo, newPlaylist, goToCurrent, library }
+enum PaletteCommand: Sendable { case settings, equalizer, addMusic, miniPlayer, getInfo, newPlaylist, importPlaylist, goToCurrent, library }
 
 /// One result row.
 struct PaletteItem: Identifiable {
@@ -294,6 +294,7 @@ struct CommandPaletteView: View {
             item("info", "info.circle", "Get Info for Selection") { onCommand(.getInfo) },
             item("playlist", "music.note.list", "New Playlist…", "⌘N") { onCommand(.newPlaylist) },
             item("add", "folder.badge.plus", "Add Music…", "⌘O") { onCommand(.addMusic) },
+            item("import-playlist", "arrow.down.forward", "Import Playlist…") { onCommand(.importPlaylist) },
             item("eq", "slider.vertical.3", "Equalizer", "⌥⌘E") { onCommand(.equalizer) },
             item("mini", "pip", "Mini Player", "⇧⌘M") { onCommand(.miniPlayer) },
             item("library", "music.note.house", "Library: folders and scanning", "⇧⌘L") { onCommand(.library) },

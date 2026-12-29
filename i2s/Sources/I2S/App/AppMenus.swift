@@ -188,6 +188,7 @@ struct AppActions: Equatable {
         if case .playlist(let id) = section, let p = library.playlist(id) {
             out += [
                 .action(p.isSmart ? "Edit Rules…" : "Rename…") { browser.editPlaylist(id) },
+                .action("Export Playlist…", icon: "arrow.up.right") { MusicDrop.export(id, library: library) },
                 .divider,
                 .action("Delete Playlist…", icon: "trash", destructive: true) { browser.sheet = .deletePlaylist(id) },
             ]
@@ -216,6 +217,9 @@ enum LibraryCommands {
             Command(id: "library.add", title: "Add Music…", category: "Library", shortcut: KeyShortcut("o", modifiers: .command)) {
                 ui.run?(.addMusic)
             },
+            Command(id: "library.importPlaylist", title: "Import Playlist…", category: "Library") {
+                ui.run?(.importPlaylist)
+            },
             Command(id: "library.window", title: "Library Window", category: "Library", shortcut: KeyShortcut("l", modifiers: [.command, .shift])) {
                 ui.run?(.library)
             },
@@ -234,7 +238,7 @@ enum LibraryCommands {
                     isEnabled: { browser.canGoForward }) { browser.goForward() },
         ])
         registry.registerGroup(CommandGroup(id: group, title: "Library", items: [
-            .command("library.newPlaylist"), .command("library.add"), .command("library.window"), .separator, .command("library.find"), .command("library.current"), .command("library.back"), .command("library.forward"),
+            .command("library.newPlaylist"), .command("library.importPlaylist"), .command("library.add"), .command("library.window"), .separator, .command("library.find"), .command("library.current"), .command("library.back"), .command("library.forward"),
         ]))
     }
 }

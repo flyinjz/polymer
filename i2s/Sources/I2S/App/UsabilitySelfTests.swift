@@ -8,6 +8,7 @@ enum UsabilitySelfTests {
             AppSelfTest("use-missing", description: "A song whose file has gone is passed over, not played as silence") { missing() },
             AppSelfTest("use-drop", description: "Folders and songs dropped on the window join the library; dropped songs play in order") { drop(fonts) },
             AppSelfTest("use-like", description: "⌥⌘L and the search like and unlike the playing song") { like() },
+            AppSelfTest("use-playlist-files", description: "M3U and M3U8 playlists read (relative, Windows, file:// paths) and written; a dropped one becomes a playlist") { playlistFiles() },
             AppSelfTest("use-space", description: "Space plays and pauses after a click on a song in the table") { space(fonts) },
             AppSelfTest("use-find", description: "⌘F puts the keyboard in the filter; on the grids it opens the search") { find(fonts) },
         ]
@@ -52,7 +53,7 @@ enum UsabilitySelfTests {
         p.expect(tree.dropFiles(["/scratch/Elsewhere"], at: Point(x: 40, y: 600)), "the window refused a folder")
         p.expect(folders.folders.map(\.path) == ["/scratch/Elsewhere", root], "the dropped folder was not added: \(folders.folders.map(\.path))")
         folders.scanImmediately()
-        MusicDrop.play([outside], player: player)
+        MusicDrop.finish(MusicDrop.Plan(songs: [outside]), player: player, browser: nil)
         p.expect(lib.tracks.count == 9 && player.current?.path == outside, "after the scan: \(lib.tracks.count) tracks, playing \(player.current?.path ?? "nothing")")
         return p.list
     }
@@ -72,6 +73,45 @@ enum UsabilitySelfTests {
         p.expect(item?.title == "Unlike Playing Song", "the search shows \(item?.title ?? "no Like")")
         item?.run()
         p.expect(!lib.tracks[1].liked && lib.tracks.allSatisfy { !$0.liked }, "Unlike from the search left \(lib.tracks.filter(\.liked).map(\.title)) liked")
+        return p.list
+    }
+
+    @MainActor static func playlistFiles() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let text = "\u{FEFF}#EXTM3U\r\n#EXTINF:180,Band - Delta\r\nBand/First/1.wav\r\n\r\n../Other/x%20y.flac\n"
+            + "file:///C:/Music/A%20B/%C3%A9t%C3%A9.flac\nC:\\Music\\Old\\1.mp3\nhttp://radio.example/stream\n  /abs/./b/../c.wav  \n"
+        let got = PlaylistFile.paths(in: text, folder: "/m/Lists")
+        p.expect(got == ["/m/Lists/Band/First/1.wav", "/m/Other/x%20y.flac", "C:/Music/A B/été.flac", "C:/Music/Old/1.mp3", "/abs/c.wav"], "read \(got)")
+        p.expect(PlaylistFile.isPlaylist("/a/Mix.M3U8") && PlaylistFile.isPlaylist("/a/b.m3u") && !PlaylistFile.isPlaylist("/a/b.m3u.txt"), "playlist names")
+
+        let (lib, fs) = AppSelfTests.generated(seconds: 1)
+        let picked = [lib.tracks[3], lib.tracks[0]]
+        let written = PlaylistFile.text(picked)
+        p.expect(written.hasPrefix("#EXTM3U\n#EXTINF:1,Band - Bravo\n" + picked[0].path + "\n"), "written \(written)")
+        let back = PlaylistFile.match(PlaylistFile.paths(in: written, folder: "/"), in: lib.tracks)
+        p.expect(back.found.map(\.id) == picked.map(\.id) && back.missing.isEmpty, "a written playlist reads back to other tracks: \(back.found.map(\.title))")
+        let cased = PlaylistFile.match([picked[0].path.uppercased(), "/no/such.flac"], in: lib.tracks)
+        p.expect(cased.found.map(\.id) == [picked[0].id] && cased.missing == ["/no/such.flac"], "case-folded match: \(cased)")
+
+        // A dropped playlist: entries the library has, and one in a folder it does not have yet.
+        let manager = LibraryManager(library: lib, dataFolder: nil), folders = manager.folders
+        folders.addFolders([MusicSelfTests.root]); folders.scanImmediately()
+        AppSelfTests.put(fs, folder: "/scratch/Away", seconds: 1)
+        let list = "/scratch/Lists/Evening.m3u8"
+        try? fs.createDirectory("/scratch/Lists")
+        try? fs.write(Array("\(lib.tracks[2].path)\n../Away/Band/First/2.wav\n/scratch/gone.flac\n".utf8), to: list)
+        let player = Player(library: lib, outputEnabled: false), browser = Browser(library: lib)
+        let known = Set(lib.tracks.map(\.path))
+        let plan = MusicDrop.plan([list], files: fs, known: known, covered: { path in folders.folders.contains { $0.path == path || $0.contains(path) } })
+        p.expect(plan.folders == ["/scratch/Away/Band/First"] && plan.playlists.first?.name == "Evening" && plan.songs.isEmpty,
+                 "the playlist's plan: \(plan)")
+        let result = MusicDrop.perform([list], player: player, browser: browser, folders: folders)
+        p.expect(result.accepted && folders.folders.contains { $0.path == "/scratch/Away/Band/First" }, "the drop did not add the folder")
+        folders.scanImmediately()
+        MusicDrop.finish(plan, player: player, browser: browser)
+        let made = lib.playlists.first { $0.name == "Evening" }
+        p.expect(made.map { lib.tracks(inPlaylist: $0.id).map(\.title) } == ["Charlie", "alpha"], "made \(made.map { lib.tracks(inPlaylist: $0.id).map(\.title) } ?? [])")
+        p.expect(made.map { browser.section == .playlist($0.id) } == true && player.current == nil, "the playlist did not open, or something played")
         return p.list
     }
 
