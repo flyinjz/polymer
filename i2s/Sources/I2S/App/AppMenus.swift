@@ -2,7 +2,6 @@ import Polymer
 
 /// The app's right-click menus: tracks (the table), the player bar, the browse list and the
 /// playlists. Elements put their own entries above "Customize …" (`ElementView`).
-/// Not yet: Get Info (no sheet yet), Refresh from File (the scanner skips unchanged files).
 struct AppActions: Equatable {
     let player: Player
     let browser: Browser
@@ -83,7 +82,13 @@ struct AppActions: Equatable {
                 .action("Get Info…", icon: "info.circle", enabled: LibraryManager.shared != nil) { LibraryManager.shared?.showInfo(first.id) },
             ]
         }
+        let folders = LibraryManager.shared?.folders
         out += [.divider, .header("File"), Self.reveal(targets),
+                // Tags edited in another app: read again now, without waiting for a scan of unchanged files.
+                .action(many ? "Refresh \(targets.count) Tracks from Files" : "Refresh from File", icon: "arrow.counterclockwise",
+                        enabled: folders != nil && folders?.refreshing == nil) {
+                    Task { _ = await folders?.refreshFromFiles(Set(list)) }
+                },
                 .action("Find Cover Online", icon: "magnifyingglass", enabled: OnlineLookup.allowed) { OnlineLookup.searchCover(for: first, in: browser.library) },
                 .divider]
         if let id = browser.manualPlaylist {
