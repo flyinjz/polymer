@@ -145,27 +145,43 @@ private struct PhoneShell: View {
                 back: { withAnimation(Self.push) { self.route = nil } },
                 tab: { t in withAnimation(Self.push) { if self.tab == t { self.route = nil } else { self.tab = t; self.route = nil } } })
             ZStack(alignment: .bottom) {
+                // The tab's page stays under a pushed page, as on iOS: going back finds it where it
+                // was scrolled, and an edge swipe shows it sliding in from a third of the way left.
+                let covered = route != nil
+                let under = covered ? -size.width * 0.3 * (1 - min(1, edge / max(1, size.width))) : 0
                 Group {
-                    if let route {
-                        PhoneRoutePage(player: player, library: library, route: route, width: size.width, nav: nav)
-                            .offset(x: edge)
-                            .transition(.move(edge: .trailing).animation(Self.push))
-                    } else {
-                        switch tab {
-                        case .library:
-                            PhoneLibraryPage(player: player, library: library, width: size.width, view: view, nav: nav,
-                                             choose: { v in withAnimation(Self.push) { self.view = v } })
-                                .transition(.opacity.animation(.easeOut(duration: 0.16)))
-                        case .playlists:
-                            PhonePlaylistsPage(player: player, library: library, width: size.width, nav: nav)
-                                .transition(.opacity.animation(.easeOut(duration: 0.16)))
-                        case .search:
-                            PhoneSearchPage(player: player, library: library, width: size.width, query: $query, nav: nav)
-                                .transition(.opacity.animation(.easeOut(duration: 0.16)))
-                        }
+                    switch tab {
+                    case .library:
+                        PhoneLibraryPage(player: player, library: library, width: size.width, view: view, nav: nav,
+                                         choose: { v in withAnimation(Self.push) { self.view = v } })
+                            .transition(.opacity.animation(.easeOut(duration: 0.16)))
+                    case .playlists:
+                        PhonePlaylistsPage(player: player, library: library, width: size.width, nav: nav)
+                            .transition(.opacity.animation(.easeOut(duration: 0.16)))
+                    case .search:
+                        PhoneSearchPage(player: player, library: library, width: size.width, query: $query, nav: nav)
+                            .transition(.opacity.animation(.easeOut(duration: 0.16)))
                     }
                 }
                 .frame(width: size.width, height: size.height)
+                // Dimmed while covered, lifting as an edge swipe uncovers it.
+                .overlay(Color(white: 0, opacity: covered ? 0.32 * (1 - min(1, edge / max(1, size.width))) : 0).allowsHitTesting(false))
+                .offset(x: under)
+                // Fully covered, it is not drawn.
+                .opacity(covered && edge == 0 ? 0 : 1)
+                .allowsHitTesting(!covered)
+                .animation(Self.push, value: covered)
+                if let route {
+                    PhoneRoutePage(player: player, library: library, route: route, width: size.width, nav: nav)
+                        .frame(width: size.width, height: size.height)
+                        // Its own copy of the window's backdrop, cut to the page, so the page under it
+                        // does not show through.
+                        .background(ZStack { ink.ground; backdrop })
+                        .clipped()
+                        .overlay(HStack(spacing: 0) { ink.line.frame(width: edge > 0 ? 1 : 0); Spacer(minLength: 0) }.allowsHitTesting(false))
+                        .offset(x: edge)
+                        .transition(.move(edge: .trailing).animation(Self.push))
+                }
                 // Swiping from the left edge takes a pushed page back, following the finger.
                 if route != nil && !nowPlaying {
                     HStack(spacing: 0) {
