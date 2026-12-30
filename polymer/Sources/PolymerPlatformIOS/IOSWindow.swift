@@ -441,7 +441,6 @@ final class IOSFramePresenter {
         }
     }
 }
-#endif
 
 // MARK: - The on-screen keyboard
 
@@ -509,3 +508,4 @@ extension IOSPolymerView: UIKeyInput {
         sendSafeAreaForKeyboard()
     }
 }
+#endif
