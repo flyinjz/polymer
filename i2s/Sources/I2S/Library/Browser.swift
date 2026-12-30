@@ -53,6 +53,8 @@ final class Browser {
     @ObservationIgnored private var cachedTable: [LibraryRow] = []
     @ObservationIgnored private var cachedDuration = 0.0
     @ObservationIgnored private var cachedHeadings: [Int] = []
+    @ObservationIgnored private var searchTexts: [UUID: SearchText] = [:]
+    @ObservationIgnored private var searchRevision = 0
     @ObservationIgnored private var indexKey: Key?
     @ObservationIgnored private var cachedIndex: [UUID: Int] = [:]
     @ObservationIgnored private var tableIndex: [UUID: Int] = [:]
@@ -228,9 +230,21 @@ final class Browser {
         var list = LibraryRules.base(for: key.section, tracks: library.tracks, now: MusicLibrary.now(),
                                      playlist: { library.playlist($0) }, contents: { library.tracks(inPlaylist: $0.id) },
                                      album: { library.tracks(inAlbum: $0) })
-        list = LibraryRules.filter(list, by: key.filter)
+        list = filtered(list, by: key.filter)
         if let sort = key.sort { list = sort.sorted(list, ascending: key.ascending) }
         return list
+    }
+
+    /// `list` filtered. Each track's text is folded once and kept while a filter is typed, until the tracks change.
+    private func filtered(_ list: [MusicTrack], by filter: String) -> [MusicTrack] {
+        if filter.isEmpty || searchRevision != library.tracksRevision { searchTexts = [:] }
+        searchRevision = library.tracksRevision
+        return LibraryRules.filter(list, by: filter) { t in
+            if let known = searchTexts[t.id] { return known }
+            let text = SearchText(LibraryRules.searchHaystack(t))
+            searchTexts[t.id] = text
+            return text
+        }
     }
 
     /// Albums or artists for the group lists, filtered.

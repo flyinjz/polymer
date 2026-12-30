@@ -59,6 +59,21 @@ enum LibrarySelfTests {
                  && MusicSort.plays.sorted(tracks, ascending: false).map(\.title) == ["apple", "Banana", "Cherry"], "column sorts")
         p.expect(LibraryRules.filter(tracks, by: "EMILE").count == 2, "filter ignores case and accents")
         p.expect(LibraryRules.filter(tracks, by: "emile cher").map(\.title) == ["Cherry"], "every filter word must match")
+        // The byte search finds exactly what `String.contains` finds.
+        let texts = ["", "abc", "aab aaab", "a\r\nb", "ночь at sea", "e\u{327}clair;", "夜 night"]
+        let finds = ["", "a", "aaab", "abcd", "\n", "\r", "ночь", "sea", "e", "\u{37E}", "夜", "night", "zz"]
+        for t in texts {
+            for w in finds { p.expect(SearchText(t).contains(w) == t.contains(w), "search \(t.debugDescription) for \(w.debugDescription)") }
+        }
+        let shelf = ScratchLibrary.musicLibrary([])
+        shelf.preview(tracks: tracks)
+        let filtering = Browser(library: shelf)
+        filtering.filter = "ch"
+        p.expect(filtering.rows.map(\.title) == ["Cherry"], "the browser filters")
+        var renamed = tracks
+        renamed[0].title = "Peach"; renamed[2].title = "Plum"
+        shelf.preview(tracks: renamed)
+        p.expect(filtering.rows.map(\.title) == ["Peach"], "a renamed track is searched by its new name")
         p.expect(LibraryRules.longDuration(3600 * 22 + 38 * 60) == "22 hr 38 min" && LibraryRules.longDuration(3600) == "1 hr"
                  && LibraryRules.longDuration(59 * 60) == "59 min", "long durations")
 

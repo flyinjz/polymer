@@ -139,12 +139,13 @@ enum LibraryRules {
         Collation.fold([t.title, t.artist, t.album, t.albumArtist, t.genre, t.composer ?? ""].joined(separator: " "))
     }
 
-    /// Tracks whose text holds every word.
-    static func filter(_ list: [MusicTrack], by text: String) -> [MusicTrack] {
+    /// Tracks whose text holds every word. `searchText` gives a track's text (the browser keeps them while a filter is typed).
+    static func filter(_ list: [MusicTrack], by text: String,
+                       searchText: (MusicTrack) -> SearchText = { SearchText(searchHaystack($0)) }) -> [MusicTrack] {
         let words = searchWords(text)
         guard !words.isEmpty else { return list }
         return list.filter { t in
-            let hay = searchHaystack(t)
+            let hay = searchText(t)
             return words.allSatisfy { hay.contains($0) }
         }
     }
@@ -155,6 +156,36 @@ enum LibraryRules {
         if minutes < 60 { return "\(minutes) min" }
         let h = minutes / 60, m = minutes % 60
         return m == 0 ? "\(h) hr" : "\(h) hr \(m) min"
+    }
+}
+
+/// Folded text a filter searches. Plain ASCII is searched by its bytes, which finds what `String.contains`
+/// finds many times faster; anything else (or a carriage return, one character with a line feed) by characters.
+struct SearchText: Sendable {
+    let text: String
+    private let plain: Bool
+
+    init(_ text: String) {
+        self.text = text
+        plain = Self.isPlain(text)
+    }
+
+    private static func isPlain(_ s: String) -> Bool { s.utf8.allSatisfy { $0 < 0x80 && $0 != 0x0D } }
+
+    func contains(_ word: String) -> Bool {
+        guard plain, !word.isEmpty, Self.isPlain(word) else { return text.contains(word) }
+        let found = text.utf8.withContiguousStorageIfAvailable { t in
+            word.utf8.withContiguousStorageIfAvailable { w -> Bool in
+                guard w.count <= t.count else { return false }
+                for i in 0...(t.count - w.count) where t[i] == w[0] {
+                    var k = 1
+                    while k < w.count, t[i + k] == w[k] { k += 1 }
+                    if k == w.count { return true }
+                }
+                return false
+            }
+        }
+        return (found ?? nil) ?? text.contains(word)
     }
 }
 
