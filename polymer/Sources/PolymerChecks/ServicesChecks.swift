@@ -170,6 +170,30 @@ private func installFakes() -> (HeadlessMediaControls, HeadlessSystemMenu) {
         c.expectEqual(menu.updateCount, before + 1, "menu not re-sent when nothing changed")
     },
 
+    Check("platform.serial-worker") { c in
+        // Jobs run one at a time in order, results come back on the main actor in order, `finish` waits for all of them,
+        // and a job may ask for another from its result.
+        // Many rounds: `finish` races the worker's own thread for each job.
+        var wrong = 0, unfinished = 0
+        for _ in 0..<500 {
+            let worker = SerialWorker(), first = Box<[Int]>([]), second = Box<[Int]>([])
+            for i in 0..<5 {
+                worker.run({ i }, then: { v in
+                    first.value.append(v)
+                    if v == 4 {
+                        worker.run({ let end = ContinuousClock.now + .microseconds(50); while ContinuousClock.now < end {}; return 5 },
+                                   then: { second.value.append($0) })
+                    }
+                })
+            }
+            worker.finish()
+            if first.value != Array(0..<5) { wrong += 1 }
+            if second.value != [5] { unfinished += 1 }
+        }
+        c.expectEqual(wrong, 0, "rounds with results out of order")
+        c.expectEqual(unfinished, 0, "rounds where a job started from a result was not waited for")
+    },
+
     Check("platform.services.fakes") { c in
         // File dialogs: answered from the queue, recorded, cancelled when empty.
         let dialogs = HeadlessFileDialogs()

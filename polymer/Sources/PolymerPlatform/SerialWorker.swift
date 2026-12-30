@@ -29,7 +29,9 @@ public final class SerialWorker: Sendable {
 
     /// Waits for every job and hands over the results before returning (checks, quitting).
     @MainActor public func finish() {
-        repeat { work(); deliver() } while lists.withLock { !$0.jobs.isEmpty || !$0.results.isEmpty }
+        repeat { work(); deliver() } while running.withLock { _ in   // a job the other thread took is over first
+            lists.withLock { !$0.jobs.isEmpty || !$0.results.isEmpty }
+        }
     }
 
     private func work() {

@@ -512,6 +512,15 @@ public let designWidgetChecks: [Check] = [
         let width = artist.split(separator: ",").dropFirst(2).first.flatMap { Double(String($0.drop { $0 == " " }.prefix { $0 != "x" })) } ?? -1
         c.expect(width > 0 && width <= 206 - 12, "a long cell is cut to its column and ends in an ellipsis (width \(width)): \(artist)")
 
+        // With a side inset the labels and the cells start on one line, and the columns end as far from the other side.
+        let columns = [TableColumn<String>("Name", id: "name", width: .flexible(min: 40), value: { $0 })]
+        let inset = ViewTree(PolymerTable(rowCount: 1, row: { _ in "Word" }, id: { $0 }, columns: columns, selection: .constant([]), sort: .constant(nil),
+                                          cellPadding: 8, headerPadding: 8, sideInset: 10).font(font).theme(.pgr))
+        inset.proposedSize = ProposedViewSize(Size(width: 300, height: 100))
+        inset.update()
+        c.expectEqual(inset.frame(ofID: "column-name"), Rect(x: 10, y: 0, width: 280, height: 24), "the header stands inside the inset")
+        c.expectEqual(inset.frame(ofID: "row-0")?.width, 300, "a row fills the whole width")
+
         // Sort by header click.
         c.expect(tree.click(text: "Title"), "header click sorts")
         c.expectEqual(model.sort, TableSort(column: "Title", ascending: true), "ascending first")

@@ -133,6 +133,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     let quietHeader: Bool
     let cellPadding: Double
     let headerPadding: Double
+    let sideInset: Double
     let showsScrollBar: Bool
 
     @State private var offset = 0.0
@@ -148,6 +149,8 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     ///   - onColumnResize / onColumnMove: header drag hooks; the app stores the new width or order.
     ///   - menu: right-click menu for the selection (a right-click on an unselected row selects it first).
     ///   - cellPadding / headerPadding: the text's inset from each side of its column, in rows and in the header.
+    ///   - sideInset: room left of the first column and right of the last, in the header, the rows and the group headings;
+    ///     rows still fill the whole width.
     ///   - showsScrollBar: false for an app without scroll bars (wheel, trackpad and keys still scroll).
     public init(rowCount: Int, row: @escaping @MainActor (Int) -> Row, id: @escaping @MainActor (Int) -> ID,
                 columns: [TableColumn<Row>], selection: Binding<Set<ID>>, sort: Binding<TableSort?>,
@@ -163,9 +166,9 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                 onDelete: (@MainActor (Set<ID>) -> Void)? = nil,
                 onMoveRows: (@MainActor ([ID], Int) -> Void)? = nil,
                 headerLines: Bool = true, quietHeader: Bool = false,
-                cellPadding: Double = 6, headerPadding: Double = 6, showsScrollBar: Bool = true) {
+                cellPadding: Double = 6, headerPadding: Double = 6, sideInset: Double = 0, showsScrollBar: Bool = true) {
         self.headerLines = headerLines; self.quietHeader = quietHeader
-        self.cellPadding = cellPadding; self.headerPadding = headerPadding; self.showsScrollBar = showsScrollBar
+        self.cellPadding = cellPadding; self.headerPadding = headerPadding; self.sideInset = sideInset; self.showsScrollBar = showsScrollBar
         self.rowCount = rowCount; self.row = row; self.rowID = id; self.columns = columns
         self._selection = selection; self._sort = sort; self.playingRow = playingRow
         self.rowHeight = rowHeight; self.headerHeight = headerHeight ?? rowHeight; self.headerFont = headerFont
@@ -222,7 +225,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     }
 
     public var body: some View {
-        let widths = tableColumnWidths(columns, totalWidth: viewport.width)
+        let widths = tableColumnWidths(columns, totalWidth: viewport.width - 2 * sideInset)
         let first = rowAt(offset)
         VStack(alignment: .leading, spacing: 0) {
             header(widths).tableFont(headerFont)
@@ -268,6 +271,7 @@ public struct PolymerTable<Row, ID: Hashable>: View {
                     .accessibilityIdentifier("column-" + columns[i].id)
             }
         }
+        .padding(horizontal: sideInset)
         .frame(height: headerHeight, alignment: .leading)
     }
 
@@ -289,13 +293,14 @@ public struct PolymerTable<Row, ID: Hashable>: View {
     @ViewBuilder
     private func slotView(_ index: Int, widths: [Double]) -> some View {
         if index < rowCount, let heading, isHeading(index) {
-            TableHeadingView(index: index, version: contentVersion, height: headingHeight, heading: heading(index), titleFont: headingFont)
+            TableHeadingView(index: index, version: contentVersion, height: headingHeight, heading: heading(index), titleFont: headingFont,
+                             inset: sideInset > 0 ? sideInset + cellPadding : 8)
                 .accessibilityIdentifier("row-\(index)")
         } else if index < rowCount {
             let id = rowID(index)
             let item = row(index)
             let selected = selection.contains(id), playing = playingRow == index, stripe = isStriped(index)
-            TableRowView(index: index, version: contentVersion, widths: widths, height: rowHeight, padding: cellPadding,
+            TableRowView(index: index, version: contentVersion, widths: widths, height: rowHeight, padding: cellPadding, inset: sideInset,
                          isSelected: selected, isPlaying: playing, isStriped: stripe, columnLines: columnLines,
                          cells: TableCells(columns: columns, item: item))
                 .onClick { click in clickRow(index, click) }
@@ -465,11 +470,12 @@ private struct TableHeadingView: View, Equatable {
     let height: Double
     let heading: TableHeading
     let titleFont: Font?
+    let inset: Double
 
     @Environment(\.theme) private var theme
 
     nonisolated static func == (a: TableHeadingView, b: TableHeadingView) -> Bool {
-        a.index == b.index && a.version == b.version && a.height == b.height
+        a.index == b.index && a.version == b.version && a.height == b.height && a.inset == b.inset
     }
 
     var body: some View {
@@ -477,7 +483,7 @@ private struct TableHeadingView: View, Equatable {
             Text(heading.title).foregroundStyle(theme.colors.textPrimary).lineLimit(1).tableFont(titleFont)
             Text("   " + heading.detail).foregroundStyle(theme.colors.textMuted).lineLimit(1)
         }
-        .padding(EdgeInsets(top: 0, leading: 8, bottom: 4, trailing: 8))
+        .padding(EdgeInsets(top: 0, leading: inset, bottom: 4, trailing: inset))
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .bottomLeading)
         .contentShape(Rectangle())
     }
@@ -489,6 +495,7 @@ private struct TableRowView<Row>: View, Equatable {
     let widths: [Double]
     let height: Double
     let padding: Double
+    let inset: Double
     let isSelected: Bool
     let isPlaying: Bool
     let isStriped: Bool
@@ -502,7 +509,7 @@ private struct TableRowView<Row>: View, Equatable {
     private var isHovered: Bool { hovered == index }
 
     nonisolated static func == (a: TableRowView, b: TableRowView) -> Bool {
-        a.index == b.index && a.version == b.version && a.widths == b.widths && a.height == b.height && a.padding == b.padding
+        a.index == b.index && a.version == b.version && a.widths == b.widths && a.height == b.height && a.padding == b.padding && a.inset == b.inset
             && a.isSelected == b.isSelected && a.isPlaying == b.isPlaying
             && a.isStriped == b.isStriped && a.columnLines == b.columnLines
     }
@@ -515,6 +522,7 @@ private struct TableRowView<Row>: View, Equatable {
         let marked = isPlaying || (isSelected && radius <= 0)
         HStack(spacing: 0) {
             Rectangle().foregroundStyle(marked ? c.accent : .clear).frame(width: 2, height: radius > 0 ? height * 0.5 : height)
+                .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: inset))
             ForEach(0..<cells.columns.count) { i in
                 let column = cells.columns[i]
                 let marker = column.marker?(cells.item, isPlaying)
@@ -544,7 +552,7 @@ private struct TableRowView<Row>: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-        .background(ThemedSurfaceFill(color: fill, cornerRadius: radius).padding(horizontal: radius > 0 ? 6 : 0, vertical: radius > 0 ? 1 : 0))
+        .background(ThemedSurfaceFill(color: fill, cornerRadius: radius).padding(horizontal: radius > 0 ? (inset > 0 ? inset : 6) : 0, vertical: radius > 0 ? 1 : 0))
         .animation(.easeOut(duration: 0.10), value: isHovered)
         .animation(.easeOut(duration: 0.12), value: isSelected)
         .contentShape(Rectangle())
@@ -607,7 +615,7 @@ private struct TableHeaderCell: View, Equatable {
             if let indicator { Text(indicator).foregroundStyle(theme.colors.accent) }
         }
         .padding(horizontal: padding)
-        .frame(width: max(0, width - 1), height: height, alignment: alignment == .trailing ? .trailing : .leading)
+        .frame(width: max(0, width), height: height, alignment: alignment == .trailing ? .trailing : .leading)
         .contentShape(Rectangle())
         .onTapGesture { onSort?() }
         .gesture(DragGesture(minimumDistance: 6).onEnded { v in onMove?(v.translation.width) })
