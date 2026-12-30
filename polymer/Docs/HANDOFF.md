@@ -10,8 +10,8 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   of phase 2, lyrics and cover lookups work; album matching and the crypto seal are not started.
 - GitHub builds Windows on every push (`windows.yml`): 159 checks pass and i2s builds (2026-12-29). On the owner's PC: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- macOS (2026-12-30, Swift 6.4.4, arm64): both packages build, 161 polymer checks and 108 i2s self-tests pass, `i2s/dist/i2s.app` builds. `app.purity --path ../i2s` fails on four known lines (debts, below).
-- Streaming (2026-12-30, Mac only): Apple Music and Spotify in Settings, Services; checked against stand-ins, never against a real account (`DECISIONS.md`, `ARCHITECTURE.md`).
+- macOS (2026-12-30, Swift 6.4.4, arm64): both packages build, 161 polymer checks, 104 i2s self-tests and `polymer probe` (run it
+  before handing over an app: it shows a real cover in Control Center) pass, `i2s/dist/i2s.app` builds. `app.purity --path ../i2s` fails on four known lines.
 - The Mac session also changed shared code, not built on Windows yet: input under inert drawings, stack
   spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes, drag modifiers, the playback
   engine's threads and crossfade, the headphone crossfeed, `Animation.motionSpeed` and the light and dark helpers of `ThemeColors`.
@@ -75,7 +75,7 @@ Editorial 2.9 / 10.1, Terminal 5.7 / 13.6, Atelier 4.8 / 13.1.
 
 - Windows: the look and feel in a visible window, audible output, file dialogs, media keys, the
   tray, notifications, moving between monitors of different scale.
-- Mac: connecting and playing Apple Music and Spotify, media keys, Control Center, menu bar, Dock, notifications, `pmset` while playing, Finder
+- Mac: media keys, Control Center, menu bar, Dock, notifications, `pmset` while playing, Finder
   drop, unplugging headphones; several windows (equalizer, mini player, `WindowDragArea`,
   minimise, zoom, full screen, frames restored); the partial present path of the Mac view; resizing and
   moving panes by hand (locks, shapes, the pointer's shape).
@@ -113,7 +113,7 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 - Text: wrapped `text.coretext` cases are judged against single-line ones (owner to decide); CFF2
   variable charstrings, bitmap emoji and COLR v1 are missing; no default font is bundled.
 - Shortcut labels on Windows and Linux now name Ctrl, Alt and Shift; the owner has not confirmed this yet.
-- `app.purity` fails on three `import Synchronization` lines in i2s (they need a lock from Polymer) and on one more: `i2s/Package.swift` sets the 8 MB Windows stack with `.when(platforms:)`. A CRLF bug in the check used to hide it. Either the rule allows linker settings or the stack size moves into the engine; not decided.
+- `app.purity` fails on three `import Synchronization` lines in i2s and on one more: `i2s/Package.swift` sets the 8 MB Windows stack with `.when(platforms:)`. A CRLF bug in the check used to hide it. Either the rule allows linker settings or the stack size moves into the engine; not decided.
 
 ## Invariants
 

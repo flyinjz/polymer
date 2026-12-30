@@ -123,7 +123,7 @@ case "preview":
         try previewCommand(screen: screen, scale: scaleOption(), steps: steps)
     } catch { print(error); Platform.process.exit(1) }
 case "probe":
-    do { try probeCommand(); try await audioProbe() } catch { print(error); Platform.process.exit(1) }
+    do { try probeCommand(); try await mediaProbe(); try await audioProbe() } catch { print(error); Platform.process.exit(1) }
 case "tree":
     do {
         guard let screen = positional(1) else {

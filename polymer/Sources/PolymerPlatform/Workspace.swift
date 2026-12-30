@@ -12,19 +12,12 @@ public protocol Workspace: Sendable {
     /// Opens the file or folder with the app the user chose for it. Returns
     /// false when the OS refused (no such file, no app for it).
     @MainActor @discardableResult func open(_ path: String) -> Bool
-    /// Opens a web or app address ("https://…", "spotify:track:…") with the app that handles it.
-    @MainActor @discardableResult func openAddress(_ url: String) -> Bool
-}
-
-extension Workspace {
-    @MainActor @discardableResult public func openAddress(_ url: String) -> Bool { false }
 }
 
 /// What a `HeadlessWorkspace` was asked to do.
 public enum WorkspaceRequest: Equatable, Hashable, Sendable {
     case reveal(String)
     case open(String)
-    case address(String)
 }
 
 /// Headless workspace: records requests, opens nothing; `open` succeeds.
@@ -38,10 +31,6 @@ public final class HeadlessWorkspace: Workspace {
     @MainActor public func reveal(_ path: String) { state.withLock { $0.append(.reveal(path)) } }
     @MainActor @discardableResult public func open(_ path: String) -> Bool {
         state.withLock { $0.append(.open(path)) }
-        return true
-    }
-    @MainActor @discardableResult public func openAddress(_ url: String) -> Bool {
-        state.withLock { $0.append(.address(url)) }
         return true
     }
 }

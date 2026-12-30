@@ -29,8 +29,6 @@ struct I2S: PolymerApplication {
     let manager: LibraryManager
     /// Brings back the queue, the level and the page (`<data>/session.json`, `queue.json`).
     let session: SessionKeeper
-    /// Apple Music and Spotify (`<data>/services.json`).
-    let services: ServiceHub
 
     init() {
         library = MusicLibrary()
@@ -47,10 +45,6 @@ struct I2S: PolymerApplication {
         manager = LibraryManager(library: library, dataFolder: Self.isHeadless ? nil : library.dataFolder)
         LibraryManager.shared = manager
         session = SessionKeeper(player: player, browser: browser, settings: settings, folder: library.dataFolder)
-        services = ServiceHub(library: library, player: player, browser: browser)
-        let keeper = session
-        services.onLeaveFiles = { keeper.save() }
-        services.onReturnToFiles = { keeper.restore() }
         let player = player
         PlayerCommands.register(in: commands, player: player) { player.sleep.usual }
         LibraryCommands.register(in: commands, browser: browser, ui: ui)
@@ -73,10 +67,8 @@ struct I2S: PolymerApplication {
         }
         apply(settings.data)
         settings.onChange = { IconTheme.shared.apply($0); Motion.apply($0); apply($0) }
-        let covers = ServiceHub.coverStores(library.artwork), themes = themes
-        // A service's cover arrives after its song started: the theme takes it then.
-        services.onCover = { [weak player] in themes.coverArrived($0, playing: player?.current?.coverKey) }
-        themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? covers.lazy.compactMap { $0.load(key) }.first.flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
+        let artwork = library.artwork
+        themes.coverSource = { key in BackdropArtwork.fixtureCover(key) ?? artwork.load(key).flatMap { try? RenderImage.decodeImage($0).thumbnail(maxPixel: 256) } }
     }
 
     /// Equalizer (the player bar's EQ icon), Mini Player (its right-click menu) and Settings (⌘,).
@@ -84,7 +76,7 @@ struct I2S: PolymerApplication {
         [AppWindows.equalizerWindow(equalizer, fonts: fonts, customize: customize, themes: themes),
          AppWindows.miniWindow(player, fonts: fonts, customize: customize, themes: themes),
          AppWindows.settingsWindow(SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: equalizer,
-                                                  player: player, ui: ui, commands: commands, manager: manager, history: history, services: services), fonts: fonts),
+                                                  player: player, ui: ui, commands: commands, manager: manager, history: history), fonts: fonts),
          AppWindows.libraryWindow(manager, player: player, browser: browser, settings: settings, themes: themes, fonts: fonts, customize: customize)]
     }
 
@@ -109,7 +101,6 @@ struct I2S: PolymerApplication {
         library.open(headless: Self.isHeadless)
         if !Self.isHeadless {
             session.start()
-            services.resume()
             player.followDevices()
             let themes = themes, settings = settings
             SystemLook.shared.follow { if settings.data.matchSystemAppearance { themes.setLight($0.colorScheme == .light, undoable: false) } }
@@ -130,7 +121,6 @@ struct I2S: PolymerApplication {
         themes.finishSaving()
         equalizer.finishSaving()
         library.finishSaving()
-        services.finishSaving()
     }
 
     /// Fixture screens for headless captures; they never read or write a real folder.
@@ -158,7 +148,6 @@ struct I2S: PolymerApplication {
             return MainWindow(player: player, browser: browser, fonts: fonts, customize: customize, themes: themes, settings: settings, ui: ui)
         }
         PhoneScreens.register(in: screens, fonts: fonts)
-        ServicesScreens.register(in: screens, fonts: fonts, size: size)
         screens.register(name: "main-empty", description: "Main window with an empty library", defaultSize: size) {
             window(ScratchLibrary.musicLibrary([]))
         }
@@ -324,7 +313,6 @@ struct I2S: PolymerApplication {
             + EqualizerSelfTests.all(fonts: fonts) + ThemeSelfTests.all(fonts: fonts) + LookSelfTests.all(fonts: fonts) + PlayerSelfTests.all(fonts: fonts)
             + SettingsSelfTests.all(fonts: fonts) + LibraryManagerSelfTests.all(fonts: fonts) + ProfileSelfTests.all(fonts: fonts)
             + FeelSelfTests.all(fonts: fonts) + TypefaceSelfTests.all(fonts: fonts) + UsabilitySelfTests.all(fonts: fonts)
-            + ServicesSelfTests.all(fonts: fonts)
             + MonkeySelfTests.all { let r = ScreenRegistry(); registerScreens(in: r); return r }
     }
 }

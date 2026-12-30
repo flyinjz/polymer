@@ -13,12 +13,6 @@ struct LibraryList: View {
         let library = browser.library
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if let hub = browser.services, !hub.connected.isEmpty {
-                    section("listen from")
-                    SourceRow(hub: hub, type: type, kind: nil)
-                    ForEach(StreamingKind.allCases.filter { hub.connected.contains($0) }) { SourceRow(hub: hub, type: type, kind: $0) }
-                    Color.clear.frame(height: 10.5)
-                }
                 section("library")
                 item(PanelGlyph.note, .all, library.trackCount)
                 item(PanelGlyph.album, .albums, library.albums.count)
@@ -75,46 +69,6 @@ struct LibraryList: View {
 
     private func item(_ glyph: String, _ target: LibrarySection, _ count: Int?, title: String? = nil) -> some View {
         LibraryListRow(browser: browser, type: type, glyph: glyph, target: target, count: count, title: title)
-    }
-}
-
-/// The user's files or a connected streaming service, in the browse list once there is a choice.
-private struct SourceRow: View {
-    let hub: ServiceHub
-    let type: PanelType
-    let kind: StreamingKind?
-    @State private var hovering = false
-    @Environment(\.theme) private var theme
-    @Environment(\.skin) private var skin
-
-    var body: some View {
-        let hub = hub, kind = kind, selected = hub.showing == kind
-        return HStack(spacing: 0) {
-            Text(kind == nil ? PanelGlyph.note : Glyph.role("play.circle.fill")).font(type.icon(12))
-                .foregroundStyle(selected ? theme.colors.accent : theme.colors.textMuted)
-                .frame(width: 22, alignment: .leading).padding(EdgeInsets(top: 0, leading: 1.5, bottom: 0, trailing: -1.5))
-            Text(kind?.name ?? "Your Files").styledFont(type.mono(12)).foregroundStyle(selected ? (skin.selectionStyle == .text ? theme.colors.accent : theme.colors.textPrimary) : theme.colors.textSecondary)
-                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            if let kind, hub.work[kind] != nil {
-                Text("Reading…").styledFont(type.mono(10.5)).foregroundStyle(theme.colors.textDisabled)
-            } else if let kind, hub.problems[kind] != nil {
-                Text("!").styledFont(type.mono(10.5)).foregroundStyle(theme.colors.accent)
-            }
-        }
-        .padding(horizontal: 10)
-        .frame(height: 27)
-        .rowSelection(selected, skin, rest: hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
-        .animation(Motion.hover, value: hovering)
-        .onHover { hovering = $0 }
-        .onTapGesture { hub.show(kind) }
-        .help(kind.flatMap { hub.problems[$0] } ?? (kind == nil ? "Shows the music on this computer" : "Shows your library there"))
-        .polymerContextMenu {
-            [.action("Show", icon: "arrow.up.forward") { hub.show(kind) }]
-                + (kind.map { k in [.action("Read Again", icon: "arrow.counterclockwise", enabled: hub.work[k] == nil) { hub.refresh(k) }] } ?? [])
-        }
-        .accessibilityIdentifier("source-" + (kind?.rawValue ?? "files"))
-        .element(.sidebarRows)
-        .padding(EdgeInsets(top: 0, leading: 0, bottom: 1, trailing: 0))
     }
 }
 

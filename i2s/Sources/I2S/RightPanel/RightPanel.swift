@@ -41,12 +41,10 @@ struct RightPanel: View {
                     Text("Playlists").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
                         .element(.sectionLabels)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if library.service == nil {
-                        Text(PanelGlyph.plus).font(type.icon(15)).foregroundStyle(theme.colors.textMuted)
-                            .onTapGesture { browser.newPlaylist() }
-                            .help("New Playlist (⌘N)")
-                            .accessibilityIdentifier("new-playlist")
-                    }
+                    Text(PanelGlyph.plus).font(type.icon(15)).foregroundStyle(theme.colors.textMuted)
+                        .onTapGesture { browser.newPlaylist() }
+                        .help("New Playlist (⌘N)")
+                        .accessibilityIdentifier("new-playlist")
                 }
                 .frame(height: 20)
                 .padding(EdgeInsets(top: 23, leading: 15, bottom: 5, trailing: 20))

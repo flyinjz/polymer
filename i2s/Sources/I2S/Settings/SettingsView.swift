@@ -7,7 +7,7 @@ import Polymer
 // and lands in settings.json.
 
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case general, playback, sound, library, services, shortcuts, privacy, about
+    case general, playback, sound, library, shortcuts, privacy, about
     var id: String { rawValue }
     var label: String { rawValue.capitalizedFirst }
 
@@ -17,7 +17,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .playback: "playpause.fill"
         case .sound: "slider.vertical.3"
         case .library: "music.note.list"
-        case .services: "play.circle.fill"
         case .shortcuts: "text.alignleft"
         case .privacy: "shield.check"
         case .about: "info.circle"
@@ -31,7 +30,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .playback: "How one song follows another, and how the music stops."
         case .sound: "Where your music goes on its way to the speakers."
         case .library: "Where your music lives, how it is sorted and when a song counts as played."
-        case .services: "Apple Music or Spotify, with i2s as the window onto it."
         case .shortcuts: "Everything the keyboard can do."
         case .privacy: "What i2s remembers and what leaves this computer."
         case .about: "What this is, who made its parts, and the small print."
@@ -53,7 +51,6 @@ struct SettingsModels {
     /// The library's folders and scanning.
     var manager: LibraryManager? = nil
     var history: ListenHistory? = nil
-    var services: ServiceHub? = nil
 }
 
 struct SettingsView: View {
@@ -106,7 +103,7 @@ struct SettingsView: View {
             Spacer()
         })
         .environment(\.appSettings, models.settings)
-        .privacySheets(ui, library: models.manager?.library ?? models.player?.library, history: models.history, skin: skin)
+        .privacySheets(ui, library: models.player?.library, history: models.history, skin: skin)
     }
 
     private func nav(_ current: SettingsSection) -> some View {
@@ -148,10 +145,9 @@ struct SettingsView: View {
         case .general: GeneralPage(settings: models.settings)
         case .playback: PlaybackPage(settings: models.settings, player: models.player)
         case .sound: SoundPage(settings: models.settings, equalizer: models.equalizer, player: models.player)
-        case .services: if let hub = models.services { ServicesPage(hub: hub) }
         case .shortcuts: ShortcutsPage(commands: models.commands?.allCommands ?? [])
         case .library: LibrarySettingsPage(settings: models.settings, manager: models.manager)
-        case .privacy: PrivacyPage(settings: models.settings, library: models.manager?.library ?? models.player?.library, history: models.history)
+        case .privacy: PrivacyPage(settings: models.settings, library: models.player?.library, history: models.history)
         case .about: AboutPage(player: models.player)
         }
     }

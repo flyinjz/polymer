@@ -110,7 +110,6 @@ final class PaletteModel {
 
     @ObservationIgnored private var index: PaletteIndex?
     @ObservationIgnored private var indexRevision = -1
-    @ObservationIgnored private var indexLibrary: ObjectIdentifier?
     @ObservationIgnored private var building: Task<Void, Never>?
     @ObservationIgnored private var searching: Task<Void, Never>?
     /// Headless screens and tests: build and search on the caller, so a frame is complete.
@@ -119,9 +118,8 @@ final class PaletteModel {
     /// Builds the index for this library revision (off the main actor) unless it is current.
     func prepare(_ library: MusicLibrary) {
         let revision = library.tracksRevision
-        guard revision != indexRevision || indexLibrary != ObjectIdentifier(library) else { return }
+        guard revision != indexRevision else { return }
         indexRevision = revision
-        indexLibrary = ObjectIdentifier(library)
         let tracks = library.tracks, albums = library.albums
         if synchronous {
             index = PaletteIndex(tracks: tracks, albums: albums)

@@ -18,9 +18,6 @@ public struct MacWorkspace: Workspace {
     @MainActor @discardableResult public func open(_ path: String) -> Bool {
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
-    @MainActor @discardableResult public func openAddress(_ url: String) -> Bool {
-        URL(string: url).map { NSWorkspace.shared.open($0) } ?? false
-    }
 }
 
 // MARK: - File watching

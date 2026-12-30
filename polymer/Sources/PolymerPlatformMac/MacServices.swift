@@ -124,12 +124,12 @@ public struct MacMediaControls: MediaControls {
         for c in all { c.isEnabled = handler != nil }
         guard let handler else { return }
         for (command, media) in simple {
-            command.addTarget { _ in
+            command.addTarget { @Sendable _ in
                 onMain { handler(media) }
                 return .success
             }
         }
-        center.changePlaybackPositionCommand.addTarget { event in
+        center.changePlaybackPositionCommand.addTarget { @Sendable event in
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let t = e.positionTime
             onMain { handler(.seek(to: t)) }
@@ -159,7 +159,9 @@ public struct MacMediaControls: MediaControls {
             if state.artworkBytes != art.bytes {
                 state.artworkBytes = art.bytes
                 state.artwork = NSImage(data: Data(art.bytes)).map { image in
-                    MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    // MediaPlayer asks for the picture on its own queue: without @Sendable the closure
+                    // belongs to the main actor and Swift ends the app there (`polymer probe`).
+                    MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
                 }
             }
             if let a = state.artwork { dict[MPMediaItemPropertyArtwork] = a }
@@ -284,7 +286,7 @@ public struct MacNotifications: Notifications {
 
     @MainActor public func requestAuthorization(_ completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         guard let center else { completion(false); return }
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+        center.requestAuthorization(options: [.alert, .sound]) { @Sendable granted, _ in
             onMain { completion(granted) }
         }
     }
@@ -395,21 +397,14 @@ extension MacAudioOutputBackend {
 public final class MacHTTPClient: HTTPClient, @unchecked Sendable {
     public init() {}
     public func get(_ url: String, headers: [String: String]) async throws(HTTPError) -> HTTPResponse {
-        try await send("GET", url, headers: headers, body: [])
-    }
-    public func send(_ method: String, _ url: String, headers: [String: String], body: [UInt8]) async throws(HTTPError) -> HTTPResponse {
         guard let u = URL(string: url) else { throw HTTPError("invalid URL: \(url)") }
         var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("i2s/0.2", forHTTPHeaderField: "User-Agent")
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        req.httpMethod = method
-        if !body.isEmpty { req.httpBody = Data(body) }
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
-            let http = resp as? HTTPURLResponse
-            var fields: [String: String] = [:]
-            for (k, v) in http?.allHeaderFields ?? [:] { if let k = k as? String, let v = v as? String { fields[k.lowercased()] = v } }
-            return HTTPResponse(status: http?.statusCode ?? 200, body: Array(data), headers: fields)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            return HTTPResponse(status: code, body: Array(data))
         } catch {
             throw HTTPError(error.localizedDescription)
         }

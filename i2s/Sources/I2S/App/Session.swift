@@ -71,10 +71,8 @@ final class SessionKeeper {
         }
     }
 
-    /// Writes what changed since the last time. While a streaming service shows, the last session
-    /// of the user's own music stays as it was.
+    /// Writes what changed since the last time.
     func save() {
-        guard player.library.service == nil else { return }
         let s = State(volume: player.volume, shuffle: player.shuffle, repeats: "\(player.repeatMode)", place: player.orderPos,
                       position: (player.position * 10).rounded() / 10, section: browser.section.key)
         if player.queueRevision != savedQueue {

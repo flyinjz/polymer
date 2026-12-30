@@ -598,21 +598,6 @@ reset on reactivation). `AudioEndpointRenderer` encodes integer device formats s
 engine's side. Checked by `audio.bit-perfect` (graph, engine rate breaks, encodings) and i2s `play-bit-perfect` (rate
 choice, status wording).
 
-## Accounts and streaming (PolymerPlatform, i2s Services/)
-
-`Platform.secrets` (Keychain), `Platform.webSignIn` (the OS's sign-in window, ending on a custom scheme) and
-`Platform.systemMusic` (the Music app: library, covers, commands, state) are interfaces in `Accounts.swift` with headless
-stand-ins that record; `MacAccounts.swift` implements them. `HTTPClient.send` does methods other than GET.
-
-In i2s, `ServiceHub` connects, reads and switches services and keeps `<data>/services.json`. A service's songs are a
-`MusicLibrary` with `service` set (folder `<data>/Services/<kind>`), whose editing calls do nothing. `Player.use` and
-`Browser.use` swap libraries whole; `SessionKeeper` keeps the files' queue from before and brings it back. While a service shows,
-`Player.remote` is a `RemoteTransport`: it sends wishes to a `RemotePlayer` one at a time, dropping those a newer one replaces.
-The player gives a window of songs (`lookahead`) and moves the position by the clock from the last known place (`anchor`),
-follows the service from song to song inside the window, and starts the next song itself once Up Next changed (`handedStale`).
-`heard` takes the service's word on place, volume and pause, except within 3 s of a song's end. Covers come through
-`MusicLibrary.coverSource` when first shown. Checked by `services-*`; those hold the main actor, so tasks on it are not run there.
-
 ## iOS (PolymerPlatformIOS, TouchTracker)
 
 `IOSWindowRunner.openWindow` keeps each window as an `IOSWindowSession` (UIKit is not running yet);

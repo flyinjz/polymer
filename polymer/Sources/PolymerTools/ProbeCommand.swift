@@ -3,6 +3,7 @@
 // Windows only for now; elsewhere it reports that there is no live probe.
 import PolymerBase
 import PolymerPlatform
+import PolymerRender
 import PolymerUI
 import PolymerApp
 import PolymerBackends
@@ -45,6 +46,20 @@ func probeCommand() throws {
         for f in failures { print("FAIL: \(f)") }
         Platform.process.exit(1)
     }
+}
+
+/// Shows a paused song with a cover in the OS's media controls for a moment. The OS asks for the
+/// cover on a thread of its own: code that belongs to the main actor crashes there.
+@MainActor
+func mediaProbe() async throws {
+    let cover = Bitmap(width: 64, height: 64)
+    for second in 0..<3 {
+        Platform.mediaControls.publish(NowPlaying(title: "Polymer probe", artist: "", album: "", duration: 10, position: Double(second),
+                                                  isPlaying: false, artwork: NowPlayingArtwork(bytes: PNG.encode(cover))))
+        try await Task.sleep(for: .milliseconds(300))
+    }
+    Platform.mediaControls.publish(nil)
+    print("media: a cover was shown and taken away")
 }
 
 /// Opens the default audio output in shared mode, renders silence for a moment, stops,

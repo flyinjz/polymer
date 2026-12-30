@@ -428,24 +428,21 @@ enum PlayerFeatureSelfTests {
         try? fs.write(Array("[00:01.00]Mine".utf8), to: kept)
         /// The search on another thread, waited for here (the test runs on the main actor).
         func find(syncedOnly: Bool) -> [LyricsFinder.Step] {
-            wait {
+            let out = Mutex<[LyricsFinder.Step]?>(nil)
+            Task.detached {
                 var steps: [LyricsFinder.Step] = []
                 for track in t { steps.append(await LyricsFinder.find(track, syncedOnly: syncedOnly, files: fs)) }
-                return steps
-            } ?? []
+                out.withLock { $0 = steps }
+            }
+            let end = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < end {
+                if let steps = out.withLock({ $0 }) { return steps }
+            }
+            return []
         }
         p.expect(find(syncedOnly: true) == [.kept, .nothing, .nothing, .nothing] && !fs.exists(LyricsStore.lrcPath(for: t[1].path)), "synced only")
         p.expect(find(syncedOnly: false) == [.nothing, .kept, .nothing, .nothing], "the second run")
         p.expect((try? fs.read(kept)) == Array("[00:01.00]Mine".utf8), "an existing .lrc was replaced")
         return p.list
-    }
-
-    /// Runs `work` off the main actor and waits for it here (a test holds the main actor); nil after 10 s.
-    static func wait<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T? {
-        let out = Mutex<T?>(nil)
-        Task.detached { let v = await work(); out.withLock { $0 = v } }
-        let end = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < end { if let v = out.withLock({ $0 }) { return v } }
-        return nil
     }
 }

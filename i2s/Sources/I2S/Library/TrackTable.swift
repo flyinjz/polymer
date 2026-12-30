@@ -168,7 +168,6 @@ struct TrackTable: View {
         let khz = Double(t.sampleRate) / 1000
         let rate = khz.rounded() == khz ? String(Int(khz)) : String(Double(Int(khz * 10)) / 10)
         guard !t.isLossless else { return "\(t.bitDepth)/\(rate)" }
-        if t.uri != nil { return "" }                       // the service decides, song by song
         let kbps = t.duration > 0 ? Int(Double(t.size) * 8 / t.duration / 1000) : 0
         return kbps > 0 ? "\(kbps)k" : rate
     }

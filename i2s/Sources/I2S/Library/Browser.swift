@@ -7,10 +7,7 @@ import Polymer
 @MainActor
 @Observable
 final class Browser {
-    /// The user's files, or the streaming service showing (`use`).
-    private(set) var library: MusicLibrary
-    /// The streaming services, for the browse list (set by the app).
-    @ObservationIgnored var services: ServiceHub?
+    let library: MusicLibrary
     /// Changing it clears the column sort (a playlist opens in its own order) and the selection,
     /// and lands on the back list.
     var section = LibrarySection.all {
@@ -76,26 +73,11 @@ final class Browser {
     }
 
     private struct Key: Equatable {
-        let library: ObjectIdentifier, revision: Int, playlists: Int, section: LibrarySection, filter: String, sort: MusicSort?, ascending: Bool,
+        let revision: Int, playlists: Int, section: LibrarySection, filter: String, sort: MusicSort?, ascending: Bool,
             groupBy: TableGroupMode
     }
 
     init(library: MusicLibrary) { self.library = library }
-
-    /// Shows another library from its first page: places visited in the last one are not in it.
-    func use(_ new: MusicLibrary) {
-        guard new !== library else { return }
-        sheet = nil
-        filter = ""
-        searchTexts = [:]
-        section = .all
-        selection = []
-        backPlaces = []
-        forwardPlaces = []
-        navigationMove = 0
-        library = new
-        updateHistoryFlags()
-    }
 
     // MARK: Navigation (hooks for the pages)
 
@@ -224,7 +206,7 @@ final class Browser {
     private func refresh() {
         // Plays and likes change only the sections and the sort that show them; others keep their rows.
         let live = sort == .plays || section.followsListening
-        let key = Key(library: ObjectIdentifier(library), revision: live ? library.revision : library.tracksRevision, playlists: library.playlistsRevision,
+        let key = Key(revision: live ? library.revision : library.tracksRevision, playlists: library.playlistsRevision,
                       section: section, filter: filter, sort: sort, ascending: ascending, groupBy: groupBy)
         guard key != cacheKey else { return }
         var list = compute(key)

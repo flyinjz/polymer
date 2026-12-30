@@ -90,11 +90,7 @@ struct LibraryPanel: View {
     @ViewBuilder
     private func content(_ type: PanelType, _ data: AppSettingsData) -> some View {
         if browser.library.trackCount == 0 {
-            if let kind = browser.library.service, let hub = browser.services {
-                EmptyService(hub: hub, kind: kind, type: type)
-            } else {
-                EmptyLibrary(library: browser.library, type: type)
-            }
+            EmptyLibrary(library: browser.library, type: type)
         } else if browser.section == .artists {
             HairlineDivider()
             ArtistsPage(player: player, browser: browser, type: type)
@@ -328,29 +324,6 @@ private struct EmptySection: View {
                 : "Drag tracks onto the playlist in the sidebar, or right-click \u{2192} Add to Playlist."
         default: return ""
         }
-    }
-}
-
-/// A streaming service with no songs here yet: how far reading it is, or what stands in the way.
-private struct EmptyService: View {
-    let hub: ServiceHub
-    let kind: StreamingKind
-    let type: PanelType
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let hub = hub, kind = kind
-        VStack(spacing: 8) {
-            Text(hub.work[kind].map(ServicesPage.words) ?? "Nothing saved in \(kind.name) yet").font(type.mono(14))
-            if hub.work[kind] == nil {
-                Text(hub.problems[kind] ?? "Songs you add there show here.").font(type.mono(11)).foregroundStyle(theme.colors.textMuted)
-                    .multilineTextAlignment(.center).padding(horizontal: 18)
-                Button { hub.refresh(kind) } label: { Text("Read Again") }
-                    .buttonStyle(.polymerSecondary)
-                    .accessibilityIdentifier("service-read")
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

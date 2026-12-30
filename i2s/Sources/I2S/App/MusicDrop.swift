@@ -74,8 +74,6 @@ enum MusicDrop {
     @discardableResult
     static func perform(_ paths: [String], player: Player, browser: Browser?, folders: LibraryFolders?) -> (accepted: Bool, task: Task<Void, Never>?) {
         let library = player.library
-        // Files join the user's own library, not a streaming service's.
-        guard library.service == nil else { return (false, nil) }
         let plan = plan(paths, files: library.files, known: Set(library.tracks.map(\.path)), covered: { path in
             folders?.folders.contains { $0.path == path || $0.contains(path) } ?? false
         })
