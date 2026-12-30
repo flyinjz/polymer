@@ -23,11 +23,10 @@ final class LibraryPagesModel {
         let tracks: [MusicTrack]
         let genre: String
         let added: Date
-        let plays: Int
         /// "FLAC 24/96", "MP3 320".
         let quality: String
 
-        nonisolated static func == (a: Album, b: Album) -> Bool { a.group == b.group && a.plays == b.plays && a.tracks == b.tracks }
+        nonisolated static func == (a: Album, b: Album) -> Bool { a.group == b.group && a.tracks == b.tracks }
     }
 
     struct Artist: Identifiable, Equatable {
@@ -38,8 +37,9 @@ final class LibraryPagesModel {
         let trackCount: Int
         let duration: Double
         let genre: String
-        let topTracks: [MusicTrack]
         let allTracks: [MusicTrack]
+        /// Their newest album's cover, else a song's.
+        var cover: String? { albums.lazy.compactMap(\.group.coverKey).first ?? allTracks.lazy.compactMap(\.coverKey).first }
     }
 
     private static var cache: (library: ObjectIdentifier, revision: Int, model: LibraryPagesModel)?
@@ -47,9 +47,9 @@ final class LibraryPagesModel {
     /// The model for `library` as it is now (built again only after it changed).
     static func of(_ library: MusicLibrary) -> LibraryPagesModel {
         let id = ObjectIdentifier(library)
-        if let c = cache, c.library == id, c.revision == library.revision { return c.model }
+        if let c = cache, c.library == id, c.revision == library.tracksRevision { return c.model }
         let m = LibraryPagesModel(library)
-        cache = (id, library.revision, m)
+        cache = (id, library.tracksRevision, m)
         return m
     }
 
@@ -64,14 +64,12 @@ final class LibraryPagesModel {
             let tracks = g.trackIDs.compactMap { library.track(id: $0) }
             var best: MusicTrack?
             var added = Date(timeIntervalSinceReferenceDate: -.greatestFiniteMagnitude)
-            var plays = 0
             for t in tracks {
                 if best.map({ Self.rank($0) < Self.rank(t) }) ?? true { best = t }
                 if added < t.added { added = t.added }
-                plays += t.plays
             }
             let genre = tracks.first?.genre ?? ""
-            albums.append(Album(group: g, tracks: tracks, genre: genre == "Unknown" ? "" : genre, added: added, plays: plays,
+            albums.append(Album(group: g, tracks: tracks, genre: genre == "Unknown" ? "" : genre, added: added,
                                 quality: best.map(Self.quality) ?? ""))
         }
         self.albums = albums
@@ -87,10 +85,38 @@ final class LibraryPagesModel {
             for t in tracks where t.genre != "Unknown" && !t.genre.isEmpty { genres[t.genre, default: 0] += 1 }
             let genre = genres.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key ?? ""
             return Artist(name: a.name, albums: list, trackCount: tracks.count, duration: tracks.reduce(0) { $0 + $1.duration }, genre: genre,
-                          topTracks: Array(tracks.enumerated().sorted { $0.element.plays != $1.element.plays ? $0.element.plays > $1.element.plays : $0.offset < $1.offset }
-                                            .prefix(3).map(\.element)),
                           allTracks: tracks)
         }
+    }
+
+    func artist(_ name: String) -> Artist? { artists.first { $0.name == name } }
+
+    /// Other artists' albums with songs that credit `name`, newest first.
+    func appearances(of name: String) -> [Album] {
+        if let kept = appearancesCache, kept.name == name { return kept.albums }
+        let key = Collation.fold(name)
+        let found = albums.filter { a in Collation.fold(a.group.artist) != key && a.tracks.contains { Self.credits($0.artist).contains(key) } }
+            .sorted { ($0.group.year ?? 0) > ($1.group.year ?? 0) }
+        appearancesCache = (name, found)
+        return found
+    }
+    private var appearancesCache: (name: String, albums: [Album])?
+
+    /// The names in an artist field, folded: "A feat. B & C" is a, b and c.
+    static func credits(_ field: String) -> [String] {
+        var names: [String] = [], words: [Substring] = []
+        func end() { if !words.isEmpty { names.append(Collation.fold(words.joined(separator: " "))); words = [] } }
+        for w in field.split(separator: " ") {
+            var word = w
+            while let c = word.first, c == "(" || c == "[" { word.removeFirst() }
+            if ["feat.", "feat", "ft.", "ft", "featuring", "with", "&", "x", "/", "and", "vs."].contains(word.lowercased()) { end(); continue }
+            var ends = false
+            while let c = word.last, c == "," || c == ";" || c == ")" || c == "]" { word.removeLast(); ends = true }
+            if !word.isEmpty { words.append(word) }
+            if ends { end() }
+        }
+        end()
+        return names
     }
 
     /// The albums in `sort`'s order (kept until the library changes).
@@ -171,6 +197,7 @@ struct AlbumsPage: View {
     /// Albums whose tracklist is folded away; every other one shows its tracks.
     @State private var closed: Set<String> = []
     @Environment(\.customizeStore) private var store
+    @Environment(\.skin) private var skin
 
     var body: some View {
         let model = LibraryPagesModel.of(browser.library)
@@ -178,14 +205,14 @@ struct AlbumsPage: View {
         let sections = store?.sections(.albums) ?? PageID.albums.sections
         return GeometryReader { geo in
             // The pane can be narrow or wide; sections lay themselves out for the room there is.
-            let width = max(0, geo.size.width - 44)
+            let width = max(0, geo.size.width - 2 * skin.edge)
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     ForEach(sections, id: \.self) { section in
                         sectionView(section, model: model, byAdded: byAdded, width: width).pageSection(section)
                     }
                 }
-                .padding(22)
+                .padding(skin.edge)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .pageBackgroundMenu { pageMenu(model.albums) }
             }
@@ -270,7 +297,7 @@ private struct AlbumListSection: View {
 }
 
 /// "Sort  Recently added ⌄", brightening under the pointer.
-private struct SortLabel: View {
+struct SortLabel: View {
     let value: String
     let type: PanelType
     @State private var hovering = false
@@ -621,135 +648,6 @@ private struct TrackLine: View {
     }
 }
 
-// MARK: - Artists
-
-/// Every artist as a card: their records fanned out, what they're about, and their three most
-/// played tracks to start from. Click a card for the artist's page. The grid is a section the
-/// user can scale or hide.
-struct ArtistsPage: View {
-    let player: Player
-    let browser: Browser
-    let type: PanelType
-    @Environment(\.customizeStore) private var store
-
-    var body: some View {
-        let model = LibraryPagesModel.of(browser.library)
-        let artists = filtered(model.artists)
-        let sections = store?.sections(.artists) ?? PageID.artists.sections
-        return GeometryReader { geo in
-            let width = max(0, geo.size.width - 36)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(sections, id: \.self) { section in
-                        if section == .artistsCards {
-                            ArtistGrid(artists: artists, player: player, browser: browser, type: type).frame(width: width).pageSection(section)
-                        }
-                    }
-                }
-                .padding(18)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .pageBackgroundMenu { [.header("Artists")] + (store.map { [$0.customizeEntry(.artists)] } ?? []) }
-            }
-        }
-        .accessibilityIdentifier("artists-page")
-    }
-
-    /// The header's filter words narrow the cards (the browser's artist list).
-    private func filtered(_ all: [LibraryPagesModel.Artist]) -> [LibraryPagesModel.Artist] {
-        guard !browser.filter.isEmpty else { return all }
-        let names = Set(browser.artists.map(\.name))
-        return all.filter { names.contains($0.name) }
-    }
-}
-
-private struct ArtistGrid: View {
-    let artists: [LibraryPagesModel.Artist]
-    let player: Player
-    let browser: Browser
-    let type: PanelType
-    @Environment(\.pageScale) private var scale
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360 * scale, maximum: 520 * scale), spacing: 14 * scale)],
-                  alignment: .leading, spacing: 14 * scale) {
-            ForEach(artists) { a in ArtistCard(artist: a, player: player, browser: browser, type: type) }
-        }
-    }
-}
-
-private struct ArtistCard: View, Equatable {
-    let artist: LibraryPagesModel.Artist
-    let player: Player
-    let browser: Browser
-    let type: PanelType
-    @State private var hovering = false
-    @Environment(\.pageScale) private var scale
-    @Environment(\.skin) private var skin
-    @Environment(\.appActions) private var actions
-
-    nonisolated static func == (a: ArtistCard, b: ArtistCard) -> Bool { a.artist == b.artist && a.browser === b.browser }
-
-    var body: some View {
-        let artist = artist, player = player, browser = browser, actions = actions
-        return HStack(alignment: .top, spacing: 18 * scale) {
-            ZStack(alignment: .bottomLeading) {
-                CoverStack(library: browser.library, keys: artist.albums.map(\.group.coverKey), size: 104 * scale, type: type)
-                if hovering {
-                    Button { if let f = artist.allTracks.first { player.play(f, in: artist.allTracks) } } label: {
-                        Text(PanelGlyph.play).font(type.icon(11)).foregroundStyle(skin.textOnAccent)
-                            .frame(width: 28, height: 28).box(skin.accent)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Play \(artist.name)")
-                    .padding(6)
-                }
-            }
-            .frame(width: 118 * scale, height: 112 * scale, alignment: .bottomLeading)
-            .accessibilityIdentifier("open-" + artist.name)
-            VStack(alignment: .leading, spacing: 5 * scale) {
-                PageText(artist.name, .pageTitles, size: 17, color: skin.textPrimary).lineLimit(1)
-                PageText(facts, .pageDetails, size: 11, color: skin.textTertiary).lineLimit(1)
-                if !artist.genre.isEmpty {
-                    PageText(artist.genre, .pageDetails, size: 10.5, color: skin.textSecondary)
-                        .padding(horizontal: 6 * scale).frame(height: 18 * scale)
-                        .ring(skin.textPrimary.opacity(0.14))
-                }
-                VStack(alignment: .leading, spacing: 2 * scale) {
-                    ForEach(Array(artist.topTracks.enumerated()), id: \.element.id) { i, t in
-                        HStack(spacing: 8 * scale) {
-                            PageText("\(i + 1)", .pageDetails, size: 10.5, color: skin.textTertiary).frame(width: 10 * scale, alignment: .trailing)
-                            PageText(t.title, .pageTracks, size: 12, color: skin.textPrimary).lineLimit(1)
-                            Spacer(minLength: 6)
-                            if t.plays > 0 {
-                                PageText("\(t.plays) play\(t.plays == 1 ? "" : "s")", .pageDetails, size: 10.5, color: skin.textTertiary)
-                            }
-                        }
-                        .frame(height: 20 * scale)
-                        .contentShape(Rectangle())
-                        .onClick { c in if c.count == 2 { player.play(t, in: artist.topTracks) } }
-                        .polymerContextMenu { actions?.trackMenu([t.id], within: artist.topTracks) ?? [] }
-                    }
-                }
-                .padding(EdgeInsets(top: 4 * scale, leading: 0, bottom: 0, trailing: 0))
-            }
-        }
-        .padding(16 * scale)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .box(skin.textPrimary.opacity(hovering ? 0.05 : 0.025), line: skin.textPrimary.opacity(hovering ? 0.16 : 0.08))
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { browser.open(.artist(artist.name)) }
-        .help("Show \(artist.name)")
-        .polymerContextMenu { actions?.artistMenu(artist.name) ?? [] }
-        .accessibilityIdentifier("artist-card-" + artist.name)
-    }
-
-    private var facts: String {
-        let n = artist.albums.count
-        return "\(n) album\(n == 1 ? "" : "s") · \(artist.trackCount) track\(artist.trackCount == 1 ? "" : "s") · \(LibraryPagesModel.runtime(artist.duration))"
-    }
-}
-
 // MARK: - Pieces
 
 /// A cover: click opens it, the play mark under the pointer plays it.
@@ -785,34 +683,6 @@ struct PageCover: View {
         }
         .frame(width: size, height: size)
         .onHover { hovering = $0 }
-    }
-}
-
-/// Up to three records fanned out, newest on top (offset, where meimei also tilts them).
-private struct CoverStack: View {
-    let library: MusicLibrary
-    let keys: [String?]
-    let type: PanelType
-    let size: Double
-    /// How far the records fan out (1 is a wide fan).
-    var spread = 0.45
-    @Environment(\.skin) private var skin
-
-    init(library: MusicLibrary, keys: [String?], size: Double, type: PanelType) {
-        self.library = library; self.keys = Array(keys.prefix(3)); self.size = size; self.type = type
-    }
-
-    var body: some View {
-        let shown = keys.isEmpty ? [nil] : keys
-        return ZStack(alignment: .bottomLeading) {
-            ForEach(Array(shown.indices.reversed()), id: \.self) { i in
-                CoverView(library: library, key: shown[i], size: size, type: type)
-                    .frame(width: size, height: size)
-                    .clipped()
-                    .coverRing(skin.lift(0.14), size: size)
-                    .offset(x: Double(i) * size * 0.12 * spread, y: Double(i) * -size * 0.04 * spread)
-            }
-        }
     }
 }
 

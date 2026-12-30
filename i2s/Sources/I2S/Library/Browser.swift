@@ -39,6 +39,8 @@ final class Browser {
     var selection: Set<UUID> = []
     /// The sidebar's genres are listed (else folded under their heading).
     var genresExpanded = false
+    /// The artist whose page shows as the table of all their songs.
+    var artistSongs: String?
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     /// The last back (-1) or forward (1) move, for the pane's slide; 0 after a new visit (no slide).
@@ -64,10 +66,11 @@ final class Browser {
     private static let historyLimit = 100
 
     /// ⌘F: puts the keyboard in the filter when this view shows one (track lists, with the field
-    /// on in Settings); false on the album and artist grids, where the app's search does the job.
+    /// on in Settings); false on the Albums page and the profile, where the app's search does the job.
     @discardableResult
     func find() -> Bool {
-        guard !section.isGrid, section != .profile, settings?.data.showSearchField ?? true else { return false }
+        guard section != .albums, section != .profile, settings?.data.showSearchField ?? true else { return false }
+        if case .artist(let name) = section { artistSongs = name }   // the table has the filter
         findRequests += 1
         return true
     }

@@ -20,17 +20,25 @@ struct TrackTable: View {
     let browser: Browser
     let type: PanelType
     var settings: AppSettingsData = AppSettingsData()
+    /// The pane's width, which the columns fit into.
+    var width = Double.infinity
     @Environment(\.customizeStore) private var store
     @Environment(\.appActions) private var actions
     @Environment(\.textLook) private var look
     @Environment(\.customizeScale) private var scale
+    @Environment(\.skin) private var skin
 
     /// meimei's canonical order: #, Title, then the optional columns as Settings lists them.
     nonisolated static let defaultOrder = ["track", "title", "artist", "album", "year", "time", "genre", "plays", "format", "quality"]
-    /// From the reference layout (Tests/Reference/main-default.png): text starts where it does there.
-    /// Year, Plays and Quality: meimei's widths.
-    static let defaultWidths: [String: Double] = ["track": 58, "artist": 106, "album": 134, "year": 48, "time": 52, "genre": 86,
-                                                  "plays": 48, "format": 87, "quality": 74]
+    /// The words' room in a column, each side.
+    static let cellPadding = 8.0
+    static let defaultWidths: [String: Double] = ["track": 42, "artist": 110, "album": 126, "year": 46, "time": 54, "genre": 84,
+                                                  "plays": 48, "format": 74, "quality": 72]
+    /// The columns a narrow pane leaves out, first to last. Title, artist and time always stay.
+    static let leftOut = ["quality", "plays", "format", "year", "genre", "album", "track"]
+    /// How narrow a column of words gets before another is left out.
+    static let minWidths: [String: Double] = ["artist": 78, "album": 84, "genre": 62]
+    static let minTitle = 130.0
     /// A group heading's row id (headings are never selected).
     nonisolated static let headingID = UUID(bytes: [UInt8](repeating: 0, count: 16))
 
@@ -40,9 +48,11 @@ struct TrackTable: View {
         let shown = browser.rows
         let headings = browser.headingRows
         let layout = store?.tableColumns ?? TableColumns()
-        let visible = Set(["title"] + settings.visibleColumns.map(\.rawValue))
+        let inset = max(0, skin.edge - Self.cellPadding)
+        let chosen = Set(["title"] + settings.visibleColumns.map(\.rawValue)), size = settings.density.rowFontSize * look.textScale
+        let visible = Self.fitting(layout, chosen, fontSize: size, width: width - 2 * inset)
         let icons = Font.icon(settings.density.rowFontSize)
-        let columns = Self.columns(layout, visible: visible, fontSize: settings.density.rowFontSize * look.textScale).map { Self.marked($0, icons: icons, hiResBadge: settings.showHiResBadge) }
+        let columns = Self.columns(layout, visible: visible, fontSize: size, width: width - 2 * inset).map { Self.marked($0, icons: icons, hiResBadge: settings.showHiResBadge) }
         let playing = player.current.flatMap { browser.tableRow(of: $0.id) }
         let header = TextLook(style: store?.style(.tableHeaderText) ?? ElementStyle(), textScale: look.textScale, typeface: look.typeface, variant: look.variant)
         let typeColumn = browser.sort.flatMap { s in columns.first { $0.id == s.rawValue } } ?? columns.first { $0.id == "title" }
@@ -92,9 +102,8 @@ struct TrackTable: View {
                      } },
                      // meimei's header: no column lines, labels muted unless sorted by.
                      headerLines: settings.tableShowGridLines, quietHeader: true,
-                     // meimei: header labels 7 pt in from the column edge, cell text 12 (6 in the
-                     // cell view, 4 of intercell space, 2 of text field); no scroll bars in i2s.
-                     cellPadding: 12, headerPadding: 7, showsScrollBar: false)
+                     // Labels stand over their columns, and the first and last on the pane's inset; no scroll bars in i2s.
+                     cellPadding: Self.cellPadding, headerPadding: Self.cellPadding, sideInset: inset, showsScrollBar: false)
             .font(look.font(type.mono(settings.density.rowFontSize), scale: scale))
     }
 
@@ -108,41 +117,60 @@ struct TrackTable: View {
         return known
     }
 
-    /// Columns of figures have no slack in their default width: larger row text widens them, so a
-    /// time or year is never cut off. A width the user set is kept.
-    static func columns(_ c: TableColumns, visible: Set<String> = Set(defaultOrder), fontSize: Double = 0) -> [TableColumn<LibraryRow>] {
-        let grow = max(1, fontSize / LayoutDensity.comfortable.rowFontSize)
+    /// A column's width: the user's, else the default, larger with larger text so a time or year is never cut off.
+    private static func wanted(_ id: String, _ c: TableColumns, _ fontSize: Double) -> Double {
+        if let set = c.widths[id] { return set }
+        let width = defaultWidths[id] ?? 80, grow = max(1, fontSize / LayoutDensity.comfortable.rowFontSize)
+        return ["track", "time", "year", "plays"].contains(id) ? (width * grow).rounded(.up) : width
+    }
+
+    /// The columns there is room for: a narrow pane leaves out the least important ones rather than cut them.
+    static func fitting(_ c: TableColumns, _ chosen: Set<String>, fontSize: Double, width: Double) -> Set<String> {
+        var shown = chosen
+        func least() -> Double { shown.reduce(0) { $0 + ($1 == "title" ? minTitle : min(wanted($1, c, fontSize), minWidths[$1] ?? .infinity)) } }
+        for id in leftOut where least() > width { shown.remove(id) }
+        return shown
+    }
+
+    /// The columns for a pane `width` wide. Room to spare goes to the title, artist and album (not to one the user
+    /// sized); where it is short, the columns of words narrow together.
+    static func columns(_ c: TableColumns, visible: Set<String> = Set(defaultOrder), fontSize: Double = 0,
+                        width: Double = .infinity) -> [TableColumn<LibraryRow>] {
+        let ids = order(c).filter { visible.contains($0) && $0 != "title" }
+        let full = ids.reduce(minTitle) { $0 + wanted($1, c, fontSize) }
+        let give = ids.reduce(0) { $0 + max(0, wanted($1, c, fontSize) - (minWidths[$1] ?? .infinity)) }
+        let short = give > 0 ? min(1, max(0, full - width) / give) : 0
         return order(c).filter { visible.contains($0) }.map { id in
-            let width = defaultWidths[id] ?? 80
-            let figures = id == "time" || id == "year" || id == "plays"
-            return column(id, width: c.widths[id] ?? (figures ? (width * grow).rounded(.up) : width))
+            let w = wanted(id, c, fontSize), narrowed = (w - max(0, w - (minWidths[id] ?? .infinity)) * short).rounded(.down)
+            let share = c.widths[id] == nil ? ["title": 1.0, "artist": 0.5, "album": 0.6][id] : nil
+            return column(id, width: id == "title" ? .flexible(min: 100) : share.map { .flexible(min: narrowed, weight: $0) } ?? .fixed(narrowed))
         }
     }
 
     /// The cell texts, as meimei's TrackCell (plays blank at 0, quality "24/96" or "320k").
-    private static func column(_ id: String, width: Double) -> TableColumn<LibraryRow> {
+    private static func column(_ id: String, width: TableColumn<LibraryRow>.Width) -> TableColumn<LibraryRow> {
         func text(_ f: @escaping @MainActor (MusicTrack) -> String) -> @MainActor (LibraryRow) -> String { { $0.track.map(f) ?? "" } }
         switch id {
         case "track":
-            return TableColumn("#", id: id, width: .fixed(width), alignment: .trailing, monospacedDigits: true, secondary: true,
+            return TableColumn("#", id: id, width: width, alignment: .trailing, monospacedDigits: true, secondary: true,
                                value: text { $0.trackNumber.map(String.init) ?? "" })
-        case "title": return TableColumn("Title", id: id, width: .flexible(min: 100), value: text { $0.title })
+        case "title": return TableColumn("Title", id: id, width: width, value: text { $0.title })
         case "artist":
-            return TableColumn("Artist", id: id, width: .fixed(width), secondary: true, value: text { $0.artist.isEmpty ? $0.displayArtist : $0.artist })
-        case "album": return TableColumn("Album", id: id, width: .fixed(width), secondary: true, value: text { $0.album })
+            return TableColumn("Artist", id: id, width: width, secondary: true, value: text { $0.artist.isEmpty ? $0.displayArtist : $0.artist })
+        case "album": return TableColumn("Album", id: id, width: width, secondary: true, value: text { $0.album })
         case "year":
-            return TableColumn("Year", id: id, width: .fixed(width), alignment: .trailing, monospacedDigits: true, secondary: true,
+            return TableColumn("Year", id: id, width: width, alignment: .trailing, monospacedDigits: true, secondary: true,
                                value: text { $0.year.map(String.init) ?? "" })
         case "time":
-            return TableColumn("Time", id: id, width: .fixed(width), alignment: .trailing, monospacedDigits: true, secondary: true,
+            return TableColumn("Time", id: id, width: width, alignment: .trailing, monospacedDigits: true, secondary: true,
                                value: text { Format.clock(Int($0.duration)) })
-        case "genre": return TableColumn("Genre", id: id, width: .fixed(width), secondary: true, value: text { $0.genre })
+        case "genre": return TableColumn("Genre", id: id, width: width, secondary: true, value: text { $0.genre })
         case "plays":
-            return TableColumn("Plays", id: id, width: .fixed(width), alignment: .trailing, monospacedDigits: true, secondary: true,
+            return TableColumn("Plays", id: id, width: width, alignment: .trailing, monospacedDigits: true, secondary: true,
                                value: text { $0.plays > 0 ? "\($0.plays)" : "" })
         case "quality":
-            return TableColumn("Quality", id: id, width: .fixed(width), monospacedDigits: true, secondary: true, value: text(quality))
-        default: return TableColumn("Format", id: id, width: .fixed(width), secondary: true, value: text { $0.format })
+            return TableColumn("Quality", id: id, width: width, monospacedDigits: true, secondary: true, value: text(quality))
+        default: return TableColumn("Format", id: id, width: width, secondary: true, value: text { $0.format })
         }
     }
 

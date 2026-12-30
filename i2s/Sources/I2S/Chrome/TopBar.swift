@@ -8,6 +8,8 @@ struct TopBar: View {
     let customize: CustomizeStore
     let themes: ThemeManager
     let settings: AppSettings
+    var gap = 6.0
+    @Environment(\.skin) private var skin
     @Environment(\.theme) private var theme
     @Environment(\.appUI) private var ui
     @Environment(\.openWindow) private var openWindow
@@ -36,7 +38,8 @@ struct TopBar: View {
                 }
                 .element(.toolbarButtons)
             }
-            .padding(EdgeInsets(top: 0, leading: 14.5, bottom: 0, trailing: 6.5))
+            // The buttons' marks, not their hit areas, stand over the panes' text.
+            .padding(EdgeInsets(top: 0, leading: gap + skin.edge - 3, bottom: 0, trailing: gap + skin.edge - 7))
             search.element(.searchField)
         }
         .frame(maxHeight: .infinity)

@@ -7,7 +7,7 @@ import Polymer
 
 /// The panel's sections.
 enum InspectorTab: String, CaseIterable, Sendable {
-    case themes, color, type, shape, layout, player, library, controls, animations, parts, saved
+    case themes, mix, color, type, shape, layout, player, library, controls, animations, parts, saved
 }
 
 @MainActor
@@ -165,6 +165,13 @@ final class CustomizeStore {
         var l = layout
         if l.hidden.contains(pane) { l.hidden.remove(pane) } else { l.hidden.insert(pane) }
         setLayout(l)
+    }
+
+    /// The panes to show and hide, for a pane's right-click menu.
+    var panesMenu: MenuEntry {
+        .submenu("Panes", ([.nowPlaying, .browse, .playlists, .lyrics] + PaneID.extras).map { p in
+            .action(p.title, checked: !layout.hidden.contains(p)) { [self] in togglePane(p) }
+        })
     }
 
     func reset(_ e: CustomElement) { engine.reset(e.key); changed() }

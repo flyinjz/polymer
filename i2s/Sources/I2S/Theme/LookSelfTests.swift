@@ -7,7 +7,8 @@ enum LookSelfTests {
         [AppSelfTest("look-contrast", description: "Every theme in every flavor, light and dark, over six covers: text and accent contrast") { contrast() },
          AppSelfTest("look-light", description: "Light and dark: own colors turn over, the system is followed, undo, the panel's switch") { light(fonts) },
          AppSelfTest("look-motion", description: "Animations: every option edits, saves and undoes; speed, off and reduced motion reach the animations") { motion(fonts) },
-         AppSelfTest("look-lyrics", description: "The line being sung and the hovered one: five and four styles, nothing beside the text, nothing reflows") { lyrics(fonts) }]
+         AppSelfTest("look-lyrics", description: "The line being sung and the hovered one: five and four styles, nothing beside the text, nothing reflows") { lyrics(fonts) },
+         AppSelfTest("look-mix", description: "Every field of a theme is in one part; parts of different themes combine, one undo step each") { mix(fonts) }]
     }
 
     private static let covers: [(String, Bitmap)] = [
@@ -122,6 +123,72 @@ enum LookSelfTests {
         p.expect(!themes.theme.isLight && SystemLook.shared.reducesMotion(.full), "a change of the system's appearance is missed")
         tree.update()
         p.expect(tree.click(id: "appearance-light") && !settings.data.matchSystemAppearance && themes.theme.isLight, "Light does not end System")
+        return p.list
+    }
+
+    @MainActor static func mix(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        // Every field, changed by itself, is noticed by exactly one part.
+        var base = AppTheme()
+        base.style = LookStyle()
+        func json(_ t: AppTheme) -> JSON { (try? JSONEncoder().encodeJSON(t)) ?? .null }
+        func changed(_ v: JSON) -> [JSON] {
+            if let b = v.bool { return [.bool(!b)] }
+            if let d = v.double { return [.number(d + 1)] }
+            return []
+        }
+        let start = json(base)
+        var fields = 0
+        for group in ["", "glass", "style"] {
+            guard let keys = (group.isEmpty ? start : start[group])?.object else { p.expect(false, "no \(group) in the theme's JSON"); continue }
+            for (key, value) in keys where !["name", "glass", "style"].contains(key) {
+                let others = AppTheme.presets.compactMap { t -> JSON? in
+                    let j = json(t.lit(true)); return (group.isEmpty ? j : j[group])?[key]
+                }
+                guard let new = (others + changed(value)).first(where: { $0 != value }) else { p.expect(false, "\(group).\(key): no other value to try"); continue }
+                var top = start.object!
+                if group.isEmpty { top[key] = new } else { var inner = keys; inner[key] = new; top[group] = .object(inner) }
+                let t = ThemeFile.read(["version": 3, "theme": .object(top)]).theme
+                p.expect(t != base, "\(group).\(key) did not change")
+                let parts = LookPart.allCases.filter { !$0.matches(t, base) }
+                p.expect(parts.count == 1, "\(group).\(key) is in \(parts.map(\.rawValue))")
+                fields += 1
+            }
+        }
+        p.expect(fields > 40, "only \(fields) fields")
+        // Through the panel: Herald's effects and Terminal's type on Tonal, then back.
+        let store = CustomizeStore(), settings = AppSettings(), themes = ThemeManager(theme: AppTheme())
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.library(songs: 40))
+        let tree = ViewTree(MainWindow(player: Player(library: library, outputEnabled: false), browser: Browser(library: library), fonts: fonts,
+                                       customize: store, themes: themes, settings: settings), environment: EnvironmentValues())
+        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 900))
+        store.isCustomizing = true
+        store.tab = .mix
+        tree.update()
+        p.expect(tree.point(ofText: "Custom") == nil && tree.point(ofText: "i2s") != nil, "the untouched theme's parts are not named after it")
+        let tonal = AppTheme.presets[2]
+        themes.apply(tonal)
+        tree.update()
+        let before = themes.whole
+        for (part, theme) in [("effects", "herald"), ("type", "terminal")] {
+            p.expect(tree.click(id: "mix-\(part)-menu"), "no menu for \(part)")
+            tree.update()
+            p.expect(tree.click(id: "mix-\(part)-\(theme)"), "\(part) does not offer \(theme)")
+            tree.dismissAllContextMenus()
+            tree.update()
+        }
+        p.expect(tree.point(ofText: "Herald") != nil && tree.point(ofText: "Terminal") != nil, "the panel does not name what the parts came from")
+        p.expect(settings.data.coverInk && settings.data.flipDigits && settings.data.dotNumerals && store.tokens.typeface == .jetBrainsMono, "the parts were not taken")
+        p.expect(themes.theme.colors == tonal.colors && themes.theme.radius == tonal.radius && settings.data.playerBarStyle == .centred, "taking a part changed another")
+        store.undoAll(); store.undoAll()
+        p.expect(themes.whole == before, "two undos do not bring the theme back")
+        // All parts of any theme make that theme.
+        for t in AppTheme.presets {
+            for part in LookPart.allCases { themes.take(part, from: t) }
+            var made = themes.whole
+            made.name = t.name
+            p.expect(made == t, "\(t.name)'s parts together are not \(t.name)")
+        }
         return p.list
     }
 

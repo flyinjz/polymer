@@ -14,7 +14,7 @@ struct AppActions: Equatable {
     @MainActor func entries(for element: CustomElement) -> [MenuEntry] {
         switch element {
         case .playerBar, .playerTitle, .playerSubtitle, .playerTimes, .transportButtons, .playerSideButtons, .nowPlayingPanel,
-             .nowPlayingTitle, .nowPlayingArtist, .nowPlayingDetails, .nowPlayingCover, .lyricsPanel: playerMenu
+             .nowPlayingTitle, .nowPlayingArtist, .nowPlayingDetails, .nowPlayingCover, .lyricsPanel, .upNextPanel, .songPanel: playerMenu
         case .libraryTitle, .librarySummary, .libraryToolbar: sectionMenu(browser.section)
         default: []
         }

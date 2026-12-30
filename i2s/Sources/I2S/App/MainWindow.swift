@@ -70,6 +70,7 @@ struct MainWindow: View {
         let skin = {
             var s = themes.skin(tokens: t)
             s.selectionStyle = settings.data.selectionStyle
+            s.edge = Skin.edge(density: settings.data.density, radius: s.radius, pane: s.pane, gap: t.gap)
             return s
         }()
         // The panes and bars draw in the window's typeface; Customize keeps its own.
@@ -85,7 +86,7 @@ struct MainWindow: View {
             // the rows meet and one line parts them, as one line parts the panes.
             let seamless = t.gap <= 0
             VStack(spacing: 0) {
-                TopBar(fonts: type, sidebarVisible: $sidebarVisible, customize: customize, themes: themes, settings: settings)
+                TopBar(fonts: type, sidebarVisible: $sidebarVisible, customize: customize, themes: themes, settings: settings, gap: t.gap)
                     .frame(height: TopBar.height + t.gap)
                     .idleDimmed(dim)
                 VStack(spacing: t.gap) {
@@ -214,7 +215,8 @@ struct PaneArea: View {
         if !sidebarVisible || !settings.data.showSidebar { layout.hidden.formUnion([.nowPlaying, .browse]) }
         if !settings.data.showAlbumGrid { layout.hidden.insert(.playlists) }
         let gap = customize.tokens.gap, editing = customize.isCustomizing, lifted = paneDrag.lifted
-        let info = NowPlayingPanel.infoHeight(playing: player.hasTrack, settings.data)
+        // `PaneGeometry` reckons with a 12 pt inset around the cover; the card's height takes up the difference.
+        let info = NowPlayingPanel.infoHeight(playing: player.hasTrack, settings.data) - (skin.edge - 12)
         return GeometryReader { proxy in
             let frames = PaneGeometry.frames(layout, size: proxy.size, gap: gap, info: info)
             ZStack(alignment: .topLeading) {
@@ -261,6 +263,9 @@ struct PaneArea: View {
         case .library: LibraryPanel(player: player, browser: browser, fonts: fonts, settings: settings)
         case .lyrics: LyricsPanel(player: player)
         case .playlists: RightPanel(browser: browser, fonts: fonts).idleDimmed(idleDim)
+        case .upNext: UpNextPane(player: player, fonts: fonts)
+        case .song: SongPane(player: player, browser: browser, type: type)
+        case .recent: RecentPane(player: player, browser: browser, type: type)
         }
     }
 

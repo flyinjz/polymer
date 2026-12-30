@@ -80,7 +80,7 @@ struct ProfilePage: View {
         let stats = model.stats(history, browser.library, range: range)
         let all = store?.sections(.profile) ?? PageID.profile.sections
         return GeometryReader { geo in
-            let width = max(0, geo.size.width - 44)
+            let width = max(0, geo.size.width - 2 * skin.edge)
             let columns = width >= 980 ? 3 : width >= 620 ? 2 : 1
             let total = stats?.totalListens ?? 0
             let visible = all.filter { total > 0 || $0 == .profileHeader }
@@ -98,7 +98,7 @@ struct ProfilePage: View {
                     }
                     if total == 0 { emptyState }
                 }
-                .padding(22)
+                .padding(skin.edge)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .pageBackgroundMenu { pageMenu }
             }

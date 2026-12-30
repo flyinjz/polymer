@@ -175,7 +175,7 @@ enum LibrarySelfTests {
         p.expect(tree.rightClick(id: "open-" + album.key) && AppSelfTests.shows(tree, "Open Album") && AppSelfTests.shows(tree, "Like All"),
                  "an album row's menu")
         tree.click(text: "Show Artist")
-        p.expect(browser.section == .artist(album.artist) && AppSelfTests.shows(tree, "Artist"), "Show Artist opens the artist")
+        p.expect(browser.section == .artist(album.artist) && tree.point(ofID: "artist-page") != nil, "Show Artist opens the artist")
 
         // Header summary and the empty view.
         browser.open(.all)

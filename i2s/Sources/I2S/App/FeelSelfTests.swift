@@ -12,7 +12,7 @@ enum FeelSelfTests {
         [AppSelfTest("feel", description: "Hover fades, press dips and the slider knob animate as in meimei, ticking without view bodies") {
             main(fonts)
         },
-        AppSelfTest("parity", description: "Main window as meimei: the now-playing card (natural height idle, 60% of the column playing), the quiet table header") {
+        AppSelfTest("parity", description: "Main window as meimei: the now-playing card (natural height idle, its full width playing), the quiet table header") {
             nowPlaying(fonts)
         }]
     }
@@ -24,7 +24,7 @@ enum FeelSelfTests {
         let library = ScratchLibrary.musicLibrary(ScratchLibrary.library())
         let (tree, player, _, _) = TableSelfTests.window(library, fonts)
         func line(_ id: String) -> String { tree.elementTree.split(separator: "\n").first { $0.contains(id) }.map(String.init) ?? "" }
-        p.expect(line("#nowPlayingCover").contains("(18, 128, 283x283)"), "idle cover: \(line("#nowPlayingCover"))")
+        p.expect(line("#nowPlayingCover").contains("(20, 130, 279x279)"), "idle cover: \(line("#nowPlayingCover"))")
         p.expect(AppSelfTests.shows(tree, Glyph.role("waveform")), "the empty cover has no waveform glyph")
         // The table header as meimei draws it: muted labels, no column lines.
         let image = tree.render(background: Theme.i2s.colors.background)
@@ -35,8 +35,7 @@ enum FeelSelfTests {
             var line = 0
             for x in Int(title.x * 2)...Int(artist.x * 2) { line = max(line, Int(image[x, Int(title.y * 2) + 18].r)) }
             p.expect(line < 30, "a column line shows in the header (\(line))")
-            // meimei's insets: header labels 7 pt into their column, cell text 12, so a left-aligned
-            // column's text starts 5 pt right of its label and the # column's ends 5 pt left of it.
+            // Labels stand over their column's text, on whichever side it aligns.
             func edge(_ x0: Double, _ x1: Double, _ y: Double, last: Bool) -> Int? {
                 var found: Int?
                 for x in Int(x0 * 2)...Int(x1 * 2) {
@@ -48,13 +47,13 @@ enum FeelSelfTests {
             }
             let rowY = title.y + 25.5
             if let hl = edge(artist.x - 40, artist.x, title.y, last: false), let rl = edge(artist.x - 40, artist.x, rowY, last: false) {
-                p.expect(abs(rl - hl - 10) <= 2, "Artist cell text starts \(Double(rl - hl) / 2) pt right of its label (meimei 5)")
+                p.expect(abs(rl - hl) <= 2, "Artist cell text starts \(Double(rl - hl) / 2) pt right of its label, want 0")
             } else {
                 p.expect(false, "no Artist label or cell text")
             }
             if let hash = tree.point(ofText: "#"), let hr = edge(hash.x - 20, hash.x + 10, title.y, last: true),
                let rr = edge(hash.x - 20, hash.x + 10, rowY, last: true) {
-                p.expect(abs(hr - rr - 10) <= 3, "the track number ends \(Double(hr - rr) / 2) pt left of #'s right edge (meimei 5)")
+                p.expect(abs(hr - rr) <= 3, "the track number ends \(Double(hr - rr) / 2) pt left of #'s right edge, want 0")
             } else {
                 p.expect(false, "no # label or track number")
             }
@@ -63,7 +62,7 @@ enum FeelSelfTests {
         }
         player.play(library.tracks[0], in: library.tracks)
         tree.update()
-        p.expect(line("#nowPlayingCover").contains(", 128, 274x274)"), "playing cover: \(line("#nowPlayingCover"))")
+        p.expect(line("#nowPlayingCover").contains("(20, 130, 279x279)"), "playing cover: \(line("#nowPlayingCover"))")
         return p.list
     }
 

@@ -444,7 +444,7 @@ extension ThemeManager {
     }
 
     /// `t` with the type, spacing and control styles in use now, so a saved look brings them back.
-    private func withCurrentStyle(_ t: AppTheme) -> AppTheme {
+    func withCurrentStyle(_ t: AppTheme) -> AppTheme {
         var t = t
         if let style = captureStyle?() { t.style = style }
         return t

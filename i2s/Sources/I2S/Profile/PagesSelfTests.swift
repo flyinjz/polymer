@@ -89,7 +89,7 @@ enum PagesSelfTests {
         p.expect(browser.section == .album(first.group.key) && browser.navigationMove == 1 && tree.hasActiveAnimations, "Forward goes to the album again, sliding forward")
         settle(tree)
 
-        // Artists: cards, the artist page with its strip and avatar.
+        // Artists: covers, then the artist's page and the table of their songs.
         browser.open(.artists)
         settle(tree)
         let artist = library.artists[0].name
@@ -99,7 +99,14 @@ enum PagesSelfTests {
         tree.update()
         _ = tree.click(text: artist)
         settle(tree)
-        p.expect(browser.section == .artist(artist) && tree.point(ofID: "artist-albums") != nil, "a card opens the artist with their albums strip")
+        p.expect(browser.section == .artist(artist) && tree.point(ofID: "artist-albums") != nil, "a cover opens the artist with their albums")
+        p.expect(tree.point(ofID: "artist-song-1") != nil && tree.click(id: "artist-all-songs"), "the artist's page has no songs")
+        settle(tree)
+        p.expect(tree.point(ofID: "column-title") != nil && browser.rows.allSatisfy { $0.displayArtist == artist }, "All songs is not the table of their songs")
+        p.expect(tree.click(id: "artist-overview"), "no way back to the artist's page")
+        settle(tree)
+        p.expect(tree.point(ofID: "artist-albums") != nil, "Overview does not go back to the artist's page")
+        p.expect(LibraryPagesModel.credits("A feat. The B, C & D (with E)") == ["a", "the b", "c", "d", "e"].map(Collation.fold), "credits: \(LibraryPagesModel.credits("A feat. The B, C & D (with E)"))")
 
         // Profile: empty, then with a history.
         browser.open(.profile)
@@ -146,11 +153,11 @@ enum PagesSelfTests {
         var scrolled = 0
         for _ in 0..<10 { scrolled = max(scrolled, built("AlbumRow") { _ = tree.scroll(at: mid, dy: 600) }) }
         p.expect(scrolled > 0 && scrolled <= 40, "scrolling the album list builds only the rows coming into view (\(scrolled) per step)")
-        let cards = built("ArtistCard") { browser.open(.artists); settle(tree) }
+        let cards = built("ArtistTile") { browser.open(.artists); settle(tree) }
         p.expect(cards > 0 && cards <= 40, "the Artists page builds only the cards in view (\(cards))")
         var cardScroll = 0
         let cardsAt = tree.point(ofID: "artists-page") ?? mid
-        for _ in 0..<10 { cardScroll = max(cardScroll, built("ArtistCard") { _ = tree.scroll(at: cardsAt, dy: 600) }) }
+        for _ in 0..<10 { cardScroll = max(cardScroll, built("ArtistTile") { _ = tree.scroll(at: cardsAt, dy: 600) }) }
         p.expect(cardScroll > 0 && cardScroll <= 40, "scrolling the artist grid builds only the cards coming into view (\(cardScroll) per step)")
         return p.list
     }
@@ -174,8 +181,20 @@ enum PageScreens {
         screens.register(name: "main-artists", description: "The Artists page of the 400-song library", defaultSize: size) {
             window { b, _ in b.open(.artists) }
         }
-        screens.register(name: "main-artist", description: "Artist 0's page: avatar, albums strip, tracks", defaultSize: size) {
+        screens.register(name: "main-artist", description: "Artist 0's page: songs played most, albums, appearances", defaultSize: size) {
             window { b, _ in b.open(.artist("Artist 0")) }
+        }
+        for (name, theme) in [("main-panes", 0), ("main-panes-ledger", 8)] {
+            screens.register(name: name, description: "Up next, Song details and Recently played shown", defaultSize: Size(width: size.width, height: 1000)) {
+                let library = ScratchLibrary.musicLibrary(ScratchLibrary.library()), browser = Browser(library: library), store = CustomizeStore()
+                browser.history = seeded(library)
+                let themes = ThemeManager(theme: AppTheme()), settings = AppSettings()
+                store.link(themes: themes, settings: settings)
+                themes.apply(AppTheme.presets[theme])
+                for pane in PaneID.extras { store.togglePane(pane) }
+                return MainWindow(player: .preview(library: library, current: 0, position: 2, playing: true), browser: browser, fonts: fonts,
+                                  customize: store, themes: themes, settings: settings)
+            }
         }
         screens.register(name: "main-profile", description: "The profile with a seeded listening history (30 days)", defaultSize: size) {
             window { b, _ in b.open(.profile) }

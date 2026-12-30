@@ -122,6 +122,7 @@ private struct SectionPage: View {
         VStack(alignment: .leading, spacing: 0) {
             switch store.shownTab {
             case .themes: LookSection(themes: themes, settings: settings, ui: ui)
+            case .mix: MixSection(store: store, themes: themes, settings: settings, ui: ui)
             case .color: ColorSection(themes: themes, ui: ui)
             case .type:
                 TypeSection(store: store, ui: ui)
@@ -546,17 +547,16 @@ private struct PanesSection: View {
     let settings: AppSettings
     let ui: InspectorUI
 
-    static let names: [(PaneID, String)] = [(.nowPlaying, "Now playing"), (.browse, "Browse"), (.playlists, "Playlists"), (.lyrics, "Lyrics")]
+    static let panes: [PaneID] = [.nowPlaying, .browse, .playlists, .lyrics] + PaneID.extras
 
     var body: some View {
         let d = settings.data, hidden = store.layout.hidden
         VStack(alignment: .leading, spacing: 0) {
             ui.sheetSection("Panes", id: "panes")
-            ForEach(0..<Self.names.count) { i in
-                let (pane, name) = Self.names[i]
+            ForEach(Self.panes, id: \.self) { pane in
                 // Two older settings also hide panes; showing one here clears them.
-                let allowed = pane == .playlists ? d.showAlbumGrid : pane == .lyrics || d.showSidebar
-                ui.propSwitch(name, allowed && !hidden.contains(pane), id: "pane-\(pane.rawValue)") { on in
+                let allowed = pane == .playlists ? d.showAlbumGrid : ![.nowPlaying, .browse].contains(pane) || d.showSidebar
+                ui.propSwitch(pane.title, allowed && !hidden.contains(pane), id: "pane-\(pane.rawValue)") { on in
                     if on, !allowed {
                         if pane == .playlists { settings.data.showAlbumGrid = true } else { settings.data.showSidebar = true }
                     }

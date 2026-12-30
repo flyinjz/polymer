@@ -256,7 +256,7 @@ enum AppSelfTests {
         p.expect(tree.click(id: "open-band::second"), "the Second album cannot be clicked")
         p.expect(browser.section == .album(lib.albums[1].key) && browser.rows.map(\.title) == ["Charlie", "Bravo"], "album opens \(browser.rows.map(\.title))")
         tree.click(text: "Artists")
-        tree.click(id: "open-Band")
+        p.expect(tree.click(id: "artist-card-Band"), "the artist cannot be clicked")
         p.expect(browser.rows.count == 4, "artist shows \(browser.rows.count) songs")
         tree.click(text: "Recently Added")
         p.expect(browser.rows.count == 4, "recently added \(browser.rows.count)")

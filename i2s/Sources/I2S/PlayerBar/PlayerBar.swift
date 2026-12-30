@@ -14,16 +14,19 @@ struct PlayerBar: View {
     let player: Player
     let fonts: UIFonts
     var style: PlayerBarStyle = .comfy
+    @Environment(\.skin) private var skin
 
     var body: some View {
         // The sleep timer's time beside its button takes room from the middle.
         let extra = player.sleep.isOn ? SleepButton.textWidth : 0
+        // A button's mark is this far inside it: marks, covers and the volume end on the panes' edge.
+        let edge = skin.edge, marks = max(0, edge - 8)
         PanelBox(.playerBar, height: style.height) {
             switch style {
             case .comfy:
                 GeometryReader { p in ZStack {
                     HStack(spacing: 0) {
-                        PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 0))
+                        PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: marks, bottom: 0, trailing: 0))
                         Spacer()
                         PlayerSideButtons(player: player, fonts: fonts)
                     }
@@ -37,7 +40,7 @@ struct PlayerBar: View {
                 GeometryReader { p in
                     HStack(spacing: 12) {
                         HStack(spacing: 12) {
-                            PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
+                            PlayerTransport(player: player, fonts: fonts).padding(EdgeInsets(top: 0, leading: marks, bottom: 0, trailing: 0))
                             PlayerSong(player: player, fonts: fonts, cover: 28, inline: true)
                         }
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -49,7 +52,7 @@ struct PlayerBar: View {
             case .centred:
                 GeometryReader { p in
                     HStack(spacing: 16) {
-                        PlayerSong(player: player, fonts: fonts, cover: 56, inline: false).padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 0))
+                        PlayerSong(player: player, fonts: fonts, cover: 56, inline: false).padding(EdgeInsets(top: 0, leading: edge, bottom: 0, trailing: 0))
                         VStack(spacing: 5) {
                             PlayerTransport(player: player, fonts: fonts)
                             PlayerTimeline(player: player, font: fonts.time, width: min(460, max(140, p.size.width - 690 - extra))).element(.playerTimes)
@@ -179,12 +182,14 @@ private struct PlayerNowPlaying: View {
             VStack(spacing: 0) {
                 Text(track?.title ?? "Not Playing").styledFont(fonts.title)
                     .foregroundStyle(track == nil ? theme.colors.textMuted : theme.colors.textPrimary)
-                    .lineLimit(1).frame(height: 17).element(.playerTitle)
+                    .lineLimit(1).frame(height: track == nil ? 34 : 17).element(.playerTitle)   // alone, it takes both lines
+                if track != nil {
                 Text(Self.subtitle(track) + (format.map { "  ·  " + $0.text } ?? "")).styledFont(fonts.status)
                     .foregroundStyle(theme.colors.textSecondary).lineLimit(1).frame(height: 17)
                     .onTapGesture { if let track { actions?.browser.section = .artist(track.displayArtist) } }
                     .help(track == nil ? "" : format.map { "Show artist. " + $0.help } ?? "Show artist")
                     .element(.playerSubtitle)
+                }
                 PlayerTimeline(player: player, font: fonts.time, width: width - 77).element(.playerTimes).frame(height: 18)
             }
             .frame(width: width)
@@ -248,6 +253,7 @@ private struct PlayerSideButtons: View {
     @Environment(\.customizeStore) private var store
     @Environment(\.appSettings) private var settings
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.skin) private var skin
 
     var body: some View {
         let lyricsShown = store.map { !$0.layout.hidden.contains(.lyrics) } ?? false
@@ -278,7 +284,7 @@ private struct PlayerSideButtons: View {
         .font(fonts.icon)
         .foregroundStyle(theme.colors.textSecondary)
         .element(.playerSideButtons)
-        .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
+        .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: skin.edge))
     }
 }
 

@@ -63,7 +63,7 @@ enum SliderStyleOption: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .line: return "Line"
         case .knob: return "Knob"
-        case .waveform: return "Waveform"
+        case .waveform: return "Wave"
         }
     }
 }

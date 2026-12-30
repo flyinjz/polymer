@@ -339,6 +339,18 @@ struct Skin: Equatable, Sendable {
     var isLight = false
     /// How a list's chosen row shows (a setting the theme carries).
     var selectionStyle: SelectionStyle = .fill
+    /// How far text and covers stand from the sides of every pane and bar (`Skin.edge(...)`).
+    var edge = 14.0
+    /// Room around the words inside a list row's highlight; the highlight stands this much outside `edge`.
+    static let rowInset = 8.0
+
+    /// One inset for the whole window, from what it has to suit: closer rows sit closer to the side; round
+    /// corners push text clear of the curve; panes without a box already have the space between them.
+    static func edge(density: LayoutDensity, radius: Double, pane: AppTheme.PaneStyle, gap: Double) -> Double {
+        let base: Double = switch density { case .compact: 10; case .comfortable: 14; case .spacious: 18 }
+        if pane == .bare, gap > 0 { return max(rowInset, base - (gap / 2).rounded()) }
+        return max(base, min(radius, 20))
+    }
 
     /// `ThemeColors.lift`, `sink` and `shade` for views that read the skin.
     func lift(_ opacity: Double) -> Color { Color(white: isLight ? 0 : 1, opacity: opacity) }

@@ -10,6 +10,7 @@ struct LibraryPanel: View {
     let fonts: UIFonts
     var settings: AppSettings? = nil
     @Environment(\.theme) private var theme
+    @Environment(\.skin) private var skin
 
     var body: some View {
         let type = PanelType(fonts: fonts)
@@ -52,18 +53,20 @@ struct LibraryPanel: View {
             } else {
                 standard(type, data)
             }
+        case .artist(let name) where browser.artistSongs != name && library.trackCount > 0:
+            ArtistPage(name: name, player: player, browser: browser, type: type, data: data)
         default:
             standard(type, data)
         }
     }
 
-    /// The section's header (avatar on an artist's page), then what it shows.
+    /// The section's header (portrait over an artist's songs), then what it shows.
     private func standard(_ type: PanelType, _ data: AppSettingsData) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     if case .artist(let name) = browser.section {
-                        ArtistAvatar(library: browser.library, name: name, key: browser.library.artists.first { $0.name == name }?.coverKey, size: 46, type: type)
+                        ArtistAvatar(library: browser.library, name: name, key: LibraryPagesModel.of(browser.library).artist(name)?.cover, size: 46, type: type)
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         if let eyebrow {
@@ -77,12 +80,7 @@ struct LibraryPanel: View {
                 }
                 toolbar(type, data).element(.libraryToolbar).padding(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
             }
-            .padding(EdgeInsets(top: 16.5, leading: 18.5, bottom: 14, trailing: 17))
-            if case .artist = browser.section, browser.library.trackCount > 0 {
-                let keys = Set(browser.rows.map(\.albumKey))
-                ArtistAlbumsStrip(albums: browser.library.albums.filter { keys.contains($0.key) }.sorted { ($0.year ?? 0) > ($1.year ?? 0) },
-                                  browser: browser, player: player, type: type)
-            }
+            .padding(EdgeInsets(top: skin.edge, leading: skin.edge, bottom: 14, trailing: skin.edge))
             content(type, data)
         }
     }
@@ -92,13 +90,14 @@ struct LibraryPanel: View {
         if browser.library.trackCount == 0 {
             EmptyLibrary(library: browser.library, type: type)
         } else if browser.section == .artists {
-            HairlineDivider()
             ArtistsPage(player: player, browser: browser, type: type)
         } else if browser.rows.isEmpty {
             EmptySection(browser: browser, type: type)
         } else {
             // Columns wider than the pane are cut; they never widen the page around them.
-            TrackTable(player: player, browser: browser, type: type, settings: data).element(.tableText)
+            GeometryReader { geo in
+                TrackTable(player: player, browser: browser, type: type, settings: data, width: geo.size.width).element(.tableText)
+            }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
@@ -144,7 +143,10 @@ struct LibraryPanel: View {
         let grid = browser.section.isGrid, grouped = browser.groupBy != .none
         var smart = false
         if case .playlist(let id) = browser.section { smart = browser.library.playlist(id)?.isSmart == true }
-        let field = data.showSearchField && !grid ? max(90, data.searchFieldWidth) : 0
+        var artist: String?
+        if case .artist(let name) = browser.section { artist = name }
+        let filters = !grid || browser.section == .artists
+        let field = data.showSearchField && filters ? max(90, data.searchFieldWidth) : 0
         let group = grouped ? browser.groupBy.label : "Group"
         let showsWords = data.buttonContent != .icon
         let height = 25 + data.buttonSize.delta
@@ -152,6 +154,7 @@ struct LibraryPanel: View {
         var titles = ["Shuffle", "Play"]
         if !grid { titles.append(group) }
         if smart { titles.append("Rules") }
+        if artist != nil { titles.append("Overview") }
         let words = titles.reduce(0.0) { $0 + 52 + 7.4 * Double($1.count) }
         let icons = Double(titles.count) * 46
         return GeometryReader { geo in
@@ -170,6 +173,11 @@ struct LibraryPanel: View {
                 if smart, case .playlist(let id) = browser.section {
                     toolButton(PanelGlyph.rules, labels ? "Rules" : nil, type, data) { browser.editPlaylist(id) }
                         .help("Edit the rules")
+                }
+                if artist != nil {
+                    toolButton(PanelGlyph.artist, labels ? "Overview" : nil, type, data) { browser.artistSongs = nil }
+                        .help("The artist's page")
+                        .accessibilityIdentifier("artist-overview")
                 }
                 if !grid {
                     PillHover { hovering in

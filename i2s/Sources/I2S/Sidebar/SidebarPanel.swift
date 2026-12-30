@@ -8,9 +8,10 @@ struct LibraryList: View {
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
     @Environment(\.customizeStore) private var store
+    @Environment(\.skin) private var skin
 
     var body: some View {
-        let library = browser.library
+        let library = browser.library, side = skin.edge - Skin.rowInset
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 section("library")
@@ -35,7 +36,7 @@ struct LibraryList: View {
                     }
                 }
             }
-            .padding(EdgeInsets(top: 9.5, leading: 8, bottom: 8, trailing: 8))
+            .padding(EdgeInsets(top: max(4, skin.edge - 5), leading: side, bottom: max(4, side), trailing: side))
         }
     }
 
@@ -43,7 +44,7 @@ struct LibraryList: View {
         Text(title.capitalizedFirst).styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
             .frame(height: 22, alignment: .leading)
             .element(.sectionLabels)
-            .padding(EdgeInsets(top: 0, leading: 10, bottom: 1, trailing: 0))
+            .padding(EdgeInsets(top: 0, leading: Skin.rowInset, bottom: 1, trailing: 0))
     }
 
     private var isGenreSelected: Bool {
@@ -62,7 +63,7 @@ struct LibraryList: View {
                 .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { browser.genresExpanded.toggle() } }
                 .help(browser.genresExpanded ? "Hide genres" : "Show genres")
                 .accessibilityIdentifier("genres-toggle")
-                .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 6))
+                .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4))
         }
         .padding(EdgeInsets(top: 10.5, leading: 0, bottom: 0, trailing: 0))
     }
@@ -91,14 +92,14 @@ private struct LibraryListRow: View {
         let browser = browser, target = target
         return HStack(spacing: 0) {
             Text(glyph).font(type.icon(12)).foregroundStyle(selected ? theme.colors.accent : theme.colors.textMuted)
-                .frame(width: 22, alignment: .leading).padding(EdgeInsets(top: 0, leading: 1.5, bottom: 0, trailing: -1.5))
+                .frame(width: 22, alignment: .leading)
             Text(title ?? target.title).styledFont(type.mono(12)).foregroundStyle(selected ? (skin.selectionStyle == .text ? theme.colors.accent : theme.colors.textPrimary) : theme.colors.textSecondary)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if let count {
                 Text("\(count)").styledFont(type.mono(10.5)).foregroundStyle(theme.colors.textDisabled)
             }
         }
-        .padding(horizontal: 10)
+        .padding(horizontal: Skin.rowInset)
         .frame(height: 27)
         .rowSelection(selected, skin, rest: hovering ? theme.colors.hover : Color(white: 0, opacity: 0.0001))
         .animation(Motion.hover, value: hovering)

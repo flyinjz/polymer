@@ -10,10 +10,11 @@ struct RightPanel: View {
     @Environment(\.appActions) private var actions
     @Environment(\.customizeStore) private var store
     @Environment(\.appUI) private var ui
+    @Environment(\.skin) private var skin
 
     var body: some View {
         let type = PanelType(fonts: fonts)
-        let library = browser.library
+        let library = browser.library, edge = skin.edge
         return PanelBox(.collectionRail) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
@@ -36,7 +37,7 @@ struct RightPanel: View {
                         .accessibilityIdentifier("rail-settings")
                         .padding(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: -7))
                 }
-                .padding(EdgeInsets(top: 10, leading: 11.5, bottom: 0, trailing: 17))
+                .padding(EdgeInsets(top: max(8, edge - 3), leading: edge, bottom: 0, trailing: edge))
                 HStack(spacing: 0) {
                     Text("Playlists").styledFont(type.mono(11)).foregroundStyle(theme.colors.textDisabled)
                         .element(.sectionLabels)
@@ -47,8 +48,9 @@ struct RightPanel: View {
                         .accessibilityIdentifier("new-playlist")
                 }
                 .frame(height: 20)
-                .padding(EdgeInsets(top: 23, leading: 15, bottom: 5, trailing: 20))
+                .padding(EdgeInsets(top: 20, leading: edge, bottom: 5, trailing: edge))
                 PlaylistRows(browser: browser, type: type)
+                    .padding(horizontal: edge - Skin.rowInset)
                     .element(.railRows)
             }
         }
@@ -68,7 +70,7 @@ private struct PlaylistRows: View {
         return VStack(alignment: .leading, spacing: 0) {
             if library.playlists.isEmpty {
                 Text("No playlists yet").styledFont(type.mono(11)).foregroundStyle(theme.colors.textMuted)
-                    .padding(EdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15))
+                    .padding(EdgeInsets(top: 6, leading: Skin.rowInset, bottom: 6, trailing: Skin.rowInset))
             }
             ForEach(library.playlists) { p in
                 let tracks = library.tracks(inPlaylist: p.id)
@@ -135,7 +137,7 @@ private struct PlaylistRow: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 42)
-        .padding(EdgeInsets(top: 0, leading: 12.5, bottom: 0, trailing: 11))
+        .padding(EdgeInsets(top: 0, leading: Skin.rowInset, bottom: 0, trailing: Skin.rowInset))
         .rowSelection(isSelected, skin)
         .onTapGesture { browser.open(section) }
         .sectionMenu(section, actions: actions, store: store, element: .railRows)

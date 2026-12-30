@@ -154,7 +154,8 @@ struct ElementView<Content: View>: View {
     private func menu(_ store: CustomizeStore) -> [MenuEntry] {
         guard store.isCustomizing else {
             let own = actions?.entries(for: element) ?? []
-            return own + (own.isEmpty ? [] : [.divider]) + [store.menuEntry(element)]
+            let panes = CustomElement.panes.contains(element) || element == .sidebarToggle ? [store.panesMenu] : []
+            return own + (own.isEmpty ? [] : [.divider]) + panes + [store.menuEntry(element)]
         }
         let targets = store.engine.isSelected(element.rawValue) ? store.selected : [element]
         let style = store.style(element)

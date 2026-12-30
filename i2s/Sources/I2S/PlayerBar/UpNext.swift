@@ -58,7 +58,12 @@ private struct UpNextSheetHost<Content: View>: View {
 /// to it, drag it up or down to reorder, right-click to play it now, next or remove it.
 struct UpNextView: View {
     let player: Player
+    var fonts = UpNextView.fonts
+    /// In a pane: the list takes the height there is, and Clear and Save stand level with its text.
+    var docked = false
     static let rowHeight = 42.0
+    /// When the playing song ends, kept until that moves by 10 s or more (a seek, a pause): a position tick redraws nothing here.
+    @State private var songEnd: Double?
     @State private var dragging: Int?
     @State private var dragY = 0.0
     @State private var saved = false
@@ -68,10 +73,10 @@ struct UpNextView: View {
     @State private var timetableCache = TimetableCache()
 
     var body: some View {
-        // Read once: the list is built on each read, and with start times on this body runs on every position tick.
+        // Read once: the list is built on each read.
         let all = player.upNext
         let upcoming = Array(all.prefix(100))
-        let type = PanelType(fonts: UpNextView.fonts)
+        let type = PanelType(fonts: fonts)
         let times = clock && !upcoming.isEmpty ? timetable(upcoming, all: all) : nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -98,11 +103,14 @@ struct UpNextView: View {
                     .accessibilityIdentifier("up-next-clear")
                 }
             }
+            .padding(horizontal: docked ? Skin.rowInset : 0)
             .frame(height: 22)
+            .background(clock ? SongEndProbe(player: player, end: $songEnd) : nil)
             if upcoming.isEmpty {
                 Text(player.current == nil ? "Nothing is playing." : "Nothing after this track.")
                     .font(type.mono(11.5)).foregroundStyle(theme.colors.textMuted)
-                    .frame(maxWidth: .infinity, minHeight: 80)
+                    .padding(horizontal: docked ? Skin.rowInset : 0)
+                    .frame(maxWidth: .infinity, minHeight: docked ? 24 : 80, alignment: docked ? .leading : .center)
                     .accessibilityIdentifier("up-next-empty")
             } else {
                 ScrollView {
@@ -113,7 +121,7 @@ struct UpNextView: View {
                     }
                     .padding(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
-                .frame(height: min(380, Double(upcoming.count) * Self.rowHeight + 8))
+                .frame(height: docked ? nil : min(380, Double(upcoming.count) * Self.rowHeight + 8))
             }
         }
         .element(.upNextList)
@@ -121,10 +129,9 @@ struct UpNextView: View {
 
     /// The clock time each upcoming track starts, and when the whole queue ends: now, plus what is
     /// left of this track, plus each length in turn. Paused, the times are as if play went on now.
-    /// The body runs on every position tick while the sheet is open, so the times are kept until the
-    /// current song's end moves by 10 s or more (a seek, a pause) or the queue changes.
+    /// The times are kept until `songEnd` or the queue changes.
     private func timetable(_ upcoming: [MusicTrack], all: [MusicTrack]) -> (starts: [String], end: String) {
-        let now = MusicLibrary.now(), left = max(0, player.duration - player.position)
+        let now = MusicLibrary.now(), left = max(0, (songEnd ?? SongEndProbe.end(player)) - now.timeIntervalSince1970)
         let key = Int((now.timeIntervalSince1970 + left) / 10), ids = all.map(\.id)
         if let kept = timetableCache.value, timetableCache.key == key, timetableCache.ids == ids { return kept }
         let calendar = Calendar.local
@@ -169,6 +176,19 @@ struct UpNextView: View {
     }
 
     @MainActor static let fonts = UIFonts()
+}
+
+/// Watches the position for the timetable, so only this empty view is worked out on each tick.
+private struct SongEndProbe: View {
+    let player: Player
+    @Binding var end: Double?
+
+    static func end(_ player: Player) -> Double { MusicLibrary.now().timeIntervalSince1970 + max(0, player.duration - player.position) }
+
+    var body: some View {
+        let now = Self.end(player)
+        Color.clear.onChange(of: Int(now / 10), initial: true) { _, _ in end = now }
+    }
 }
 
 /// The last Up next timetable and what it was made for (not observed: writing it redraws nothing).

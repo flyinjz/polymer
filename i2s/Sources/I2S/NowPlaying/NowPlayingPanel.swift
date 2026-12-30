@@ -8,6 +8,7 @@ struct NowPlayingPanel: View {
     let player: Player
     let fonts: UIFonts
     @Environment(\.appSettings) private var settings
+    @Environment(\.skin) private var skin
     /// Past this the cover only gets blurrier and pushes everything else away.
     nonisolated static let maxArtwork = 520.0
     /// Details under the cover, as meimei lays them out (measured against the references):
@@ -17,20 +18,22 @@ struct NowPlayingPanel: View {
     }
 
     var body: some View {
-        let playing = player.hasTrack, d = settings?.data ?? AppSettingsData()
+        let playing = player.hasTrack, d = settings?.data ?? AppSettingsData(), edge = skin.edge
         PanelBox(.nowPlayingPanel) {
             GeometryReader { proxy in
-                NowPlayingContent(player: player, type: PanelType(fonts: fonts),
-                                  side: Self.side(width: proxy.size.width, height: proxy.size.height, info: Self.infoHeight(playing: playing, d)),
+                let side = Self.side(width: proxy.size.width, height: proxy.size.height, info: Self.infoHeight(playing: playing, d), edge: edge)
+                NowPlayingContent(player: player, type: PanelType(fonts: fonts), side: side,
+                                  // The words keep to the cover's sides; beside a small one they get room of their own.
+                                  width: max(side, min(proxy.size.width - 2 * edge, 220)), edge: edge,
                                   strip: d.showFormatStrip, details: d.showNowPlayingSubtitle)
             }
         }
     }
 
-    /// meimei's `ArtworkFitLayout`: width less 12 pt each side, capped, leaving the details room.
-    static func side(width: Double, height: Double, info: Double) -> Double {
-        var side = min(width - 24, maxArtwork)
-        if height.isFinite, height > 0 { side = min(side, height - 12 - info) }
+    /// meimei's `ArtworkFitLayout`: width less the inset each side, capped, leaving the details room.
+    static func side(width: Double, height: Double, info: Double, edge: Double = 12) -> Double {
+        var side = min(width - 2 * edge, maxArtwork)
+        if height.isFinite, height > 0 { side = min(side, height - edge - info) }
         return max(48, side.rounded(.down))
     }
 }
@@ -39,12 +42,12 @@ struct NowPlayingPanel: View {
 private struct NowPlayingContent: View, Equatable {
     let player: Player
     let type: PanelType
-    let side: Double
+    let side: Double, width: Double, edge: Double
     let strip: Bool, details: Bool
     @Environment(\.theme) private var theme
     @Environment(\.appActions) private var actions
 
-    nonisolated static func == (a: NowPlayingContent, b: NowPlayingContent) -> Bool { a.player === b.player && a.side == b.side && a.strip == b.strip && a.details == b.details }
+    nonisolated static func == (a: NowPlayingContent, b: NowPlayingContent) -> Bool { a.player === b.player && a.side == b.side && a.width == b.width && a.edge == b.edge && a.strip == b.strip && a.details == b.details }
 
     var body: some View {
         let track = player.current
@@ -62,8 +65,7 @@ private struct NowPlayingContent: View, Equatable {
             .help(track == nil ? "" : "Show album")
             .accessibilityIdentifier("now-playing-cover")
             .element(.nowPlayingCover)
-            .frame(maxWidth: .infinity)
-            .padding(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+            .padding(EdgeInsets(top: edge, leading: 0, bottom: 0, trailing: 0))
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(track?.title ?? "Nothing playing").styledFont(type.mono(13)).lineLimit(1)
@@ -91,7 +93,8 @@ private struct NowPlayingContent: View, Equatable {
                     .padding(EdgeInsets(top: 0, leading: 0, bottom: 7, trailing: 0))
             }
         }
-        .padding(horizontal: 12)
+        .frame(width: width)
+        .frame(maxWidth: .infinity)
         .polymerContextMenu { actions?.playerMenu ?? [] }
     }
 

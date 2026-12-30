@@ -17,6 +17,7 @@ struct LyricsContent: View {
     let store: LyricsStore
     @Environment(\.theme) private var theme
     @Environment(\.appSettings) private var settings
+    @Environment(\.skin) private var skin
     @MainActor static let type = PanelType(fonts: UIFonts())
 
     var body: some View {
@@ -41,8 +42,8 @@ struct LyricsContent: View {
                 .element(.sectionLabels)
             Spacer()
         }
-        .padding(horizontal: 14)
-        .frame(height: 30)
+        .padding(EdgeInsets(top: max(4, skin.edge - 5), leading: skin.edge, bottom: 0, trailing: skin.edge))
+        .frame(height: 22 + max(4, skin.edge - 5))
     }
 }
 
@@ -85,6 +86,7 @@ private struct PlainLyrics: View {
     let player: Player
     let store: LyricsStore
     @Environment(\.theme) private var theme
+    @Environment(\.skin) private var skin
     @Environment(\.customizeStore) private var customize
 
     var body: some View {
@@ -98,7 +100,7 @@ private struct PlainLyrics: View {
                         .element(.lyricsText)
                 }
             }
-            .padding(horizontal: 16, vertical: 24)
+            .padding(EdgeInsets(top: 8, leading: skin.edge, bottom: 24, trailing: skin.edge))
         }
         .polymerContextMenu {
             [.action("Copy All Lyrics") { LyricsMenu.copy(store.lines.map(\.text).joined(separator: "\n")) },
@@ -137,6 +139,7 @@ private struct SyncedLyrics: View {
     @State private var viewport = 0.0
     @Environment(\.appSettings) private var settings
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.skin) private var skin
 
     static let anchor = 0.38
     static let topInset = 8.0
@@ -158,7 +161,7 @@ private struct SyncedLyrics: View {
                         .id(line.id)
                     }
                 }
-                .padding(EdgeInsets(top: Self.topInset, leading: 14 - SyncedLine.inset, bottom: max(0, viewport * (1 - Self.anchor)), trailing: 14 - SyncedLine.inset))
+                .padding(EdgeInsets(top: Self.topInset, leading: skin.edge - SyncedLine.inset, bottom: max(0, viewport * (1 - Self.anchor)), trailing: skin.edge - SyncedLine.inset))
             }
             .onSizeChange { viewport = $0.height }
             // Customize's offset; the song's own menu nudges from there.
@@ -197,7 +200,7 @@ struct SyncedLine: View, Equatable {
     private struct LinePlace: Equatable { let isCurrent: Bool, isPast: Bool, distance: Int }
 
     /// Room inside a line's card; the text itself starts at the pane's usual inset.
-    static let inset = 10.0
+    static let inset = Skin.rowInset
     static let stepIn = 10.0
 
     nonisolated static func == (a: SyncedLine, b: SyncedLine) -> Bool {

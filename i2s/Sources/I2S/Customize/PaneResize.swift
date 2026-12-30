@@ -6,11 +6,11 @@ import Polymer
 
 enum PaneGeometry {
     /// Height of the now-playing card, the one pane with its own height (meimei `WeightedStack`):
-    /// its natural height (cover as wide as the pane allows, then the details) up to 60% of the
-    /// column. meimei's column is 1 pt shorter than this area (measured: a 375 pt card in a 780 pt window).
+    /// its natural height (cover as wide as the pane allows, then the details) up to 62% of the
+    /// column (at the default window size the cover then keeps the pane's own inset).
     static func intrinsicHeight(width: Double, columnHeight: Double, info: Double) -> Double {
         let natural = 12 + min(width - 24, NowPlayingPanel.maxArtwork).rounded(.down) + info
-        return min(natural, (0.6 * (columnHeight - 1)).rounded(.down))
+        return min(natural, (0.62 * columnHeight).rounded(.down))
     }
 
     /// The frame of every visible pane inside an area of `size`.

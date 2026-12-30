@@ -598,6 +598,17 @@ reset on reactivation). `AudioEndpointRenderer` encodes integer device formats s
 engine's side. Checked by `audio.bit-perfect` (graph, engine rate breaks, encodings) and i2s `play-bit-perfect` (rate
 choice, status wording).
 
+## Slow system calls (SerialWorker, PolymerPlatform)
+
+`SerialWorker.run(job, then:)` runs jobs one at a time, in order, off the main actor, and hands each result back on it in
+order; `finish()` waits for all of them. i2s opens its output on one: a DAC changing its rate takes up to a second. Checked by
+`platform.serial-worker` and i2s `play-device-slow`.
+
+## Table side inset (PolymerDesign)
+
+`PolymerTable(sideInset:)` keeps the first and last columns, the header and the group headings off the sides, while a row's
+highlight still fills the width (or stands on the inset where the theme rounds it). Column widths share what is left.
+
 ## iOS (PolymerPlatformIOS, TouchTracker)
 
 `IOSWindowRunner.openWindow` keeps each window as an `IOSWindowSession` (UIKit is not running yet);

@@ -1121,3 +1121,32 @@ macOS makes another output the default while an app has the default one to itsel
 device back, which made it the default again, and took it again, several times a second (a USB DAC chirped and the app
 stalled). While bit-perfect playback holds the system's device, the player stays on it, also across rate changes, and moves
 only to a device plugged in since or to a second change of default, which is the user's (`play-device-taken`).
+
+## 2026-12-30: The output opens off the main actor
+
+Starting a song at another rate held the window for up to a second: the DAC's rate change, and opening the stream, ran on
+the main actor. Both run on a `SerialWorker` now, and so does reading `.lrc` files. The song's place moves on once it sounds.
+
+## 2026-12-30: One inset for the whole window (owner: margins looked off)
+
+Each pane had an inset of its own, 8 to 22 pt, carried over from meimei. `Skin.edge` is the only one now: from the density
+(10, 14, 18), at least the corner radius, less for panes without a box, which have the gap. Text, covers and the table's
+first column stand on it; a row's highlight stands 8 pt outside. Header labels stand over their cells (meimei: 5 pt apart;
+the `parity` test follows). The table leaves columns out where a pane is too narrow (quality, plays, format, year, genre,
+album, number, in that order) rather than cut them; the cover card may take 62% of its column, so the cover keeps the inset.
+
+## 2026-12-30: Artists are covers and a name; an artist has a page
+
+The boxed cards with fanned covers, a genre chip and three songs are gone. The Artists page is a grid that fills the pane,
+sorted by name, plays, date added or songs. An artist's page: cover, facts, the five songs played most, albums, and albums of
+others they appear on; "All songs" is the table. Each is a section the user can move, scale and hide.
+
+## 2026-12-30: Themes come apart (Customize, Mix)
+
+A theme is nine parts (`LookPart`), each taken from any built-in or saved theme in one undo step; every field belongs to
+exactly one (`look-mix`). The effects some themes are known for have a switch each, under Mix and under Player.
+
+## 2026-12-30: Panes to add: Up next, Song details, Recently played
+
+Hidden until asked for (Customize, Layout, or Panes in a pane's right-click menu), under the playlists at first. A layout
+saved before them reads as the same layout. Up next is the sheet's own list, so both work alike.

@@ -8,6 +8,7 @@ import Polymer
 /// Every customizable part of the main window, keyed by meimei's names.
 enum CustomElement: String, CaseIterable, Sendable {
     case playerBar, nowPlayingPanel, browsePanel, libraryPanel, collectionRail, lyricsPanel, statusBar, tableHeader
+    case upNextPanel, songPanel, recentPanel
     case playerTitle, playerSubtitle, playerTimes
     case nowPlayingTitle, nowPlayingArtist, nowPlayingDetails
     case libraryTitle, librarySummary, sectionLabels, sidebarRows, railRows, tableText, tableHeaderText, statusText, lyricsText
@@ -27,6 +28,7 @@ enum CustomElement: String, CaseIterable, Sendable {
     // Page sections (meimei's): each can be scaled, moved within its page, and hidden.
     case albumsLatest, albumsRecent, albumsList
     case artistsCards
+    case artistHeader, artistTop, artistAlbums, artistAppears
     case profileHeader, profileTotals, profileTimeline
     case profileTopArtists, profileTopAlbums, profileTopTracks, profileRecent, profileDiscoveries, profileRecords
     case profileClock, profileWeekdays, profileGenres, profileDecades
@@ -36,7 +38,7 @@ enum CustomElement: String, CaseIterable, Sendable {
     var kind: Kind {
         switch self {
         case .playerBar, .nowPlayingPanel, .browsePanel, .libraryPanel, .collectionRail, .lyricsPanel, .statusBar, .tableHeader,
-             .eqGraph, .eqPanels, .commandPalette, .settingsNav, .settingsPage,
+             .upNextPanel, .songPanel, .recentPanel, .eqGraph, .eqPanels, .commandPalette, .settingsNav, .settingsPage,
              .libraryNav, .libraryPage, .metadataEditor, .getInfoSheet, .duplicatesSheet: .panel
         case .windowControls, .sidebarToggle, .searchField, .toolbarButtons, .transportButtons, .playerSideButtons, .libraryToolbar,
              .eqToolbar, .miniCover, .miniTransport, .nowPlayingCover, .upNextList: .controls
@@ -103,6 +105,9 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .nowPlayingCover: "cover"
         case .lyricsBadge: "lyrics badge"
         case .upNextList: "up next"
+        case .upNextPanel: "up next panel"
+        case .songPanel: "song details"
+        case .recentPanel: "recently played"
         case .commandPalette: "command palette"
         case .paletteRows: "palette results"
         case .settingsNav: "settings sections"
@@ -121,7 +126,11 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .albumsLatest: "latest addition"
         case .albumsRecent: "recently added"
         case .albumsList: "album list"
-        case .artistsCards: "artist cards"
+        case .artistsCards: "artist covers"
+        case .artistHeader: "artist header"
+        case .artistTop: "artist's top songs"
+        case .artistAlbums: "artist's albums"
+        case .artistAppears: "appears on"
         case .profileHeader: "profile header"
         case .profileTotals: "totals"
         case .profileTimeline: "listening over time"
@@ -389,7 +398,23 @@ struct DesignTokens: Codable, Equatable, Sendable {
 
 /// The panes the columns hold.
 enum PaneID: String, Codable, CaseIterable, Sendable {
-    case nowPlaying, browse, library, lyrics, playlists
+    case nowPlaying, browse, library, lyrics, playlists, upNext, song, recent
+
+    /// Stay hidden until shown: a layout that does not name one keeps it out of sight, under the playlists.
+    static let extras: [PaneID] = [.upNext, .song, .recent]
+
+    var title: String {
+        switch self {
+        case .nowPlaying: "Now playing"
+        case .browse: "Browse"
+        case .library: "Library"
+        case .lyrics: "Lyrics"
+        case .playlists: "Playlists"
+        case .upNext: "Up next"
+        case .song: "Song details"
+        case .recent: "Recently played"
+        }
+    }
 
     var element: CustomElement {
         switch self {
@@ -398,6 +423,9 @@ enum PaneID: String, Codable, CaseIterable, Sendable {
         case .library: .libraryPanel
         case .lyrics: .lyricsPanel
         case .playlists: .collectionRail
+        case .upNext: .upNextPanel
+        case .song: .songPanel
+        case .recent: .recentPanel
         }
     }
 
@@ -452,7 +480,7 @@ struct PaneLayout: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case columns, hidden }
 
-    init(columns: [PaneColumn], hidden: Set<PaneID> = []) { self.columns = columns; self.hidden = hidden }
+    init(columns: [PaneColumn], hidden: Set<PaneID> = []) { self.columns = columns; self.hidden = hidden; normalize() }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -493,7 +521,14 @@ struct PaneLayout: Codable, Equatable, Sendable {
         var seen = Set<PaneID>()
         for i in columns.indices { columns[i].panes = columns[i].panes.filter { seen.insert($0).inserted } }
         columns.removeAll { $0.panes.isEmpty }
-        for pane in PaneID.allCases where !seen.contains(pane) { columns.append(PaneColumn(panes: [pane])) }
+        for pane in PaneID.allCases where !seen.contains(pane) {
+            if PaneID.extras.contains(pane), let home = columnIndex(of: .playlists) {
+                columns[home].panes.append(pane)
+                hidden.insert(pane)
+            } else {
+                columns.append(PaneColumn(panes: [pane]))
+            }
+        }
     }
 
     /// The visible panes of each column with any, in order.
@@ -510,12 +545,13 @@ struct PaneLayout: Codable, Equatable, Sendable {
 /// The library pages whose sections the user can scale, move and hide (meimei PageID). Their
 /// order and visibility live in Polymer's `CustomizeState` (`sectionOrder` / `visibleSections`).
 enum PageID: String, CaseIterable, Sendable {
-    case albums, artists, profile
+    case albums, artists, artist, profile
 
     var title: String {
         switch self {
         case .albums: "Albums"
         case .artists: "Artists"
+        case .artist: "Artist"
         case .profile: "Profile"
         }
     }
@@ -525,6 +561,7 @@ enum PageID: String, CaseIterable, Sendable {
         switch self {
         case .albums: [.albumsLatest, .albumsRecent, .albumsList]
         case .artists: [.artistsCards]
+        case .artist: [.artistHeader, .artistTop, .artistAlbums, .artistAppears]
         case .profile: [.profileHeader, .profileTotals, .profileTimeline,
                         .profileTopArtists, .profileTopAlbums, .profileTopTracks,
                         .profileRecent, .profileDiscoveries, .profileRecords,

@@ -35,6 +35,7 @@ enum CustomizeSelfTests {
             AppSelfTest("customize-import", description: "meimei's customize.v2 imports leniently; unknown entries are skipped") { importing() },
             AppSelfTest("customize-hidden", description: "A hidden element is not drawn; a hidden pane leaves the layout") { hidden(fonts) },
             AppSelfTest("customize-panes", description: "Pane frames, resize snapping and limits, dropping a pane in a new column, seamless zero-gap borders") { panes(fonts) },
+            AppSelfTest("customize-extra-panes", description: "Up next, Song details and Recently played: hidden in old layouts, shown from a menu, filled, and usable") { extraPanes(fonts) },
             AppSelfTest("customize-snap", description: "Dragging a pane previews its snapped grid slot and lands on the grid; panels never free-move") { snap(fonts) },
             AppSelfTest("customize-element-fixed", description: "Text, controls and covers keep their layout place: no free drags, nudges or saved offsets") { fixedElements(fonts) },
             AppSelfTest("customize-mode", description: "The brush toggles Customize; click, ⇧-click, right-click menu, Done") { mode(fonts) },
@@ -168,7 +169,7 @@ enum CustomizeSelfTests {
         let t = store.tokens
         p.expect(t.gap == 8 && t.tone == .neutral && !t.cornerTicks && t.textScale == 1.1, "tokens \(t)")
         let l = store.layout
-        p.expect(l.columns.first?.panes == [.library] && Set(l.columns.flatMap(\.panes)) == Set(PaneID.allCases) && l.hidden == [.lyrics],
+        p.expect(l.columns.first?.panes == [.library] && Set(l.columns.flatMap(\.panes)) == Set(PaneID.allCases) && l.hidden == Set([.lyrics] + PaneID.extras),
                  "layout not normalised: \(l)")
         p.expect(store.engine.workspaceNames == ["Night"] && store.engine.activeWorkspace == "Night", "workspaces \(store.engine.workspaceNames)")
         store.applyWorkspace("Night")
@@ -196,12 +197,49 @@ enum CustomizeSelfTests {
         return p.list
     }
 
+    @MainActor static func extraPanes(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        // A layout saved before these panes existed is the same layout, with them out of sight.
+        let old = #"{"columns":[{"panes":["nowPlaying","browse"]},{"panes":["library"]},{"panes":["lyrics"]},{"panes":["playlists"]}],"hidden":["lyrics"]}"#
+        let read = try? JSONDecoder().decode(PaneLayout.self, from: Array(old.utf8))
+        p.expect(read == .standard && read?.hidden.isSuperset(of: PaneID.extras) == true, "an older layout reads as \(String(describing: read))")
+        let library = ScratchLibrary.musicLibrary(ScratchLibrary.library(songs: 40)), browser = Browser(library: library)
+        browser.history = PageScreens.seeded(library)
+        let player = Player.preview(library: library, current: 0, position: 2, playing: true), store = CustomizeStore()
+        let tree = ViewTree(MainWindow(player: player, browser: browser, fonts: fonts, customize: store, themes: ThemeManager(theme: AppTheme())),
+                            environment: EnvironmentValues())
+        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 1000))
+        tree.update()
+        p.expect(tree.point(ofID: "upNextPanel") == nil && tree.point(ofID: "songPanel") == nil && tree.point(ofID: "recentPanel") == nil, "a new pane shows unasked")
+        p.expect(tree.rightClick(at: Point(x: 1100, y: 500)) && tree.point(ofText: "Panes") != nil, "a pane's menu does not list the panes")
+        tree.dismissContextMenu()
+        for pane in PaneID.extras { store.togglePane(pane) }
+        tree.update()
+        for id in ["upNextPanel", "up-next-0", "songPanel", "song-details", "recentPanel", "recent-0"] { p.expect(tree.point(ofID: id) != nil, "no \(id)") }
+        // They work: jump to an upcoming song, open the album, play a recent one.
+        let next = player.upNext[0].id
+        p.expect(tree.click(id: "up-next-0") && player.current?.id == next, "a click in Up next does not jump")
+        tree.update()
+        p.expect(tree.click(id: "song-album") && browser.section == .album(player.current!.albumKey), "the album in Song details does not open")
+        tree.update()
+        for pane in [PaneID.upNext, .recent] { store.togglePane(pane) }
+        tree.update()
+        p.expect(tree.point(ofID: "upNextPanel") == nil && tree.point(ofID: "songPanel") != nil, "a pane does not hide again")
+        player.clearUpNext()
+        store.togglePane(.upNext)
+        tree.update()
+        p.expect(tree.point(ofID: "up-next-empty") != nil, "an empty Up next says nothing")
+        let facts = SongPane.groups(library.tracks[0], output: nil).flatMap { $0 }
+        p.expect(facts.contains { $0.name == "Title" } && !facts.contains { $0.value.isEmpty || $0.name == "Output" }, "details \(facts)")
+        return p.list
+    }
+
     @MainActor static func panes(_ fonts: UIFonts) -> [String] {
         var p = MusicSelfTests.Problems()
         let layout = PaneLayout.standard, size = Size(width: 1228, height: 620)
         let f = PaneGeometry.frames(layout, size: size, gap: 6)
-        // The card: cover and details up to 60% of a column 1 pt shorter than this one (meimei).
-        p.expect(f[.nowPlaying] == Rect(x: 0, y: 0, width: 307, height: 371) && f[.browse]?.minY == 377 && f[.browse]?.maxY == 620,
+        // The card: cover and details up to 62% of the column, so at this size the cover keeps the pane's inset.
+        p.expect(f[.nowPlaying] == Rect(x: 0, y: 0, width: 307, height: 384) && f[.browse]?.minY == 390 && f[.browse]?.maxY == 620,
                  "column 1 frames \(String(describing: f[.nowPlaying])) \(String(describing: f[.browse]))")
         p.expect(f[.library] == Rect(x: 313, y: 0, width: 659, height: 620) && f[.playlists]?.minX == 978 && f[.lyrics] == nil,
                  "library \(String(describing: f[.library])), playlists \(String(describing: f[.playlists]))")
@@ -227,7 +265,7 @@ enum CustomizeSelfTests {
         p.expect(wide.layout.columns[3].width == 250 + 659 - PaneResize.libraryMinWidth, "the library keeps its room: \(String(describing: wide.layout.columns[3].width))")
         let taller = PaneResize(pane: .nowPlaying, vertical: .bottom, frames: f, layout: layout, gap: 6).apply(dx: 0, dy: 40)
         let g = PaneGeometry.frames(taller.layout, size: size, gap: 6)
-        p.expect(g[.nowPlaying]?.height == 411 && g[.browse]?.minY == 417, "vertical resize gave \(String(describing: g[.nowPlaying]))")
+        p.expect(g[.nowPlaying]?.height == 424 && g[.browse]?.minY == 430, "vertical resize gave \(String(describing: g[.nowPlaying]))")
         // It locks on to the design's width, equal halves, and lets go beyond their reach; a double click resets.
         let back0 = PaneResize(pane: .browse, horizontal: .trailing, frames: PaneGeometry.frames(narrow.layout, size: size, gap: 6),
                                layout: narrow.layout, gap: 6).apply(dx: 50, dy: 0)
@@ -243,7 +281,7 @@ enum CustomizeSelfTests {
         let drop = PaneArea.dropTarget(Point(x: 330, y: 300), frames: f, layout: layout, moving: .browse)
         var moved = layout
         if let drop { moved.move(.browse, to: drop) }
-        p.expect(moved.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists]], "drop gave \(moved.columns.map(\.panes))")
+        p.expect(moved.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists] + PaneID.extras], "drop gave \(moved.columns.map(\.panes))")
         guard let json = try? JSONEncoder().encodeJSON(moved), let back = try? JSONDecoder().decode(PaneLayout.self, from: json) else {
             return p.list + ["layout does not encode"]
         }
@@ -264,7 +302,7 @@ enum CustomizeSelfTests {
            let preview = PaneDrag.preview(layout: layout, moving: .browse, target: t, size: size, gap: 6, info: 89) {
             let g = PaneGeometry.frames(preview.layout, size: size, gap: 6, info: 89)
             p.expect(preview.frames == g && preview.slot == g[.browse], "preview slot is not the snapped grid frame")
-            p.expect(preview.layout.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists]],
+            p.expect(preview.layout.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists] + PaneID.extras],
                      "preview layout \(preview.layout.columns.map(\.panes))")
             p.expect(preview.label == "new column before library", "preview label is \(preview.label)")
             // The snapped slot never overlaps another pane in the preview grid.
@@ -350,7 +388,7 @@ enum CustomizeSelfTests {
         p.expect(tree.pointerStyle == .grabActive, "the pointer does not hold the pane")
         _ = tree.pointerUp(at: Point(x: 340, y: 300))
         tree.update()
-        p.expect(store.layout.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists]],
+        p.expect(store.layout.columns.map(\.panes) == [[.nowPlaying], [.browse], [.library], [.lyrics], [.playlists] + PaneID.extras],
                  "drop landed at \(store.layout.columns.map(\.panes))")
         p.expect(store.customization(.browsePanel).offset == .zero, "a pane took a pixel offset")
         // Dragging a panel itself never moves it freely: its offset stays zero.

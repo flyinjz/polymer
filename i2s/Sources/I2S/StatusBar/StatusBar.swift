@@ -8,6 +8,7 @@ struct StatusBar: View {
     let fonts: UIFonts
     var settings = AppSettingsData()
     @Environment(\.theme) private var theme
+    @Environment(\.skin) private var skin
 
     var body: some View {
         let library = browser.library
@@ -28,7 +29,7 @@ struct StatusBar: View {
             .styledFont(fonts.status)
             .foregroundStyle(theme.colors.textSecondary)
             .element(.statusText)
-            .padding(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 0))
+            .padding(EdgeInsets(top: 0, leading: skin.edge, bottom: 0, trailing: skin.edge))
             .frame(maxHeight: .infinity)
         }
     }
