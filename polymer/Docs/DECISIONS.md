@@ -1114,3 +1114,10 @@ Playing any song with a cover ended the app: the cover's closure for Control Cen
 belonged to the main actor, and MediaPlayer calls it on its own queue. Closures an OS framework keeps are now `@Sendable`
 and go to the main actor themselves (`onMain`). Headless checks cannot see this; `polymer probe` shows a real cover.
 Apple Music and Spotify were built and taken out the same day (owner: too many constraints); the code is in `f792543`.
+
+## 2026-12-30: A device i2s has to itself is not left because the system's default moved
+
+macOS makes another output the default while an app has the default one to itself (hog mode). i2s followed that: it gave the
+device back, which made it the default again, and took it again, several times a second (a USB DAC chirped and the app
+stalled). While bit-perfect playback holds the system's device, the player stays on it, also across rate changes, and moves
+only to a device plugged in since or to a second change of default, which is the user's (`play-device-taken`).

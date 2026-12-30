@@ -588,7 +588,9 @@ final class Player {
             if let open = self.openDevice, !devices.contains(where: { $0.id == open }) { self.outputLost() }
             switch event {
             case .streamLost: self.openOutput()
-            case .defaultOutputChanged, .devicesChanged: if self.outputDevice()?.id != self.openDevice { self.openOutput() }
+            case .defaultOutputChanged, .devicesChanged:
+                if let next = self.newDefault(in: devices) { self.openOutput(on: next) }
+                else if self.outputDevice()?.id != self.openDevice { self.openOutput() }
             }
         }
     }
@@ -602,11 +604,27 @@ final class Player {
         publish()
     }
 
-    /// The device sound goes to: the chosen one when it is there, else the system's.
+    /// The device sound goes to: the chosen one when it is there, else the system's. A device i2s has
+    /// to itself stays: the system names another one its default for just as long.
     private func outputDevice() -> AudioDeviceInfo? {
         let all = Platform.audioOutput.listDevices()
-        return all.first { $0.name == options.device && !options.device.isEmpty } ?? all.first(where: \.isDefault)
+        return all.first { $0.name == options.device && !options.device.isEmpty }
+            ?? (stream?.path.exclusive == true ? all.first { $0.id == openDevice } : nil) ?? all.first(where: \.isDefault)
     }
+
+    /// While i2s has the system's device to itself: the default the user moved to since, or that was
+    /// plugged in. Not the one the system put in its place, which following would give the device
+    /// back, make it the default again, and so on without end.
+    private func newDefault(in devices: [AudioDeviceInfo]) -> AudioDeviceInfo? {
+        guard options.device.isEmpty, stream?.path.exclusive == true, devices.contains(where: { $0.id == openDevice }),
+              let now = devices.first(where: \.isDefault), now.id != openDevice else { return nil }
+        guard devicesAtOpen.contains(now.id) else { return now }
+        guard let standIn, devices.contains(where: { $0.id == standIn }) else { standIn = now.id; return nil }
+        return now.id == standIn ? nil : now
+    }
+    /// The devices there when the stream was opened, and the default the system chose in its device's place.
+    @ObservationIgnored private var devicesAtOpen: Set<String> = []
+    @ObservationIgnored private var standIn: String?
     /// The id of the device the stream was opened on.
     @ObservationIgnored private var openDevice: String?
 
@@ -627,12 +645,13 @@ final class Player {
 
     /// (Re)opens the device: bit-perfect at the rate the playing track (or the one waiting for
     /// the device) wants, with the device to itself; else shared at `sampleRate`.
-    private func openOutput() {
+    private func openOutput(on next: AudioDeviceInfo? = nil) {
+        // Asked before the device is given back, or the next song's rate would move the sound.
+        let device = next ?? outputDevice()
         stream?.stop()
         stream = nil
         let engine = engine
         do {
-            let device = outputDevice()
             var rate = Self.sampleRate, bits = 0
             if options.bitPerfect {
                 let rates = Self.nativeRates(device?.sampleRates ?? [])
@@ -661,6 +680,8 @@ final class Player {
             try s.start()
             stream = s
             openDevice = device?.id
+            devicesAtOpen = Set(Platform.audioOutput.listDevices().map(\.id))
+            standIn = nil
             error = nil
         } catch {
             self.error = "\(error)"

@@ -14,6 +14,7 @@ enum PlayerFeatureSelfTests {
             AppSelfTest("play-session", description: "The queue, place, level and page come back paused; removed songs drop out; damaged files are ignored") { session() },
             AppSelfTest("play-commands", description: "Space plays but types in a text field; skip, mute; the sleep button and its menu") { commands(fonts) },
             AppSelfTest("play-settings", description: "Shuffle by albums, Previous, skip length, when a play counts, double clicks, unplugging") { choices() },
+            AppSelfTest("play-device-taken", description: "Bit-perfect on the system's output: the system naming another output while i2s holds the device does not move the sound; a new device or the user's own choice does") { deviceTaken() },
             AppSelfTest("play-bit-perfect", description: "Each rate goes to the device's own or its nearest kin; the output status is bit-perfect only when nothing touches the samples") { bitPerfect() },
             AppSelfTest("library-sorting", description: "The, A and An are skipped in sorting when asked, and only then") { sorting() },
             AppSelfTest("data-backup", description: "A backup holds the data files and the history, never replaces another; the history clears and pauses") { backup() },
@@ -58,6 +59,72 @@ enum PlayerFeatureSelfTests {
         p.expect(shared?.isBitPerfect == false && shared?.reasons.first?.contains("in use") == true, "a refused device is not explained: \(String(describing: shared))")
         let narrow = AudioOutputPath(deviceRate: 96_000, encoding: .int16, exclusive: true)
         p.expect(OutputStatus(signal: clean, path: narrow, track: t, bitPerfectMode: true)?.isBitPerfect == false, "a 16-bit device reads bit-perfect for 24-bit")
+        return p.list
+    }
+
+    /// Outputs as macOS has them: the default is the first in `order` that no stream has to itself,
+    /// so taking the default device makes another one the default.
+    private final class TakingOutputs: AudioOutputBackend, @unchecked Sendable {
+        final class Stream: AudioOutputStream, @unchecked Sendable {
+            let format: AudioStreamFormat, device: String
+            var isRunning = false
+            init(_ format: AudioStreamFormat, _ device: String) { self.format = format; self.device = device }
+            var path: AudioOutputPath { AudioOutputPath(deviceRate: format.sampleRate, encoding: .int32(validBits: 24), exclusive: format.exclusive) }
+            func start() {}
+            func stop() {}
+        }
+        var order: [String]
+        var opened: [String] = []
+        private weak var last: Stream?
+        private var told: String?
+        private var handler: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?
+        init(_ order: [String]) { self.order = order }
+        private var normal: String? { order.first { !(last?.format.exclusive == true && last?.device == $0) } }
+        func listDevices() -> [AudioDeviceInfo] {
+            order.map { AudioDeviceInfo(id: $0, name: $0, isDefault: $0 == normal, sampleRates: [44_100, 48_000, 96_000], channelCount: 2) }
+        }
+        func defaultDevice() -> AudioDeviceInfo? { listDevices().first(where: \.isDefault) }
+        @MainActor func setDeviceChangeHandler(_ h: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?) { handler = h }
+        func openStream(device: AudioDeviceInfo?, format: AudioStreamFormat, render: @escaping AudioRenderCallback) throws(AudioOutputError) -> any AudioOutputStream {
+            let s = Stream(format, device?.id ?? "")
+            opened.append(s.device)
+            last = s
+            return s
+        }
+        /// Tells of the default device until it stays the same (at most 20 times).
+        @MainActor func settle() {
+            for _ in 0..<20 where normal != told { told = normal; handler?(.defaultOutputChanged(deviceID: told)) }
+        }
+    }
+
+    @MainActor static func deviceTaken() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let was = Platform.audioOutput, outputs = TakingOutputs(["dac", "speakers"])
+        Platform.installDesktop(audioOutput: outputs)
+        defer { Platform.installDesktop(audioOutput: was) }
+        let (lib, _) = AppSelfTests.generated(seconds: 3)
+        let player = Player(library: lib, outputEnabled: true)
+        var d = AppSettingsData()
+        func bitPerfect(_ on: Bool) { d.bitPerfect = on; player.apply(PlayerOptions(d)); outputs.settle() }
+        bitPerfect(true)
+        player.followDevices()
+        player.play(lib.tracks[0], in: lib.tracks)
+        outputs.settle()
+        p.expect(outputs.opened == ["dac"], "taking the device moved the sound: \(outputs.opened)")
+        bitPerfect(false); bitPerfect(true)
+        p.expect(outputs.opened == ["dac", "dac", "dac"], "opening it again moved the sound: \(outputs.opened)")
+        // The user picks another output, then plugs in a new one.
+        outputs.order = ["airpods", "dac", "speakers"]
+        outputs.settle()
+        p.expect(outputs.opened.count == 4 && outputs.opened.last == "airpods", "a new device is not followed: \(outputs.opened)")
+        outputs.order = ["airpods", "speakers", "dac"]
+        outputs.settle()
+        p.expect(outputs.opened.count == 5 && outputs.opened.last == "speakers", "another default is not followed: \(outputs.opened)")
+        // The device goes away: the sound goes to the system's, once.
+        outputs.order = ["dac"]
+        outputs.settle()
+        p.expect(outputs.opened.count == 6 && outputs.opened.last == "dac", "a device gone: \(outputs.opened)")
+        player.stop()
         return p.list
     }
 
