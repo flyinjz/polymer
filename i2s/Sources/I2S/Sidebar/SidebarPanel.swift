@@ -19,6 +19,10 @@ struct LibraryList: View {
                 item(PanelGlyph.album, .albums, library.albums.count)
                 item(PanelGlyph.artist, .artists, library.artists.count)
                 item(PanelGlyph.heart, .liked, library.likedCount)
+                if let finder = browser.finder {
+                    let active = finder.active.count
+                    item(PanelGlyph.search, .findMusic, active == 0 ? nil : active)
+                }
                 section("collections").padding(EdgeInsets(top: 10.5, leading: 0, bottom: 0, trailing: 0))
                 item(PanelGlyph.clock, .recentlyAdded, nil)
                 item(PanelGlyph.history, .recentlyPlayed, nil)

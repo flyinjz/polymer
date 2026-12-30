@@ -41,6 +41,8 @@ struct LibraryPanel: View {
         switch browser.section {
         case .profile:
             ProfilePage(browser: browser, history: browser.history ?? Self.noHistory, player: player, settings: settings, type: type)
+        case .findMusic:
+            if let finder = browser.finder { FindMusicPage(store: finder, browser: browser, type: type, data: data) }
         case .albums where library.trackCount > 0:
             // The latest addition heads this page in place of the usual header.
             AlbumsPage(player: player, browser: browser, type: type, striped: data.tableAlternatingRows)

@@ -1165,3 +1165,20 @@ saved before them reads as the same layout. Up next is the sheet's own list, so 
   rounded corners.
 - Under glass the `surface` and `surfaceElevated` tokens are washes of the ink, so every Polymer button, field and menu button
   follows the glass instead of lying on it as a dark slab.
+
+## Find Music (2026-12-30, owner's request; reverses "Downloads removed" of 2026-12-28)
+
+- **Name.** The page is Find Music. "Soulseek" appears only in the small print of the setup and the Account tab.
+- **Setup** is four short screens in the page: what it is, a name, the folder, whether to share. A new name needs no password from
+  the listener: i2s makes one and keeps it in the Keychain (`Platform.secrets`), which also keeps people from sending a password they
+  use elsewhere over a network that does not encrypt it. The name is checked before the next question. Sharing is off until chosen.
+- **`SlskEngine`** is one actor with a task per socket; every deadline is in `tick`, which a check can call with any time. People are
+  reached directly and through the server at once; the first to connect wins. Losing the server leaves transfers running.
+- **`SoulseekStore`** keeps the queue. A file that fails goes to the next person with the same bytes (same size and kind), then waits and
+  is asked for again, sooner if they come back. Parts live in the app's data folder, so the music folder and its watcher only see whole
+  files. Names from others are made harmless (`safe`), and only music, pictures, lyrics and text are ever fetched.
+- **Results** are albums first: files of one folder, discs joined, copies with identical sizes from several people merged into one row.
+  Rows do not move while the pointer is over them.
+- Left out on purpose: private messages, chat rooms, the tunnel and the log page. A private message is not acknowledged, so the server
+  keeps it for another client.
+- Checked on an in-process network and this computer's TCP with a small stand-in server (`find-*` self-tests), never by us on the real one.

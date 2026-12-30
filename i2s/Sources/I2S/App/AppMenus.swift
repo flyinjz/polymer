@@ -195,6 +195,11 @@ struct AppActions: Equatable {
 
     /// A browse-list or playlist row: open it, play it, shuffle it.
     @MainActor func sectionMenu(_ section: LibrarySection) -> [MenuEntry] {
+        if section == .findMusic {
+            let browser = browser
+            return [.action("Open", icon: "arrow.up.forward") { browser.open(section) },
+                    .action("Downloads") { browser.finder?.page.tab = .transfers; browser.open(section) }]
+        }
         let player = player, browser = browser, library = library
         let rows = { () -> [MusicTrack] in
             let b = Browser(library: library)
@@ -252,6 +257,11 @@ enum LibraryCommands {
             Command(id: "library.newPlaylist", title: "New Playlist…", category: "Library", shortcut: KeyShortcut("n", modifiers: .command)) {
                 browser.newPlaylist(with: browser.selectedRows.map(\.id))
             },
+            Command(id: "library.findMusic", title: "Find Music", category: "Library", shortcut: KeyShortcut("f", modifiers: [.command, .shift])) {
+                browser.finder?.page.tab = .search
+                browser.open(.findMusic)
+                browser.finder?.page.focus += 1
+            },
             Command(id: "library.find", title: "Find in View", category: "Library", shortcut: KeyShortcut("f", modifiers: .command)) {
                 if !browser.find() { ui.paletteOpen = true }
             },
@@ -261,7 +271,7 @@ enum LibraryCommands {
                     isEnabled: { browser.canGoForward }) { browser.goForward() },
         ])
         registry.registerGroup(CommandGroup(id: group, title: "Library", items: [
-            .command("library.newPlaylist"), .command("library.importPlaylist"), .command("library.add"), .command("library.window"), .separator, .command("library.find"), .command("library.current"), .command("library.back"), .command("library.forward"),
+            .command("library.newPlaylist"), .command("library.importPlaylist"), .command("library.add"), .command("library.window"), .separator, .command("library.findMusic"), .command("library.find"), .command("library.current"), .command("library.back"), .command("library.forward"),
         ]))
     }
 }

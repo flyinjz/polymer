@@ -24,6 +24,8 @@ enum LibrarySection: Hashable, Sendable {
     case profile
     /// One album (`MusicTrack.albumKey`) open over the page.
     case album(String)
+    /// Searching what others share (Soulseek/).
+    case findMusic
 
     /// A stable string for per-view state such as the table's scroll.
     var key: String {
@@ -40,6 +42,7 @@ enum LibrarySection: Hashable, Sendable {
         case .playlist(let id): "playlist:" + id.uuidString
         case .profile: "profile"
         case .album(let k): "album:" + k
+        case .findMusic: "findMusic"
         }
     }
 
@@ -55,6 +58,7 @@ enum LibrarySection: Hashable, Sendable {
         case "recentlyPlayed": self = .recentlyPlayed
         case "mostPlayed": self = .mostPlayed
         case "profile": self = .profile
+        case "findMusic": self = .findMusic
         default:
             if let a = rest("artist:") { self = .artist(a) }
             else if let g = rest("genre:") { self = .genre(g) }
@@ -83,6 +87,7 @@ enum LibrarySection: Hashable, Sendable {
         case .playlist: "Playlist"
         case .profile: "Profile"
         case .album: "Album"
+        case .findMusic: "Find Music"
         }
     }
 
@@ -104,6 +109,8 @@ enum LibraryRules {
         switch section {
         case .all, .albums, .artists, .profile:
             return tracks
+        case .findMusic:
+            return []
         case .album(let k):
             return album(k)
         case .artist(let a):

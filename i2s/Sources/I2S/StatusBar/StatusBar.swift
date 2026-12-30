@@ -17,8 +17,10 @@ struct StatusBar: View {
                 Text("\(Format.grouped(library.trackCount)) tracks")
                 separator
                 Text(LibraryRules.longDuration(library.totalDuration))
-                separator
-                Text("\(Format.grouped(browser.shownCount)) shown").foregroundStyle(theme.colors.textMuted)
+                if browser.section != .findMusic {
+                    separator
+                    Text("\(Format.grouped(browser.shownCount)) shown").foregroundStyle(theme.colors.textMuted)
+                }
                 if settings.statusBarShowSelectionCount { SelectedCount(browser: browser) }
                 if settings.statusBarShowScanProgress, library.isScanning {
                     separator

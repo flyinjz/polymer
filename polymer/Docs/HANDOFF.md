@@ -10,7 +10,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   of phase 2, lyrics and cover lookups work; album matching and the crypto seal are not started.
 - GitHub builds Windows on every push (`windows.yml`): 159 checks pass and i2s builds (2026-12-29). On the owner's PC: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- macOS (2026-12-30, Swift 6.4.4, arm64): both packages build, 166 polymer checks, 107 i2s self-tests and `polymer probe` (run it
+- macOS (2026-12-30, Swift 6.4.4, arm64): both packages build, 166 polymer checks, 115 i2s self-tests and `polymer probe` (run it
   before handing over an app: it shows a real cover in Control Center) pass, `i2s/dist/i2s.app` builds. `app.purity --path ../i2s` fails on four known lines.
 - The Mac session also changed shared code, not built on Windows yet: input under inert drawings, stack
   spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes, drag modifiers, the playback
@@ -19,6 +19,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   three actor-isolation lines adapted in a scratch copy only). 82 i2s self-tests pass in debug. No window or audio was tried.
 - Built only on Linux (build and check on Windows and macOS): 2026-12-28's overview, settings, About, icon and typeface work; 2026-12-29's music drop, ⌘F, Space, ⌥⌘L and M3U import and export (`DECISIONS.md`).
 - iOS (2026-12-28): an iOS backend and i2s phone screens, built and run in the Simulator by GitHub, never on a phone (`IOS.md`).
+- 2026-12-30: Find Music (`i2s/Sources/I2S/Soulseek`, `DECISIONS.md`): works against a stand-in server; the real network and the Keychain are untried.
 - 2026-12-27: performance pass and file consolidation; 2026-12-28: frames drawn in 32-row float strips, peak memory 235 to 65 MB (`DECISIONS.md`).
 - 2026-12-28: themes (layout, type, player, controls) with color flavors, and one Customize panel that
   holds everything about how the app looks, animations included. Every theme and flavor has a light side.
@@ -77,7 +78,7 @@ Editorial 2.9 / 10.1, Terminal 5.7 / 13.6, Atelier 4.8 / 13.1.
   tray, notifications, moving between monitors of different scale.
 - Mac: media keys, Control Center, menu bar, Dock, notifications, `pmset` while playing, Finder
   drop, unplugging headphones; several windows (equalizer, mini player, `WindowDragArea`,
-  minimise, zoom, full screen, frames restored); the partial present path of the Mac view; resizing and
+  minimise, zoom, full screen, frames restored, rounded corners, the blur behind); Find Music on the real network; the partial present path of the Mac view; resizing and
   moving panes by hand (locks, shapes, the pointer's shape).
 
 ## Known gaps on Windows

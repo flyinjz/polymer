@@ -47,6 +47,8 @@ final class Browser {
     private(set) var navigationMove = 0
     /// The listening history the profile shows (set by the app and the screens).
     @ObservationIgnored var history: ListenHistory?
+    /// Find Music (set by the app and the screens).
+    @ObservationIgnored var finder: SoulseekStore?
 
     @ObservationIgnored private var cacheKey: Key?
     /// Changes each time `rows` is worked out again (the table redraws its visible rows then).

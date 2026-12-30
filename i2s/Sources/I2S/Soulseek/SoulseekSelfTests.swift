@@ -1,0 +1,416 @@
+// Self-tests of Find Music on a network inside this process: a small server, people who share, and the store.
+// No real account, server, file or Keychain is touched.
+import Polymer
+
+/// The server's side of what i2s says to it.
+actor FakeSlskServer {
+    private struct Client { let socket: any Socket; var port: UInt16 = 0 }
+    private var clients: [String: Client] = [:]
+    private var passwords: [String: String] = [:]
+    /// People whose address the server gives out as unreachable (behind a router).
+    private var hidden: Set<String> = []
+    private(set) var counts: [String: Int] = [:]
+    private(set) var pings = 0
+
+    func run(_ net: any Sockets, port: UInt16) async throws {
+        let listener = try await net.listen(port: port, loopbackOnly: true)
+        Task { while let s = try? await listener.accept() { Task { await self.serve(s) } } }
+    }
+
+    func hide(_ user: String) { hidden.insert(user) }
+    func drop(_ user: String) { clients.removeValue(forKey: user)?.socket.close() }
+    func say(_ user: String, _ bytes: [UInt8]) async { try? await clients[user]?.socket.send(bytes) }
+
+    private func address(_ w: inout SlskWriter, _ user: String) {
+        let port = clients[user].map { hidden.contains(user) ? 1 : $0.port } ?? 0
+        w.u32(port == 0 ? 0 : 0x7F00_0001); w.u32(Int(port))
+    }
+
+    private func serve(_ socket: any Socket) async {
+        var stream = SlskStream(socket), me = ""
+        while let message = try? await stream.message() {
+            var r = SlskReader(message)
+            guard let code = try? r.u32() else { continue }
+            do {
+                switch code {
+                case SlskServer.login:
+                    let user = try r.string(), password = try r.string()
+                    guard passwords[user, default: password] == password else {
+                        try await socket.send(SlskWriter.message(SlskServer.login) { $0.bool(false); $0.string("INVALIDPASS") }); continue
+                    }
+                    passwords[user] = password
+                    me = user
+                    clients[user] = Client(socket: socket)
+                    try await socket.send(SlskWriter.message(SlskServer.login) { $0.bool(true); $0.string("Hello"); $0.u32(0x7F00_0001); $0.string("") })
+                case SlskServer.setWaitPort: clients[me]?.port = UInt16(try r.u32())
+                case SlskServer.sharedCounts: _ = try r.u32(); counts[me] = try r.int()
+                case SlskServer.ping: pings += 1
+                case SlskServer.getPeerAddress:
+                    let user = try r.string()
+                    try await socket.send(SlskWriter.message(code) { $0.string(user); address(&$0, user) })
+                case SlskServer.watchUser:
+                    let user = try r.string(), here = clients[user] != nil
+                    try await socket.send(SlskWriter.message(code) { $0.string(user); $0.bool(true); $0.u32(here ? 2 : 0) })
+                case SlskServer.connectToPeer:
+                    let token = try r.u32(), user = try r.string(), type = try r.string()
+                    guard clients[user] != nil else { try await socket.send(SlskWriter.message(SlskServer.cantConnect) { $0.u32(token); $0.string(user) }); continue }
+                    await say(user, SlskWriter.message(code) { $0.string(me); $0.string(type); address(&$0, me); $0.u32(token); $0.bool(false) })
+                case SlskServer.fileSearch:
+                    let token = try r.u32(), query = try r.string()
+                    for user in clients.keys where user != me { await say(user, SlskWriter.message(code) { $0.string(me); $0.u32(token); $0.string(query) }) }
+                default: break
+                }
+            } catch {}
+        }
+        if clients[me]?.socket === socket { clients[me] = nil }
+        socket.close()
+    }
+}
+
+enum SoulseekSelfTests {
+    @MainActor static func all(fonts: UIFonts) -> [AppSelfTest] {
+        [
+            AppSelfTest("find-wire", description: "Find Music: messages, names in Latin-1, MD5 and cut-off input") { wire() },
+            AppSelfTest("find-names", description: "Find Music: artist, album and year read from made-up folder names; harmless file names") { names() },
+            AppSelfTest("find-results", description: "Find Music: copies merge, discs join, filters and order hold") { results() },
+            AppSelfTest("find-session", description: "Find Music: setup, a taken name, a lost server, a second launch") { session() },
+            AppSelfTest("find-download", description: "Find Music: search, an album fetched to the byte, sharing off refuses") { download(HeadlessSockets()) },
+            AppSelfTest("find-sockets", description: "Find Music: the same over this computer's own TCP") { download(Platform.sockets, base: 47_310) },
+            AppSelfTest("find-page", description: "Find Music: the setup from the first click to the page, then a search and Get") { page(fonts) },
+            AppSelfTest("find-trouble", description: "Find Music: behind a router, resuming a part, the next person, everybody gone") { trouble() },
+        ]
+    }
+
+    // MARK: Fixtures
+
+    static func body(_ n: Int, seed: Int) -> [UInt8] { (0..<n).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ seed &* 17 ^ $0 >> 8) } }
+
+    /// Waits for something other tasks bring about.
+    static func wait(_ seconds: Double = 8, _ done: () -> Bool) -> Bool {
+        let clock = ContinuousClock(), start = clock.now
+        while clock.now - start < .seconds(seconds) { if done() { return true } }
+        return false
+    }
+
+    /// The result of `work`, off the main actor.
+    static func get<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T? {
+        let out = AsyncInbox<T>()
+        Task.detached { out.put(await work()) }
+        let clock = ContinuousClock(), start = clock.now
+        while clock.now - start < .seconds(10) { if let v = out.drain().first { return v } }
+        return nil
+    }
+
+    /// Somebody who shares: an engine with an album of their own.
+    @MainActor final class Person {
+        nonisolated let engine: SlskEngine, files: InMemoryFileSystem, name: String
+        /// What the engine told so far.
+        var said: [SlskEvent] { heard += inbox.drain(); return heard }
+        private var heard: [SlskEvent] = []
+        private let inbox: AsyncInbox<SlskEvent>
+        let tracks: [MusicTrack]
+
+        init(_ name: String, _ net: any Sockets, album: String = "Quiet Rooms", sizes: [Int] = [400_000, 900_000, 1]) {
+            self.name = name
+            let files = InMemoryFileSystem()
+            self.files = files
+            let folder = "/share/The Lamps/The Lamps - \(album) (1999) [FLAC]"
+            try? files.createDirectory(folder)
+            tracks = sizes.enumerated().map { i, n in
+                let path = "\(folder)/0\(i + 1). Lantern \(i + 1).flac"
+                try? files.write(SoulseekSelfTests.body(n, seed: i), to: path)
+                var t = ScratchTracks.track(title: "Lantern \(i + 1)", artist: "The Lamps", album: album, path: path)
+                t.size = n; t.format = "FLAC"; t.bitDepth = 24; t.sampleRate = 96_000; t.duration = 60
+                return t
+            }
+            let inbox = AsyncInbox<SlskEvent>()
+            self.inbox = inbox
+            engine = SlskEngine(sockets: net, files: files) { inbox.put($0) }
+        }
+        func come(port: UInt16, server: UInt16, sharing: Bool = true) {
+            let a = SlskAccount(name: name, password: "x", host: "127.0.0.1", port: server, listen: port, loopbackOnly: true)
+            let engine = engine, shares = sharing ? SlskShares(tracks, root: "/share") : .none
+            _ = SoulseekSelfTests.get { await engine.share(shares, slots: 2); await engine.signIn(a); return true }
+            _ = SoulseekSelfTests.wait { said.contains { if case .signedIn = $0 { true } else { false } } }
+        }
+    }
+
+    @MainActor final class World {
+        let server = FakeSlskServer(), files = InMemoryFileSystem(), secrets = HeadlessSecrets(), net: any Sockets, base: UInt16
+        let library: MusicLibrary
+        var store: SoulseekStore
+
+        init(_ net: any Sockets, base: UInt16 = 3000) {
+            self.net = net; self.base = base
+            try? files.createDirectory("/music")
+            library = MusicLibrary(dataFolder: "/data", musicFolder: "/music", files: files, watcher: HeadlessFileWatcher())
+            store = SoulseekStore(library: library, folder: "/data", files: files, sockets: net, secrets: secrets)
+            let server = server
+            _ = SoulseekSelfTests.get { try? await server.run(net, port: base); return true }
+            open()
+        }
+        func open() {
+            let base = base
+            store.makeAccount = { SlskAccount(name: $0, password: $1, host: "127.0.0.1", port: base, listen: base + 10, loopbackOnly: true) }
+        }
+        func relaunch() {
+            store.finishSaving()
+            store = SoulseekStore(library: library, folder: "/data", files: files, sockets: net, secrets: secrets)
+            open()
+        }
+        func until(_ seconds: Double = 8, tick: Bool = false, _ done: () -> Bool) -> Bool {
+            SoulseekSelfTests.wait(seconds) { store.drain(); if tick { store.tick() }; return done() }
+        }
+        func signIn() -> Bool { store.signIn(name: "me", password: "pw"); return until { store.isOn } }
+    }
+
+    // MARK: Tests
+
+    @MainActor static func wire() -> [String] {
+        var p = MusicSelfTests.Problems()
+        p.expect(MD5.hex([]) == "d41d8cd98f00b204e9800998ecf8427e" && MD5.hex(Array("abc".utf8)) == "900150983cd24fb0d6963f7d28e17f72"
+                 && MD5.hex(Array("12345678901234567890123456789012345678901234567890123456789012345678901234567890".utf8)) == "57edf4a22be3c955ac49da2e2107b67a", "MD5")
+        var w = SlskWriter()
+        w.u32(3); w.raw([0x43, 0xE9, 0x5C]); w.u64(1 << 40); w.string("é")
+        var r = SlskReader(w.bytes)
+        let old = try? r.path()
+        p.expect(old?.text == "Cé\\" && old?.latin1 == true && old?.wire == [0x43, 0xE9, 0x5C], "Latin-1 goes back as it came: \(String(describing: old))")
+        p.expect((try? r.u64()) == 1 << 40 && (try? r.string()) == "é" && r.left == 0, "numbers and text")
+        let file = SlskFile(path: SlskPath("Music\\a\\b.flac"), size: 5_000_000_000, seconds: 61, sampleRate: 96_000, bitDepth: 24)
+        let mp3 = SlskFile(path: SlskPath("Music\\a\\b.mp3"), size: 9, bitrate: 320, seconds: 61, variable: true)
+        let reply = SlskReply(user: "u", token: 7, files: [file, mp3], free: true, speed: 9, queue: 2)
+        let sent = SlskPeer.reply(reply)
+        p.expect((try? SlskIn.reply(Array(sent[8...]))) == reply, "a reply comes back the same")
+        let folders = [SlskFolder(path: SlskPath("Music\\a"), files: [file, mp3])]
+        p.expect((try? SlskIn.shares(Array(SlskPeer.shares(folders)[8...]))) == folders, "a list comes back the same")
+        // Nothing cut off or scrambled does more than throw.
+        for n in 0..<sent.count - 8 { _ = try? SlskIn.reply(Array(sent[8..<8 + n])) }
+        for i in 8..<sent.count { var b = sent; b[i] ^= 0x55; _ = try? SlskIn.reply(Array(b[8...])) }
+        var huge = SlskReader([255, 255, 255, 255, 1])
+        p.expect((try? huge.path()) == nil, "a length past the end throws")
+        return p.list
+    }
+
+    @MainActor static func names() -> [String] {
+        var p = MusicSelfTests.Problems()
+        func folder(_ s: String, _ artist: String, _ title: String, _ year: Int?) {
+            let n = FoundName(folder: s)
+            p.expect(n.artist == artist && n.title == title && n.year == year, "\(s) gives \(n)")
+        }
+        folder("@@abc\\Music\\The Lamps - Quiet Rooms (1999) [FLAC 24-96]", "The Lamps", "Quiet Rooms", 1999)
+        folder("Music\\The Lamps\\1999 - Quiet Rooms\\CD1", "The Lamps", "Quiet Rooms", 1999)
+        folder("The Lamps - 1999 - Quiet Rooms (Deluxe Edition) (FLAC)", "The Lamps", "Quiet Rooms (Deluxe Edition)", 1999)
+        folder("downloads\\Quiet Rooms", "", "Quiet Rooms", nil)
+        folder("music\\The_Lamps_-_Quiet_Rooms", "The Lamps", "Quiet Rooms", nil)
+        folder("[FLAC]", "", "[FLAC]", nil)
+        folder("Lamps\\CDs of Rain", "Lamps", "CDs of Rain", nil)
+        folder("", "", "Files", nil)
+        func song(_ s: String, _ artist: String, _ title: String) {
+            let n = FoundName(file: SlskFile(path: SlskPath(s), size: 1))
+            p.expect(n.artist == artist && n.title == title, "\(s) gives \(n)")
+        }
+        song("m\\The Lamps - Quiet Rooms\\03. Lantern.flac", "The Lamps", "Lantern")
+        song("x\\The Lamps - 03 - Lantern.mp3", "The Lamps", "Lantern")
+        song("x\\1-03 - The Lamps - Lantern.mp3", "The Lamps", "Lantern")
+        song("x\\99 Lanterns.mp3", "", "Lanterns")
+        song("7.mp3", "", "7")
+        for (bad, good) in [("../../etc", "_.._etc"), ("..", "Unnamed"), (".hidden", "hidden"), ("a/b\\c:d", "a_b_c_d"), ("con.txt", "_con.txt"), ("a\u{202E}b\n", "ab"), ("", "Unnamed"), ("fine.flac", "fine.flac")] {
+            p.expect(SoulseekStore.safe(bad) == good, "\(bad) becomes \(SoulseekStore.safe(bad))")
+        }
+        let long = SoulseekStore.safe(String(repeating: "é", count: 400) + ".flac")
+        p.expect(long.utf8.count <= 200 && long.hasSuffix(".flac"), "a long name is \(long.utf8.count) bytes")
+        p.expect(SoulseekStore.problem(name: "me 2") == nil && SoulseekStore.problem(name: "") != nil && SoulseekStore.problem(name: "é") != nil && SoulseekStore.problem(name: " a") != nil, "names")
+        return p.list
+    }
+
+    @MainActor static func results() -> [String] {
+        var p = MusicSelfTests.Problems()
+        func f(_ path: String, _ size: UInt64, rate: Int? = 44_100, bits: Int? = 16, kbps: Int? = nil) -> SlskFile {
+            SlskFile(path: SlskPath(path), size: size, bitrate: kbps, seconds: 200, sampleRate: rate, bitDepth: bits)
+        }
+        var index = FoundIndex()
+        let a = [f("A\\X - Y\\CD1\\01.flac", 10), f("A\\X - Y\\CD2\\01.flac", 20), f("A\\X - Y\\cover.jpg", 3), f("A\\X - Y\\run.exe", 3)]
+        index.add(SlskReply(user: "slow", token: 1, files: a, free: false, speed: 10, queue: 50))
+        index.add(SlskReply(user: "fast", token: 1, files: [f("B\\Y\\1.flac", 20), f("B\\Y\\2.flac", 10)], free: true, speed: 5_000_000, queue: 0))
+        index.add(SlskReply(user: "fast", token: 1, files: [f("B\\Y\\1.flac", 20), f("B\\Y\\2.flac", 10)], free: true, speed: 5_000_000, queue: 0))
+        index.add(SlskReply(user: "m", token: 1, files: [f("C\\Z\\s.mp3", 5, rate: nil, bits: nil, kbps: 320)], free: true, speed: 1, queue: 0))
+        index.add(SlskReply(user: "h", token: 1, files: [f("C\\Z\\s.flac", 6, rate: 96_000, bits: 24)], free: false, speed: 1, queue: 0))
+        let all = index.list(.any, freeOnly: false, .best)
+        p.expect(all.count == 3 && index.people.count == 4, "\(all.count) finds of \(index.people.count) people")
+        guard let album = all.first(where: \.isAlbum) else { return p.list + ["no album"] }
+        p.expect(album.copies.map(\.user) == ["fast", "slow"], "copies: \(album.copies.map(\.user))")
+        p.expect(album.copies[1].files.map(\.name) == ["01.flac", "01.flac", "cover.jpg"], "files: \(album.copies[1].files.map(\.name))")
+        p.expect(index.list(.lossless, freeOnly: false, .best).count == 2 && index.list(.hiRes, freeOnly: false, .best).count == 1
+                 && index.list(.mp3, freeOnly: false, .best).count == 1 && index.list(.any, freeOnly: true, .best).count == 2, "filters")
+        p.expect(index.list(.any, freeOnly: false, .quality).first?.best.quality == "FLAC 24/96", "quality order")
+        p.expect(all.first { !$0.isAlbum && $0.best.kind == "mp3" }?.best.quality == "MP3 320", "a rate in words")
+        return p.list
+    }
+
+    @MainActor static func session() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let w = World(HeadlessSockets()), store = w.store
+        let other = Person("taken", w.net)
+        other.come(port: 3100, server: 3000)
+        store.signIn(name: "", password: nil)
+        p.expect(store.connection == .refused("Choose a name."), "an empty name: \(store.connection)")
+        store.signIn(name: "taken", password: nil)
+        p.expect(w.until { if case .refused = store.connection { true } else { false } } && !store.isSetUp, "a taken name: \(store.connection)")
+        store.signIn(name: "me", password: nil)
+        p.expect(w.until { store.isOn } && !store.isSetUp && store.saved.name == "me" && store.isReachable == true, "a new name signs in: \(store.connection)")
+        p.expect(wait { w.secrets.secret("soulseek:me")?.count == 20 }, "a made password is kept")
+        let server = w.server
+        _ = get { await server.drop("me"); return true }
+        p.expect(w.until { if case .waiting = store.connection { true } else { false } }, "a lost server waits: \(store.connection)")
+        store.connectNow()
+        p.expect(w.until { store.isOn }, "and comes back: \(store.connection)")
+        store.finishSetup()
+        w.relaunch()
+        p.expect(w.store.isSetUp && !w.store.isOn, "the account outlives the app")
+        store.disconnect()
+        w.store.start()
+        p.expect(w.until { w.store.isOn }, "the next launch signs in by itself: \(w.store.connection)")
+        let state = (try? w.files.read("/data/Soulseek/state.json")).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        p.expect(!state.contains(w.secrets.secret("soulseek:me") ?? "?"), "the password is in the file")
+        w.store.forget()
+        p.expect(!w.store.isSetUp && wait { w.secrets.secret("soulseek:me") == nil }, "forgetting forgets")
+        w.store.disconnect()
+        return p.list
+    }
+
+    @MainActor static func download(_ net: any Sockets, base: UInt16 = 3000) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let w = World(net, base: base), store = w.store
+        let anna = Person("anna", net), bert = Person("bert", net)
+        anna.come(port: base + 30, server: base); bert.come(port: base + 50, server: base)
+        guard w.signIn() else { return ["no sign-in: \(store.connection)"] }
+        store.search("lamps quiet -rain")
+        p.expect(w.until(tick: true) { store.search?.found.first?.copies.count == 2 }, "two people have it: \(store.search?.found.first?.copies.map(\.user) ?? [])")
+        guard let found = store.search?.found.first else { return p.list + ["nothing found"] }
+        p.expect(found.isAlbum && found.name == FoundName(folder: "The Lamps - Quiet Rooms (1999)") && found.best.quality == "FLAC 24/96", "\(found.name) \(found.best.quality)")
+        guard let batch = store.download(found) else { return p.list + ["nothing asked for"] }
+        p.expect(store.download(found) == nil && store.batch(for: found) === batch, "asking twice asks once")
+        p.expect(w.until(15, tick: true) { batch.isDone }, "it arrives: \(batch.items.map(\.state))")
+        for (i, n) in [400_000, 900_000, 1].enumerated() {
+            let path = "/music/Downloads/The Lamps - Quiet Rooms/0\(i + 1). Lantern \(i + 1).flac"
+            p.expect((try? w.files.read(path)) == body(n, seed: i), "\(path) differs")
+        }
+        p.expect(((try? w.files.list("/data/Soulseek/Incoming")) ?? []).isEmpty, "parts are left behind")
+        // Somebody's whole list, and one folder of it.
+        store.browse("anna")
+        p.expect(w.until { store.people.first?.folders.first?.files.count == 3 }, "anna's list: \(store.people.first?.folders.count ?? -1)")
+        // Our own files: refused until sharing is on.
+        let mine = Person("me2", net)
+        for t in mine.tracks { try? w.files.createDirectory(Path.parent("/music" + t.path)); if let b = try? mine.files.read(t.path) { try? w.files.write(b, to: "/music" + t.path) } }
+        w.library.preview(tracks: mine.tracks.map { var t = $0; t.path = "/music" + t.path; return t })
+        store.tick()
+        let engine = anna.engine
+        let ours = SlskPath("Music\\share\\The Lamps\\The Lamps - Quiet Rooms (1999) [FLAC]\\01. Lantern 1.flac")
+        func asked() -> SlskState? { anna.said.reversed().lazy.compactMap { if case .download(99, let s, _, _) = $0 { s } else { nil } }.first }
+        func ask() { _ = get { await engine.download(99, "me", ours, size: 400_000, to: "/in/x.flac", part: "/in/x.part"); return true } }
+        ask()
+        p.expect(w.until { asked() == .failed(.denied("File not shared.")) }, "sharing is off: \(String(describing: asked()))")
+        store.setSharing(true)
+        let server = w.server
+        p.expect(w.until { get { await server.counts["me"] } == 3 }, "the server hears of 3 files")
+        ask()
+        p.expect(w.until { asked() == .done("/in/x.flac") } && (try? anna.files.read("/in/x.flac")) == body(400_000, seed: 0), "ours arrives whole: \(String(describing: asked()))")
+        p.expect(w.until { store.uploads.first?.state == .done }, "and shows as sent: \(store.uploads)")
+        store.disconnect()
+        for e in [anna.engine, bert.engine] { _ = get { await e.signOut(); return true } }
+        return p.list
+    }
+
+    @MainActor static func trouble() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let w = World(HeadlessSockets()), store = w.store, server = w.server
+        let anna = Person("anna", w.net), bert = Person("bert", w.net, sizes: [400_000, 900_000])
+        anna.come(port: 3030, server: 3000); bert.come(port: 3050, server: 3000)
+        guard w.signIn() else { return ["no sign-in: \(store.connection)"] }
+        // Nobody reaches anna's address; she reaches ours.
+        _ = get { await server.hide("anna"); return true }
+        let anna1 = SlskFile(path: SlskPath("Music\\The Lamps\\The Lamps - Quiet Rooms (1999) [FLAC]\\01. Lantern 1.flac"), size: 400_000)
+        let one = store.download([anna1], from: "anna", folder: SlskPath(anna1.path.folder))
+        p.expect(w.until(tick: true) { one?.isDone == true }, "through her router: \(String(describing: one?.items.first?.state))")
+        // A part from before is not fetched again.
+        let two = SlskFile(path: SlskPath("Music\\The Lamps\\The Lamps - Quiet Rooms (1999) [FLAC]\\02. Lantern 2.flac"), size: 900_000)
+        store.disconnect()
+        let batch = store.download([two], from: "bert", folder: SlskPath(two.path.folder))
+        guard let item = batch?.items.first else { return p.list + ["not asked for while offline"] }
+        try? w.files.createDirectory("/data/Soulseek/Incoming")
+        try? w.files.write(Array(body(900_000, seed: 1)[..<500_000]) , to: "/data/Soulseek/Incoming/\(item.id).part")
+        _ = w.signIn()
+        p.expect(w.until(tick: true) { item.state == .done } && (try? w.files.read(item.target)) == body(900_000, seed: 1), "it goes on from the part: \(item.state)")
+        // The first person refuses, the second has it.
+        let gone = SlskPath("Music\\not there.flac")
+        let found = FoundMusic(id: "f", name: FoundName(file: two), copies: [
+            FoundCopy(user: "anna", free: true, speed: 1, queue: 0, files: [SlskFile(path: gone, size: 900_000)]),
+            FoundCopy(user: "bert", free: true, speed: 1, queue: 0, files: [two])], isAlbum: false)
+        let third = store.download(found)
+        p.expect(w.until(tick: true) { third?.isDone == true }, "the next person sends it: \(String(describing: third?.items.first?.state))")
+        p.expect(third?.items.first?.target != item.target && (try? w.files.list("/music/Downloads"))?.count == 3, "a second copy has its own name: \((try? w.files.list("/music/Downloads")) ?? [])")
+        // Nobody left: it waits, and goes on when they are back.
+        let engine = bert.engine
+        _ = get { await engine.signOut(); return true }
+        _ = wait { get { await server.counts["bert"] != nil } == true }
+        store.clearFinished()
+        let late = store.download([two], from: "bert", folder: SlskPath(two.path.folder))
+        p.expect(w.until(tick: true) { if case .waiting(let t)? = late?.items.first?.state { t > 100 } else { false } }, "nobody there: \(String(describing: late?.items.first?.state))")
+        bert.come(port: 3070, server: 3000)
+        _ = get { await server.say("me", SlskWriter.message(SlskServer.userStatus) { $0.string("bert"); $0.u32(2); $0.bool(false) }); return true }
+        p.expect(w.until(tick: true) { late?.isDone == true }, "back again: \(String(describing: late?.items.first?.state))")
+        // Paused stays paused over a launch; cancelled leaves nothing.
+        _ = get { await engine.signOut(); return true }
+        if let b = store.download([SlskFile(path: two.path, size: 900_001)], from: "bert", folder: SlskPath("x")) {
+            store.pause(b)
+            store.disconnect()
+            w.relaunch()
+            p.expect(w.store.batches.first?.isPaused == true, "paused: \(String(describing: w.store.batches.first?.items.first?.state))")
+            w.store.batches.first.map(w.store.cancel)
+            p.expect(!w.store.batches.contains { $0.isPaused }, "cancelled")
+        }
+        w.store.disconnect()
+        return p.list
+    }
+
+    @MainActor static func page(_ fonts: UIFonts) -> [String] {
+        var p = MusicSelfTests.Problems()
+        let w = World(HeadlessSockets()), store = w.store
+        let taken = Person("taken", w.net)
+        taken.come(port: 3030, server: 3000)
+        let browser = Browser(library: w.library)
+        browser.finder = store
+        browser.open(.findMusic)
+        let main = MainWindow(player: Player(library: w.library, outputEnabled: false), browser: browser, fonts: fonts, customize: CustomizeStore(), themes: ThemeManager(), settings: AppSettings())
+        let tree = ViewTree(main, environment: EnvironmentValues())
+        tree.proposedSize = ProposedViewSize(Size(width: 1240, height: 780))
+        func settle() { for _ in 0..<40 { tree.update(); tree.tick(0.05) } }
+        func click(_ id: String) {
+            settle()
+            p.expect(tree.click(id: id), "no \(id) on the page")
+            settle()
+        }
+        click("find-start")
+        store.page.name = "taken"
+        click("find-continue")
+        p.expect(w.until { if case .refused = store.connection { true } else { false } }, "taken: \(store.connection)")
+        settle()
+        p.expect(tree.frame(ofID: "find-problem") != nil, "a taken name says so")
+        store.page.name = "me"
+        click("find-continue")
+        p.expect(w.until { store.isOn }, "signed in: \(store.connection)")
+        click("find-folder-continue")
+        click("find-share-yes")
+        click("find-finish")
+        p.expect(store.isSetUp && store.saved.sharing, "set up: \(store.saved)")
+        store.page.query = "quiet rooms"
+        store.search("quiet rooms")
+        p.expect(w.until(tick: true) { store.search?.found.isEmpty == false }, "found")
+        click("find-get")
+        p.expect(w.until(tick: true) { store.batches.first?.isDone == true }, "got: \(String(describing: store.batches.first?.items.map(\.state)))")
+        click("find-tab-transfers")
+        p.expect(tree.frame(ofID: "find-batch") != nil, "it is on the list")
+        store.disconnect()
+        return p.list
+    }
+}
