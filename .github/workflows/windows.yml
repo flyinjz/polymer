@@ -77,4 +77,19 @@ jobs:
             if out="$("$bin" --data "$data" --self-test "$t" 2>&1)"; then echo "pass $t"; else failed=1; echo "FAIL $t"; echo "$out" | tail -20; fi
           done
           exit $failed
-
+      - name: i2s memory
+        # Peak working set and peak private bytes of the playing main window (perf) and of decoding (music-decode),
+        # read from outside every 20 ms. A debug build: its code is larger than a release build's.
+        shell: pwsh
+        working-directory: i2s
+        run: |
+          $bin = Join-Path (swift build -c debug --show-bin-path) 'I2S.exe'
+          foreach ($t in 'perf', 'music-decode') {
+            $p = Start-Process -FilePath $bin -ArgumentList '--data', "$env:RUNNER_TEMP\mem-$t", '--self-test', $t -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\mem-$t.txt"
+            $ws = 0; $priv = 0
+            while (-not $p.HasExited) {
+              try { $p.Refresh(); $ws = [math]::Max($ws, $p.PeakWorkingSet64); $priv = [math]::Max($priv, $p.PeakPagedMemorySize64) } catch {}
+              Start-Sleep -Milliseconds 20
+            }
+            '{0}: peak working set {1:N1} MB, peak private bytes {2:N1} MB, exit {3}' -f $t, ($ws / 1MB), ($priv / 1MB), $p.ExitCode
+          }
