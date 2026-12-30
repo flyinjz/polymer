@@ -1090,3 +1090,15 @@ conversion is the same one-word R/B swap per pixel, now over the damage only, as
 (`polymer probe`) presents a frame through `present` into a DIB section and now compares every pixel, so band seams
 would show; GitHub's Windows job runs it. Not measured on Windows yet: by size, peak memory there drops by the frame's
 4 bytes a pixel, to about what Linux measures (72 MB with today's strips).
+
+## 2026-12-30: At most four drawing threads; no slack on a frame that never grew
+
+Where the playing main window's 73 MB goes on Linux (`I2S --self-test perf`, 1240 x 780 at 2x, heaptrack and RSS): the
+kept frame 15.5 MB, each drawing lane about 3.3 MB (its 1.27 MB strip canvas and its own glyph cache: one lane 64 MB,
+four 74 MB), font files read whole 3.6 MB, glyph masks and outlines about 5 MB, the view tree about 5 MB, the audio ring
+1 MB, and about 27 MB that is not heap (program code and libraries). Lanes followed the logical processors, so a
+16-thread PC paid for 16: about 50 MB more than four. `ViewTree.maxLanes` caps them at 4, where this machine's frame
+times were measured (scroll 17.9 to 8.2 ms); a shared, read-only glyph cache would make more lanes cheap again. A bitmap
+also reserved an eighth more than it needed on its first size; it now does so only once it grows, so a window that is
+never made larger commits 1.9 MB less (reserved pages were not resident, so RSS is the same). GitHub's Windows job now
+prints peak working set and private bytes of `perf` and `music-decode`.

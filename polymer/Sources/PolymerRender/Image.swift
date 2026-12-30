@@ -61,7 +61,9 @@ public struct Bitmap: Hashable, Sendable {
         if needed < pixels.count {
             pixels.removeLast(pixels.count - needed)
         } else if needed > pixels.count {
-            if needed > pixels.capacity { pixels.reserveCapacity(needed + needed / 8) }
+            // Room to grow only once it has grown: a window that is never made larger keeps no slack
+            // (an eighth of its frame), and one being resized larger doesn't move its pixels every step.
+            if needed > pixels.capacity { pixels.reserveCapacity(pixels.isEmpty ? needed : needed + needed / 8) }
             pixels.append(contentsOf: repeatElement(0, count: needed - pixels.count))
         }
     }

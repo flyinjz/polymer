@@ -292,7 +292,7 @@ public final class ViewTree {
                     y += Self.stripRows
                 }
             }
-            let lanes = min(Self.parallelWork.width, strips.count)
+            let lanes = min(Self.parallelWork.width, Self.maxLanes, strips.count)
             if lanes > 1, !Self.overlap(strips) {
                 drawStrips(strips, lanes: lanes, list: list, canvas: &canvas, bitmap: &bitmap, background: background)
             } else {
@@ -317,6 +317,10 @@ public final class ViewTree {
 
     /// Rows of the float strip a frame is drawn in.
     static let stripRows = 32
+    /// At most this many threads draw a frame. Each lane keeps a strip canvas (16 bytes a pixel by
+    /// `stripRows` rows of the window) and a glyph cache of its own, about 3.3 MB at 2480 pixels wide,
+    /// so one lane per logical processor would cost a 16-thread PC about 50 MB more than four.
+    static let maxLanes = 4
 
     /// Where frames draw their strips at the same time; one after another until an app installs the
     /// OS's pool (`PolymerApplication.main` and the `polymer` command set `Platform.parallel`).
