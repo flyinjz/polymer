@@ -15,7 +15,8 @@ public enum MacBackend {
             workspace: MacWorkspace(), fileWatcher: MacFileWatcher(), clock: MacClock.make(),
             systemPreferences: MacSystemPreferences(), operatingSystem: .macOS,
             resourcesPath: MacAppLocation.resourcesPath(files: Platform.files),
-            http: MacHTTPClient(), parallel: DarwinParallelWork())
+            http: MacHTTPClient(), parallel: DarwinParallelWork(),
+            secrets: MacSecretStore(), webSignIn: MacWebSignIn(), systemMusic: MacSystemMusic())
     }
 }
 

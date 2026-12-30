@@ -473,11 +473,15 @@ public struct HTTPError: Error, Equatable, Sendable, CustomStringConvertible {
 public struct HTTPResponse: Equatable, Sendable {
     public let status: Int
     public let body: [UInt8]
-    public init(status: Int, body: [UInt8]) { self.status = status; self.body = body }
+    /// Header fields by lowercase name.
+    public let headers: [String: String]
+    public init(status: Int, body: [UInt8], headers: [String: String] = [:]) { self.status = status; self.body = body; self.headers = headers }
 }
 
 public protocol HTTPClient: Sendable {
     func get(_ url: String, headers: [String: String]) async throws(HTTPError) -> HTTPResponse
+    /// Any method ("POST", "PUT", "DELETE"), with a body.
+    func send(_ method: String, _ url: String, headers: [String: String], body: [UInt8]) async throws(HTTPError) -> HTTPResponse
 }
 
 extension HTTPClient {
@@ -488,8 +492,19 @@ extension HTTPClient {
 
 /// Headless fake HTTP client: never performs network I/O; tests may register stub responses.
 public final class HeadlessHTTPClient: HTTPClient, @unchecked Sendable {
+    public struct Request: Equatable, Sendable { public var method: String, url: String, headers: [String: String], body: [UInt8] }
     private let stubs = Mutex<[String: HTTPResponse]>([:])
+    private let log = Mutex<[Request]>([])
     public init() {}
+    /// What was sent with `send`, oldest first.
+    public var sent: [Request] { log.withLock { $0 } }
+    /// A stub for one method; `stub(_:response:)` answers `get`.
+    public func stub(_ method: String, _ url: String, response: HTTPResponse) { stubs.withLock { $0[method + " " + url] = response } }
+    public func send(_ method: String, _ url: String, headers: [String: String], body: [UInt8]) async throws(HTTPError) -> HTTPResponse {
+        log.withLock { $0.append(Request(method: method, url: url, headers: headers, body: body)) }
+        if let r = stubs.withLock({ $0[method + " " + url] }) { return r }
+        throw HTTPError("Headless HTTP client has no stub for \(method) \(url)")
+    }
     public func stub(_ url: String, response: HTTPResponse) { stubs.withLock { $0[url] = response } }
     public func get(_ url: String, headers: [String: String]) async throws(HTTPError) -> HTTPResponse {
         if let r = stubs.withLock({ $0[url] }) { return r }
@@ -514,6 +529,9 @@ public enum PlatformServices {
         var resourcesPath = "/headless/Resources"
         var http: any HTTPClient = HeadlessHTTPClient()
         var parallel: any ParallelWork = SerialWork()
+        var secrets: any SecretStore = HeadlessSecretStore()
+        var webSignIn: any WebSignIn = HeadlessWebSignIn()
+        var systemMusic: any SystemMusic = HeadlessSystemMusic()
     }
     static let storage = Mutex(Storage())
 }
@@ -537,6 +555,13 @@ extension Platform {
     /// The OS's thread pool, for work that splits into independent pieces (drawing a frame's strips).
     public static var parallel: any ParallelWork { PlatformServices.storage.withLock { $0.parallel } }
 
+    /// Sign-in tokens, kept by the OS (the Keychain on macOS).
+    public static var secrets: any SecretStore { PlatformServices.storage.withLock { $0.secrets } }
+    /// A service's sign-in page in the user's browser.
+    public static var webSignIn: any WebSignIn { PlatformServices.storage.withLock { $0.webSignIn } }
+    /// The OS's own music app; `isAvailable` is false where there is none.
+    public static var systemMusic: any SystemMusic { PlatformServices.storage.withLock { $0.systemMusic } }
+
     /// Path of the resource `name` ('/'-separated, relative to `resourcesPath`),
     /// or nil when it is not there.
     public static func resource(named name: String) -> String? {
@@ -559,7 +584,10 @@ extension Platform {
         operatingSystem: OperatingSystem? = nil,
         resourcesPath: String? = nil,
         http: (any HTTPClient)? = nil,
-        parallel: (any ParallelWork)? = nil
+        parallel: (any ParallelWork)? = nil,
+        secrets: (any SecretStore)? = nil,
+        webSignIn: (any WebSignIn)? = nil,
+        systemMusic: (any SystemMusic)? = nil
     ) {
         PlatformServices.storage.withLock { s in
             if let paths { s.paths = paths }
@@ -576,6 +604,9 @@ extension Platform {
             if let resourcesPath { s.resourcesPath = resourcesPath }
             if let http { s.http = http }
             if let parallel { s.parallel = parallel }
+            if let secrets { s.secrets = secrets }
+            if let webSignIn { s.webSignIn = webSignIn }
+            if let systemMusic { s.systemMusic = systemMusic }
         }
     }
 }

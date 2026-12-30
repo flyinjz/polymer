@@ -395,14 +395,21 @@ extension MacAudioOutputBackend {
 public final class MacHTTPClient: HTTPClient, @unchecked Sendable {
     public init() {}
     public func get(_ url: String, headers: [String: String]) async throws(HTTPError) -> HTTPResponse {
+        try await send("GET", url, headers: headers, body: [])
+    }
+    public func send(_ method: String, _ url: String, headers: [String: String], body: [UInt8]) async throws(HTTPError) -> HTTPResponse {
         guard let u = URL(string: url) else { throw HTTPError("invalid URL: \(url)") }
         var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("i2s/0.2", forHTTPHeaderField: "User-Agent")
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        req.httpMethod = method
+        if !body.isEmpty { req.httpBody = Data(body) }
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
-            return HTTPResponse(status: code, body: Array(data))
+            let http = resp as? HTTPURLResponse
+            var fields: [String: String] = [:]
+            for (k, v) in http?.allHeaderFields ?? [:] { if let k = k as? String, let v = v as? String { fields[k.lowercased()] = v } }
+            return HTTPResponse(status: http?.statusCode ?? 200, body: Array(data), headers: fields)
         } catch {
             throw HTTPError(error.localizedDescription)
         }
