@@ -193,6 +193,9 @@ struct SyncedLine: View, Equatable {
     @Environment(\.theme) private var theme
     @Environment(\.customizeStore) private var customize
 
+    /// What a line's strength and colour follow as the song moves on.
+    private struct LinePlace: Equatable { let isCurrent: Bool, isPast: Bool, distance: Int }
+
     /// Room inside a line's card; the text itself starts at the pane's usual inset.
     static let inset = 10.0
     static let stepIn = 10.0
@@ -217,7 +220,8 @@ struct SyncedLine: View, Equatable {
             .box(c.textPrimary.opacity(card))
             .contentShape(Rectangle())
             .animation(Motion.hover, value: hovered)
-            .animation(.easeOut(duration: 0.28), value: isCurrent)
+            // Every line's place, not only the sung one's: the lines around it fade as it moves on.
+            .animation(.easeOut(duration: 0.28), value: LinePlace(isCurrent: isCurrent, isPast: isPast, distance: distance))
             .onHover { hovering = $0 }
             .onTapGesture(perform: play)
             .polymerContextMenu { LyricsMenu.entries(player: player, store: store, line: line, count: count, offset: offset, play: play, customize: customize) }

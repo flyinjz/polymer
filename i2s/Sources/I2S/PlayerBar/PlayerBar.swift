@@ -299,6 +299,7 @@ private struct SleepButton: View {
             if on { Text(sleep.left).styledFont(fonts.time).lineLimit(1).frame(width: Self.textWidth, alignment: .leading) }
         }
         .foregroundStyle(on ? c.accent : hovering ? c.textPrimary : tint ?? c.textSecondary)
+        .animation(Motion.hover, value: [hovering, on])
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .popupMenu { PolymerMenuPanel(sleep.menu(custom: minutes), width: 210) }
@@ -365,7 +366,8 @@ private struct VolumeControl: View {
 }
 
 /// A bare glyph button (meimei `TransportButton`): no background in any state; secondary at
-/// rest (or `rest`), primary under the pointer, the accent when active; dips while pressed.
+/// rest (or `rest`), primary under the pointer, the accent when active, easing between them as
+/// every control does; dips while pressed.
 /// Compared without its action, so a bar re-evaluated around it leaves it alone.
 struct TransportButton: View, Equatable {
     let glyph: String
@@ -387,6 +389,7 @@ struct TransportButton: View, Equatable {
         let color = isActive ? theme.colors.accent : hovering ? theme.colors.textPrimary : tint ?? rest ?? theme.colors.textSecondary
         Button(action: action) {
             Text(glyph).font(font).foregroundStyle(color).frame(width: width, height: 28)
+                .animation(Motion.hover, value: [hovering, isActive])
         }
         .buttonStyle(PressDip())
         .onHover { hovering = $0 }

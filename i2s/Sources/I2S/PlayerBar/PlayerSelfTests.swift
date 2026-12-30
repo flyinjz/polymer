@@ -8,7 +8,7 @@ enum PlayerSelfTests {
     @MainActor static func all(fonts: UIFonts) -> [AppSelfTest] {
         [
             AppSelfTest("lyrics-parse", description: "LRC stamps (several per line, [mm:ss:xx], word stamps), plain text, encodings, the line at fixed times") { parse() },
-            AppSelfTest("lyrics-sync", description: "A .lrc beside the file loads with the track, follows seeks and the offset; clicking a line seeks") { sync(fonts) },
+            AppSelfTest("lyrics-sync", description: "A .lrc beside the file loads with the track, follows seeks and the offset; clicking a line seeks, and the lines around it fade") { sync(fonts) },
             AppSelfTest("queue", description: "Play Next, Add to Queue, remove, reorder and clear set what plays next, through gapless advance") { queue() },
             AppSelfTest("transport", description: "Previous restarts after 3 s or on the first track, else goes back (wrapping); next stops at the end unless repeating") { transport() },
             AppSelfTest("up-next", description: "The Up Next sheet lists what plays next; click jumps, drag reorders, Clear empties") { upNext(fonts) },
@@ -64,8 +64,23 @@ enum PlayerSelfTests {
         tree.proposedSize = ProposedViewSize(Size(width: 280, height: 500))
         _ = tree.render(background: Theme.i2s.colors.background)
         p.expect(!AppSelfTests.shows(tree, "[synced]"), "[synced] badge should not be shown")
+        /// How bright line a is drawn: past in both places, only its distance to the sung line changes.
+        func strength() -> Int {
+            guard let at = tree.point(ofText: "a") else { return 0 }
+            let image = tree.render(background: Theme.i2s.colors.background)
+            var sum = 0
+            for y in Int(at.y) - 8...Int(at.y) + 8 { for x in Int(at.x) - 6...Int(at.x) + 6 { sum += Int(image[x, y].r) } }
+            return sum
+        }
+        let far = strength()
         p.expect(tree.click(text: "b"), "line b cannot be clicked")  // only the text itself takes clicks (meimei)
         p.expect(abs(player.position - 1) < 0.01 && store.current == 1, "click on line b: at \(player.position) s, line \(String(describing: store.current))")
+        let started = strength()
+        _ = tree.tick(0.14)
+        let halfway = strength()
+        _ = tree.tick(0.6)
+        let near = strength()
+        p.expect(started == far && halfway > far && near > halfway, "a line near the sung one does not fade to its strength: \(far), \(started), \(halfway), \(near)")
         player.next()
         p.expect(store.lines.isEmpty && store.hasTrack && AppSelfTests.shows(tree, "No lyrics for this track"), "track without lyrics: \(store.lines.count) lines")
         player.stop()
