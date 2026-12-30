@@ -5,7 +5,7 @@ import Polymer
 enum Face {
     private static func load(_ name: String) -> FontFace {
         if let path = Platform.resource(named: Path.join("Fonts", name)), let bytes = try? Platform.files.read(path), let face = try? FontFace(data: bytes) { return face }
-        Platform.process.writeStandardError("Gristle: cannot find Fonts/\(name) in \(Platform.resourcesPath).\n")
+        Platform.process.writeStandardError("Polymer Studio: cannot find Fonts/\(name) in \(Platform.resourcesPath).\n")
         Platform.process.exit(1)
     }
     private static let regular = load("SpaceGrotesk-Regular.otf"), strong = load("SpaceGrotesk-Bold.otf"), thin = load("SpaceGrotesk-Light.otf"), code = load("GeistMono-Regular.otf")
@@ -15,21 +15,22 @@ enum Face {
     static func mono(_ size: Double = 11) -> Font { Font(code, size: size, fallbacks: [regular]) }
 }
 
-/// Bone on near-black, and flesh in the colour of the genre it grew in.
+/// Warm white on near-black, and one colour per instrument.
 enum Ink {
     static let ground = Color(hex: 0x0B0A0C), pane = Color(hex: 0x110F12), bone = Color(hex: 0xEFE8DC)
     static let soft = Color(hex: 0xA69F95), faint = Color(hex: 0x7C766F), line = Color(hex: 0xEFE8DC, opacity: 0.13), wash = Color(hex: 0xEFE8DC, opacity: 0.06)
-    static func flesh(_ b: Blend) -> Color {
-        // Mixing dulls a colour, so the further from a corner, the more its difference from grey is pushed back up.
-        let r = b.mix(1, 0.67, 0.6), g = b.mix(0.42, 0.52, 0.92), l = b.mix(0.3, 1, 0.32), grey = (r + g + l) / 3
-        let push = 1 + 2.4 * (1 - max(b.house, b.dubstep, b.jungle)), lift = 0.07 * (push - 1)
-        func c(_ v: Double) -> Double { min(max(grey + (v - grey) * push + lift, 0.12), 1) }
-        return Color(red: c(r), green: c(g), blue: c(l))
+    static func of(_ k: Kind) -> Color {
+        switch k {
+        case .kick: Color(hex: 0xFF6A4D); case .snare: Color(hex: 0xFFC49A); case .clap: Color(hex: 0xFF9466); case .hats: Color(hex: 0xFFD45E); case .perc: Color(hex: 0xF7A03C); case .breaks: Color(hex: 0xFF8A5C)
+        case .sub: Color(hex: 0x6D8BFF); case .reese: Color(hex: 0x9A78FF); case .acid: Color(hex: 0xC6F03E); case .growl: Color(hex: 0xB583FF)
+        case .chords: Color(hex: 0x4FD6B8); case .lead: Color(hex: 0x74D7FF); case .hoover: Color(hex: 0x3FC7E8); case .string: Color(hex: 0x9BE59A); case .siren: Color(hex: 0xFF5F7E)
+        case .voice: Color(hex: 0xFF8FC7); case .grains: Color(hex: 0xE7B6FF); case .metal: Color(hex: 0xBFD0E0); case .bounce: Color(hex: 0xFFE98A); case .chaos: Color(hex: 0xFF4FA0)
+        }
     }
 }
 
 extension Theme {
-    static func gristle(_ accent: Color) -> Theme {
+    static func studio(_ accent: Color) -> Theme {
         Theme.pgr.withAccent(accent, accentText: Ink.ground).withColors {
             $0.background = Ink.ground; $0.surface = Ink.pane; $0.surfaceElevated = Color(hex: 0x19161A)
             $0.textPrimary = Ink.bone; $0.textSecondary = Ink.soft; $0.textMuted = Ink.faint
@@ -84,6 +85,8 @@ struct Pull: View {
     var shows: String?
     var tint: Color
     var hint = ""
+    /// How far the knob moves by itself, when it does.
+    var moves: Double?
     let studio: Studio
     let set: @MainActor (Double) -> Void
     @State private var from = 0.0
@@ -97,6 +100,10 @@ struct Pull: View {
         }, onRelease: { _ in studio.letGo() }) {
             Canvas { c, s in
                 c.fill(Path(rect: Rect(x: 0, y: 0, width: s.width, height: s.height)), with: .color(hovered ? Ink.wash.opacity(1.6) : Ink.wash))
+                if let moves {
+                    let reach = abs(moves * 2 - 1) * 0.5, a = max(0, value - reach) * s.width, b = min(1, value + reach) * s.width
+                    c.fill(Path(rect: Rect(x: a, y: s.height - 5, width: b - a, height: 2)), with: .color(Ink.bone.opacity(0.7)))
+                }
                 let w = (s.width * value).rounded()
                 if w > 0 {
                     c.fill(Path(rect: Rect(x: 0, y: 0, width: w, height: s.height)), with: .color(tint.opacity(0.2)))

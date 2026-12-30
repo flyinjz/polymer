@@ -3,8 +3,8 @@
 import PackageDescription
 
 let package = Package(
-    name: "Gristle",
+    name: "PolymerStudio",
     platforms: [.macOS(.v15)],
     dependencies: [.package(name: "Polymer", path: "../polymer")],
-    targets: [.executableTarget(name: "Gristle", dependencies: [.product(name: "Polymer", package: "Polymer")])]
+    targets: [.executableTarget(name: "PolymerStudio", dependencies: [.product(name: "Polymer", package: "Polymer")])]
 )

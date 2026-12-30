@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Builds the macOS app at gristle/dist/Gristle.app.
+# Builds the macOS app at studio/dist/Polymer Studio.app.
 # Usage: bash Tools/build_app.sh [release|debug]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIG="${1:-release}"
-APP="$ROOT/dist/Gristle.app"
+APP="$ROOT/dist/Polymer Studio.app"
 CONTENTS="$APP/Contents"
 
 (cd "$ROOT" && swift build -c "$CONFIG")
-BIN="$(cd "$ROOT" && swift build -c "$CONFIG" --show-bin-path)/Gristle"
+BIN="$(cd "$ROOT" && swift build -c "$CONFIG" --show-bin-path)/PolymerStudio"
 
 rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
-cp "$BIN" "$CONTENTS/MacOS/Gristle"
+cp "$BIN" "$CONTENTS/MacOS/PolymerStudio"
 cp -R "$ROOT/Resources/Fonts" "$CONTENTS/Resources/"
 
 cat > "$CONTENTS/Info.plist" << 'EOF'
@@ -22,9 +22,9 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Gristle</string>
+	<string>Polymer Studio</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.polymer.gristle</string>
+	<string>com.polymer.studio</string>
 	<key>CFBundleVersion</key>
 	<string>0.1.0</string>
 	<key>CFBundleShortVersionString</key>
@@ -32,7 +32,7 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>
-	<string>Gristle</string>
+	<string>PolymerStudio</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSHighResolutionCapable</key>

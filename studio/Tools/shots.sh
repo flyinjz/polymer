@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Renders screens offscreen, side by side. Usage: bash Tools/shots.sh <folder> <scale> [screen ...]
+cd "$(dirname "$0")/.." && OUT="$1" SCALE="$2"; shift 2; mkdir -p "$OUT"
+[ $# -gt 0 ] || set -- house dubstep jungle empty all edit edit-hits edit-voice arrange-empty arrange
+for s in "$@"; do .build/release/PolymerStudio --screen "$s" --scale "$SCALE" --headless-render "$OUT/$s.png" & done; wait

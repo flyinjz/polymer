@@ -175,7 +175,7 @@ struct Chopper {
         on = true; gate = 0; vel = e.velocity
         rate = tempoRate * Math.exp((k[0] - 0.5) * 14 * 0.0577622650)
         at = e.pitch.rounded() * slice
-        if e.twist == 1 { at += slice - 2; rate = -rate }
+        if e.style == 1 { at += slice - 2; rate = -rate }
         left = samples
         tail = 1 - 1 / (sr * (0.004 + k[4] * 0.09))
         step = 1 + k[1] * k[1] * 9; bits = k[1]
@@ -250,7 +250,7 @@ struct Growl {
     mutating func start(_ e: Event, _ samples: Double, _ sr: Double) {
         self.sr = sr; target = pitchHz(e.pitch); vel = e.velocity
         if !on { f = target; smooth = 0 }
-        on = true; left = samples; age = 0; rate = Wobble.rates[min(max(Int(e.twist), 0), 7)]
+        on = true; left = samples; age = 0; rate = Kind.wobbles[min(max(Int(e.style), 0), 7)]
     }
     mutating func render(_ l: Buffer, _ r: Buffer, _ n: Int, _ k: Buffer, beats: Double) {
         guard on else { return }
@@ -294,7 +294,7 @@ struct Growl {
     }
 }
 
-struct Breath {
+struct Chord {
     var on = false, f = 0.0, left = 0.0, amp = 0.0, env = 0.0, vel = 0.0, age = 0.0, pan = 0.5, sr = 48000.0, p = 0.0
     var s1 = Saw(), s2 = Saw(), s3 = Saw(), fl = Filter(), fr = Filter()
 
@@ -317,14 +317,14 @@ struct Breath {
             let organ = sine(p) + 0.6 * sine(p * 2) + 0.35 * sine(p * 3)
             let x = lerp(organ * 0.7, (c + a) * 0.6, k[0]), y = lerp(organ * 0.7, (c + b) * 0.6, k[0])
             fl.run(x, cut, 0.9); fr.run(y, cut, 0.9)
-            let g = min(amp, 1) * vel * 0.21
+            let g = min(amp, 1) * vel * 0.31
             l[i] += (fl.low + (b * 0.12 * k[0] * k[4])) * g; r[i] += (fr.low + (a * 0.12 * k[0] * k[4])) * g
         }
         if left <= 0, amp < 0.0004 { on = false }
     }
 }
 
-struct Spark {
+struct Bell {
     var on = false, f = 0.0, left = 0.0, amp = 0.0, bright = 0.0, vel = 0.0, age = 0.0, sr = 48000.0, p = 0.0, m = 0.0, q = 0.0, side = 0.5
 
     mutating func start(_ e: Event, _ samples: Double, _ sr: Double, side: Double) {
@@ -341,7 +341,7 @@ struct Spark {
             p += d; m += d * ratio; q += d * 1.003
             let a = sine(p + sine(m) * depth * bright), b = sine(q)
             let body = lerp(a * 0.75 + b * 0.35, soft((a + sine(p * 3) * 0.33 + sine(p * 5) * 0.2 * bright) * 2) * 0.7, k[0])
-            let e = amp * vel * min(1, age / 60) * 0.46
+            let e = amp * vel * min(1, age / 60) * 0.56
             l[i] += body * e * gl * 1.5; r[i] += body * e * gr * 1.5
             bright *= dull; amp *= left > 0 ? ampFall : min(ampFall, stop)
         }

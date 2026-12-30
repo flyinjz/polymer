@@ -1,6 +1,6 @@
 import Polymer
 
-/// Interleaved stereo audio the ribs cut up. Freed by the main actor after the engine hands it back.
+/// Interleaved stereo audio a break or a grain cloud plays. Freed by the main actor after the engine hands it back.
 struct Break: @unchecked Sendable {
     let data: UnsafeMutablePointer<Double>
     let frames: Int
@@ -17,9 +17,9 @@ struct Break: @unchecked Sendable {
 }
 
 /// Held effects on the whole mix.
-enum Wreck: Int, CaseIterable, Sendable {
-    case stutter, crush, choke, reverse, drown, tape
-    var title: String { ["Stutter", "Crush", "Choke", "Reverse", "Drown", "Tape stop"][rawValue] }
+enum HeldEffect: Int, CaseIterable, Sendable {
+    case stutter, crush, filter, reverse, wash, tape
+    var title: String { ["Stutter", "Crush", "Filter", "Reverse", "Wash", "Tape stop"][rawValue] }
 }
 
 /// What the main actor tells the audio thread.
@@ -27,19 +27,23 @@ enum Order: Sendable {
     /// `cue` waits for the next bar line, then starts the score from its beginning.
     case score(Score, cue: Bool)
     case controls(Controls)
-    case breakbeat(Break)
+    /// Puts an instrument in a slot; nil empties it.
+    case fit(Int, Instrument?)
+    case sample(Int, Break)
     case play(Bool)
     case seek(Double)
-    case wreck(Int, Bool)
+    case hold(Int, Bool)
     /// Plays one note now, over whatever is going on.
     case touch(Event)
+    /// Lets a note played by hand go.
+    case lift(Int, Double)
 }
 
 /// What the audio thread tells the main actor, once per callback.
 struct Pulse: Sendable {
     var tick = 0.0
     var playing = false
-    var levels = SIMD8<Double>(repeating: 0)
+    var levels = SIMD16<Double>(repeating: 0)
     var peak = 0.0
 }
 
@@ -52,29 +56,30 @@ final class Engine: @unchecked Sendable {
     /// Blocks the engine is done with, for the main actor to free.
     let spent = SPSCRingBuffer<Order>(minimumCapacity: 1024)
     let pulses = SPSCRingBuffer<Pulse>(minimumCapacity: 64)
-    /// The mix, one sample in 32, for the skin of the creature.
+    /// The mix, one sample in 32, for the wave around the circle.
     let trace = SPSCRingBuffer<Float>(minimumCapacity: 4096)
 
     // Owned by the audio thread.
     private var score: Score?, cued: Score?
     private var controls: Controls?
-    private var beat: Break?
     private var tick = 0.0, cursor = 0, playing = false
-    private var kick = Kick(), snare = Snare(), hat = Hat(), chop = Chopper(), sub = Sub(), growl = Growl()
-    private let breaths: UnsafeMutablePointer<Breath>, sparks: UnsafeMutablePointer<Spark>
-    private static let breathCount = 12, sparkCount = 8
-    private let banks: UnsafeMutablePointer<Int>            // the creature each organ last played for
-    private let bus: Buffer                                 // 8 organs × 2 channels × block
+    private static let slots = Song.maxTracks
+    private var rack: [Instrument?] = Array(repeating: nil, count: Engine.slots), samples: [Break?] = Array(repeating: nil, count: Engine.slots), manglers = (0..<Engine.slots).map { _ in Mangler() }
+    /// Knobs after their movements, eight apart.
+    private let knobs: Buffer
+    /// Beats, also while stopped, so movements never freeze.
+    private var beat = 0.0
+    private let bus: Buffer                                 // slots × 2 channels × block
     private let mix: Buffer, room: Buffer, echo: Buffer     // 2 × block each
-    private let gains: Buffer                               // smoothed left and right per organ
-    private var duck = 0.0, sparkSide = 0.0
-    private var levels = SIMD8<Double>(repeating: 0)
+    private let gains: Buffer                               // smoothed left and right per slot
+    private var duck = 0.0
+    private var levels = SIMD16<Double>(repeating: 0)
     private var riser = (on: false, at: 0.0, length: 1.0), strain = (on: false, at: 0.0, length: 1.0), boom = (on: false, t: 0.0, p: 0.0)
     private var riseNoise = Noise(s: 21), riseL = Filter(), riseR = Filter(), strainL = Filter(), strainR = Filter(), chokeL = Filter(), chokeR = Filter()
     private var reverb: Reverb, delay: Delay
     private let tape: Buffer, tapeFrames: Int               // the last seconds of the mix, for stutter, reverse and tape stop
     private var tapeAt = 0
-    private var wreck = [Bool](repeating: false, count: 6), wreckAmount = [Double](repeating: 0, count: 6)
+    private var isHeld = [Bool](repeating: false, count: 6), heldAmount = [Double](repeating: 0, count: 6)
     private var stutterFrom = 0, stutterLength = 1, stutterAt = 0.0, reverseAt = 0, stopAt = 0.0, stopRate = 1.0
     private var crushL = 0.0, crushR = 0.0, crushCount = 0.0
     private let limiter: TruePeakLimiter
@@ -82,20 +87,18 @@ final class Engine: @unchecked Sendable {
 
     init(sampleRate: Double) {
         sr = sampleRate
-        breaths = .allocate(capacity: Self.breathCount); breaths.initialize(repeating: Breath(), count: Self.breathCount)
-        sparks = .allocate(capacity: Self.sparkCount); sparks.initialize(repeating: Spark(), count: Self.sparkCount)
-        banks = .allocate(capacity: 8); banks.initialize(repeating: 0, count: 8)
         func buffer(_ n: Int) -> Buffer { let b = Buffer.allocate(capacity: n); b.initialize(repeating: 0, count: n); return b }
-        bus = buffer(16 * Self.block); mix = buffer(2 * Self.block); room = buffer(2 * Self.block); echo = buffer(2 * Self.block); gains = buffer(16)
+        bus = buffer(Self.slots * 2 * Self.block); knobs = buffer(Self.slots * 8); mix = buffer(2 * Self.block); room = buffer(2 * Self.block); echo = buffer(2 * Self.block); gains = buffer(Self.slots * 2)
         reverb = Reverb(sampleRate); delay = Delay(sampleRate)
         tapeFrames = Int(sampleRate * 8); tape = buffer(tapeFrames * 2)
         limiter = TruePeakLimiter(ceilingDB: -0.8, lookaheadMs: 3, releaseMs: 90, sampleRate: sampleRate, channelCount: 2)
     }
     deinit {
-        breaths.deallocate(); sparks.deallocate(); banks.deallocate()
-        for b in [bus, mix, room, echo, gains, tape] { b.deallocate() }
+        for m in manglers { m.free() }
+        for b in [knobs, bus, mix, room, echo, gains, tape] { b.deallocate() }
         reverb.free(); delay.free()
-        score?.free(); cued?.free(); controls?.free(); beat?.free()
+        score?.free(); cued?.free(); controls?.free()
+        for b in samples { b?.free() }
         for ring in [orders, spent] { while let o = ring.pop() { Engine.release(o) } }
     }
 
@@ -103,7 +106,7 @@ final class Engine: @unchecked Sendable {
         switch o {
         case .score(let s, _): s.free()
         case .controls(let c): c.free()
-        case .breakbeat(let b): b.free()
+        case .sample(_, let b): b.free()
         default: break
         }
     }
@@ -117,10 +120,13 @@ final class Engine: @unchecked Sendable {
             case .controls(let c):
                 if let old = controls { spent.push(.controls(old)) }
                 controls = c
-            case .breakbeat(let b):
-                chop.on = false
-                if let old = beat { spent.push(.breakbeat(old)) }
-                beat = b
+            case .fit(let i, let new):
+                if let old = rack[i] { spent.push(.fit(i, old)) }
+                rack[i] = new; gains[i * 2] = 0; gains[i * 2 + 1] = 0; levels[i] = 0
+            case .sample(let i, let b):
+                rack[i]?.lift(nil)
+                if let old = samples[i] { spent.push(.sample(i, old)) }
+                samples[i] = b
             case .play(let on):
                 playing = on
                 if !on { riser.on = false; strain.on = false; hush() }
@@ -129,16 +135,15 @@ final class Engine: @unchecked Sendable {
                 hush(); riser.on = false; strain.on = false
                 tick = max(0, t)
                 if let s = score { cursor = s.index(at: tick) }
-            case .wreck(let i, let on): setWreck(i, on)
-            case .touch(let e): start(e)
+            case .hold(let i, let on): hold(i, on)
+            case .touch(let e): move(); start(e)
+            case .lift(let i, let p): rack[i]?.lift(p)
             }
         }
     }
     /// Lets held notes go; nothing stops with a click.
     private func hush() {
-        sub.left = 0; growl.left = 0; chop.left = 0
-        for i in 0..<Self.breathCount { breaths[i].left = 0 }
-        for i in 0..<Self.sparkCount { sparks[i].left = 0 }
+        for i in 0..<Self.slots { rack[i]?.lift(nil) }
     }
     private func take(_ s: Score, restart: Bool) {
         if let old = score {
@@ -153,10 +158,10 @@ final class Engine: @unchecked Sendable {
         score = s
         cursor = s.index(at: tick)
     }
-    private func setWreck(_ i: Int, _ on: Bool) {
-        guard (0..<6).contains(i), wreck[i] != on else { return }
-        wreck[i] = on
-        guard on, let w = Wreck(rawValue: i) else { return }
+    private func hold(_ i: Int, _ on: Bool) {
+        guard (0..<6).contains(i), isHeld[i] != on else { return }
+        isHeld[i] = on
+        guard on, let w = HeldEffect(rawValue: i) else { return }
         let sixteenth = max(64, Int(sr * 60 / tempo / 4))
         switch w {
         case .stutter: stutterLength = min(sixteenth, tapeFrames / 2); stutterFrom = (tapeAt - stutterLength + tapeFrames) % tapeFrames; stutterAt = 0
@@ -166,35 +171,41 @@ final class Engine: @unchecked Sendable {
         }
     }
 
-    private var tempo: Double { controls.map { $0.values[Controls.mixer + 16] } ?? 126 }
-    private func knobs(_ organ: Int) -> Buffer? { controls.map { $0.values + banks[organ] * 64 + organ * 8 } }
+    private var tempo: Double { controls.map { $0.values[Controls.tempo] } ?? 126 }
+    private func context(_ i: Int) -> Context { Context(sr: sr, tempo: tempo, sample: samples[i]) }
+
+    /// Works out where every knob is now.
+    private func move() {
+        guard let controls else { return }
+        for i in 0..<Self.slots where rack[i] != nil {
+            let v = controls.values + i * Controls.perSlot, k = knobs + i * 8
+            for j in 0..<6 {
+                let depth = v[6 + j * 3]
+                guard depth != 0 else { k[j] = v[j]; continue }
+                let u = beat / v[7 + j * 3], whole = u.rounded(.down), x = u - whole
+                let w: Double
+                switch Int(v[8 + j * 3]) {
+                case 1: w = x * 2 - 1
+                case 2: w = 1 - x * 2
+                case 3: var d = Noise(s: UInt32(truncatingIfNeeded: Int(whole) &* 7919 &+ j &* 131 &+ i &* 17 &+ 3)); _ = d.next(); w = d.next()
+                default: w = sine(u)
+                }
+                k[j] = min(max(v[j] + w * depth * 0.5, 0), 1)
+            }
+        }
+    }
 
     private func start(_ e: Event) {
         guard let controls else { return }
         let samples = e.length / Double(ppq) * 60 / tempo * sr
-        let bank = min(max(Int(e.bank), 0), Song.maxCreatures - 1)
-        if e.kind < 8 { banks[Int(e.kind)] = bank }
-        let k = controls.values + bank * 64 + Int(min(e.kind, 7)) * 8
         switch e.kind {
-        case 0: kick.start(k, e.velocity, sr); if controls.values[Controls.mixer] > 0 { duck = max(duck, e.velocity) }
-        case 1: snare.start(k, e.velocity, e.pitch, sr)
-        case 2: hat.start(k, e.velocity, open: e.twist == 1, sr)
-        case 3:
-            if let b = beat { chop.start(k, e, samples: samples, breakFrames: Double(b.frames), tempoRate: tempo / (60 * b.beats * sr / Double(b.frames)), sr) }
-        case 4: sub.start(k, e, samples, sr)
-        case 5: growl.start(e, samples, sr)
-        case 6:
-            var best = 0
-            for i in 0..<Self.breathCount { if !breaths[i].on { best = i; break }; if breaths[i].left < breaths[best].left { best = i } }
-            breaths[best].start(e, samples, sr, seed: Double(best) * 0.137 + 0.05)
-        case 7:
-            var best = 0
-            for i in 0..<Self.sparkCount { if !sparks[i].on { best = i; break }; if sparks[i].amp < sparks[best].amp { best = i } }
-            sparkSide = 1 - sparkSide
-            sparks[best].start(e, samples, sr, side: sparkSide)
         case Event.riser: riser = (true, 0, samples)
         case Event.strain: strain = (true, 0, samples)
         case Event.impact: boom = (true, 0, 0); strain.on = false; riser.on = false
+        case 0..<Int32(Self.slots):
+            let i = Int(e.kind), v = controls.values + i * Controls.perSlot
+            if v[Controls.isKick] > 0, v[Controls.gain] > 0 { duck = max(duck, e.velocity) }
+            rack[i]?.start(knobs + i * 8, e, samples, context(i))
         default: break
         }
     }
@@ -214,6 +225,7 @@ final class Engine: @unchecked Sendable {
                     if bar <= 1 { let c = cued!; cued = nil; take(c, restart: true); continue }
                     n = min(n, max(1, Int(bar)))
                 }
+                beat = (tick - s.loopStart) / Double(ppq); move()
                 while cursor < s.count, s.events[cursor].start <= tick + perSample * 0.5 { start(s.events[cursor]); cursor += 1 }
                 let next = min(cursor < s.count ? s.events[cursor].start : .infinity, s.loopEnd)
                 n = min(n, max(1, Int(((next - tick) / perSample).rounded(.up))))
@@ -225,6 +237,7 @@ final class Engine: @unchecked Sendable {
                 }
             } else {
                 if let c = cued { cued = nil; take(c, restart: true) }
+                beat += Double(n) * tempo / 60 / sr; move()
                 chunk(base + done * channels, n, channels)
             }
             done += n
@@ -235,35 +248,26 @@ final class Engine: @unchecked Sendable {
 
     private func chunk(_ out: Buffer, _ n: Int, _ channels: Int) {
         let B = Self.block
-        bus.update(repeating: 0, count: 16 * B)
-        for b in [0, B] { (mix + b).update(repeating: 0, count: n); (room + b).update(repeating: 0, count: n); (echo + b).update(repeating: 0, count: n) }
+                for b in [0, B] { (mix + b).update(repeating: 0, count: n); (room + b).update(repeating: 0, count: n); (echo + b).update(repeating: 0, count: n) }
         guard let controls else { for i in 0..<(n * channels) { out[i] = 0 }; return }
-        func l(_ o: Int) -> Buffer { bus + o * 2 * B }
-        func r(_ o: Int) -> Buffer { bus + (o * 2 + 1) * B }
-        kick.render(l(0), r(0), n); snare.render(l(1), r(1), n); hat.render(l(2), r(2), n)
-        if let b = beat { chop.render(l(3), r(3), n, b.data, b.frames) }
-        if let k = knobs(4) { sub.render(l(4), r(4), n, k) }
-        if let k = knobs(5) { growl.render(l(5), r(5), n, k, beats: tempo / 60 / sr) }
-        if let k = knobs(6) { for i in 0..<Self.breathCount { breaths[i].render(l(6), r(6), n, k) } }
-        if let k = knobs(7) { for i in 0..<Self.sparkCount { sparks[i].render(l(7), r(7), n, k) } }
-
-        // Mixer: the kick pushes everything tonal out of its way.
-        let pump = controls.values[Controls.mixer + 17], release = fall(60 / tempo * 0.95, sr)
-        for o in 0..<8 {
-            let level = controls.values[Controls.mixer + o], pan = controls.values[Controls.mixer + 8 + o]
-            let goL = level * min(1, 2 - 2 * pan), goR = level * min(1, 2 * pan)
-            let k = controls.values + banks[o] * 64 + o * 8, toRoom = k[6] * k[6] * 0.9, toEcho = k[7] * k[7] * 0.9
-            let depth = o == 4 ? 0.95 : o == 5 ? 0.6 : o >= 6 ? pump : o == 3 ? 0.25 : 0
+        let release = fall(60 / tempo * 0.95, sr), root = controls.values[Controls.root]
+        for o in 0..<Self.slots {
+            guard let instrument = rack[o] else { continue }
+            let x = bus + o * 2 * B, y = x + B, v = controls.values + o * Controls.perSlot
+            x.update(repeating: 0, count: n); y.update(repeating: 0, count: n)
+            instrument.render(x, y, n, knobs + o * 8, context(o))
+            manglers[o].run(x, y, n, Int(v[Controls.insert]), v[Controls.amount], beat: beat, tempo: tempo, root: root, sr)
+            let level = v[Controls.gain], pan = v[Controls.pan], goL = level * min(1, 2 - 2 * pan), goR = level * min(1, 2 * pan)
+            let toRoom = v[Controls.reverb], toEcho = v[Controls.echo], depth = v[Controls.duck]
             var a = gains[o * 2], b = gains[o * 2 + 1], d = duck, peak = 0.0
-            let x = l(o), y = r(o)
             for i in 0..<n {
                 a += (goL - a) * 0.003; b += (goR - b) * 0.003
                 let g = 1 - depth * min(1, d * 1.6); d *= release
-                let u = x[i] * a * g, v = y[i] * b * g
-                mix[i] += u; mix[B + i] += v
-                room[i] += u * toRoom; room[B + i] += v * toRoom
-                echo[i] += u * toEcho; echo[B + i] += v * toEcho
-                peak = max(peak, abs(u) + abs(v))
+                let p = x[i] * a * g, q = y[i] * b * g
+                mix[i] += p; mix[B + i] += q
+                room[i] += p * toRoom; room[B + i] += q * toRoom
+                echo[i] += p * toEcho; echo[B + i] += q * toEcho
+                peak = max(peak, abs(p) + abs(q))
             }
             gains[o * 2] = a; gains[o * 2 + 1] = b
             levels[o] = max(peak * 0.5, levels[o] * (1 - Double(n) / (sr * 0.11)))
@@ -273,11 +277,11 @@ final class Engine: @unchecked Sendable {
 
         delay.run(echo, echo + B, n, tempo: tempo, into: mix, mix + B, room, room + B)
         between(n)
-        let drown = wreckAmount[4]
-        if wreck[4] || drown > 0.001 {
+        let wash = heldAmount[4]
+        if isHeld[4] || wash > 0.001 {
             for i in 0..<n {
-                room[i] += mix[i] * drown * 0.5; room[B + i] += mix[B + i] * drown * 0.5
-                mix[i] *= 1 - drown * 0.92; mix[B + i] *= 1 - drown * 0.92
+                room[i] += mix[i] * wash * 0.5; room[B + i] += mix[B + i] * wash * 0.5
+                mix[i] *= 1 - wash * 0.92; mix[B + i] *= 1 - wash * 0.92
             }
         }
         reverb.run(room, room + B, n, into: mix, mix + B)
@@ -289,7 +293,7 @@ final class Engine: @unchecked Sendable {
             let a = soft(mix[i] * 0.95) * 1.02, b = soft(mix[B + i] * 0.95) * 1.02
             tape[tapeAt * 2] = a; tape[tapeAt * 2 + 1] = b
             tapeAt += 1; if tapeAt == tapeFrames { tapeAt = 0 }
-            let (u, v) = wrecked(a, b)
+            let (u, v) = affected(a, b)
             mix[i] = u; mix[B + i] = v
             limiterPeak = max(limiterPeak, abs(u), abs(v))
             traceCount += 1
@@ -333,20 +337,20 @@ final class Engine: @unchecked Sendable {
         }
     }
 
-    /// Choke: a filter closing on the mix. Also moves every held effect in or out.
+    /// Filter: closes over the mix. Also moves every held effect in or out.
     private func hold(_ n: Int) {
         let B = Self.block, ease = Double(n) / (sr * 0.006)
-        for i in 0..<6 { let slow = i == 2 ? 0.02 : 1; wreckAmount[i] += ((wreck[i] ? 1 : 0) - wreckAmount[i]) * min(1, ease * slow) }
-        let c = wreckAmount[2]
+        for i in 0..<6 { let slow = i == 2 ? 0.02 : 1; heldAmount[i] += ((isHeld[i] ? 1 : 0) - heldAmount[i]) * min(1, ease * slow) }
+        let c = heldAmount[2]
         guard c > 0.001 else { chokeL = Filter(); chokeR = Filter(); return }
         let g = Filter.g(hertz(1 - c, 190, 16000), sr)
         for i in 0..<n { chokeL.run(mix[i], g, 0.35); chokeR.run(mix[B + i], g, 0.35); mix[i] = chokeL.low; mix[B + i] = chokeR.low }
     }
 
-    @inline(__always) private func wrecked(_ a: Double, _ b: Double) -> (Double, Double) {
+    @inline(__always) private func affected(_ a: Double, _ b: Double) -> (Double, Double) {
         var u = a, v = b
         func read(_ i: Int) -> (Double, Double) { let j = ((i % tapeFrames) + tapeFrames) % tapeFrames; return (tape[j * 2], tape[j * 2 + 1]) }
-        let s = wreckAmount[0], rv = wreckAmount[3], ts = wreckAmount[5], cr = wreckAmount[1]
+        let s = heldAmount[0], rv = heldAmount[3], ts = heldAmount[5], cr = heldAmount[1]
         if s > 0.001 {
             let i = Int(stutterAt) % stutterLength
             let (x, y) = read(stutterFrom + i), edge = min(1, Double(min(i, stutterLength - i)) / 90)
@@ -369,11 +373,15 @@ final class Engine: @unchecked Sendable {
 
     // MARK: Off the audio thread
 
-    /// Renders `seconds` of a score from its start, as fast as the machine can.
-    static func bounce(_ score: Score, _ controls: Controls, _ beat: Break, sampleRate: Double, frames: Int, wrecks: [Wreck] = []) -> [Double] {
+    /// Renders a score of `song` from its start, as fast as the machine can.
+    static func bounce(_ song: Song, _ score: Score, samples: [Int: Break], sampleRate: Double, frames: Int, held: [HeldEffect] = []) -> [Double] {
         let e = Engine(sampleRate: sampleRate)
-        e.orders.push(.controls(controls)); e.orders.push(.breakbeat(beat)); e.orders.push(.score(score, cue: false)); e.orders.push(.play(true))
-        for w in wrecks { e.orders.push(.wreck(w.rawValue, true)) }
+        for t in song.tracks {
+            e.orders.push(.fit(t.slot, Instrument.make(t.kind, sampleRate)))
+            if t.kind.usesSample { e.orders.push(.sample(t.slot, samples[t.id] ?? Drummer.copy(sampleRate))) }
+        }
+        e.orders.push(.controls(Controls(song))); e.orders.push(.score(score, cue: false)); e.orders.push(.play(true))
+        for w in held { e.orders.push(.hold(w.rawValue, true)) }
         var out = [Double](repeating: 0, count: frames * 2)
         out.withUnsafeMutableBufferPointer { p in
             var at = 0
@@ -457,6 +465,9 @@ struct Delay {
 /// The built-in break: two bars of a drummer who does not exist, played by the kick, snare
 /// and hat models with a loose hand, recorded in a small room and pushed hard into tape.
 enum Drummer {
+    private static let usual = play(sampleRate: 48_000)
+    /// Every track that plays the break has its own copy.
+    static func copy(_ sr: Double) -> Break { Break(sr == 48_000 ? usual : play(sampleRate: sr), beats: 8) }
     static func play(sampleRate sr: Double) -> [Double] {
         let bpm = 165.0, step = 15 / bpm * sr, frames = Int(step * 32), extra = Int(sr * 0.4), B = Engine.block
         // Velocities 0...9 on each 16th.
