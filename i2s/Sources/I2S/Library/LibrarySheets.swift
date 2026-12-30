@@ -24,18 +24,19 @@ enum LibrarySheet: Equatable {
 extension Browser {
     /// The New Playlist sheet; with `ids`, "New Playlist from Selection" starting with those tracks.
     func newPlaylist(with ids: [UUID] = []) {
+        guard library.service == nil else { return }        // playlists there are made there
         sheet = .playlistEditor(PlaylistDraft(library: library, existing: nil, initialTrackIDs: ids))
     }
 
     /// Rename a manual playlist, or edit a smart one's rules.
     func editPlaylist(_ id: UUID) {
-        guard let p = library.playlist(id) else { return }
+        guard library.service == nil, let p = library.playlist(id) else { return }
         sheet = .playlistEditor(PlaylistDraft(library: library, existing: p, initialTrackIDs: []))
     }
 
     /// Removes tracks from the library, asking first when Settings say so (the files stay on disk).
     func removeFromLibrary(_ ids: Set<UUID>) {
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, library.service == nil else { return }
         if settings?.data.confirmBeforeRemovingFromLibrary ?? true {
             sheet = .removeTracks(ids)
         } else {

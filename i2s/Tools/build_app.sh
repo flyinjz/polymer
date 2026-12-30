@@ -61,6 +61,10 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
 	<string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>i2s shows your Apple Music library and playlists when you connect Apple Music.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>i2s plays, pauses and skips in the Music app when you connect Apple Music.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

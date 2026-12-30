@@ -30,7 +30,7 @@ final class Waveforms {
     @ObservationIgnored private var reading: (id: UUID, task: Task<Void, Never>)?
 
     func waveform(for track: MusicTrack?, library: MusicLibrary) -> Waveform? {
-        guard let track else { return nil }
+        guard let track, track.uri == nil else { return nil }
         if let w = made[track.id] { return w }
         guard !unreadable.contains(track.id), reading?.id != track.id else { return nil }
         reading?.task.cancel()

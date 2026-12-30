@@ -61,10 +61,12 @@ enum SettingsScreens {
         if given == nil { themes.ingestNow(key: nil) }
         let commands = CommandRegistry(), ui = AppUI()
         PlayerCommands.register(in: commands, player: player)
-        LibraryCommands.register(in: commands, browser: Browser(library: library), ui: ui)
+        let browser = Browser(library: library)
+        LibraryCommands.register(in: commands, browser: browser, ui: ui)
         ui.register(in: commands)
         return SettingsModels(settings: settings, themes: themes, customize: customize, equalizer: Equalizer(player: player),
-                              player: player, ui: ui, commands: commands, manager: LibraryManager(library: library, dataFolder: nil), history: ListenHistory())
+                              player: player, ui: ui, commands: commands, manager: LibraryManager(library: library, dataFolder: nil), history: ListenHistory(),
+                              services: ServiceHub(library: library, player: player, browser: browser))
     }
 }
 
@@ -95,7 +97,7 @@ enum SettingsSelfTests {
         let tree = tree(WindowRoot(customize: m.customize, fonts: fonts, themes: m.themes) { SettingsView(models: m) }, SettingsView.size)
         // Each page: a known row is on screen after clicking its rail row.
         let marks: [(SettingsSection, String)] = [(.playback, "settings-crossfade"), (.sound, "settings-play-through"),
-            (.shortcuts, "settings-shortcut-playback.shuffle"), (.library, "settings-ignore-the-when-sorting"), (.privacy, "settings-privacy"), (.about, "settings-about-version"), (.general, "settings-play-on-single-click")]
+            (.shortcuts, "settings-shortcut-playback.shuffle"), (.library, "settings-ignore-the-when-sorting"), (.services, "settings-service-connect-spotify"), (.privacy, "settings-privacy"), (.about, "settings-about-version"), (.general, "settings-play-on-single-click")]
         p.expect(Set(marks.map(\.0)) == Set(SettingsSection.allCases), "a page is not checked")
         for (section, id) in marks {
             p.expect(tree.click(id: "settings-nav-\(section.rawValue)"), "rail row \(section.rawValue) cannot be clicked")

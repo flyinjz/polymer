@@ -286,6 +286,12 @@ struct ArtworkStore: Sendable {
 
     func load(_ key: String) -> [UInt8]? { try? files.read(path(key)) }
 
+    /// Stores a service's cover under the key its songs carry.
+    func keep(_ bytes: [UInt8], as key: String) {
+        try? files.createDirectory(folder)
+        try? files.writeAtomically(bytes, to: path(key))
+    }
+
     /// Deletes stored covers no track uses any more.
     func prune(keeping used: Set<String>) {
         for name in (try? files.list(folder)) ?? [] where name.hasPrefix("cover_") && !used.contains(name) {

@@ -97,6 +97,16 @@ final class MusicLibrary {
     var skipped: [String: Int] { lastScan?.skipped ?? [:] }
     var libraryFile: String { Path.join(dataFolder, "library.json") }
 
+    /// The streaming service these songs are from; nil for the user's own files. A service's
+    /// library is what the service says it is: i2s changes nothing in it but what is liked.
+    let service: StreamingKind?
+    /// Gets a cover that is not in the artwork store yet (a service's, by cover key).
+    @ObservationIgnored var coverSource: (@Sendable (String) async -> [UInt8]?)?
+    /// Told when `coverSource` brought a cover.
+    @ObservationIgnored var onCover: ((String) -> Void)?
+    /// Told when the user likes or unlikes songs of a service.
+    @ObservationIgnored var onLike: (([MusicTrack], Bool) -> Void)?
+
     @ObservationIgnored let artwork: ArtworkStore
     @ObservationIgnored let files: any FileSystem
     @ObservationIgnored private let watcher: any FileWatcher
@@ -134,8 +144,9 @@ final class MusicLibrary {
     var roots: [String] { scanRoots ?? [musicFolder] }
 
     /// `musicFolder` nil: `--music`, else the folder chosen before (read by `load`), else the user's Music folder.
-    init(dataFolder: String = MusicLibrary.defaultDataFolder(), musicFolder: String? = nil,
+    init(dataFolder: String = MusicLibrary.defaultDataFolder(), musicFolder: String? = nil, service: StreamingKind? = nil,
          files: any FileSystem = Platform.files, watcher: any FileWatcher = Platform.fileWatcher) {
+        self.service = service
         let argument = musicFolder ?? Self.musicArgument()
         self.dataFolder = dataFolder
         self.musicFolder = argument ?? Platform.paths.music
@@ -213,6 +224,14 @@ final class MusicLibrary {
 
     /// Shows `tracks` as the library without reading or saving anything (headless fixture screens).
     func preview(tracks: [MusicTrack]) { install(MusicLibraryContents.make(tracks)) }
+
+    /// Shows and saves what a service's library holds now, in place of what it held before.
+    func show(_ found: [MusicTrack], playlists lists: [MusicPlaylist]) {
+        index = [:]                                         // the service's likes and plays, not the last sync's
+        install(MusicLibraryContents.make(found))
+        playlists = lists
+        save()
+    }
 
     /// Makes `folder` the music folder from now on (saved), watches it if the old one was watched, and rescans.
     @discardableResult
@@ -417,17 +436,20 @@ final class MusicLibrary {
     // MARK: Editing and saving
 
     func setLiked(_ ids: Set<UUID>, _ liked: Bool) {
+        var changed: [MusicTrack] = []
         for id in ids {
             guard let i = index[id], tracks[i].liked != liked else { continue }
             tracks[i].liked = liked
             likedCount += liked ? 1 : -1
+            if service != nil { changed.append(tracks[i]) }
         }
+        if !changed.isEmpty { onLike?(changed, liked) }
         revision += 1
         save()
     }
 
     func recordPlay(_ id: UUID, at date: Date? = nil) {
-        guard let i = index[id] else { return }
+        guard let i = index[id], service?.allowsHistory != false else { return }
         tracks[i].plays += 1
         tracks[i].lastPlayed = date ?? Self.now()
         revision += 1
@@ -438,7 +460,7 @@ final class MusicLibrary {
     /// The files stay where they are.
     func remove(_ ids: Set<UUID>) {
         let gone = tracks.filter { ids.contains($0.id) }
-        guard !gone.isEmpty else { return }
+        guard !gone.isEmpty, service == nil else { return }
         excluded.formUnion(gone.map(\.path))
         for i in playlists.indices { playlists[i].trackIDs.removeAll { ids.contains($0) } }
         install(MusicLibraryContents.make(tracks))
@@ -544,7 +566,7 @@ final class MusicLibrary {
 
     func renamePlaylist(_ id: UUID, to name: String) {
         let name = name.trimmingSpaces
-        guard !name.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }), playlists[i].name != name else { return }
+        guard service == nil, !name.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }), playlists[i].name != name else { return }
         playlists[i].name = name
         revision += 1
         save()
@@ -552,7 +574,7 @@ final class MusicLibrary {
 
     /// Moves `ids` (in playlist order) to sit before position `to` of a manual playlist (meimei movePlaylistTracks).
     func move(_ ids: [UUID], inPlaylist id: UUID, to: Int) {
-        guard let i = playlists.firstIndex(where: { $0.id == id }), !playlists[i].isSmart else { return }
+        guard service == nil, let i = playlists.firstIndex(where: { $0.id == id }), !playlists[i].isSmart else { return }
         let moving = Set(ids)
         let list = playlists[i].trackIDs
         let to = min(max(0, to), list.count)
@@ -577,7 +599,7 @@ final class MusicLibrary {
 
     /// Adds the tracks not already in the playlist, in the order given.
     func add(_ ids: [UUID], toPlaylist id: UUID) {
-        guard let i = playlists.firstIndex(where: { $0.id == id }), !playlists[i].isSmart else { return }
+        guard service == nil, let i = playlists.firstIndex(where: { $0.id == id }), !playlists[i].isSmart else { return }
         var have = Set(playlists[i].trackIDs)
         for t in ids where index[t] != nil && have.insert(t).inserted { playlists[i].trackIDs.append(t) }
         revision += 1
@@ -585,7 +607,7 @@ final class MusicLibrary {
     }
 
     func remove(_ ids: [UUID], fromPlaylist id: UUID) {
-        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        guard service == nil, let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         let gone = Set(ids)
         playlists[i].trackIDs.removeAll { gone.contains($0) }
         revision += 1
@@ -599,7 +621,7 @@ final class MusicLibrary {
 
     /// Moves a playlist from `from` to before `to` (the playlists list drag).
     func movePlaylist(from: Int, to: Int) {
-        guard playlists.indices.contains(from) else { return }
+        guard service == nil, playlists.indices.contains(from) else { return }
         var list = playlists
         let p = list.remove(at: from)
         list.insert(p, at: min(max(0, to > from ? to - 1 : to), list.count))
@@ -610,6 +632,7 @@ final class MusicLibrary {
     }
 
     func deletePlaylist(_ id: UUID) {
+        guard service == nil else { return }
         playlists.removeAll { $0.id == id }
         revision += 1
         save()
@@ -649,9 +672,24 @@ final class MusicLibrary {
         if let image = covers[id] { return image }
         guard coverPending.insert(id).inserted else { return nil }     // decoding, or failed before
         let artwork = artwork
+        guard let source = coverSource else {
+            Task { [weak self] in
+                let image = await Task.detached { Self.decodeCover(artwork.load(key), size: size) }.value
+                self?.cache(id, image)
+            }
+            return nil
+        }
         Task { [weak self] in
-            let image = await Task.detached { Self.decodeCover(artwork.load(key), size: size) }.value
-            self?.cache(id, image)
+            let (image, isNew) = await Task.detached {
+                if let bytes = artwork.load(key) { return (Self.decodeCover(bytes, size: size), false) }
+                guard let bytes = await source(key), let image = Self.decodeCover(bytes, size: size) else { return (nil, false) }
+                artwork.keep(bytes, as: key)
+                return (image, true)
+            }.value
+            guard let self else { return }
+            if image == nil { self.coverPending.remove(id) }        // the service could not be reached: asked again next time
+            self.cache(id, image)
+            if isNew { self.onCover?(key) }
         }
         return nil
     }

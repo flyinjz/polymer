@@ -1102,3 +1102,29 @@ times were measured (scroll 17.9 to 8.2 ms); a shared, read-only glyph cache wou
 also reserved an eighth more than it needed on its first size; it now does so only once it grows, so a window that is
 never made larger commits 1.9 MB less (reserved pages were not resident, so RSS is the same). GitHub's Windows job now
 prints peak working set and private bytes of `perf` and `music-decode`.
+
+## 2026-12-30: Streaming services in i2s, played by their own apps
+
+The owner asked for Apple Music and Spotify with i2s as the frontend. That is an exception, for i2s and by the owner's word, to
+"no networking on the user's behalf": nothing is asked of a service until the user connects it in Settings, Services.
+
+- **The service's app plays, i2s steers.** Spotify through its Web API and Connect (Premium, the Spotify app open), Apple Music
+  through the Music app (its library file read with iTunesLibrary, its player steered with Apple events). Spotify does not
+  document its Web Playback SDK for desktop web views, and MusicKit needs a paid developer account, which this Mac has no
+  signing identity for. So: no equalizer, crossfade, leveling or bit-perfect output there, and for Apple Music only what is in
+  the user's library, no catalog search. MusicKit can replace `AppleMusicPlayer` once there is an account.
+- **Each service is a library of its own**, one showing at a time, never in one queue or list with the user's files or the
+  other service. Spotify's developer policy (read 2026-12-30) rules out its content beside another service's, with lyrics from
+  elsewhere, mixed or crossfaded, or analysed. So Spotify's songs have no lyrics, no play counts, no listening history and no
+  "Play similar songs", and each has "Open in Spotify". That one app may hold both services when they never show together is
+  our reading of that policy, not something Spotify confirmed.
+- **The user's own client ID.** Spotify lets a registered app serve its owner and five more people until a business is approved,
+  so i2s ships no ID. Sign-in is PKCE in the system's sign-in window with a state check; no client secret exists. Tokens are in
+  the Keychain, go only to `api.spotify.com` (an address in an answer that points elsewhere is refused) and are renewed one at a time.
+- **Read-only.** Playlists and songs of a service are changed there, not in i2s; likes go to Spotify, and stay in i2s for Apple Music.
+- Windows, Linux and iOS have the interfaces and no backend: Settings says so.
+
+## 2026-12-30: Strips rasterise only their rows; the filter keeps folded text
+
+Each drawing thread used to make whole masks of tall shapes; it now makes its strip's rows, bit for bit the same
+(`render.mask-rows`). The library filter folds each track's text once while a filter is typed and searches ASCII by bytes.

@@ -486,6 +486,11 @@ final class ThemeManager {
         }
     }
 
+    /// The cover for `key` can be read now: taken if it is the one shown and was missing.
+    func coverArrived(_ key: String, playing: String?) {
+        if key == artworkKey || key == playing, artworkImage == nil || coverPalette == nil { ingestArtwork(key: key, force: true) }
+    }
+
     /// The same work at once, on the caller (headless screens render a single frame).
     func ingestNow(key: String?) {
         artworkKey = key

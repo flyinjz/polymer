@@ -8,7 +8,7 @@ struct AppActions: Equatable {
 
     nonisolated static func == (a: AppActions, b: AppActions) -> Bool { a.player === b.player && a.browser === b.browser }
 
-    private var library: MusicLibrary { browser.library }
+    @MainActor private var library: MusicLibrary { browser.library }
 
     /// Entries an element adds above "Customize …".
     @MainActor func entries(for element: CustomElement) -> [MenuEntry] {
@@ -74,8 +74,13 @@ struct AppActions: Equatable {
             .action("Add to Queue", icon: "list.number") { player.addToQueue(targets) },
             .divider,
             .action(likeAll ? "Like" : "Unlike", icon: likeAll ? "heart" : "heart.fill") { library.setLiked(Set(list), likeAll) },
-            .submenu("Add to Playlist", icon: "plus.square.on.square", playlists),
         ]
+        // A service's songs are no files, and its playlists are edited there.
+        if library.service != nil {
+            if !many { out.append(.action("Show Album", icon: "opticaldisc") { browser.open(.album(first.albumKey)) }) }
+            return out + [.divider, Self.reveal(targets)]
+        }
+        out.append(.submenu("Add to Playlist", icon: "plus.square.on.square", playlists))
         if !many {
             out += [
                 .action("Show Album", icon: "opticaldisc") { browser.open(.album(first.albumKey)) },
@@ -102,6 +107,7 @@ struct AppActions: Equatable {
 
     /// Delete / ⌫ in the table: out of the open manual playlist, else out of the library (asks first).
     @MainActor func deleteTracks(_ ids: Set<UUID>) {
+        guard library.service == nil else { return }
         if let id = browser.manualPlaylist {
             library.remove(browser.rows.filter { ids.contains($0.id) }.map(\.id), fromPlaylist: id)
         } else {
@@ -132,8 +138,7 @@ struct AppActions: Equatable {
             .action("Add to Queue", icon: "list.number") { player.addToQueue(tracks) },
             .divider,
             .action(likeAll ? "Like All" : "Unlike All", icon: likeAll ? "heart" : "heart.fill") { library.setLiked(Set(ids), likeAll) },
-            .submenu("Add to Playlist", icon: "plus.square.on.square", playlists),
-        ]
+        ] + (library.service == nil ? [.submenu("Add to Playlist", icon: "plus.square.on.square", playlists)] : [])
     }
 
     /// An album anywhere on the library pages: its cover, card, row or title.
@@ -162,7 +167,13 @@ struct AppActions: Equatable {
     }
 
     /// "Show in Finder" (Explorer, the file manager) for the first track.
-    @MainActor static func reveal(_ tracks: [MusicTrack]) -> MenuEntry { reveal(path: tracks.first?.path) }
+    @MainActor static func reveal(_ tracks: [MusicTrack]) -> MenuEntry {
+        guard let uri = tracks.first?.uri else { return reveal(path: tracks.first?.path) }
+        if uri.hasPrefix(AppleMusicLibrary.prefix) {
+            return .action("Open Music", icon: "arrow.up.forward") { Platform.workspace.open("/System/Applications/Music.app") }
+        }
+        return .action("Open in Spotify", icon: "arrow.up.forward") { Platform.workspace.openAddress(uri) }
+    }
 
     @MainActor static func reveal(path: String?) -> MenuEntry {
         let title = switch Platform.operatingSystem {
@@ -190,7 +201,7 @@ struct AppActions: Equatable {
                 player.playShuffled(rows())
             },
         ]
-        if case .playlist(let id) = section, let p = library.playlist(id) {
+        if case .playlist(let id) = section, library.service == nil, let p = library.playlist(id) {
             out += [
                 .action(p.isSmart ? "Edit Rules…" : "Rename…") { browser.editPlaylist(id) },
                 .action("Export Playlist…", icon: "arrow.up.right") { MusicDrop.export(id, library: library) },

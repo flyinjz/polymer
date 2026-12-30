@@ -45,6 +45,8 @@ struct MusicTrack: Codable, Hashable, Sendable, Identifiable {
     var albumGain: Double? = nil
     var songPeak: Double? = nil
     var albumPeak: Double? = nil
+    /// The song's address at its streaming service ("spotify:track:…"); nil for a file.
+    var uri: String? = nil
 
     /// The name the artist views file this track under.
     var displayArtist: String {
@@ -57,7 +59,7 @@ struct MusicTrack: Codable, Hashable, Sendable, Identifiable {
     /// Groups tracks into records: same (album) artist and album, ignoring case and accents.
     var albumKey: String { Collation.fold(displayArtist) + "::" + Collation.fold(album) }
 
-    var isLossless: Bool { format != "MP3" }
+    var isLossless: Bool { format != "MP3" && uri == nil }
 
     /// "44.1 kHz · 24-bit" for lossless, "44.1 kHz" for MP3.
     var qualitySummary: String {

@@ -14,7 +14,8 @@ final class Player {
 
     enum Repeat: Sendable { case off, all, one }
 
-    let library: MusicLibrary
+    /// The user's files, or the streaming service showing (`use`).
+    private(set) var library: MusicLibrary
     /// The list playback started from (the table as shown when a row was clicked).
     private(set) var queue: [MusicTrack] = []
     /// Where the playing track is in `queue`.
@@ -80,6 +81,27 @@ final class Player {
     @ObservationIgnored weak var equalizer: Equalizer?
     /// Times what is heard for the listening history (where a play is counted a listen begins); nil in screens.
     @ObservationIgnored var tracker: ListenTracker?
+
+    // A streaming service's player, when one plays instead of the engine ("Streaming" below).
+    @ObservationIgnored private(set) var remote: RemoteTransport?
+    /// Why the service last did not play; nil once it does.
+    private(set) var remoteProblem: ServiceProblem?
+    /// Where the service was heard to be, and when: the position runs on from there by the clock.
+    @ObservationIgnored private var anchor = (position: 0.0, at: 0.0)
+    /// Songs the service has been given from the play order, and which of them plays.
+    @ObservationIgnored private var handed = (count: 0, at: 0)
+    /// The play order changed after they were given: i2s starts the next song itself.
+    @ObservationIgnored private var handedStale = false
+    /// The song at `orderPos` has not been given to the service yet.
+    @ObservationIgnored private var remoteWaits = false
+    @ObservationIgnored private var remotePlays = false
+    @ObservationIgnored private var remoteEnded = false
+    /// The monotonic clock in seconds (checks set their own).
+    @ObservationIgnored var uptime: () -> Double = {
+        let d = Platform.clock.uptime
+        return Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+    }
+    private var listens: ListenTracker? { library.service?.allowsHistory == false ? nil : tracker }
 
     init(library: MusicLibrary, outputEnabled: Bool = true) {
         self.library = library
@@ -153,7 +175,7 @@ final class Player {
         order = shuffle ? SongRules.shuffled(queue, first: index, by: options.shuffleBy) : Array(queue.indices)
         orderPos = order.firstIndex(of: index) ?? 0
         start()
-        engine.play()
+        if remote == nil { engine.play() }
         if !isPlaying { isPlaying = true }
         countIfWaiting()
         startOutput()
@@ -192,11 +214,11 @@ final class Player {
             return
         }
         if isPlaying {
-            engine.pause(fadingOver: options.pauseFade)
+            if remote != nil { pauseRemote() } else { engine.pause(fadingOver: options.pauseFade) }
         } else {
             // After the last song the queue starts again from its first.
-            if engine.state == .ended { orderPos = 0; start() }
-            engine.play(fadingOver: options.pauseFade)
+            if queueEnded { orderPos = 0; start() }
+            if remote == nil { engine.play(fadingOver: options.pauseFade) }
             startOutput()
         }
         isPlaying.toggle()
@@ -209,13 +231,14 @@ final class Player {
         guard countsOnPlay, let i = currentIndex else { return }
         countsOnPlay = false
         notePlay(queue[i])
-        tracker?.begin(queue[i], audible: volume > 0)
+        listens?.begin(queue[i], audible: volume > 0)
     }
 
     /// The next track in play order; at the end, wraps when repeating, else stops (meimei).
     func next() {
         guard currentIndex != nil else { return }
         if orderPos + 1 >= order.count, options.keepsPlaying { extendQueue() }
+        remoteEnded = false
         if orderPos + 1 < order.count { orderPos += 1 } else if repeatMode != .off { orderPos = 0 } else { stop(); return }
         start()
     }
@@ -231,6 +254,8 @@ final class Player {
 
     /// Nothing playing: the engine stops and the bar shows "Not Playing".
     func stop() {
+        if isPlaying, remote != nil { pauseRemote() }
+        remoteEnded = false
         engine.stop()
         sleep.set(.off)
         countsOnPlay = false
@@ -267,7 +292,10 @@ final class Player {
             requeue()
         } else {
             order.append(contentsOf: added)
-            if repeatMode == .off {
+            if remote != nil {
+                // Given to the service with the next song it needs.
+                queueRevision += 1
+            } else if repeatMode == .off {
                 for k in (order.count - added.count)..<order.count { engine.enqueue(source(at: k)) }
                 queueRevision += 1
                 queued += added.count
@@ -307,15 +335,25 @@ final class Player {
         guard currentIndex != nil, order.indices.contains(k) else { return }
         orderPos = k
         start()
-        if !isPlaying { engine.play(); isPlaying = true; startOutput(); countIfWaiting() }
+        if !isPlaying {
+            if remote == nil { engine.play() }
+            isPlaying = true
+            startOutput()
+            countIfWaiting()
+        }
         noteAudible()
     }
 
     func seek(_ seconds: Double) {
         guard let c = currentIndex else { return }
         let s = min(max(seconds, 0), max(duration - 0.05, 0))
-        let frame = Int(s * Double(queue[c].sampleRate))
-        engine.seek(toFrame: frame)
+        if let remote {
+            anchor = (s, uptime())
+            remoteEnded = false
+            if !remoteWaits { remote.send(.seek(s)) }
+        } else {
+            engine.seek(toFrame: Int(s * Double(queue[c].sampleRate)))
+        }
         position = s
         lyrics.sync(position: s)
         publish(force: true)
@@ -346,6 +384,7 @@ final class Player {
         volume = min(max(v, 0), 1)
         if volume > 0.001 { unmuted = volume }
         engine.audioGraph.masterGain = volume * volume
+        remote?.send(.volume(volume))
         noteAudible()
     }
 
@@ -358,7 +397,7 @@ final class Player {
     }
 
     /// Tells the listen tracker whether the track is heard (playing, volume above zero).
-    private func noteAudible() { tracker?.setAudible(isPlaying && volume > 0) }
+    private func noteAudible() { listens?.setAudible(isPlaying && volume > 0) }
 
     /// The engine's source for the song at `k` in the play order, after `previous` (the one before
     /// it unless given): the gain that levels it, and whether the album runs on from the last song.
@@ -373,6 +412,13 @@ final class Player {
     /// Queues from `orderPos` and starts there at `seconds`; a start from the top counts as a play.
     private func start(atSeconds seconds: Double = 0, counts: Bool = true) {
         let i = order[orderPos]
+        if remote != nil {
+            queueRevision += 1
+            currentIndex = i; position = seconds
+            startRemote(at: seconds)
+            began(i, counts: counts)
+            return
+        }
         let ahead = repeatMode == .one ? orderPos..<orderPos + 1 : orderPos..<order.count
         engine.setQueue(ahead.map { source(at: $0) }, startIndex: 0)
         queueRevision += 1
@@ -380,12 +426,17 @@ final class Player {
         if frame > 0 { engine.seek(toFrame: frame, trackIndex: 0) }
         enginePos = 0; queued = ahead.count
         currentIndex = i; position = seconds
-        if isPlaying { engine.play(); sleep.songStarted() }
+        if isPlaying { engine.play() }
+        began(i, counts: counts)
+    }
+
+    private func began(_ i: Int, counts: Bool) {
+        if isPlaying { sleep.songStarted() }
         trackChanged()
         if counts { countsOnPlay = !isPlaying }
         if counts && isPlaying {
             notePlay(queue[i])
-            tracker?.begin(queue[i], audible: isPlaying && volume > 0)
+            listens?.begin(queue[i], audible: isPlaying && volume > 0)
         }
     }
 
@@ -400,12 +451,18 @@ final class Player {
     /// After a shuffle or repeat change: same track and place, new tracks behind it.
     private func requeue() {
         guard currentIndex != nil else { return }
+        if remote != nil { handedStale = true; queueRevision += 1; return }
         start(atSeconds: position, counts: false)
     }
 
     /// Reads the engine's state into the observable properties (the refresh task calls this), and
     /// keeps one track queued past the current one when repeating.
     func refresh() {
+        if remote != nil {
+            refreshRemote()
+            sleep.tick(self)
+            return
+        }
         let s = engine.snapshot()
         defer { sleep.tick(self) }
         guard currentIndex != nil else { return }
@@ -417,10 +474,10 @@ final class Player {
             if currentIndex != order[orderPos] { currentIndex = order[orderPos]; trackChanged() }
             if stopped && s.state == .paused {
                 countsOnPlay = true
-                tracker?.begin(nil, audible: false)
+                listens?.begin(nil, audible: false)
             } else {
                 notePlay(queue[order[orderPos]])
-                tracker?.begin(queue[order[orderPos]], audible: isPlaying && volume > 0)
+                listens?.begin(queue[order[orderPos]], audible: isPlaying && volume > 0)
                 notifySongChange()
             }
         }
@@ -433,18 +490,181 @@ final class Player {
         // Set only on change: each set re-evaluates the views that show it.
         // The engine counts position in the playing file's frames.
         let p = currentIndex.map { Double(s.framePosition) / Double(queue[$0].sampleRate) } ?? 0
-        if p != position {
-            // Time that passed by playing, not by a seek or a new song.
-            if let u = uncounted, isPlaying, p > position, p - position < 2 {
-                uncounted?.left -= p - position
-                if u.left <= p - position { library.recordPlay(u.id); uncounted = nil }
-            }
-            position = p
-            lyrics.sync(position: p)
-        }
+        moved(to: p)
         if stopped { isPlaying = false }
         let status = OutputStatus(signal: engine.signal(), path: stream?.path, track: current, bitPerfectMode: options.bitPerfect)
         if status != output { output = status }
+        publish()
+        noteAudible()
+    }
+
+    private func moved(to p: Double) {
+        guard p != position else { return }
+        // Time that passed by playing, not by a seek or a new song.
+        if let u = uncounted, isPlaying, p > position, p - position < 2 {
+            uncounted?.left -= p - position
+            if u.left <= p - position { library.recordPlay(u.id); uncounted = nil }
+        }
+        position = p
+        lyrics.sync(position: p)
+    }
+
+    // MARK: Streaming
+
+    /// Plays from another library: a streaming service's, through `transport`, or the user's files
+    /// (nil). What played stops, and Up Next is emptied: songs of two libraries are never in one queue.
+    func use(_ new: MusicLibrary, through transport: RemoteTransport?) {
+        guard new !== library else { return }
+        stop()
+        // The pause above still goes out; nothing comes back.
+        remote?.close()
+        stream?.stop()
+        stream = nil
+        queue = []; order = []; orderPos = 0
+        queueRevision += 1
+        output = nil
+        remoteProblem = nil
+        library = new
+        remote = transport
+        transport?.onState = { [weak self] in self?.heard($0) }
+        transport?.onProblem = { [weak self] problem, stopped in
+            guard let self else { return }
+            self.remoteProblem = problem
+            guard stopped else { return }
+            self.remotePlays = false
+            self.remoteWaits = self.currentIndex != nil
+            self.isPlaying = false
+            self.anchor = (self.position, self.uptime())
+            self.publish()
+            self.noteAudible()
+        }
+        // Follow what plays there already: its volume, at least.
+        transport?.look()
+    }
+
+    /// The service's own player changed by itself (its media keys, its window).
+    func remoteChanged() { remote?.look(after: 0.2) }
+
+    /// Gives the service the songs from `orderPos` on, or has them stand ready until Play.
+    private func startRemote(at seconds: Double) {
+        guard let remote else { return }
+        anchor = (seconds, uptime())
+        remoteEnded = false
+        remotePlays = isPlaying
+        remoteWaits = !isPlaying
+        guard isPlaying else { return }
+        let last = repeatMode == .one ? orderPos + 1 : min(order.count, orderPos + remote.service.lookahead)
+        let uris = order[orderPos..<last].compactMap { queue[$0].uri }
+        handed = (uris.count, 0)
+        handedStale = false
+        remoteProblem = nil
+        remote.send(.play(uris, at: seconds))
+    }
+
+    /// Play: the song standing ready, or on from the pause.
+    private func playRemote() {
+        guard remote != nil, currentIndex != nil, !remotePlays else { return }
+        anchor = (position, uptime())
+        if remoteWaits {
+            let was = isPlaying
+            isPlaying = true
+            startRemote(at: position)
+            isPlaying = was
+        } else {
+            remotePlays = true
+            remote?.send(.resume)
+        }
+    }
+
+    private func pauseRemote() {
+        remotePlays = false
+        anchor = (position, uptime())
+        remote?.send(.pause)
+    }
+
+    private func refreshRemote() {
+        guard let i = currentIndex else { return }
+        if isPlaying, remotePlays {
+            let p = anchor.position + uptime() - anchor.at, length = queue[i].duration
+            if length > 0, p >= length { remoteSongEnded(over: p - length) } else { moved(to: max(0, p)) }
+        }
+        publish()
+        noteAudible()
+    }
+
+    /// The song has played to its end, `over` seconds ago: the service goes on by itself, or i2s
+    /// starts what is next.
+    private func remoteSongEnded(over: Double) {
+        guard let i = currentIndex else { return }
+        let again = repeatMode == .one
+        if !again, orderPos + 1 >= order.count, repeatMode == .off {
+            if options.keepsPlaying, library.service?.allowsHistory == true { extendQueue() }
+            if orderPos + 1 >= order.count {
+                moved(to: queue[i].duration)
+                if handedStale || handed.at + 1 < handed.count { pauseRemote() }
+                isPlaying = false; remotePlays = false; remoteEnded = true
+                return
+            }
+        }
+        if !again { orderPos = (orderPos + 1) % order.count }
+        if pausesAtTrackEnd {
+            pauseRemote()
+            isPlaying = false
+            start()
+            listens?.begin(nil, audible: false)
+        } else if again || handedStale || handed.at + 1 >= handed.count {
+            start()
+            notifySongChange()
+        } else {
+            handed.at += 1
+            nowOn(orderPos, at: over)
+        }
+    }
+
+    /// The service went on to the song at `place` in the play order by itself.
+    private func nowOn(_ place: Int, at seconds: Double) {
+        orderPos = place
+        currentIndex = order[place]
+        anchor = (seconds, uptime())
+        position = seconds
+        sleep.songStarted()
+        trackChanged()
+        notePlay(queue[order[place]])
+        listens?.begin(queue[order[place]], audible: isPlaying && volume > 0)
+        notifySongChange()
+    }
+
+    /// What the service says it is doing. It is right about its place, its volume and whether it
+    /// plays; near a song's end the clock here is, since its answer is already old.
+    func heard(_ s: RemoteState) {
+        if let v = s.volume, abs(v - volume) > 0.01 {
+            volume = v
+            if v > 0.001 { unmuted = v }
+        }
+        guard let i = currentIndex, !remoteWaits, !remoteEnded else { return }
+        let t = queue[i]
+        if s.uri == t.uri || (!s.title.isEmpty && s.title == t.title) {
+            if !s.isPlaying, isPlaying, t.duration - position < 3 { return }
+            if abs(s.position - position) > 1 || !s.isPlaying { moved(to: s.position) }
+            anchor = (s.position, uptime())
+            guard s.isPlaying != isPlaying else { return }
+            isPlaying = s.isPlaying
+            remotePlays = s.isPlaying
+            if isPlaying { countIfWaiting() }
+        } else if t.duration - position < 3 {
+            return
+        } else if !handedStale, let k = (orderPos + 1..<max(orderPos + 1, min(order.count, orderPos + handed.count - handed.at)))
+                    .first(where: { queue[order[$0]].uri == s.uri }) {
+            // Skipped ahead in the service's own window.
+            handed.at += k - orderPos
+            nowOn(k, at: s.position)
+        } else if position < 3, orderPos > 0, queue[order[orderPos - 1]].uri == s.uri {
+            return                                          // still telling of the song before
+        } else if isPlaying {
+            // Something else was put on there: this song stands ready where it was.
+            isPlaying = false; remotePlays = false; remoteWaits = true
+            anchor = (position, uptime())
+        }
         publish()
         noteAudible()
     }
@@ -464,7 +684,7 @@ final class Player {
 
     /// Loads the new track's lyrics (a `.lrc` beside the file, else the tags).
     private func trackChanged() {
-        lyrics.load(current.map { (path: $0.path, title: $0.title) })
+        lyrics.load(library.service?.allowsLyrics == false ? nil : current.map { (path: $0.path, title: $0.title) })
         lyrics.sync(position: position)
     }
 
@@ -476,14 +696,18 @@ final class Player {
     /// Up Next grows by songs like the last ones, for "Play similar songs".
     private func extendQueue() {
         guard let i = currentIndex else { return }
+        guard library.service?.allowsHistory != false else { return }
         addToQueue(SongRules.similar(to: queue[i], in: library.tracks, avoiding: Set(queue.suffix(400).map(\.id)), count: 10))
     }
 
     /// Fades out over `seconds` and pauses there; `refresh` notices.
-    func fadeOut(over seconds: Double) { engine.pause(fadingOver: max(0.05, seconds)) }
+    func fadeOut(over seconds: Double) {
+        // A service's sound is not i2s's to fade.
+        if remote != nil { if isPlaying { pauseRemote(); isPlaying = false } } else { engine.pause(fadingOver: max(0.05, seconds)) }
+    }
 
     /// Back to full level, when the sleep timer is called off during its fade.
-    func fadeBackIn() { if isPlaying { engine.play(fadingOver: 1) } }
+    func fadeBackIn() { if isPlaying, remote == nil { engine.play(fadingOver: 1) } }
 
     /// Stops at the end of the playing song, with the next one ready.
     var pausesAtTrackEnd: Bool {
@@ -492,7 +716,7 @@ final class Player {
     }
 
     /// The engine played the queue to its end.
-    var queueEnded: Bool { engine.state == .ended }
+    var queueEnded: Bool { remote != nil ? remoteEnded : engine.state == .ended }
 
     /// Whether the song after this one is on another album (or there is none).
     var endsAlbumHere: Bool {
@@ -669,6 +893,7 @@ final class Player {
     }
 
     private func startOutput() {
+        if remote != nil { playRemote(); startRefreshing(); return }
         guard outputEnabled, stream == nil else { return }
         openOutput()
         guard stream != nil, !pumping else { return }

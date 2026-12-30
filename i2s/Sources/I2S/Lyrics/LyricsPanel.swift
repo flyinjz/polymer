@@ -23,7 +23,8 @@ struct LyricsContent: View {
         VStack(alignment: .leading, spacing: 0) {
             header
         if store.lines.isEmpty {
-            LyricsEmptyState(hasTrack: store.hasTrack, search: store.search, online: settings?.data.onlineLookups ?? true, onSearch: {
+            let without = player.library.service.flatMap { $0.allowsLyrics ? nil : $0.name }
+            LyricsEmptyState(hasTrack: store.hasTrack, search: store.search, online: settings?.data.onlineLookups ?? true, without: without, onSearch: {
                 if let track = player.current { OnlineLookup.searchLyrics(for: track, into: store) }
             })
         } else if store.isSynced {
@@ -52,16 +53,18 @@ private struct LyricsEmptyState: View, Equatable {
     let hasTrack: Bool
     let search: LyricsStore.Search
     let online: Bool
+    /// The service whose songs show no lyrics.
+    let without: String?
     let onSearch: @MainActor () -> Void
     @Environment(\.theme) private var theme
 
-    nonisolated static func == (a: LyricsEmptyState, b: LyricsEmptyState) -> Bool { a.hasTrack == b.hasTrack && a.search == b.search && a.online == b.online }
+    nonisolated static func == (a: LyricsEmptyState, b: LyricsEmptyState) -> Bool { a.hasTrack == b.hasTrack && a.search == b.search && a.online == b.online && a.without == b.without }
 
     var body: some View {
         let type = LyricsContent.type
         VStack(spacing: 10) {
             Text(Glyph.lyrics).font(type.icon(24)).foregroundStyle(theme.colors.accent.opacity(0.8))
-            Text(!hasTrack ? "Nothing playing" : search == .searching ? "Searching…" : search == .nothingFound ? "No lyrics found online" : "No lyrics for this track").styledFont(type.mono(12))
+            Text(without != nil ? "No lyrics with \(without!)" : !hasTrack ? "Nothing playing" : search == .searching ? "Searching…" : search == .nothingFound ? "No lyrics found online" : "No lyrics for this track").styledFont(type.mono(12))
                 .foregroundStyle(theme.colors.textSecondary)
             if hasTrack, online, search != .searching {
                 Button(action: onSearch) {
