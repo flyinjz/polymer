@@ -190,12 +190,14 @@ struct CoverView: View, Equatable {
     let type: PanelType
     /// Decode size; nil for the size on screen.
     var pixels: Int? = nil
+    /// Crop a picture that is not square instead of squeezing it.
+    var crops = false
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var scale
     @Environment(\.coverInk) private var ink
 
     nonisolated static func == (a: CoverView, b: CoverView) -> Bool {
-        a.library === b.library && a.key == b.key && a.size == b.size && a.pixels == b.pixels
+        a.library === b.library && a.key == b.key && a.size == b.size && a.pixels == b.pixels && a.crops == b.crops
     }
 
     var body: some View {
@@ -214,7 +216,9 @@ struct CoverView: View, Equatable {
                 CoverArt(index: Int(key.dropFirst(4)) ?? 0, size: size, type: type)
             }
         } else if let image {
-            Image(image).resizable().frame(width: size, height: size)
+            let w = Double(image.bitmap.width), h = Double(image.bitmap.height), short = max(1, min(w, h))
+            Image(image).resizable().frame(width: crops ? size * w / short : size, height: crops ? size * h / short : size)
+                .frame(width: size, height: size).clipped()
         } else {
             theme.colors.surfaceElevated.frame(width: size, height: size)
         }

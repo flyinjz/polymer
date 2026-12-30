@@ -72,7 +72,11 @@ private struct NowPlayingContent: View, Equatable {
                         .frame(height: 19, alignment: .leading).element(.nowPlayingTitle)
                     Text(track.map { $0.artist.isEmpty ? $0.displayArtist : $0.artist } ?? "Pick something from your library")
                         .styledFont(type.mono(11.5)).foregroundStyle(theme.colors.textSecondary).lineLimit(1)
-                        .frame(height: 17, alignment: .leading).element(.nowPlayingArtist)
+                        .frame(height: 17, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if let track { actions?.browser.open(.artist(track.displayArtist)) } }
+                        .accessibilityIdentifier("now-playing-artist")
+                        .element(.nowPlayingArtist)
                     if details, let subtitle = Self.subtitle(track) {
                         Text(subtitle).styledFont(type.mono(10.5)).foregroundStyle(theme.colors.textMuted)
                             .lineLimit(1).frame(height: 16, alignment: .leading).element(.nowPlayingDetails)

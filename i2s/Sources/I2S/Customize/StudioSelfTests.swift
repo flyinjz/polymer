@@ -219,7 +219,6 @@ enum StudioSelfTests {
         // Every section of the rail shows its controls at once: nothing is folded away.
         let sections: [(InspectorTab, [String])] = [
             (.themes, ["look-i2s", "look-atelier", "flavor-midnight"]),
-            (.mix, LookPart.allCases.map { "mix-\($0.rawValue)-menu" } + ["toggle-effect-cover-ink", "slider-style-wave", "toggle-flip-digits", "slider-idle-fade"]),
             (.color, ["accent-cover", "surface-solid", "color-theme-background", "slider-theme-panel-opacity", "color-theme-text-primary"]),
             (.type, ["typeface-inter", "text-scale-up", "slider-heading-size", "heading-weight-light"]),
             (.shape, ["seg-solid", "corners-round", "slider-theme-radius", "density-compact", "selection-bar"]),

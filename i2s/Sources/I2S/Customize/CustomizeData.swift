@@ -27,8 +27,8 @@ enum CustomElement: String, CaseIterable, Sendable {
     case pageHeadings, pageTitles, pageArtists, pageDetails, pageTracks, pageFigures
     // Page sections (meimei's): each can be scaled, moved within its page, and hidden.
     case albumsLatest, albumsRecent, albumsList
-    case artistsCards
-    case artistHeader, artistTop, artistAlbums, artistAppears
+    case artistsTop, artistsRecent, artistsCards
+    case artistHeader, artistStats, artistListening, artistTop, artistAlbums, artistAppears, artistRelated
     case profileHeader, profileTotals, profileTimeline
     case profileTopArtists, profileTopAlbums, profileTopTracks, profileRecent, profileDiscoveries, profileRecords
     case profileClock, profileWeekdays, profileGenres, profileDecades
@@ -126,11 +126,16 @@ enum CustomElement: String, CaseIterable, Sendable {
         case .albumsLatest: "latest addition"
         case .albumsRecent: "recently added"
         case .albumsList: "album list"
-        case .artistsCards: "artist covers"
+        case .artistsTop: "most played artist"
+        case .artistsRecent: "recently played artists"
+        case .artistsCards: "all artists"
         case .artistHeader: "artist header"
+        case .artistStats: "artist's numbers"
+        case .artistListening: "artist over time"
         case .artistTop: "artist's top songs"
         case .artistAlbums: "artist's albums"
         case .artistAppears: "appears on"
+        case .artistRelated: "similar artists"
         case .profileHeader: "profile header"
         case .profileTotals: "totals"
         case .profileTimeline: "listening over time"
@@ -560,8 +565,8 @@ enum PageID: String, CaseIterable, Sendable {
     var sections: [CustomElement] {
         switch self {
         case .albums: [.albumsLatest, .albumsRecent, .albumsList]
-        case .artists: [.artistsCards]
-        case .artist: [.artistHeader, .artistTop, .artistAlbums, .artistAppears]
+        case .artists: [.artistsTop, .artistsRecent, .artistsCards]
+        case .artist: [.artistHeader, .artistStats, .artistListening, .artistTop, .artistAlbums, .artistAppears, .artistRelated]
         case .profile: [.profileHeader, .profileTotals, .profileTimeline,
                         .profileTopArtists, .profileTopAlbums, .profileTopTracks,
                         .profileRecent, .profileDiscoveries, .profileRecords,

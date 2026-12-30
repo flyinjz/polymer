@@ -10,7 +10,7 @@ Read `AGENTS.md` first. This file says where work stands and what is next; histo
   of phase 2, lyrics and cover lookups work; album matching and the crypto seal are not started.
 - GitHub builds Windows on every push (`windows.yml`): 159 checks pass and i2s builds (2026-12-29). On the owner's PC: 150 polymer checks and 73 i2s self-tests pass, and `polymer probe` (a real,
   never shown window plus a silent audio stream) passes.
-- macOS (2026-12-30, Swift 6.4.4, arm64): both packages build, 162 polymer checks, 108 i2s self-tests and `polymer probe` (run it
+- macOS (2026-12-30, Swift 6.4.4, arm64): both packages build, 163 polymer checks, 107 i2s self-tests and `polymer probe` (run it
   before handing over an app: it shows a real cover in Control Center) pass, `i2s/dist/i2s.app` builds. `app.purity --path ../i2s` fails on four known lines.
 - The Mac session also changed shared code, not built on Windows yet: input under inert drawings, stack
   spacers, `fixedSize`, the rasteriser, the canvas loops, pointer shapes, drag modifiers, the playback

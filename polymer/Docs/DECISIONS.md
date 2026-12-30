@@ -1135,16 +1135,16 @@ first column stand on it; a row's highlight stands 8 pt outside. Header labels s
 the `parity` test follows). The table leaves columns out where a pane is too narrow (quality, plays, format, year, genre,
 album, number, in that order) rather than cut them; the cover card may take 62% of its column, so the cover keeps the inset.
 
-## 2026-12-30: Artists are covers and a name; an artist has a page
+## 2026-12-30: The Artists page leads with who is played, and an artist has a profile (owner: covers alone were empty)
 
-The boxed cards with fanned covers, a genre chip and three songs are gone. The Artists page is a grid that fills the pane,
-sorted by name, plays, date added or songs. An artist's page: cover, facts, the five songs played most, albums, and albums of
-others they appear on; "All songs" is the table. Each is a section the user can move, scale and hide.
+First the artist played most, with the runners-up, then who was played lately, then everyone: picture, facts and the four
+songs played most, so a small library fills the page too. "Covers Only" in the sort menu is the plain grid. A profile has
+the listener's figures with the artist, listens over twelve months, ten songs, albums, appearances and others in the genre;
+a section with nothing to show leaves no gap. The picture is four of their covers, or a file the user chose
+(`library.json`, `artistPictures`). The artist's name opens the profile everywhere, the now playing pane included.
 
-## 2026-12-30: Themes come apart (Customize, Mix)
-
-A theme is nine parts (`LookPart`), each taken from any built-in or saved theme in one undo step; every field belongs to
-exactly one (`look-mix`). The effects some themes are known for have a switch each, under Mix and under Player.
+Customize, Mix (theme parts taken one by one) was built and taken out the same day: the owner did not want it.
+Every effect keeps its own control under Player and Library.
 
 ## 2026-12-30: Panes to add: Up next, Song details, Recently played
 

@@ -232,7 +232,7 @@ struct OptionGroup: View, Equatable {
     let ui: InspectorUI
     let group: Group
 
-    enum Group: Hashable { case player, spectrum, nowPlaying, table, status, buttons, filter, windowButtons, icons, lyrics, covers, effects }
+    enum Group: Hashable { case player, spectrum, nowPlaying, table, status, buttons, filter, windowButtons, icons, lyrics, covers }
 
     /// The options that concern a part.
     static func groups(_ e: CustomElement) -> [Group] {
@@ -257,18 +257,6 @@ struct OptionGroup: View, Equatable {
         }
     }
 
-    /// Under Player and under Mix.
-    @ViewBuilder private func playerEffects(_ d: AppSettingsData) -> some View {
-        segments("Seek bar", SliderStyleOption.allCases, \.label, d.sliderStyle, id: "slider-style") { settings.data.sliderStyle = $0 }
-        ui.propSwitch("Accent progress", d.accentProgress, id: "accent-progress") { settings.data.accentProgress = $0 }
-        ui.propSwitch("Up next start times", d.upNextClock, id: "up-next-clock") { settings.data.upNextClock = $0 }
-        ui.propSwitch("Dot-matrix times", d.dotNumerals, id: "dot-numerals") { settings.data.dotNumerals = $0 }
-        ui.propSwitch("Flip digits", d.flipDigits, id: "flip-digits") { settings.data.flipDigits = $0 }
-        ui.propSwitch("Format under the title", d.playerFormat, id: "player-format") { settings.data.playerFormat = $0 }
-        ui.propSlider("Fade when idle", d.idleFade, 0...10, text: d.idleFade > 0 ? "\(Int(d.idleFade)) s" : "Off", id: "idle-fade",
-                      { settings.data.idleFade = $0.rounded() }, ended: {})
-    }
-
     var body: some View {
         let d = settings.data
         VStack(alignment: .leading, spacing: 0) {
@@ -291,7 +279,14 @@ struct OptionGroup: View, Equatable {
                               { settings.data.transportButtonScale = ($0 * 100).rounded() / 100 }, ended: {})
                 ui.propSlider("Volume", d.volumeSliderWidth, 50...160, text: "\(Int(d.volumeSliderWidth)) pt", id: "volume-width",
                               { settings.data.volumeSliderWidth = $0.rounded() }, ended: {})
-                playerEffects(d)
+                segments("Seek bar", SliderStyleOption.allCases, \.label, d.sliderStyle, id: "slider-style") { settings.data.sliderStyle = $0 }
+                ui.propSwitch("Accent progress", d.accentProgress, id: "accent-progress") { settings.data.accentProgress = $0 }
+                ui.propSwitch("Up next start times", d.upNextClock, id: "up-next-clock") { settings.data.upNextClock = $0 }
+                ui.propSwitch("Dot-matrix times", d.dotNumerals, id: "dot-numerals") { settings.data.dotNumerals = $0 }
+                ui.propSwitch("Flip digits", d.flipDigits, id: "flip-digits") { settings.data.flipDigits = $0 }
+                ui.propSwitch("Format under the title", d.playerFormat, id: "player-format") { settings.data.playerFormat = $0 }
+                ui.propSlider("Fade when idle", d.idleFade, 0...10, text: d.idleFade > 0 ? "\(Int(d.idleFade)) s" : "Off", id: "idle-fade",
+                              { settings.data.idleFade = $0.rounded() }, ended: {})
             case .nowPlaying:
                 ui.sheetSection("Now playing", id: "options-now-playing")
                 ui.propSwitch("Format and quality", d.showFormatStrip, id: "format-strip") { settings.data.showFormatStrip = $0 }
@@ -348,10 +343,6 @@ struct OptionGroup: View, Equatable {
                                   { settings.data.spectrumBarSpacing = $0.rounded() }, ended: {})
                     ui.propSwitch("Hold peaks", d.spectrumShowPeaks, id: "spectrum-peaks") { settings.data.spectrumShowPeaks = $0 }
                 }
-            case .effects:
-                ui.sheetSection("Effects", id: "options-effects", help: "What the themes are known for, each on its own.")
-                ui.propSwitch("Ink covers", d.coverInk, id: "effect-cover-ink", help: "Covers printed in the theme's ink, as in Herald.") { settings.data.coverInk = $0 }
-                playerEffects(d)
             case .icons:
                 ui.sheetSection("Icons", id: "options-icons")
                 IconsEditor(settings: settings, ui: ui)

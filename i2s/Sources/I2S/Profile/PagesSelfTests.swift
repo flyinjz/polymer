@@ -93,13 +93,28 @@ enum PagesSelfTests {
         browser.open(.artists)
         settle(tree)
         let artist = library.artists[0].name
-        p.expect(tree.point(ofID: "artist-card-" + artist) != nil, "the Artists page shows cards")
-        p.expect(tree.rightClick(text: artist) && tree.point(ofText: "Show Artist") != nil, "an artist card has the artist menu")
+        p.expect(tree.point(ofID: "artists-top") != nil, "the most played artist does not lead the page")
+        store.hide(.artistsTop)
+        settle(tree)
+        p.expect(tree.point(ofID: "artist-card-" + artist) != nil, "the Artists page shows its artists")
+        p.expect(tree.rightClick(id: "artist-card-" + artist) && tree.point(ofText: "Show Artist") != nil, "an artist card has the artist menu")
         tree.dismissContextMenu()
         tree.update()
         _ = tree.click(text: artist)
         settle(tree)
         p.expect(browser.section == .artist(artist) && tree.point(ofID: "artist-albums") != nil, "a cover opens the artist with their albums")
+        p.expect(tree.point(ofID: "artist-stats") != nil && tree.point(ofText: "Your ranking") != nil, "the profile has no figures")
+        p.expect(tree.point(ofID: "artist-listening") == nil, "a chart without listens")
+        // A picture of their own, from a file; not an image: nothing changes; removed: the covers again.
+        let picture = PNG.encode(Bitmap(width: 6, height: 4, fill: (255, 0, 0, 255)))
+        p.expect(!library.setArtistPicture(artist, [1, 2, 3]) && library.artistPicture(artist) == nil, "bytes that are no image became a picture")
+        p.expect(library.setArtistPicture(artist, picture) && library.artistPicture(artist.uppercased()) != nil, "the picture is not kept")
+        library.saveNow()
+        let again = MusicLibrary(dataFolder: library.dataFolder, musicFolder: library.musicFolder, files: library.files, watcher: HeadlessFileWatcher())
+        again.load()
+        p.expect(again.artistPicture(artist) == library.artistPicture(artist), "the picture is not saved")
+        library.setArtistPicture(artist, nil)
+        p.expect(library.artistPicture(artist) == nil, "the picture stays")
         p.expect(tree.point(ofID: "artist-song-1") != nil && tree.click(id: "artist-all-songs"), "the artist's page has no songs")
         settle(tree)
         p.expect(tree.point(ofID: "column-title") != nil && browser.rows.allSatisfy { $0.displayArtist == artist }, "All songs is not the table of their songs")
@@ -107,6 +122,12 @@ enum PagesSelfTests {
         settle(tree)
         p.expect(tree.point(ofID: "artist-albums") != nil, "Overview does not go back to the artist's page")
         p.expect(LibraryPagesModel.credits("A feat. The B, C & D (with E)") == ["a", "the b", "c", "d", "e"].map(Collation.fold), "credits: \(LibraryPagesModel.credits("A feat. The B, C & D (with E)"))")
+
+        // The now playing pane's artist leads to the profile.
+        browser.open(.all)
+        settle(tree)
+        let playing = player.current?.displayArtist ?? ""
+        p.expect(tree.click(id: "now-playing-artist") && browser.section == .artist(playing), "the playing artist's name does not open their profile")
 
         // Profile: empty, then with a history.
         browser.open(.profile)
@@ -153,11 +174,11 @@ enum PagesSelfTests {
         var scrolled = 0
         for _ in 0..<10 { scrolled = max(scrolled, built("AlbumRow") { _ = tree.scroll(at: mid, dy: 600) }) }
         p.expect(scrolled > 0 && scrolled <= 40, "scrolling the album list builds only the rows coming into view (\(scrolled) per step)")
-        let cards = built("ArtistTile") { browser.open(.artists); settle(tree) }
-        p.expect(cards > 0 && cards <= 40, "the Artists page builds only the cards in view (\(cards))")
+        let cards = built("ArtistRow") { browser.open(.artists); settle(tree) }
+        p.expect(cards > 0 && cards <= 40, "the Artists page builds only the rows in view (\(cards))")
         var cardScroll = 0
         let cardsAt = tree.point(ofID: "artists-page") ?? mid
-        for _ in 0..<10 { cardScroll = max(cardScroll, built("ArtistTile") { _ = tree.scroll(at: cardsAt, dy: 600) }) }
+        for _ in 0..<10 { cardScroll = max(cardScroll, built("ArtistRow") { _ = tree.scroll(at: cardsAt, dy: 600) }) }
         p.expect(cardScroll > 0 && cardScroll <= 40, "scrolling the artist grid builds only the cards coming into view (\(cardScroll) per step)")
         return p.list
     }
@@ -183,6 +204,14 @@ enum PageScreens {
         }
         screens.register(name: "main-artist", description: "Artist 0's page: songs played most, albums, appearances", defaultSize: size) {
             window { b, _ in b.open(.artist("Artist 0")) }
+        }
+        screens.register(name: "main-artist-wide", description: "Artist 0's profile alone, 1000 pt wide", defaultSize: Size(width: 1000, height: 1500)) {
+            wide(.artist("Artist 0"), fonts)
+        }
+        screens.register(name: "main-artists-few", description: "The Artists page of a small library, nothing played", defaultSize: size) {
+            let library = ScratchLibrary.musicLibrary(ScratchLibrary.tracks(artists: 4, albumsPerArtist: 1, tracksPerAlbum: 8)), browser = Browser(library: library)
+            browser.open(.artists)
+            return MainWindow(player: Player(library: library, outputEnabled: false), browser: browser, fonts: fonts)
         }
         for (name, theme) in [("main-panes", 0), ("main-panes-ledger", 8)] {
             screens.register(name: name, description: "Up next, Song details and Recently played shown", defaultSize: Size(width: size.width, height: 1000)) {
@@ -220,6 +249,8 @@ enum PageScreens {
                 AlbumsPage(player: player, browser: browser, type: type)
             } else if section == .artists {
                 ArtistsPage(player: player, browser: browser, type: type)
+            } else if case .artist(let name) = section {
+                ArtistPage(name: name, player: player, browser: browser, type: type, data: AppSettingsData())
             } else {
                 ProfilePage(browser: browser, history: history, player: player, settings: nil, type: type)
             }

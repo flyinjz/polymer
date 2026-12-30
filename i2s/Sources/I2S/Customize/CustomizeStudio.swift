@@ -40,7 +40,6 @@ extension InspectorTab {
     var icon: String {
         switch self {
         case .themes: TweakIcon.palette
-        case .mix: "\u{F0431}"        // puzzle
         case .color: "\u{F0266}"      // format-color-fill
         case .type: TweakIcon.font
         case .shape: "\u{F0607}"      // rounded-corner

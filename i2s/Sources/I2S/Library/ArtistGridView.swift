@@ -4,7 +4,7 @@ import Polymer
 // artists' portrait, and the header over an open album's tracks. A portrait without a cover is
 // the artist's initials.
 
-/// An artist's square portrait: a cover of theirs.
+/// An artist's square portrait: the picture the user chose, else a cover of theirs.
 struct ArtistAvatar: View {
     let library: MusicLibrary
     let name: String
@@ -15,7 +15,9 @@ struct ArtistAvatar: View {
 
     var body: some View {
         Group {
-            if key != nil {
+            if let picture = library.artistPicture(name) {
+                CoverView(library: library, key: picture, size: size, type: type, crops: true)
+            } else if key != nil {
                 CoverView(library: library, key: key, size: size, type: type)
             } else {
                 ZStack {

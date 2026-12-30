@@ -269,28 +269,7 @@ struct ProfilePage: View {
             ("Tracks", Fmt.count(s.tracks), p.map { Fmt.change(Double(s.tracks), Double($0.tracks)) }),
             ("Per day", Format.decimal(s.dailyAverage, places: s.dailyAverage < 10 ? 1 : 0), nil),
         ]
-        let rowsOfCells = stride(from: 0, to: cells.count, by: columns).map { Array(cells[$0..<min($0 + columns, cells.count)]) }
-        return WithPageScale { k in
-            VStack(spacing: 0) {
-                ForEach(Array(rowsOfCells.enumerated()), id: \.offset) { r, row in
-                    if r > 0 { PageLine.color(skin).frame(height: 1) }
-                    HStack(spacing: 0) {
-                        ForEach(Array(row.enumerated()), id: \.offset) { i, cell in
-                            if i > 0 { PageLine.color(skin).frame(width: 1) }
-                            VStack(alignment: .leading, spacing: 3) {
-                                PageText(cell.0, .pageDetails, size: 11, color: skin.textTertiary).lineLimit(1)
-                                PageText(cell.1, .pageFigures, size: 22, color: skin.textPrimary).lineLimit(1)
-                                PageText(cell.2 ?? (cell.0 == "Per day" ? "Listens on average" : " "), .pageDetails, size: 10.5, color: skin.textTertiary)
-                                    .lineLimit(1)
-                            }
-                            .padding(EdgeInsets(top: 13 * k, leading: 16 * k, bottom: 13 * k, trailing: 16 * k))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
-            }
-            .pageGlass(skin)
-        }
+        return StatCells(cells: cells.map { ($0.0, $0.1, $0.2 ?? ($0.0 == "Per day" ? "Listens on average" : " ")) }, columns: columns)
     }
 
     // MARK: Timeline
@@ -530,8 +509,40 @@ struct ProfilePage: View {
     }
 }
 
+/// Figures in a ruled grid: what, how many, and a line under it.
+struct StatCells: View {
+    let cells: [(String, String, String)]
+    let columns: Int
+    @Environment(\.skin) private var skin
+
+    var body: some View {
+        let rowsOfCells = stride(from: 0, to: cells.count, by: columns).map { Array(cells[$0..<min($0 + columns, cells.count)]) }
+        return WithPageScale { k in
+            VStack(spacing: 0) {
+                ForEach(Array(rowsOfCells.enumerated()), id: \.offset) { r, row in
+                    if r > 0 { PageLine.color(skin).frame(height: 1) }
+                    HStack(spacing: 0) {
+                        ForEach(Array(row.enumerated()), id: \.offset) { i, cell in
+                            VStack(alignment: .leading, spacing: 3) {
+                                PageText(cell.0, .pageDetails, size: 11, color: skin.textTertiary).lineLimit(1)
+                                PageText(cell.1, .pageFigures, size: 22, color: skin.textPrimary).lineLimit(1)
+                                PageText(cell.2, .pageDetails, size: 10.5, color: skin.textTertiary)
+                                    .lineLimit(1)
+                            }
+                            .padding(EdgeInsets(top: 13 * k, leading: 16 * k, bottom: 13 * k, trailing: 16 * k))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay(PageLine.color(skin).opacity(i > 0 ? 1 : 0).frame(width: 1).frame(maxWidth: .infinity, alignment: .leading))
+                        }
+                    }
+                }
+            }
+            .pageGlass(skin)
+        }
+    }
+}
+
 /// A bar chart in one Canvas: one bar per value, the highlighted one in the accent.
-private struct Bars: View, Equatable {
+struct Bars: View, Equatable {
     let values: [Int]
     let peak: Int
     let height: Double
@@ -557,12 +568,14 @@ private struct Bars: View, Equatable {
 
 /// A ranked line: number, cover, what it is, how many listens, and a thin line for its share of
 /// the top entry.
-private struct RankRow: View {
+struct RankRow: View {
     let rank: ProfileStats.Rank
     let number: Int
     let share: Double?
     let library: MusicLibrary
     let type: PanelType
+    /// Under the pointer, in place of the listens and time.
+    var help: String? = nil
     /// Its right-click menu (empty when what it points at has left the library).
     let menu: @MainActor () -> [MenuEntry]
     let onOpen: @MainActor () -> Void
@@ -597,7 +610,7 @@ private struct RankRow: View {
         .onHover { hovering = $0 }
         .onTapGesture(perform: onOpen)
         .polymerContextMenu(menu)
-        .help("\(rank.count) listen\(rank.count == 1 ? "" : "s"), \(Fmt.duration(rank.seconds))")
+        .help(help ?? "\(rank.count) listen\(rank.count == 1 ? "" : "s"), \(Fmt.duration(rank.seconds))")
         .accessibilityIdentifier("rank-" + rank.id)
     }
 }

@@ -77,8 +77,10 @@ final class TextNode: Node, AnimatableTicking {
             let whole = layout(font, width: nil, limit: lineLimit)
             if whole.allSatisfy({ !$0.truncated && $0.width <= width + 1 / scale }) { all = whole }
         }
-        guard let height, height.isFinite else { return all }
-        let fit = max(1, Int(((height + 1e-6) / lineHeight(font)).rounded(.down)))
+        let line = lineHeight(font)
+        // A font of size 0 (a view squeezed to nothing) has no lines to count.
+        guard let height, height.isFinite, line > 0 else { return all }
+        let fit = max(1, Int(min(1e9, (height + 1e-6) / line)))
         return all.count > fit ? layout(font, width: width, limit: fit) : all
     }
 

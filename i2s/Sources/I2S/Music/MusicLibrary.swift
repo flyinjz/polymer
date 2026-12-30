@@ -93,6 +93,24 @@ final class MusicLibrary {
     /// so the "From Cover" skin is present at launch instead of pure black.
     private(set) var ambientCoverKey: String?
 
+    /// Pictures the user chose for artists: folded name to artwork key.
+    private(set) var artistPictures: [String: String] = [:]
+
+    func artistPicture(_ name: String) -> String? { artistPictures.isEmpty ? nil : artistPictures[Collation.fold(name)] }
+
+    /// Shows `bytes` (an image file) as the artist's picture; nil goes back to their covers. False if it is no image.
+    @discardableResult
+    func setArtistPicture(_ name: String, _ bytes: [UInt8]?) -> Bool {
+        var key: String?
+        if let bytes {
+            guard (try? RenderImage.decodeImage(bytes)) != nil, let stored = artwork.store(bytes) else { return false }
+            key = stored
+        }
+        artistPictures[Collation.fold(name)] = key
+        save()
+        return true
+    }
+
     /// Audio files under the music folder that Polymer can't play, by kind ("aac", "ogg", ...).
     var skipped: [String: Int] { lastScan?.skipped ?? [:] }
     var libraryFile: String { Path.join(dataFolder, "library.json") }
@@ -167,6 +185,7 @@ final class MusicLibrary {
             // Files written before the starters keep them added once; after that a deleted one stays gone.
             playlists = saved.startersAdded == true ? saved.playlists ?? [] : Self.withStarters(saved.playlists ?? [])
             excluded = Set(saved.excluded ?? [])
+            artistPictures = saved.artistPictures ?? [:]
             if !folderPinned, let folder = saved.musicFolder { musicFolder = folder }
             install(MusicLibraryContents.make(saved.tracks))
         } catch {
@@ -278,7 +297,7 @@ final class MusicLibrary {
         report.tracks = []
         lastScan = report
         if full {
-            let used = Set(tracks.compactMap(\.coverKey)), artwork = artwork
+            let used = Set(tracks.compactMap(\.coverKey)).union(artistPictures.values), artwork = artwork
             Task.detached { artwork.prune(keeping: used) }
         }
     }
@@ -617,7 +636,8 @@ final class MusicLibrary {
 
     private var file: LibraryFile {
         LibraryFile(musicFolder: chosenFolder, tracks: tracks, playlists: playlists.isEmpty ? nil : playlists,
-                    excluded: excluded.isEmpty ? nil : excluded.sorted(), startersAdded: true)
+                    excluded: excluded.isEmpty ? nil : excluded.sorted(), startersAdded: true,
+                    artistPictures: artistPictures.isEmpty ? nil : artistPictures)
     }
 
     /// Writes library.json off the main actor.
@@ -744,6 +764,8 @@ struct LibraryFile: Codable, Sendable {
     var excluded: [String]? = nil
     /// The starter smart playlists were added (absent in older files: they are added once).
     var startersAdded: Bool? = nil
+    /// Pictures the user chose for artists: folded name to artwork key.
+    var artistPictures: [String: String]? = nil
 }
 
 /// Tracks in library order with the albums, artists and totals derived from them.

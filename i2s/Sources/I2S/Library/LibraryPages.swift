@@ -7,7 +7,7 @@ import Polymer
 
 // Ported from meimei macOS/Views/Library/LibraryPages.swift: the Albums and Artists pages of
 // the library pane. Differences forced by Polymer: covers cast no shadow (Polymer shadows are
-// text only), the artist's fanned records are offset rather than rotated, titles brighten
+// text only), titles brighten
 // instead of underlining under the pointer, and "labels when they fit" is decided from the
 // width (no ViewThatFits). The album list and the artist grid are lazy: only what scrolls into
 // view is built (self-test `pages-5k`).
@@ -612,7 +612,7 @@ private struct MoreTracksLine: View {
 }
 
 /// A track as a line: number, title, length. Double-click plays it.
-private struct TrackLine: View {
+struct TrackLine: View {
     let track: MusicTrack
     let number: Int
     /// What plays on from it.

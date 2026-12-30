@@ -122,7 +122,6 @@ private struct SectionPage: View {
         VStack(alignment: .leading, spacing: 0) {
             switch store.shownTab {
             case .themes: LookSection(themes: themes, settings: settings, ui: ui)
-            case .mix: MixSection(store: store, themes: themes, settings: settings, ui: ui)
             case .color: ColorSection(themes: themes, ui: ui)
             case .type:
                 TypeSection(store: store, ui: ui)

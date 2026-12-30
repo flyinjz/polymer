@@ -284,6 +284,8 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
 
     // Album grid
     var albumGridTileSize: Double = 140
+    /// The Artists page lists everyone as covers alone, without their songs.
+    var artistCovers = false
 
     // Library header
     var showSearchField = true

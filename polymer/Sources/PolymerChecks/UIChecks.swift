@@ -968,6 +968,16 @@ struct ChangeScreen: View {
         tree.pointerUp(at: Point(x: 50, y: 75))
         c.expectEqual(tree.pointerStyle, .default, "until it ends")
     },
+    Check("ui.text-size-zero") { c in
+        // A view squeezed to nothing gives its text a font of size 0: nothing to show, and no crash.
+        let face = try TextReference.font(root: c.root, "Geist-Regular.otf")
+        for height in [0.0, 20] {
+            let tree = ViewTree(Text("a b").font(Font(face, size: 0)).frame(width: 0, height: height))
+            tree.proposedSize = ProposedViewSize(Size(width: 10, height: 10))
+            tree.update()
+            c.expect(tree.size.width.isFinite && tree.size.height.isFinite, "size \(tree.size)")
+        }
+    },
     Check("ui.text-wrapping") { c in
         let face = try TextReference.font(root: c.root, "Geist-Regular.otf")
         let text = "The quick brown fox jumps over the lazy dog and keeps running"

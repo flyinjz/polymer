@@ -40,6 +40,7 @@ struct AppActions: Equatable {
                 .divider,
                 .action(t.liked ? "Unlike" : "Like", icon: t.liked ? "heart.fill" : "heart") { library.setLiked([t.id], !t.liked) },
                 .action("Show Album", icon: "opticaldisc") { browser.open(.album(t.albumKey)) },
+                .action("Show Artist", icon: "music.note.list") { browser.open(.artist(t.displayArtist)) },
                 Self.reveal([t]),
             ]
         }
@@ -79,6 +80,7 @@ struct AppActions: Equatable {
         if !many {
             out += [
                 .action("Show Album", icon: "opticaldisc") { browser.open(.album(first.albumKey)) },
+                .action("Show Artist", icon: "music.note.list") { browser.open(.artist(first.displayArtist)) },
                 .action("Get Info…", icon: "info.circle", enabled: LibraryManager.shared != nil) { LibraryManager.shared?.showInfo(first.id) },
             ]
         }
@@ -159,6 +161,22 @@ struct AppActions: Equatable {
         let albums = Set(all.map(\.albumKey)).count
         return [.title(name, subtitle: "\(albums) album\(albums == 1 ? "" : "s") · \(all.count) track\(all.count == 1 ? "" : "s")")]
             + playbackMenu(all) + [.divider, .action("Show Artist", icon: "music.note.list") { browser.open(.artist(name)) }]
+            + pictureMenu(name)
+    }
+
+    /// The artist's picture: chosen from a file, or their covers again.
+    @MainActor private func pictureMenu(_ name: String) -> [MenuEntry] {
+        let library = library
+        return [.divider, .action("Choose Picture…") { Self.choosePicture(for: name, in: library) }]
+            + (library.artistPicture(name) == nil ? [] : [.action("Remove Picture") { library.setArtistPicture(name, nil) }])
+    }
+
+    @MainActor static func choosePicture(for name: String, in library: MusicLibrary) {
+        let filter = FileTypeFilter("Images", extensions: ["jpg", "jpeg", "png"])
+        Platform.fileDialogs.openFiles(FileDialogOptions(title: "Choose a Picture for \(name)", filters: [filter])) { paths in
+            guard let path = paths.first, let bytes = try? library.files.read(path) else { return }
+            library.setArtistPicture(name, bytes)
+        }
     }
 
     /// "Show in Finder" (Explorer, the file manager) for the first track.
