@@ -14,7 +14,7 @@ public struct Canvas {
     /// unless `store(only:background:)` narrowed it to a strip or a box (positions stay the canvas's).
     public private(set) var pixels: [Float]
     /// The part of the canvas `pixels` holds. Drawing never reaches outside it (the clip stays inside).
-    public private(set) var stored: PixelRect
+    public private(set) var stored: PixelRect { didSet { clipMasks.removeAll(keepingCapacity: true) } }
     /// Glyph masks kept between draws; nil rasterises every glyph afresh (same pixels either way).
     public var glyphCache: GlyphCache?
     /// Keep each backdrop blur's result between `draw(_:in:)` calls, so a region
@@ -39,11 +39,13 @@ public struct Canvas {
     private var backdropSeen: [DisplayItem] = []
     private var blurScratch = BlurScratch()
     private var imageColumns = ImageColumns()
-    /// Keep path and clip-path coverage between `draw(_:in:)` calls until `forgetMasks()`, by item
-    /// index and by clip paths, so a frame drawn a strip at a time rasterises each shape once.
+    /// Keep flattened paths and clip paths between `draw(_:in:)` calls until `forgetMasks()`, by item
+    /// index and by clip paths, so a frame drawn a strip at a time flattens each shape once and
+    /// rasterises only the strip's rows of it. Clip coverage is kept while `stored` stays.
     /// Only for drawing one list (its item indices name the shapes); the same pixels either way.
     public var cachesMasks = false
-    private var pathMasks: [Int: CoverageMask] = [:]
+    private var pathContours: [Int: [[Point]]] = [:]
+    private var clipContours: [[Path]: [[[Point]]]] = [:]
     private var clipMasks: [[Path]: CoverageMask] = [:]
     /// Where `copy` adds fine noise (the frame's glass, set by `ditherGlass(of:)`; none by default).
     public private(set) var ditherRects: [PixelRect] = []
@@ -169,17 +171,19 @@ public struct Canvas {
 
     /// Drops the masks `cachesMasks` kept (call when the list drawn changes, and to free them).
     public mutating func forgetMasks() {
-        pathMasks.removeAll()
+        pathContours.removeAll()
+        clipContours.removeAll()
         clipMasks.removeAll()
     }
 
-    /// The coverage of `path` drawn at the current origin and scale (item `index` of the list).
+    /// The coverage of `path` drawn at the current origin and scale (item `index` of the list), in the clip's rows.
     private mutating func coverage(of path: Path, item index: Int) -> CoverageMask {
-        if cachesMasks, let m = pathMasks[index] { return m }
+        let rows = clip.y..<(clip.y + max(0, clip.height))
+        if cachesMasks, let c = pathContours[index] { return Rasterizer.rasterize(c, rows: rows) }
         let t = AffineTransform(a: scale, b: 0, c: 0, d: scale, tx: origin.x * scale, ty: origin.y * scale)
-        let m = Rasterizer.rasterize(path.applying(t).flattened(tolerance: 0.01))
-        if cachesMasks { pathMasks[index] = m }
-        return m
+        let contours = path.applying(t).flattened(tolerance: 0.01)
+        if cachesMasks { pathContours[index] = contours }
+        return Rasterizer.rasterize(contours, rows: rows)
     }
 
     /// True when `pixels` holds the whole canvas.
@@ -1150,21 +1154,28 @@ public struct Canvas {
         backdropItems = Array(prefix)
     }
 
-    private func clipCoverageMask(for clipPaths: [Path]) -> CoverageMask {
-        Self.clipCoverageMask(for: clipPaths, width: width, height: height)
+    /// The combined coverage of `clipPaths` in the stored rows.
+    private mutating func clipCoverageMask(for clipPaths: [Path]) -> CoverageMask {
+        let contours = clipContours[clipPaths] ?? clipPaths.map { $0.flattened(tolerance: 0.01) }
+        if cachesMasks { clipContours[clipPaths] = contours }
+        return Self.clipCoverageMask(contours: contours, width: width, height: height, rows: stored.y..<(stored.y + stored.height))
     }
 
     /// The combined anti-aliased coverage of `clipPaths` (pixels, intersected) on a
     /// `width` x `height` target. GPU backends upload this same mask, so clipping matches.
     public static func clipCoverageMask(for clipPaths: [Path], width: Int, height: Int) -> CoverageMask {
-        guard let first = clipPaths.first else { return .empty }
-        var firstMask = Rasterizer.rasterize(first.flattened(tolerance: 0.01))
+        clipCoverageMask(contours: clipPaths.map { $0.flattened(tolerance: 0.01) }, width: width, height: height, rows: nil)
+    }
+
+    private static func clipCoverageMask(contours: [[[Point]]], width: Int, height: Int, rows: Range<Int>?) -> CoverageMask {
+        guard let first = contours.first else { return .empty }
+        var firstMask = Rasterizer.rasterize(first, rows: rows)
         guard firstMask.width > 0, firstMask.height > 0 else { return .empty }
 
         // Eliminate Float32 scanline accumulation residuals (~1e-7) so pixels
         // strictly outside or strictly inside a clip path have exact 0 or 1 coverage.
         let eps: Float = 1e-5
-        if clipPaths.count == 1 {
+        if contours.count == 1 {
             for i in firstMask.coverage.indices {
                 let v = firstMask.coverage[i]
                 if v <= eps { firstMask.coverage[i] = 0 }
@@ -1175,13 +1186,13 @@ public struct Canvas {
 
         let canvasRect = PixelRect(x: 0, y: 0, width: width, height: height)
         var masks: [CoverageMask] = [firstMask]
-        masks.reserveCapacity(clipPaths.count)
+        masks.reserveCapacity(contours.count)
         var rect = PixelRect(x: firstMask.left, y: firstMask.top, width: firstMask.width, height: firstMask.height)
             .clamped(to: canvasRect)
         guard !rect.isEmpty else { return .empty }
 
-        for i in 1..<clipPaths.count {
-            let m = Rasterizer.rasterize(clipPaths[i].flattened(tolerance: 0.01))
+        for i in 1..<contours.count {
+            let m = Rasterizer.rasterize(contours[i], rows: rows)
             guard m.width > 0, m.height > 0 else { return .empty }
             rect = rect.clamped(to: PixelRect(x: m.left, y: m.top, width: m.width, height: m.height))
             guard !rect.isEmpty else { return .empty }

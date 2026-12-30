@@ -24,13 +24,19 @@ public enum Rasterizer {
     /// for non-overlapping contours; overlaps of the same direction clamp to full.
     ///
     /// `dx`, `dy` move the polygons before rasterising (a glyph's fractional position).
-    public static func rasterize(_ contours: [[Point]], dx: Double = 0, dy: Double = 0) -> CoverageMask {
+    /// `rows` makes only those pixel rows of the mask, each exactly as in the whole mask
+    /// (a frame drawn a strip at a time needs only the strip's part of a tall shape).
+    public static func rasterize(_ contours: [[Point]], dx: Double = 0, dy: Double = 0, rows: Range<Int>? = nil) -> CoverageMask {
         var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
         for c in contours { for p in c { x0 = min(x0, p.x); y0 = min(y0, p.y); x1 = max(x1, p.x); y1 = max(y1, p.y) } }
         guard x0 < x1, y0 < y1 else { return .empty }
         x0 += dx; x1 += dx; y0 += dy; y1 += dy
         let left = Int(x0.rounded(.down)), top = Int(y0.rounded(.down))
-        let width = Int(x1.rounded(.up)) - left, height = Int(y1.rounded(.up)) - top
+        let width = Int(x1.rounded(.up)) - left
+        var first = 0, end = Int(y1.rounded(.up)) - top
+        if let rows { first = max(first, rows.lowerBound - top); end = min(end, rows.upperBound - top) }
+        guard first < end else { return .empty }
+        let height = end - first
         let stride = width + 2
         // Offsets are applied in Double before narrowing to Float, so shapes keep
         // full precision however far they are from the origin.
@@ -40,7 +46,7 @@ public enum Rasterizer {
             for c in contours {
                 var prev = c[c.count - 1]
                 for p in c {
-                    line(a, stride, width, height,
+                    line(a, stride, width, first, end,
                          Float(prev.x + ox), Float(prev.y + oy), Float(p.x + ox), Float(p.y + oy))
                     prev = p
                 }
@@ -75,12 +81,13 @@ public enum Rasterizer {
                 }
             }
         }
-        return CoverageMask(left: left, top: top, width: width, height: height, coverage: cov)
+        return CoverageMask(left: left, top: top + first, width: width, height: height, coverage: cov)
     }
 
-    /// Adds one edge's signed area. Coordinates are relative to the mask.
+    /// Adds one edge's signed area to rows `first..<end`; `a` starts at row `first`.
+    /// Coordinates are relative to the whole mask.
     @inline(__always)
-    static func line(_ a: UnsafeMutableBufferPointer<Float>, _ stride: Int, _ width: Int, _ height: Int,
+    static func line(_ a: UnsafeMutableBufferPointer<Float>, _ stride: Int, _ width: Int, _ first: Int, _ end: Int,
                      _ ax: Float, _ ay: Float, _ bx: Float, _ by: Float) {
         if ay == by { return }
         let dir: Float
@@ -90,11 +97,19 @@ public enum Rasterizer {
         var x = p0x
         let yStart = max(0, Int(p0y))
         if p0y < 0 { x -= p0y * dxdy }
-        let yEnd = min(height, Int(p1y.rounded(.up)))
+        let yEnd = min(end, Int(p1y.rounded(.up)))
+        if yEnd <= first { return }
         let maxX = Float(width)
         var y = yStart
+        // Down to the first row wanted, stepping `x` as below so it arrives with the same value.
+        if dxdy == 0 { y = max(y, first) }
+        while y < first {
+            let fy = Float(y)
+            x += dxdy * (min(fy + 1, p1y) - max(fy, p0y))
+            y += 1
+        }
         while y < yEnd {
-            let row = y * stride
+            let row = (y - first) * stride
             let fy = Float(y)
             let dy = min(fy + 1, p1y) - max(fy, p0y)
             let xnext = x + dxdy * dy

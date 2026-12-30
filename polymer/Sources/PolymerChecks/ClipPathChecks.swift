@@ -19,6 +19,53 @@ private struct ClippedCircleView: View {
 }
 
 @MainActor public let clipPathChecks: [Check] = [
+    Check("render.mask-rows") { c in
+        // Any rows of a mask made alone are bit for bit the whole mask's rows: curves, slants, fractional places.
+        var slanted = Path()
+        slanted.move(to: Point(x: 3.3, y: 1.7)); slanted.line(to: Point(x: 90.1, y: 40.9))
+        slanted.line(to: Point(x: 61.4, y: 118.2)); slanted.line(to: Point(x: 8.6, y: 77.5)); slanted.close()
+        let shapes = [Path(ellipseIn: Rect(x: 4.2, y: 3.7, width: 91.3, height: 117.9)),
+                      Path(roundedRect: Rect(x: 2.5, y: 5.25, width: 120, height: 110.5), cornerRadius: 14), slanted]
+        for (k, shape) in shapes.enumerated() {
+            let contours = shape.flattened(tolerance: 0.01)
+            let whole = Rasterizer.rasterize(contours)
+            for step in [1, 7, 32] {
+                var rows: [UInt32] = []
+                var y = -step
+                while y < 160 {
+                    let part = Rasterizer.rasterize(contours, rows: y..<(y + step))
+                    if part.height > 0 {
+                        c.expect(part.left == whole.left && part.width == whole.width && part.top == max(y, whole.top),
+                                 "shape \(k): rows from \(y) keep the mask's place")
+                    }
+                    rows += part.coverage.map(\.bitPattern)
+                    y += step
+                }
+                c.expect(rows == whole.coverage.map(\.bitPattern), "shape \(k): \(step) rows at a time add up to the whole mask")
+            }
+        }
+
+        // A list drawn a strip at a time, keeping its shapes, is the list drawn whole.
+        var list = DisplayList(width: 128, height: 128, scale: 1)
+        list.fill(Rect(x: 0, y: 0, width: 128, height: 128), Color(white: 0.1))
+        list.fill(shapes[1], Color(white: 0.4))
+        list.clipped(to: shapes[0]) { l in
+            l.fill(Rect(x: 0, y: 0, width: 128, height: 128), Color(hex: 0x3B82F6))
+            l.clipped(to: shapes[1]) { $0.fill(shapes[2], Color(hex: 0xEF4444)) }
+        }
+        var full = Canvas(width: 128, height: 128, scale: 1, background: .black)
+        full.draw(list)
+        var strip = Canvas(width: 128, height: 128, scale: 1)
+        strip.cachesMasks = true
+        var out = Bitmap(width: 128, height: 128)
+        for y in stride(from: 0, to: 128, by: 24) {
+            let band = PixelRect(x: 0, y: y, width: 128, height: min(24, 128 - y))
+            strip.store(only: band, background: .black)
+            strip.draw(list, in: band)
+            strip.copy(band, into: &out)
+        }
+        c.expect(out == full.bitmap, "strips that keep shapes match the whole draw")
+    },
     Check("render.clip-path") { c in
         let red = Color(red: 1, green: 0, blue: 0)
         let green = Color(red: 0, green: 1, blue: 0)
