@@ -162,9 +162,7 @@ struct MainWindow: View {
             customize.link(themes: themes, settings: settings)
         }
         .onChange(of: settings.data.idleFade, initial: true) { _, seconds in idleFade.run(after: seconds) }
-        .onChange(of: settings.data.systemWindowFrame, initial: true) { _, sys in
-            windowControl.setCornerStyle(sys ? .system : .square)
-        }
+        .onChange(of: settings.data.windowCorners(skin.radius), initial: true) { _, style in windowControl.setCornerStyle(style) }
     }
 
     /// The line between two rows that meet.

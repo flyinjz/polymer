@@ -1,5 +1,5 @@
 // The Mini Player window (meimei's MiniPlayerView): window squares, cover, title and artist,
-// seek bar with times, transport, volume and the always-on-top pin, over the blurred cover.
+// seek bar with times, transport, volume and the always-on-top pin.
 // Floating, no title bar; the whole window drags. Shares the app's one `Player`, so it keeps
 // playing when the main window closes. Ids: `mini-*`.
 import Polymer
@@ -69,7 +69,7 @@ struct MiniPlayerView: View {
         .padding(EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 12))
         .frame(width: Self.size.width, height: Self.size.height)
         .font(Font(fonts.mono.face, size: 12))
-        .background(WindowDragArea { MiniBackdrop(player: player, fonts: fonts) }.accessibilityIdentifier("mini-drag"))
+        .background(WindowDragArea { Color(white: 0, opacity: 0.0001) }.accessibilityIdentifier("mini-drag"))
     }
 }
 
@@ -93,28 +93,5 @@ private struct MiniTimeline: View {
             Text(Format.clock(Int(duration))).foregroundStyle(look.color(theme.colors.textMuted, theme.colors))
         }
         .font(look.font(font))
-    }
-}
-
-/// The playing cover, blurred behind everything (as the main window's backdrop).
-private struct MiniBackdrop: View {
-    let player: Player
-    let fonts: UIFonts
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        ZStack {
-            theme.colors.background
-            if let track = player.current {
-                CoverView(library: player.library, key: track.coverKey, size: MiniPlayerView.size.width, type: PanelType(fonts: fonts), pixels: 128)
-                    .opacity(0.55)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                BackdropBlur(radius: 40).frame(maxWidth: .infinity, maxHeight: .infinity)
-                // A light window washes the cover pale, so its dark ink reads.
-                if theme.colors.isLight { Color(white: 1, opacity: 0.72) }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
     }
 }

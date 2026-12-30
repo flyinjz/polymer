@@ -87,7 +87,7 @@ struct AlbumDetailHeader: View {
         .frame(height: 132)
         .padding(skin.edge)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(skin.bgRaised)
+        .background(skin.pane == .solid ? skin.bgRaised : skin.textPrimary.opacity(0.04))
         .accessibilityIdentifier("album-header")
     }
 

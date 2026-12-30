@@ -248,7 +248,7 @@ private struct GetInfoForm: View {
                     .foregroundStyle(skin.textPrimary)
                     .padding(6)
                     .frame(height: 120)
-                    .box(skin.bgVoid.opacity(0.7), line: skin.hairline)
+                    .box(skin.textPrimary.opacity(0.04), line: skin.hairline)
                     .accessibilityIdentifier("info-lyrics")
             }
         }
@@ -300,13 +300,13 @@ private struct DuplicateReviewView: View {
     private func groupCard(_ group: DuplicateGroup) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(group.kind == .albums ? "Album" : "TRACK").styledFont(SettingsType.font(9, bold: true)).foregroundStyle(skin.textTertiary)
+                Text(group.kind == .albums ? "Album" : "Track").styledFont(SettingsType.font(9, bold: true)).foregroundStyle(skin.textTertiary)
                 Text(group.title).styledFont(SettingsType.font(12.5, bold: true)).foregroundStyle(skin.textPrimary).lineLimit(1)
                 Spacer()
                 Text(group.subtitle).styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
             }
             .padding(EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12))
-            .background(skin.bgVoid.opacity(0.35))
+            .background(skin.textPrimary.opacity(0.03))
             ForEach(Array(group.tracks.enumerated()), id: \.element.id) { index, track in
                 if index > 0 { Hairline(color: skin.hairline) }
                 row(track, in: group)

@@ -35,7 +35,6 @@ struct EqualizerView: View {
                 .padding(EdgeInsets(top: 14, leading: 0, bottom: 0, trailing: 0))
         }
         .padding(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
-        .background(theme.colors.background)
     }
 }
 
@@ -249,7 +248,7 @@ private struct EqualizerGraph: View {
             let center = Point(x: x(f, w), y: y(gains[i], h))
             let box = Rect(x: center.x - 9, y: center.y - 9, width: 18, height: 18)
             let lit = on && gains[i] != 0
-            g.fill(Path(roundedRect: box, cornerRadius: radius), with: .color(c.surfaceElevated))
+            g.fill(Path(roundedRect: box, cornerRadius: radius), with: .color(c.background.opacity(0.85)))
             g.stroke(Path(roundedRect: box, cornerRadius: radius), with: .color(lit ? c.accent : c.border), lineWidth: 1)
             g.draw(Text("\(i + 1)"), at: center)
         }

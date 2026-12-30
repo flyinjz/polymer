@@ -1150,3 +1150,18 @@ Every effect keeps its own control under Player and Library.
 
 Hidden until asked for (Customize, Layout, or Panes in a pane's right-click menu), under the playlists at first. A layout
 saved before them reads as the same layout. Up next is the sheet's own list, so both work alike.
+
+## Windows are glass, one surface for what floats (2026-12-30)
+
+- **Hover text** rides the tree's top layer (`floatingLabel`, PolymerUI): drawn last, over later views, clips and menus, kept inside
+  the window, wrapped at 320 pt, hidden by a press. It has the right-click menu's surface and type (`menuSurface`, which sheets use
+  too). An overlay under the view, as before, was painted over by whatever the parent drew next.
+- **Windows besides the main one** draw no cover and no backdrop of their own: `WindowGlass` lays the theme's glass tint at the panes'
+  strength over the desktop, blurred by the OS (`WindowControl.setBlurBehind`; macOS only, `canBlurBehind`). A look without glass, and
+  a system that cannot blur, draws the solid background. The OS chooses the blur's strength; the theme's blur slider does not reach it.
+- **Window shape** is Customize, Shape, Window: match the theme (its corners plus the gap), square, rounded, round or any radius up to
+  30 pt, for every window. `WindowCornerStyle.rounded` cuts a borderless window's own layers. The "System frame" switch is gone: it
+  rounded only the main window, and hid the other windows' close buttons without giving them the system's. Whoever had it on gets
+  rounded corners.
+- Under glass the `surface` and `surfaceElevated` tokens are washes of the ink, so every Polymer button, field and menu button
+  follows the glass instead of lying on it as a dark slab.

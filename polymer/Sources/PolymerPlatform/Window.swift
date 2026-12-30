@@ -116,12 +116,21 @@ public enum WindowEvent: Equatable, Sendable {
     case closed
 }
 
-/// Window corner shape: `.system` uses the OS default (rounded on macOS/Windows 11);
-/// `.square` overrides the OS to draw perfectly sharp 90° corners.
-public enum WindowCornerStyle: String, Equatable, Hashable, Sendable, CaseIterable {
+/// Window corner shape: `.system` is the OS's own frame (rounded on macOS and Windows 11);
+/// `.square` sharp corners; `.rounded` corners of that radius in points (Windows has two
+/// sizes and takes the nearer). A full-screen window is always square.
+public enum WindowCornerStyle: Equatable, Hashable, Sendable {
     case system
     case square
+    case rounded(Double)
+
+    /// The radius the app asked for: 0 for square and for the OS's own frame.
+    public var radius: Double { if case .rounded(let r) = self { return max(0, r) }; return 0 }
 }
+
+/// What a glass window does with the desktop and windows behind it: blurs them, in the OS's
+/// dark or light manner, under whatever the app draws.
+public enum WindowBlur: Equatable, Hashable, Sendable { case dark, light }
 
 /// Creation options for a native or headless window.
 public struct WindowOptions: Equatable, Hashable, Sendable {
@@ -144,7 +153,7 @@ public struct WindowOptions: Equatable, Hashable, Sendable {
     /// Top-left of the content in points from the top-left of the main display, y down;
     /// nil centres the window. Ignored when it would put the window on no display.
     public var origin: Point?
-    /// Window corner shape (`.system` OS default or `.square` sharp 90° corners).
+    /// Window corner shape.
     public var cornerStyle: WindowCornerStyle
 
     public init(
@@ -295,9 +304,12 @@ public protocol WindowSession: AnyObject {
     /// Keeps the window above other apps' windows (always on top), or stops.
     func setFloating(_ floating: Bool)
     var isFloating: Bool { get }
-    /// Switches the window's corner shape between OS default and sharp 90° corners.
+    /// Changes the window's corner shape.
     func setCornerStyle(_ style: WindowCornerStyle)
     var cornerStyle: WindowCornerStyle { get }
+    /// Blurs what is behind the window under its translucent pixels; nil stops. Only where
+    /// `WindowRunner.blursBehindWindows`.
+    func setBlurBehind(_ blur: WindowBlur?)
     /// Native GPU surface handle for direct GPU presentation, or nil when unavailable.
     var nativeSurfaceHandle: WindowSurfaceHandle? { get }
     /// A text field or editor took focus (true) or gave it up (false). A touch platform raises or
@@ -318,6 +330,7 @@ extension WindowSession {
     public var isFloating: Bool { false }
     public func setCornerStyle(_ style: WindowCornerStyle) {}
     public var cornerStyle: WindowCornerStyle { .system }
+    public func setBlurBehind(_ blur: WindowBlur?) {}
     public var nativeSurfaceHandle: WindowSurfaceHandle? { nil }
     public func setTextInputActive(_ active: Bool) {}
 }
@@ -354,9 +367,16 @@ public protocol WindowRunner: Sendable {
     /// The present path run offscreen for checks; see the default in Present.swift.
     @MainActor
     func presentProbe(_ frames: [FrameBuffer], flippedHost: Bool) -> PresentProbeReport?
+
+    /// Whether windows can blur what is behind them (`WindowSession.setBlurBehind`).
+    @MainActor
+    var blursBehindWindows: Bool { get }
 }
 
 extension WindowRunner {
+    @MainActor
+    public var blursBehindWindows: Bool { false }
+
     /// Opens a window without blocking; events arrive once `runEventLoop()` runs (or, headless,
     /// when sent). Several windows may be open at once.
     @MainActor
@@ -595,6 +615,10 @@ public final class HeadlessWindow: WindowSession {
     public func beginDrag() { server?.record("drag \(id)") }
     public private(set) lazy var isFloating = options.floating
     public func setFloating(_ floating: Bool) { isFloating = floating; server?.record("floating \(id) \(floating)") }
+    public private(set) lazy var cornerStyle = options.cornerStyle
+    public func setCornerStyle(_ style: WindowCornerStyle) { cornerStyle = style }
+    public private(set) var blurBehind: WindowBlur?
+    public func setBlurBehind(_ blur: WindowBlur?) { blurBehind = blur }
 }
 
 /// Headless multi-window backend for checks and `--window` runs: windows open, close, focus
@@ -608,6 +632,8 @@ public final class HeadlessWindowServer: WindowRunner {
     public private(set) var windows: [HeadlessWindow] = []
     public private(set) var keyWindow: HeadlessWindow?
     public private(set) var log: [String] = []
+    /// False so rendered windows are opaque pictures; a check of glass windows turns it on.
+    public var blursBehindWindows = false
 
     public init(scale: Double = 1, screen: Rect = Rect(x: 0, y: 0, width: 1920, height: 1080)) {
         self.scale = scale > 0 ? scale : 1

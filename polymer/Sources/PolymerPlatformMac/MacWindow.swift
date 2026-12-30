@@ -56,17 +56,19 @@ public struct MacWindowRunner: WindowRunner {
 
     @MainActor
     /// Borderless windows cannot become key/main by default on macOS; this keeps them
-    /// interactive when `WindowCornerStyle.square` removes `.titled` for sharp corners.
+    /// interactive: every corner style but `.system` is borderless, its corners cut here.
     private final class MacPolymerWindow: NSWindow {
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
     }
 
+    public var blursBehindWindows: Bool { !MacPresentMode.legacy }
+
     public func openWindow(options: WindowOptions, handlers: WindowHandlers) throws -> any WindowSession {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
 
-        var styleMask: NSWindow.StyleMask = options.cornerStyle == .square
+        var styleMask: NSWindow.StyleMask = options.cornerStyle != .system
             ? [.borderless, .closable, .miniaturizable]
             : [.titled, .closable, .miniaturizable]
         if options.resizable {
@@ -126,6 +128,7 @@ public struct MacWindowRunner: WindowRunner {
         hostView.delegate = delegate
         window.delegate = delegate
         window.contentView = hostView
+        hostView.cutCorners()
         window.makeFirstResponder(hostView)
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
@@ -186,7 +189,11 @@ private final class MacWindowDelegate: NSObject, NSWindowDelegate {
         hostView?.emitResize()
     }
 
+    func windowDidEnterFullScreen(_ notification: Notification) { hostView?.cutCorners() }
+    func windowDidExitFullScreen(_ notification: Notification) { hostView?.cutCorners() }
+
     func windowDidEndLiveResize(_ notification: Notification) {
+        hostView?.cutCorners()
         hostView?.emitFrameChanged()
     }
 
@@ -217,6 +224,38 @@ private final class MacWindowDelegate: NSObject, NSWindowDelegate {
                 app.postEvent(wake, atStart: false)
             }
         }
+    }
+}
+
+/// What is behind the window, blurred by the OS, in the window's shape. Takes no clicks.
+final class MacBehindWindowBlur: NSVisualEffectView {
+    private var radius = -1.0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        material = .hudWindow
+        blendingMode = .behindWindow
+        state = .active
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not made from a nib") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func cut(_ r: Double) {
+        guard r != radius else { return }
+        radius = r
+        guard r > 0 else { maskImage = nil; return }
+        let side = 2 * r + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        image.resizingMode = .stretch
+        maskImage = image
     }
 }
 
@@ -320,7 +359,9 @@ final class MacPolymerView: NSView, WindowSession {
     func setCornerStyle(_ style: WindowCornerStyle) {
         guard style != currentCornerStyle, let window else { return }
         currentCornerStyle = style
-        var mask: NSWindow.StyleMask = style == .square
+        // Only to or from the OS's own frame does the window itself change.
+        guard (style == .system) != window.styleMask.contains(.titled) else { cutCorners(); return }
+        var mask: NSWindow.StyleMask = style != .system
             ? [.borderless, .closable, .miniaturizable]
             : [.titled, .closable, .miniaturizable]
         if isResizableWindow { mask.insert(.resizable) }
@@ -339,7 +380,50 @@ final class MacPolymerView: NSView, WindowSession {
             }
         }
         window.setFrame(savedFrame, display: true)
+        cutCorners()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The blurred desktop under a glass window (`setBlurBehind`).
+    private var glass: MacBehindWindowBlur?
+
+    func setBlurBehind(_ blur: WindowBlur?) {
+        guard let blur, presenter != nil else {
+            glass?.removeFromSuperview()
+            glass = nil
+            cutCorners()
+            return
+        }
+        let view = glass ?? MacBehindWindowBlur(frame: bounds)
+        view.appearance = NSAppearance(named: blur == .dark ? .darkAqua : .aqua)
+        if glass == nil {
+            glass = view
+            addSubview(view)
+            // The frames are layers beside the view's: keep them over it.
+            presenter?.layer.zPosition = 1
+            metalLayer?.zPosition = 1
+            metalLayer?.isOpaque = false
+        }
+        cutCorners()
+    }
+
+    /// Rounds what the window shows to its corner style. The window is clear outside it, so the
+    /// shadow follows. Square in full screen; the OS's own frame cuts its own corners.
+    func cutCorners() {
+        guard let window else { return }
+        let r = isFullScreen ? 0 : currentCornerStyle.radius
+        for l in [presenter?.layer, metalLayer].compactMap({ $0 }) where l.cornerRadius != r {
+            l.cornerRadius = r
+            l.masksToBounds = r > 0
+        }
+        if r > 0 { metalLayer?.isOpaque = false }
+        glass?.cut(r)
+        if currentCornerStyle != .system {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = true
+        }
+        window.invalidateShadow()
     }
 
     override var wantsUpdateLayer: Bool { presenter != nil }
@@ -354,6 +438,7 @@ final class MacPolymerView: NSView, WindowSession {
         presenter.layer.frame = bounds
         metalLayer?.frame = bounds
         CATransaction.commit()
+        glass?.frame = bounds
     }
 
     /// Starts showing frames once the view is in its window.

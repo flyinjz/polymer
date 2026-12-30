@@ -28,7 +28,7 @@ public struct WindowConfig: Equatable, Hashable, Sendable {
     public var floating: Bool
     public var backdrop: WindowBackdrop
     public var scale: Double
-    /// Window corner shape: OS default (`.system`) or sharp 90° corners (`.square`).
+    /// Window corner shape.
     public var cornerStyle: WindowCornerStyle
 
     public init(
@@ -244,6 +244,8 @@ public final class WindowManager {
 
     public func isOpen(_ id: String) -> Bool { hosts[id] != nil }
 
+    var blursBehindWindows: Bool { runner.blursBehindWindows }
+
     /// Opens the window, or brings it to the front when it is already open. False (with
     /// `lastError`) when no window has that id or the OS refused.
     @discardableResult
@@ -392,9 +394,17 @@ public struct WindowControl: Equatable {
     /// Always on top: keeps the window above other apps' windows (`Window(floating:)` starts it on).
     @MainActor public func setFloating(_ floating: Bool) { manager?.hosts[id]?.session?.setFloating(floating) }
     @MainActor public var isFloating: Bool { manager?.hosts[id]?.session?.isFloating ?? false }
-    /// Window corner shape: OS default (`.system`) or sharp 90° corners (`.square`).
-    @MainActor public func setCornerStyle(_ style: WindowCornerStyle) { manager?.hosts[id]?.session?.setCornerStyle(style) }
+    /// Window corner shape; asked for before the window is up (a first `onChange`), it applies as it opens.
+    @MainActor public func setCornerStyle(_ style: WindowCornerStyle) { manager?.hosts[id]?.cornerStyle = style }
     @MainActor public var cornerStyle: WindowCornerStyle { manager?.hosts[id]?.session?.cornerStyle ?? .system }
+    /// Whether `setBlurBehind` does anything here; without it a window draws its own background.
+    @MainActor public var canBlurBehind: Bool { manager?.blursBehindWindows ?? false }
+    /// Glass: the window shows what is behind it, blurred, wherever the app draws nothing or
+    /// something translucent. Nil makes it opaque again.
+    @MainActor public func setBlurBehind(_ blur: WindowBlur?) {
+        guard canBlurBehind || blur == nil else { return }
+        manager?.hosts[id]?.blurBehind = blur
+    }
     public static func == (a: Self, b: Self) -> Bool { a.manager === b.manager && a.id == b.id }
 }
 

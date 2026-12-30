@@ -796,5 +796,46 @@ public let designWidgetChecks: [Check] = [
         tree.pointerMoved(to: Point(x: 350, y: 110))
         c.expect(!tree.elementTree.contains("random order"), "leaving removes it at once")
         c.expect(tree.render(background: bg) == plain, "and nothing is left drawn")
+        if let p = tree.point(ofText: "Shuffle") {
+            tree.pointerMoved(to: p)
+            _ = tree.tick(Tooltip.delay * 2)
+            c.expect(tree.render(background: bg) != plain, "it shows again")
+            tree.pointerDown(at: p)
+            c.expect(tree.render(background: bg) == plain, "a press hides it")
+        }
+    },
+
+    Check("design.tooltip-on-top") { c in
+        let font = Font(try TextReference.font(root: c.root, "Geist-Regular.otf"), size: 13)
+        // A clipped cover with a title drawn after it, right where the label goes; one more at the
+        // window's bottom right corner.
+        let tree = ViewTree(ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color(hex: 0x203040).frame(width: 120, height: 60).help("Show album").accessibilityIdentifier("cover").clipped()
+                Color(hex: 0xFFFFFF).frame(width: 300, height: 60)
+            }
+            Color(hex: 0x203040).frame(width: 30, height: 20).help("A long line of help that wraps when the window is narrow").accessibilityIdentifier("corner")
+                .frame(width: 300, height: 200, alignment: .bottomTrailing)
+        }.frame(width: 300, height: 200).font(font).theme(.pgr))
+        tree.proposedSize = ProposedViewSize(Size(width: 300, height: 200))
+        let bg = Theme.pgr.colors.background
+        let plain = tree.render(background: bg)
+        guard let cover = tree.point(ofID: "cover"), let corner = tree.point(ofID: "corner") else { return c.fail("no cover") }
+        tree.pointerMoved(to: cover)
+        _ = tree.tick(Tooltip.delay * 2)
+        let shown = tree.render(background: bg)
+        guard let f = tree.frame(ofID: "tooltip") else { return c.fail("no label") }
+        func pixel(_ b: Bitmap, _ x: Double, _ y: Double) -> [UInt8] {
+            let i = (Int(y) * b.width + Int(x)) * 4
+            return Array(b.pixels[i..<i + 3])
+        }
+        c.expect(f.minY >= 60 && f.minY < 80, "the label sits under the cover: \(f)")
+        c.expect(pixel(shown, f.minX + 4, f.midY) != pixel(plain, f.minX + 4, f.midY), "it covers the view drawn after it")
+        tree.pointerMoved(to: corner)
+        _ = tree.tick(Tooltip.delay * 2)
+        _ = tree.render(background: bg)
+        guard let g = tree.frame(ofID: "tooltip") else { return c.fail("no label at the corner") }
+        c.expect(g.minX >= 0 && g.maxX <= 300 && g.maxY <= 180, "by the corner it stays inside, above its view: \(g)")
+        c.expect(g.height > f.height, "a long line wraps")
     },
 ]

@@ -65,13 +65,7 @@ private struct LyricsEmptyState: View, Equatable {
             Text(!hasTrack ? "Nothing playing" : search == .searching ? "Searching…" : search == .nothingFound ? "No lyrics found online" : "No lyrics for this track").styledFont(type.mono(12))
                 .foregroundStyle(theme.colors.textSecondary)
             if hasTrack, online, search != .searching {
-                Button(action: onSearch) {
-                    HStack(spacing: 6) {
-                        Text(Glyph.search).font(type.icon(11))
-                        Text("Search for Lyrics").font(type.mono(11))
-                    }
-                }
-                .buttonStyle(.polymerSecondary)
+                PillButton(title: "Search for Lyrics", glyph: "magnifyingglass", compact: true, action: onSearch)
                 .help("Searches LRCLIB and lyrics.ovh. A matching .lrc next to the audio file also works.")
                 .accessibilityIdentifier("lyrics-search")
             }

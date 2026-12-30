@@ -225,10 +225,14 @@ public final class ViewTree {
             ?? DisplayList(width: w, height: h, scale: scale)
         spareList = nil
         list.removeAll()
+        state.floating.removeAll(keepingCapacity: true)
         root?.draw(&list)
+        // An open menu covers the labels of what is under it.
+        if contextMenuRoot != nil { state.floating.removeAll(keepingCapacity: true) }
         if !state.leaving.isEmpty || state.drag != nil { state.drawOverlays(&list) }
         for m in menuParents { m.root.draw(&list) }
         contextMenuRoot?.draw(&list)
+        for f in state.floating { f.drawLabel(&list, window: size) }
         return list
     }
 
@@ -490,6 +494,7 @@ public final class ViewTree {
     @discardableResult
     public func pointerDown(at point: Point, modifiers: EventModifiers = [], clickCount: Int = 1) -> Bool {
         if pointer != point { pointerMoved(to: point) }
+        for f in state.floating { f.dismissed = true }
         pressModifiers = modifiers
         pressCount = max(1, clickCount)
         activeDrag = nil

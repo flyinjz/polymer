@@ -204,6 +204,7 @@ enum EqualizerSelfTests {
         tree.click(id: "mini-pin")
         p.expect(window.isFloating, "the pin turns it back on")
         p.expect(tree.click(id: "mini-drag") && server.log.contains("drag mini"), "the window drags from its background")
+        p.expect(tree.point(ofID: "mini-minimize") != nil && host.tree.point(ofID: "mini-close") != nil, "the mini player has its own buttons")
 
         manager.dismiss("main")
         p.expect(!manager.isOpen("main") && manager.isOpen(AppWindows.mini), "main closed, mini open")

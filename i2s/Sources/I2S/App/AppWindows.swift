@@ -11,21 +11,21 @@ enum AppWindows {
     static func libraryWindow(_ manager: LibraryManager, player: Player, browser: Browser, settings: AppSettings, themes: ThemeManager, fonts: UIFonts, customize: CustomizeStore) -> Window {
         Window("Library", id: library, defaultSize: LibraryManagerView.size, minSize: LibraryManagerView.minSize,
                titleBarHidden: true, windowButtonsHidden: true, cornerStyle: .square) {
-            WindowRoot(customize: customize, fonts: fonts, themes: themes) { LibraryManagerView(manager: manager, player: player, browser: browser, fonts: fonts, settings: settings) }
+            WindowRoot(customize: customize, fonts: fonts, themes: themes, settings: settings) { LibraryManagerView(manager: manager, player: player, browser: browser, fonts: fonts, settings: settings) }
         }
     }
 
-    static func equalizerWindow(_ eq: Equalizer, fonts: UIFonts, customize: CustomizeStore, themes: ThemeManager? = nil) -> Window {
+    static func equalizerWindow(_ eq: Equalizer, fonts: UIFonts, customize: CustomizeStore, themes: ThemeManager? = nil, settings: AppSettings? = nil) -> Window {
         Window("Equalizer", id: equalizer, defaultSize: EqualizerView.size, minSize: Size(width: 760, height: 520),
                titleBarHidden: true, windowButtonsHidden: true, cornerStyle: .square) {
-            WindowRoot(customize: customize, fonts: fonts, themes: themes) { EqualizerView(eq: eq, fonts: fonts) }
+            WindowRoot(customize: customize, fonts: fonts, themes: themes, settings: settings) { EqualizerView(eq: eq, fonts: fonts) }
         }
     }
 
-    static func miniWindow(_ player: Player, fonts: UIFonts, customize: CustomizeStore, themes: ThemeManager? = nil) -> Window {
+    static func miniWindow(_ player: Player, fonts: UIFonts, customize: CustomizeStore, themes: ThemeManager? = nil, settings: AppSettings? = nil) -> Window {
         Window("Mini Player", id: mini, defaultSize: MiniPlayerView.size, resizable: false, floating: true,
                titleBarHidden: true, windowButtonsHidden: true, cornerStyle: .square) {
-            WindowRoot(customize: customize, fonts: fonts, themes: themes, backdrop: false) { MiniPlayerView(player: player, fonts: fonts) }
+            WindowRoot(customize: customize, fonts: fonts, themes: themes, settings: settings) { MiniPlayerView(player: player, fonts: fonts) }
         }
     }
 
@@ -33,7 +33,7 @@ enum AppWindows {
     static func settingsWindow(_ models: SettingsModels, fonts: UIFonts) -> Window {
         Window("Settings", id: settings, defaultSize: SettingsView.size, minSize: SettingsView.minSize,
                titleBarHidden: true, windowButtonsHidden: true, cornerStyle: .square) {
-            WindowRoot(customize: models.customize, fonts: fonts, themes: models.themes) { SettingsView(models: models) }
+            WindowRoot(customize: models.customize, fonts: fonts, themes: models.themes, settings: models.settings) { SettingsView(models: models) }
         }
     }
 }
@@ -44,8 +44,8 @@ struct WindowRoot<Content: View>: View {
     let customize: CustomizeStore
     let fonts: UIFonts
     var themes: ThemeManager? = nil
-    /// Draw the main window's cover backdrop behind the content (the Mini Player has its own).
-    var backdrop = true
+    /// The window's corners and its own buttons follow these.
+    var settings: AppSettings? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -59,7 +59,8 @@ struct WindowRoot<Content: View>: View {
             }
         }
             .environment(\.skin, skin ?? .stock)
-            .background(SubwindowBackdrop(skin: skin, themes: backdrop ? themes : nil))
+            .environment(\.appSettings, settings)
+            .background(WindowGlass(skin: skin ?? .stock, corners: (settings?.data ?? AppSettingsData()).windowCorners(skin?.radius ?? 0)))
             .environment(\.textLook, TextLook(textScale: t.textScale, typeface: t.typeface, variant: t.variant))
             .customizeState(customize.engine)
             .environment(\.customizeStore, customize)
@@ -71,28 +72,25 @@ struct WindowRoot<Content: View>: View {
     }
 }
 
-/// Behind a subwindow: the main window's blurred cover and veil when the theme draws the art
-/// backdrop (meimei `GlassWindow`: every window is the same glass over the same colour), else the
-/// skin's background. The main window keeps the cover current; this only reads it.
-struct SubwindowBackdrop: View {
-    let skin: Skin?
-    let themes: ThemeManager?
+/// What a window besides the main one is made of: the theme's glass over whatever is behind the
+/// window, at the panes' tint and strength (Customize's glass controls change it with them); the
+/// solid background in a look without glass, and on a system that cannot blur behind a window.
+struct WindowGlass: View {
+    let skin: Skin
+    let corners: WindowCornerStyle
+    @Environment(\.windowControl) private var window
 
     var body: some View {
+        let glass = skin.pane == .glass
         ZStack {
-            if let skin { skin.bgVoid }
-            if let skin, let themes, skin.backdrop == .art, let artwork = themes.artworkImage {
-                Image(artwork)
-                    .resizable()
-                    .interpolation(.bilinear)
-                    .aspectRatio(contentMode: .fill)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                skin.veil(themes.theme.glass.backdropVeil)
-            }
+            if !glass || !window.canBlurBehind { skin.bgVoid }
+            if glass { skin.glassTint.opacity(skin.panelOpacity) }
         }
+        .overlay(Color.clear.border(skin.hairline, width: skin.borderWidth, cornerRadius: corners.radius))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
         .allowsHitTesting(false)
+        .onChange(of: glass ? (skin.isLight ? WindowBlur.light : .dark) : nil, initial: true) { _, blur in window.setBlurBehind(blur) }
+        .onChange(of: corners, initial: true) { _, style in window.setCornerStyle(style) }
     }
 }
 

@@ -72,6 +72,17 @@ public final class WindowHost {
     public let commands: CommandRegistry
     public let settings: SettingsStore
     public var backgroundColor: Color
+    /// The corner shape and the blur behind the window; kept so they can be set before it is up.
+    var cornerStyle: WindowCornerStyle? { didSet { if let cornerStyle { session?.setCornerStyle(cornerStyle) } } }
+    var blurBehind: WindowBlur? {
+        didSet {
+            guard blurBehind != oldValue else { return }
+            session?.setBlurBehind(blurBehind)
+            session?.requestRedraw()
+        }
+    }
+    /// What frames are drawn on: nothing when the window is glass.
+    var frameBackground: Color { blurBehind == nil ? backgroundColor : .clear }
 
     public private(set) var isClosed: Bool = false
     public private(set) var frameCount: Int = 0
@@ -364,7 +375,7 @@ public final class WindowHost {
 
     /// Renders the current `ViewTree` into a straight-alpha RGBA `FrameBuffer`.
     public func renderFrame() -> FrameBuffer {
-        let bitmap = tree.render(background: backgroundColor)
+        let bitmap = tree.render(background: frameBackground)
         frameCount += 1
         // A scroll blit moved pixels without drawing them: the window must copy its rect too.
         var damage = tree.damage
@@ -393,7 +404,7 @@ public final class WindowHost {
         }
         guard let surface = gpuSurface, let compiler = gpuCompiler else { return false }
         let list = tree.recordDisplayList()
-        let ok = surface.present(list: list, background: backgroundColor, compiler: compiler)
+        let ok = surface.present(list: list, background: frameBackground, compiler: compiler)
         if ok { frameCount += 1 }
         return ok
     }
@@ -428,6 +439,8 @@ public final class WindowHost {
     public func attach(_ session: any WindowSession) {
         self.session = session
         isClosed = false
+        if let cornerStyle { session.setCornerStyle(cornerStyle) }
+        if let blurBehind { session.setBlurBehind(blurBehind) }
         guard !invalidateHooked else { return }
         invalidateHooked = true
         let pending = Mutex(false)

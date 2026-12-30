@@ -571,6 +571,11 @@ extension Theme {
         t.colors.background = skin.bgVoid
         t.colors.surface = skin.bgPanel
         t.colors.surfaceElevated = skin.bgRaised
+        if skin.pane == .glass {
+            // Buttons, fields and menus' buttons lie on glass: a wash of the ink over it, never a slab.
+            t.colors.surface = skin.textPrimary.opacity(0.05)
+            t.colors.surfaceElevated = skin.textPrimary.opacity(0.08)
+        }
         t.colors.surfaceGlass = (skin.pane == .glass ? (skin.isLight ? .white : .black) : skin.bgPanel).opacity(skin.panelOpacity)
         t.colors.textPrimary = skin.textPrimary
         t.colors.textSecondary = skin.textSecondary

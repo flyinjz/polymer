@@ -514,6 +514,8 @@ public enum PlatformServices {
         var resourcesPath = "/headless/Resources"
         var http: any HTTPClient = HeadlessHTTPClient()
         var parallel: any ParallelWork = SerialWork()
+        var sockets: any Sockets = HeadlessSockets()
+        var secrets: any SecretStore = HeadlessSecrets()
     }
     static let storage = Mutex(Storage())
 }
@@ -536,6 +538,10 @@ extension Platform {
     public static var http: any HTTPClient { PlatformServices.storage.withLock { $0.http } }
     /// The OS's thread pool, for work that splits into independent pieces (drawing a frame's strips).
     public static var parallel: any ParallelWork { PlatformServices.storage.withLock { $0.parallel } }
+    /// TCP connections (inside the process in headless runs, and where the backend has none yet).
+    public static var sockets: any Sockets { PlatformServices.storage.withLock { $0.sockets } }
+    /// Passwords the OS keeps.
+    public static var secrets: any SecretStore { PlatformServices.storage.withLock { $0.secrets } }
 
     /// Path of the resource `name` ('/'-separated, relative to `resourcesPath`),
     /// or nil when it is not there.
@@ -559,7 +565,9 @@ extension Platform {
         operatingSystem: OperatingSystem? = nil,
         resourcesPath: String? = nil,
         http: (any HTTPClient)? = nil,
-        parallel: (any ParallelWork)? = nil
+        parallel: (any ParallelWork)? = nil,
+        sockets: (any Sockets)? = nil,
+        secrets: (any SecretStore)? = nil
     ) {
         PlatformServices.storage.withLock { s in
             if let paths { s.paths = paths }
@@ -576,6 +584,8 @@ extension Platform {
             if let resourcesPath { s.resourcesPath = resourcesPath }
             if let http { s.http = http }
             if let parallel { s.parallel = parallel }
+            if let sockets { s.sockets = sockets }
+            if let secrets { s.secrets = secrets }
         }
     }
 }

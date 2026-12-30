@@ -129,6 +129,7 @@ private struct SectionPage: View {
             case .shape:
                 ThemeControls(parts: [.shape], themes: themes, ui: ui)
                 CornerSection(themes: themes, ui: ui)
+                WindowShapeSection(themes: themes, settings: settings, ui: ui)
                 DensitySection(settings: settings, ui: ui)
                 SelectionSection(settings: settings, ui: ui)
             case .layout:
@@ -460,6 +461,51 @@ private struct CornerSection: View {
             ui.propSlider("Radius", now, 0...20, step: 1, text: "\(Int(now)) pt", id: "theme-radius",
                           { v in themes.edit(coalesce: "radius") { $0.radius = v.rounded() } }, ended: { themes.endGesture() })
         }
+    }
+}
+
+/// How round the windows themselves are: with the theme's corners, or their own.
+private struct WindowShapeSection: View {
+    let themes: ThemeManager
+    let settings: AppSettings
+    let ui: InspectorUI
+    /// Nil follows the theme.
+    static let choices: [(String, Double?)] = [("Match", nil), ("Square", 0), ("Rounded", 10), ("Round", 22)]
+
+    var body: some View {
+        let d = settings.data
+        let radius = d.windowCorners(themes.theme.radius).radius
+        let c = ui.theme.colors
+        VStack(alignment: .leading, spacing: 0) {
+            ui.sheetSection("Window", id: "window-dial", help: "The corners of every window. Match follows the theme's.")
+            ui.tiles(columns: 4) {
+                ForEach(0..<Self.choices.count) { i in
+                    let (title, r) = Self.choices[i]
+                    PictureTile(ui: ui, title: title, on: r == nil ? d.windowCornersFollowTheme : !d.windowCornersFollowTheme && d.windowRadius == r,
+                                id: "window-corners-\(title.idSlug)", height: 36, action: { choose(r) }) {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 2) {
+                                ForEach(0..<3) { _ in Circle().foregroundStyle(c.textPrimary.opacity(0.5)).frame(width: 2.5, height: 2.5) }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(EdgeInsets(top: 5, leading: 6, bottom: 0, trailing: 0))
+                            Spacer(minLength: 0)
+                        }
+                        .frame(width: 38, height: 25)
+                        .box(c.textPrimary.opacity(0.1), line: c.textPrimary.opacity(0.4),
+                             radius: (r ?? d.following(themes.theme.radius)) * 0.42)
+                    }
+                }
+            }
+            ui.propSlider("Radius", radius, 0...30, step: 1, text: "\(Int(radius)) pt", id: "window-radius", { choose($0.rounded()) }, ended: {})
+        }
+    }
+
+    private func choose(_ r: Double?) {
+        var d = settings.data
+        d.windowCornersFollowTheme = r == nil
+        if let r { d.windowRadius = r }
+        settings.data = d
     }
 }
 

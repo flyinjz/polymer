@@ -67,7 +67,7 @@ public enum Checks {
             + uiChecks + editingAndGridChecks + uiPortChecks + touchChecks
             + appAndDesignChecks + designComponentChecks + designWidgetChecks + appRuntimeAndControlsChecks + appPurityChecks + commandLineChecks + windowChecks
             + audioAndGPUChecks + audioEngineChecks + playbackEngineFixChecks + playbackEngineThreadChecks + playbackFadeChecks + bitPerfectChecks + fftChecks + emojiAndMetadataChecks + tagWriterChecks + fuzzChecks + audioDecoderFuzzChecks
-            + platformAndGPUShaderChecks + presentChecks + wasapiLogicChecks + gpuMetalChecks + platformServicesChecks
+            + platformAndGPUShaderChecks + presentChecks + wasapiLogicChecks + gpuMetalChecks + platformServicesChecks + socketChecks
     }
 
     /// Runs the checks whose name contains `filter`; returns the number that failed.

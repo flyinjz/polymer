@@ -468,7 +468,8 @@ private struct AlbumEditor: View {
         }
         .padding(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
         .frame(height: 48)
-        .box(skin.bgVoid.opacity(0.92), line: skin.textPrimary.opacity(0.12))
+        .background(FloatingGlass(radius: skin.radius))
+        .ring(skin.textPrimary.opacity(0.12))
         .polymerContextMenu { [.action("Revert", enabled: changeCount > 0) { load() },
                                .action("Save", enabled: changeCount > 0 && !saver.isSaving) { save() }] }
     }

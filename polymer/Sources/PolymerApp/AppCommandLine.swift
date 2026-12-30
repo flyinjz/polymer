@@ -50,8 +50,8 @@ extension ViewTree {
                 throw fail("--right-click-id \"\(v)\": no element with accessibilityIdentifier \"\(v)\" has a .contextMenu.")
             }
         case "--hover", "--press":
-            guard let p = point(ofText: v) else {
-                throw fail("\(step.option) \"\(v)\": no visible text reads exactly that. `\(inspect)` lists the texts on the screen.")
+            guard let p = v.hasPrefix("#") ? point(ofID: String(v.dropFirst())) : point(ofText: v) else {
+                throw fail("\(step.option) \"\(v)\": no visible text reads exactly that (write #id for an element's id). `\(inspect)` lists the texts and #ids on the screen.")
             }
             if step.option == "--hover" { pointerMoved(to: p) } else { pointerDown(at: p) }
         case "--key":
@@ -214,7 +214,8 @@ extension PolymerApplication {
         let saved = (Platform.paths, Platform.fileDialogs, Platform.mediaControls, Platform.systemMenu, Platform.notifications, Platform.power)
         // Nothing a headless run does reaches the user's desktop: no Finder window, no clipboard, no sound, no request.
         let desktop = (Platform.workspace, Platform.http, Platform.clipboard, Platform.audioOutput)
-        Platform.installServices(workspace: HeadlessWorkspace(), http: HeadlessHTTPClient())
+        let network = (Platform.sockets, Platform.secrets)
+        Platform.installServices(workspace: HeadlessWorkspace(), http: HeadlessHTTPClient(), sockets: HeadlessSockets(), secrets: HeadlessSecrets())
         Platform.installDesktop(clipboard: InMemoryClipboard(), audioOutput: HeadlessAudioOutputBackend())
         Platform.installServices(
             paths: cl.dataDirectory.map(AppPaths.scratch) ?? .headless, fileDialogs: HeadlessFileDialogs(),
@@ -222,7 +223,8 @@ extension PolymerApplication {
             notifications: HeadlessNotifications(), power: HeadlessPowerAssertion())
         defer {
             Platform.installServices(paths: saved.0, fileDialogs: saved.1, mediaControls: saved.2,
-                                     systemMenu: saved.3, notifications: saved.4, power: saved.5, workspace: desktop.0, http: desktop.1)
+                                     systemMenu: saved.3, notifications: saved.4, power: saved.5, workspace: desktop.0, http: desktop.1,
+                                     sockets: network.0, secrets: network.1)
             Platform.installDesktop(clipboard: desktop.2, audioOutput: desktop.3)
         }
 
@@ -303,7 +305,7 @@ extension PolymerApplication {
         }
         var out = ""
         if let path = cl.renderPath {
-            do { try Platform.files.write(PNG.encode(host.tree.render(background: host.backgroundColor)), to: path) } catch {
+            do { try Platform.files.write(PNG.encode(host.tree.render(background: host.frameBackground)), to: path) } catch {
                 return AppRunOutput(text: "Cannot write \(path): \(error). Check the folder exists.\n", status: 1)
             }
         }

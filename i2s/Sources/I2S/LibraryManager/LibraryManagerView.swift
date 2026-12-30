@@ -76,7 +76,7 @@ struct LibraryManagerView: View {
         .overlay(VStack(spacing: 0) {
             WindowDragArea {
                 HStack(spacing: 12) {
-                    if settings?.data.systemWindowFrame != true { WindowSquares(closeOnly: true, prefix: "library") }
+                    WindowSquares(closeOnly: true, prefix: "library")
                     Text("Library").styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
                     Spacer()
                 }

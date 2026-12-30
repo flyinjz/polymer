@@ -210,6 +210,26 @@ enum SelectionStyle: String, Codable, CaseIterable, Identifiable, Sendable {
 
 // MARK: - Persisted settings
 
+extension AppSettingsData {
+    /// Stored settings. The "System frame" switch is gone; whoever had it on wanted rounded windows.
+    static func read(_ bytes: [UInt8]) -> AppSettingsData {
+        var d = decodeLeniently(from: bytes)
+        if let o = (try? JSON.parse(bytes))?.object, o["systemWindowFrame"] == .bool(true), o["windowRadius"] == nil {
+            d.windowCornersFollowTheme = false
+        }
+        return d
+    }
+
+    /// The windows' corners in a look whose panes have `radius`.
+    func windowCorners(_ radius: Double) -> WindowCornerStyle {
+        let r = windowCornersFollowTheme ? following(radius) : windowRadius
+        return r > 0 ? .rounded(r) : .square
+    }
+
+    /// Corners that run alongside panes of `radius`, the gap apart.
+    func following(_ radius: Double) -> Double { radius > 0 ? radius + Corners.inset : 0 }
+}
+
 /// Every user preference, stored as one blob. Defaults reproduce the stock
 /// look; keys missing from an older payload fall back to them.
 struct AppSettingsData: LenientDecodable, Equatable, Sendable {
@@ -217,9 +237,10 @@ struct AppSettingsData: LenientDecodable, Equatable, Sendable {
     var showSidebar = true
     var showAlbumGrid = true
     var showStatusBar = true
-    /// The platform's own window frame (macOS: traffic lights, rounded
-    /// corners) instead of Meimei's square one.
-    var systemWindowFrame = false
+    /// Every window's corners follow the theme's (just outside its panes'); off, `windowRadius`.
+    var windowCornersFollowTheme = true
+    /// The windows' own corner radius, in points.
+    var windowRadius: Double = 10
 
     // Metadata
     /// Covers and lyrics may be looked up online when asked for; off hides those commands.
@@ -684,7 +705,7 @@ final class AppSettings {
         if let data {
             self.data = data
         } else if let file, let bytes = try? files.read(file) {
-            self.data = AppSettingsData.decodeLeniently(from: bytes)
+            self.data = AppSettingsData.read(bytes)
         } else {
             self.data = AppSettingsData()
         }

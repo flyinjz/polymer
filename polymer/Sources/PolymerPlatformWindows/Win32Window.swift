@@ -646,8 +646,12 @@ enum Win32WindowHost {
         defer { _ = FreeLibrary(module) }
         guard let sym = GetProcAddress(module, "DwmSetWindowAttribute") else { return }
         let fn = unsafeBitCast(sym, to: DwmSetWindowAttributeFn.self)
-        // DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_DEFAULT = 0, DWMWCP_DONOTROUND = 1.
-        var pref: DWORD = (style == .square) ? 1 : 0
+        // DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_DEFAULT 0, DONOTROUND 1, ROUND 2 (8 px), ROUNDSMALL 3 (4 px).
+        var pref: DWORD = switch style {
+        case .system: 0
+        case .square: 1
+        case .rounded(let r): r < 1 ? 1 : r < 6 ? 3 : 2
+        }
         _ = fn(hwnd, 33, &pref, DWORD(MemoryLayout<DWORD>.size))
     }
 

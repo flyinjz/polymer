@@ -87,7 +87,7 @@ struct SignalPathView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
-        .box(lit ? skin.accentDim.opacity(0.22) : skin.bgVoid.opacity(0.55), line: lit ? skin.accent.opacity(0.55) : skin.hairline)
+        .box(lit ? skin.accentDim.opacity(0.22) : skin.textPrimary.opacity(0.04), line: lit ? skin.accent.opacity(0.55) : skin.hairline)
     }
 
     private var wire: some View { skin.accent.opacity(0.4).frame(width: 18, height: 1) }

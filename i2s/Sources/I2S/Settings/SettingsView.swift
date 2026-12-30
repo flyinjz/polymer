@@ -90,7 +90,7 @@ struct SettingsView: View {
         .overlay(VStack(spacing: 0) {
             WindowDragArea {
                 HStack(spacing: 12) {
-                    if !models.settings.data.systemWindowFrame { WindowSquares(closeOnly: true, prefix: "settings") }
+                    WindowSquares(closeOnly: true, prefix: "settings")
                     Text("Settings").styledFont(SettingsType.font(11)).foregroundStyle(skin.textTertiary)
                     Spacer()
                 }

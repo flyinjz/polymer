@@ -233,6 +233,8 @@ final class TreeState {
     var leaving: [TransitionNode] = []
     /// The in-app drag in progress (`.draggable`).
     var drag: DragSession?
+    /// Labels to draw over everything, gathered while a frame draws (`floatingLabel`).
+    var floating: [FloatingLabelNode] = []
 
     func registerAnimatable(_ node: any AnimatableTicking) {
         if !animatables.contains(where: { $0.node === node }) {

@@ -35,7 +35,7 @@ struct ButtonsEditor: View {
     }
 }
 
-/// The window's own buttons (close, minimize, zoom), or the system frame instead.
+/// The windows' own buttons (close, minimize, zoom).
 struct WindowButtonsEditor: View {
     let settings: AppSettings
     let ui: InspectorUI
@@ -43,55 +43,51 @@ struct WindowButtonsEditor: View {
     var body: some View {
         let d = settings.data
         VStack(alignment: .leading, spacing: 0) {
-            ui.propSwitch("System frame", d.systemWindowFrame, id: "system-frame",
-                          help: "Rounded corners and the system's own window buttons.") { settings.data.systemWindowFrame = $0 }
-            if !d.systemWindowFrame {
-                HStack(spacing: 18) {
-                    WindowSquares(zoom: true, prefix: "look-preview")
-                    Spacer(minLength: 0)
+            HStack(spacing: 18) {
+                WindowSquares(zoom: true, prefix: "look-preview")
+                Spacer(minLength: 0)
+            }
+            .allowsHitTesting(false)
+            .frame(height: 30)
+            ui.prop("Style") {
+                IconSegments(ui: ui, WindowControlStyle.allCases.map { ($0, $0.short, $0.label) }, selected: d.windowControlStyle,
+                             isText: true, id: "window-style") { settings.data.windowControlStyle = $0 }
+            }
+            if d.windowControlStyle != .bare {
+                ui.prop("Shape") {
+                    IconSegments(ui: ui, WindowControlShape.allCases.map { ($0, $0.short, $0.label) }, selected: d.windowControlShape,
+                                 isText: true, id: "window-shape") { settings.data.windowControlShape = $0 }
                 }
-                .allowsHitTesting(false)
-                .frame(height: 30)
-                ui.prop("Style") {
-                    IconSegments(ui: ui, WindowControlStyle.allCases.map { ($0, $0.short, $0.label) }, selected: d.windowControlStyle,
-                                 isText: true, id: "window-style") { settings.data.windowControlStyle = $0 }
-                }
-                if d.windowControlStyle != .bare {
-                    ui.prop("Shape") {
-                        IconSegments(ui: ui, WindowControlShape.allCases.map { ($0, $0.short, $0.label) }, selected: d.windowControlShape,
-                                     isText: true, id: "window-shape") { settings.data.windowControlShape = $0 }
-                    }
-                    ui.propMenu("Icons", WindowControlGlyphs.allCases.map { ($0, $0.label) }, selected: d.windowControlGlyphs,
-                                id: "window-glyphs") { settings.data.windowControlGlyphs = $0 }
-                }
-                ui.propSlider("Size", d.windowControlSide, 9...24, step: 1, text: "\(Int(d.windowControlSide)) pt", id: "window-size",
-                              { settings.data.windowControlSide = $0.rounded() }, ended: {})
-                ui.propSlider("Icon size", d.windowControlIconScale, 0.4...1, text: ui.percent(d.windowControlIconScale), id: "window-icon-size",
-                              { settings.data.windowControlIconScale = ($0 * 100).rounded() / 100 }, ended: {})
-                ui.propSlider("Spacing", d.windowControlSpacing, 2...16, step: 1, text: "\(Int(d.windowControlSpacing)) pt", id: "window-spacing",
-                              { settings.data.windowControlSpacing = $0.rounded() }, ended: {})
-                if d.windowControlStyle == .outline {
-                    ui.propSlider("Border", d.windowControlBorder, 0.5...3, step: 0.5,
-                                  text: Format.decimal(d.windowControlBorder, places: 1) + " pt", id: "window-border",
-                                  { settings.data.windowControlBorder = ($0 * 2).rounded() / 2 }, ended: {})
-                }
-                ui.propSlider("At rest", d.windowControlRestOpacity, 0.2...1, text: ui.percent(d.windowControlRestOpacity), id: "window-rest",
-                              { settings.data.windowControlRestOpacity = ($0 * 100).rounded() / 100 }, ended: {})
-                ui.propMenu("Color", WindowControlColoring.allCases.map { ($0, $0.label) }, selected: d.windowControlColoring,
-                            id: "window-colour") { settings.data.windowControlColoring = $0 }
-                if d.windowControlColoring == .custom {
-                    ForEach(["close", "minimize", "zoom"], id: \.self) { kind in
-                        ui.prop(kind.capitalizedFirst) {
-                            ColorField(ui: ui, id: "window-\(kind)", value: d.windowControlColors[kind], none: "Theme") { v in
-                                settings.data.windowControlColors[kind] = v
-                            }
+                ui.propMenu("Icons", WindowControlGlyphs.allCases.map { ($0, $0.label) }, selected: d.windowControlGlyphs,
+                            id: "window-glyphs") { settings.data.windowControlGlyphs = $0 }
+            }
+            ui.propSlider("Size", d.windowControlSide, 9...24, step: 1, text: "\(Int(d.windowControlSide)) pt", id: "window-size",
+                          { settings.data.windowControlSide = $0.rounded() }, ended: {})
+            ui.propSlider("Icon size", d.windowControlIconScale, 0.4...1, text: ui.percent(d.windowControlIconScale), id: "window-icon-size",
+                          { settings.data.windowControlIconScale = ($0 * 100).rounded() / 100 }, ended: {})
+            ui.propSlider("Spacing", d.windowControlSpacing, 2...16, step: 1, text: "\(Int(d.windowControlSpacing)) pt", id: "window-spacing",
+                          { settings.data.windowControlSpacing = $0.rounded() }, ended: {})
+            if d.windowControlStyle == .outline {
+                ui.propSlider("Border", d.windowControlBorder, 0.5...3, step: 0.5,
+                              text: Format.decimal(d.windowControlBorder, places: 1) + " pt", id: "window-border",
+                              { settings.data.windowControlBorder = ($0 * 2).rounded() / 2 }, ended: {})
+            }
+            ui.propSlider("At rest", d.windowControlRestOpacity, 0.2...1, text: ui.percent(d.windowControlRestOpacity), id: "window-rest",
+                          { settings.data.windowControlRestOpacity = ($0 * 100).rounded() / 100 }, ended: {})
+            ui.propMenu("Color", WindowControlColoring.allCases.map { ($0, $0.label) }, selected: d.windowControlColoring,
+                        id: "window-colour") { settings.data.windowControlColoring = $0 }
+            if d.windowControlColoring == .custom {
+                ForEach(["close", "minimize", "zoom"], id: \.self) { kind in
+                    ui.prop(kind.capitalizedFirst) {
+                        ColorField(ui: ui, id: "window-\(kind)", value: d.windowControlColors[kind], none: "Theme") { v in
+                            settings.data.windowControlColors[kind] = v
                         }
                     }
                 }
-                ui.propMenu("Hover", WindowControlHover.allCases.map { ($0, $0.label) }, selected: d.windowControlHover,
-                            id: "window-hover") { settings.data.windowControlHover = $0 }
-                ui.propSwitch("Close button last", d.windowControlCloseLast, id: "window-close-last") { settings.data.windowControlCloseLast = $0 }
             }
+            ui.propMenu("Hover", WindowControlHover.allCases.map { ($0, $0.label) }, selected: d.windowControlHover,
+                        id: "window-hover") { settings.data.windowControlHover = $0 }
+            ui.propSwitch("Close button last", d.windowControlCloseLast, id: "window-close-last") { settings.data.windowControlCloseLast = $0 }
         }
     }
 }

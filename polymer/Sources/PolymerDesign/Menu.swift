@@ -292,32 +292,7 @@ private struct MenuLevel: View {
             .padding(MenuMetrics.inset * k)
         }
         .frame(width: width * k, alignment: .topLeading)
-        .background(surface)
-        // A 1px top highlight inside the hairline, as on meimei's frosted panes.
-        .overlay(theme.colors.lift(0.08).frame(height: 1).padding(horizontal: max(1, r))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
-        .border(theme.colors.lift(0.16), width: 1, cornerRadius: r)
-        .shadow(color: theme.colors.shade(0.5), radius: 16, y: 8)
-    }
-
-    @ViewBuilder
-    private var surface: some View {
-        let r = look?.cornerRadius ?? theme.radii.medium * k
-        if theme.glass.enabled && theme.glass.blurRadius > 0 {
-            ZStack {
-                if r > 0 {
-                    BackdropBlur(radius: theme.glass.blurRadius).clipShape(RoundedRectangle(cornerRadius: r))
-                } else {
-                    BackdropBlur(radius: theme.glass.blurRadius)
-                }
-                ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: r)
-            }
-        } else {
-            ZStack {
-                ThemedSurfaceFill(color: theme.colors.isLight ? .white : .black, cornerRadius: r)
-                ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: r)
-            }
-        }
+        .menuSurface(radius: r)
     }
 
     @Environment(\.font) private var font
@@ -367,6 +342,49 @@ private struct MenuLevel: View {
             }
         }
     }
+}
+
+/// The one surface of everything that floats over the window (menus, hover text, sheets): the
+/// theme's glass over a blur of what is behind, or its solid background, with a hairline, a 1px
+/// top highlight and a shadow.
+private struct MenuSurface<Content: View>: View, HiddenFromElementTree {
+    let content: Content
+    let radius: Double
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        content
+            .background(fill)
+            // A 1px top highlight inside the hairline, as on meimei's frosted panes.
+            .overlay(theme.colors.lift(0.08).frame(height: 1).padding(horizontal: max(1, radius))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false))
+            .border(theme.colors.lift(0.16), width: 1, cornerRadius: radius)
+            .shadow(color: theme.colors.shade(0.5), radius: 16, y: 8)
+    }
+
+    @ViewBuilder
+    private var fill: some View {
+        if theme.glass.enabled && theme.glass.blurRadius > 0 {
+            ZStack {
+                if radius > 0 {
+                    BackdropBlur(radius: theme.glass.blurRadius).clipShape(RoundedRectangle(cornerRadius: radius))
+                } else {
+                    BackdropBlur(radius: theme.glass.blurRadius)
+                }
+                ThemedSurfaceFill(color: theme.glass.tint, cornerRadius: radius)
+            }
+        } else {
+            ZStack {
+                ThemedSurfaceFill(color: theme.colors.isLight ? .white : .black, cornerRadius: radius)
+                ThemedSurfaceFill(color: theme.colors.background.opacity(0.97), cornerRadius: radius)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Puts the view on the surface menus have (`MenuSurface`).
+    func menuSurface(radius: Double) -> some View { MenuSurface(content: self, radius: radius) }
 }
 
 /// The title block: what the menu acts on, on a faint band (meimei's menu header).

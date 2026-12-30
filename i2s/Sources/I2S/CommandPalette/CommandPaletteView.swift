@@ -417,7 +417,7 @@ private struct PaletteRow: View {
             case .symbol(let name):
                 Text(Glyph.role(name)).font(SettingsType.icon(11)).foregroundStyle(lit ? skin.accent : skin.textSecondary)
                     .frame(width: 26, height: 26)
-                    .box(skin.bgVoid.opacity(0.6))
+                    .box(skin.textPrimary.opacity(0.06))
             case .cover(let key):
                 CoverView(library: library, key: key, size: 26, type: PanelType(fonts: fonts))
             }

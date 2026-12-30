@@ -93,7 +93,35 @@ private func middle(_ fb: FrameBuffer) -> [UInt8] {
     return fb.pixels.count >= i + 4 ? Array(fb.pixels[i..<i + 4]) : []
 }
 
+/// Asks for its window's shape and glass as it first appears.
+private struct GlassWindowView: View {
+    let blur: WindowBlur?
+    @Environment(\.windowControl) private var window
+    var body: some View {
+        Color(hex: 0xFF0000).frame(width: 10, height: 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .onChange(of: blur, initial: true) { _, b in window.setBlurBehind(b) }
+            .onChange(of: 12.0, initial: true) { _, r in window.setCornerStyle(.rounded(r)) }
+    }
+}
+
 @MainActor let windowChecks: [Check] = [
+    Check("app.windows.glass") { c in
+        for supported in [true, false] {
+            let server = HeadlessWindowServer()
+            server.blursBehindWindows = supported
+            let manager = WindowManager(runner: server, framesFile: nil)
+            manager.declare(id: "main") { env in
+                WindowHost(windowConfig: WindowConfig(initialSize: Size(width: 100, height: 60)), environment: env) { GlassWindowView(blur: .dark) }
+            }
+            c.expect(manager.open("main"), "opens")
+            guard let w = server.window(id: "main") else { return c.fail("no window") }
+            c.expectEqual(w.cornerStyle, .rounded(12), "a shape asked for before the window was up applies")
+            c.expectEqual(w.blurBehind, supported ? .dark : nil, "blur only where the system has it")
+            let middle = Array(w.render().pixels[(30 * 100 + 50) * 4..<(30 * 100 + 50) * 4 + 4])
+            c.expectEqual(middle[3], supported ? 0 : 255, "glass draws no background; a window without it does")
+        }
+    },
     Check("app.windows.open-close") { c in
         let app = WindowCheckApp()
         let server = HeadlessWindowServer()
