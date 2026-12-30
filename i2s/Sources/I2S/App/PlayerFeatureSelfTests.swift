@@ -15,6 +15,7 @@ enum PlayerFeatureSelfTests {
             AppSelfTest("play-commands", description: "Space plays but types in a text field; skip, mute; the sleep button and its menu") { commands(fonts) },
             AppSelfTest("play-settings", description: "Shuffle by albums, Previous, skip length, when a play counts, double clicks, unplugging") { choices() },
             AppSelfTest("play-device-taken", description: "Bit-perfect on the system's output: the system naming another output while i2s holds the device does not move the sound; a new device or the user's own choice does") { deviceTaken() },
+            AppSelfTest("play-device-slow", description: "A device that takes its time to open (a DAC changing its rate) never holds up a click, a setting or the screen") { deviceSlow() },
             AppSelfTest("play-bit-perfect", description: "Each rate goes to the device's own or its nearest kin; the output status is bit-perfect only when nothing touches the samples") { bitPerfect() },
             AppSelfTest("library-sorting", description: "The, A and An are skipped in sorting when asked, and only then") { sorting() },
             AppSelfTest("data-backup", description: "A backup holds the data files and the history, never replaces another; the history clears and pauses") { backup() },
@@ -78,6 +79,9 @@ enum PlayerFeatureSelfTests {
         private weak var last: Stream?
         private var told: String?
         private var handler: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?
+        /// How long opening a stream takes, as a DAC changing its rate does.
+        var delay = Duration.zero
+        @MainActor weak var player: Player?
         init(_ order: [String]) { self.order = order }
         private var normal: String? { order.first { !(last?.format.exclusive == true && last?.device == $0) } }
         func listDevices() -> [AudioDeviceInfo] {
@@ -86,6 +90,8 @@ enum PlayerFeatureSelfTests {
         func defaultDevice() -> AudioDeviceInfo? { listDevices().first(where: \.isDefault) }
         @MainActor func setDeviceChangeHandler(_ h: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?) { handler = h }
         func openStream(device: AudioDeviceInfo?, format: AudioStreamFormat, render: @escaping AudioRenderCallback) throws(AudioOutputError) -> any AudioOutputStream {
+            let end = ContinuousClock.now + delay
+            while ContinuousClock.now < end {}
             let s = Stream(format, device?.id ?? "")
             opened.append(s.device)
             last = s
@@ -93,7 +99,8 @@ enum PlayerFeatureSelfTests {
         }
         /// Tells of the default device until it stays the same (at most 20 times).
         @MainActor func settle() {
-            for _ in 0..<20 where normal != told { told = normal; handler?(.defaultOutputChanged(deviceID: told)) }
+            player?.worker.finish()
+            for _ in 0..<20 where normal != told { told = normal; handler?(.defaultOutputChanged(deviceID: told)); player?.worker.finish() }
         }
     }
 
@@ -104,6 +111,7 @@ enum PlayerFeatureSelfTests {
         defer { Platform.installDesktop(audioOutput: was) }
         let (lib, _) = AppSelfTests.generated(seconds: 3)
         let player = Player(library: lib, outputEnabled: true)
+        outputs.player = player
         var d = AppSettingsData()
         func bitPerfect(_ on: Bool) { d.bitPerfect = on; player.apply(PlayerOptions(d)); outputs.settle() }
         bitPerfect(true)
@@ -124,6 +132,38 @@ enum PlayerFeatureSelfTests {
         outputs.order = ["dac"]
         outputs.settle()
         p.expect(outputs.opened.count == 6 && outputs.opened.last == "dac", "a device gone: \(outputs.opened)")
+        player.stop()
+        return p.list
+    }
+
+    /// Songs, and the settings that reopen the output, never wait for the device.
+    @MainActor static func deviceSlow() -> [String] {
+        var p = MusicSelfTests.Problems()
+        let was = Platform.audioOutput, outputs = TakingOutputs(["dac", "speakers"])
+        Platform.installDesktop(audioOutput: outputs)
+        defer { Platform.installDesktop(audioOutput: was) }
+        outputs.delay = .milliseconds(300)
+        let (lib, _) = AppSelfTests.generated(seconds: 3)
+        let player = Player(library: lib, outputEnabled: true)
+        outputs.player = player
+        player.followDevices()
+        var d = AppSettingsData()
+        d.bitPerfect = true
+        player.apply(PlayerOptions(d))
+        func quick(_ what: String, _ action: () -> Void) {
+            let took = ContinuousClock().measure(action)
+            p.expect(took < .milliseconds(100), "\(what) waited \(took) for the device")
+        }
+        quick("the first song") { player.play(lib.tracks[0], in: lib.tracks) }
+        quick("another song while the device opens") { player.play(lib.tracks[1], in: lib.tracks) }
+        d.bitPerfect = false
+        quick("a setting while the device opens") { player.apply(PlayerOptions(d)) }
+        quick("the screen") { player.refresh() }
+        outputs.settle()
+        p.expect(player.isPlaying && player.current?.id == lib.tracks[1].id, "the last song asked for does not play")
+        p.expect(outputs.opened.count == 2, "opened \(outputs.opened.count) times, want once and once more for the setting")
+        player.refresh()
+        p.expect(player.output?.device.contains("shared") == true, "the output does not show as it is: \(player.output?.device ?? "none")")
         player.stop()
         return p.list
     }

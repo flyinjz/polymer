@@ -160,7 +160,10 @@ final class LyricsStore {
         Path.join(Path.parent(audioPath), Path.stem(audioPath) + ".lrc")
     }
 
-    /// Reads the track's lyrics: its `.lrc` now (a small file), its tags in the background.
+    /// The `.lrc` is read off the main actor too, as a sleeping disk answers late (not in checks).
+    @ObservationIgnored var readsLater = false
+
+    /// Reads the track's lyrics: its `.lrc`, else its tags in the background.
     func load(_ track: (path: String, title: String)?) {
         guard track?.path != loadedPath else { return }
         loadedPath = track?.path
@@ -169,13 +172,18 @@ final class LyricsStore {
         if search != .none { search = .none }
         if hasTrack != (track != nil) { hasTrack = track != nil }
         guard let path = track?.path else { return }
-        let lrc = Self.lrcPath(for: path)
-        if let bytes = try? files.read(lrc) {
+        let lrc = Self.lrcPath(for: path), files = files
+        if !readsLater, let bytes = try? files.read(lrc) {
             apply(Lyrics.decode(bytes), label: Path.fileName(lrc))
             return
         }
-        let files = files
+        let later = readsLater
         reading = Task { [weak self] in
+            if later, let bytes = await Task.detached(priority: .userInitiated, operation: { try? files.read(lrc) }).value {
+                guard let self, !Task.isCancelled, self.loadedPath == path else { return }
+                self.apply(Lyrics.decode(bytes), label: Path.fileName(lrc))
+                return
+            }
             let text = await Task.detached(priority: .userInitiated) { Self.embedded(path, files: files) }.value
             guard let self, let text, !Task.isCancelled, self.loadedPath == path else { return }
             self.apply(text, label: "in the file's tags")

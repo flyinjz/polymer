@@ -10,7 +10,7 @@ import Polymer
 @Observable
 final class Player {
     /// The output rate when playback is not bit-perfect (and before anything plays).
-    static let sampleRate = 48_000.0
+    nonisolated static let sampleRate = 48_000.0
 
     enum Repeat: Sendable { case off, all, one }
 
@@ -39,7 +39,7 @@ final class Player {
     /// What happens to the playing track on its way to the device; nil while nothing plays.
     private(set) var output: OutputStatus?
     /// The rate the device runs at now.
-    var outputRate: Double { engine.outputFormat.sampleRate }
+    @ObservationIgnored private(set) var outputRate = Player.sampleRate
 
     @ObservationIgnored private let engine: GaplessPlaybackEngine
     @ObservationIgnored private let outputEnabled: Bool
@@ -85,6 +85,7 @@ final class Player {
         self.library = library
         self.outputEnabled = outputEnabled
         lyrics = LyricsStore(files: library.files)
+        lyrics.readsLater = outputEnabled
         // The pump task reads the files; a click never waits for one.
         engine = GaplessPlaybackEngine(outputFormat: AudioFormat(sampleRate: Self.sampleRate, channelCount: 2, bitDepth: 64), prefillsOnSeek: false)
         engine.audioGraph.addNode(preamp)
@@ -108,10 +109,9 @@ final class Player {
         blend.configure(preset: new.blend.preset, sampleRate: outputRate)
         if new.leveling != old.leveling { requeue() }                 // the gain travels with each queued song
         // Without a device (checks, screens) the engine keeps its one rate: nothing would reopen it.
-        if new.bitPerfect != old.bitPerfect, outputEnabled {
-            engine.trackRates = new.bitPerfect ? Self.nativeRates(outputDevice()?.sampleRates ?? []) : nil
-        }
-        if new.device != old.device || new.bitPerfect != old.bitPerfect, stream != nil { openOutput() }
+        // The device's own rates take the place of these when it opens.
+        if new.bitPerfect != old.bitPerfect, outputEnabled { engine.trackRates = new.bitPerfect ? Self.nativeRates([]) : nil }
+        if new.device != old.device || new.bitPerfect != old.bitPerfect, stream != nil || opening { openOutput() }
         if new.notifies, !old.notifies, outputEnabled { Platform.notifications.requestAuthorization { _ in } }
     }
 
@@ -443,8 +443,11 @@ final class Player {
             lyrics.sync(position: p)
         }
         if stopped { isPlaying = false }
-        let status = OutputStatus(signal: engine.signal(), path: stream?.path, track: current, bitPerfectMode: options.bitPerfect)
-        if status != output { output = status }
+        // While the device opens, what was last known stands.
+        if !opening {
+            let status = OutputStatus(signal: engine.signal(), path: stream?.path, track: current, bitPerfectMode: options.bitPerfect)
+            if status != output { output = status }
+        }
         publish()
         noteAudible()
     }
@@ -583,15 +586,22 @@ final class Player {
         Platform.audioOutput.setDeviceChangeHandler { [weak self] event in
             guard let self else { return }
             self.devicesRevision += 1
-            guard self.stream != nil else { return }
-            let devices = Platform.audioOutput.listDevices()
+            guard self.stream != nil || self.opening else { return }
+            if case .streamLost = event { self.openOutput() } else { self.checkDevices() }
+        }
+    }
+
+    /// Looks at the devices there are now, and moves the sound if it belongs elsewhere.
+    private func checkDevices() {
+        // While one opens, once it is open.
+        guard !opening else { devicesChanged = true; return }
+        let outputs = Platform.audioOutput
+        worker.run { outputs.listDevices() } then: { [weak self] devices in
+            guard let self, self.stream != nil else { return }
+            guard !self.opening else { self.devicesChanged = true; return }
             if let open = self.openDevice, !devices.contains(where: { $0.id == open }) { self.outputLost() }
-            switch event {
-            case .streamLost: self.openOutput()
-            case .defaultOutputChanged, .devicesChanged:
-                if let next = self.newDefault(in: devices) { self.openOutput(on: next) }
-                else if self.outputDevice()?.id != self.openDevice { self.openOutput() }
-            }
+            if let next = self.newDefault(in: devices) { self.openOutput(on: next) }
+            else if Self.device(in: devices, chosen: self.options.device, held: self.heldDevice)?.id != self.openDevice { self.openOutput() }
         }
     }
 
@@ -606,11 +616,11 @@ final class Player {
 
     /// The device sound goes to: the chosen one when it is there, else the system's. A device i2s has
     /// to itself stays: the system names another one its default for just as long.
-    private func outputDevice() -> AudioDeviceInfo? {
-        let all = Platform.audioOutput.listDevices()
-        return all.first { $0.name == options.device && !options.device.isEmpty }
-            ?? (stream?.path.exclusive == true ? all.first { $0.id == openDevice } : nil) ?? all.first(where: \.isDefault)
+    nonisolated private static func device(in all: [AudioDeviceInfo], chosen: String, held: String?) -> AudioDeviceInfo? {
+        all.first { $0.name == chosen && !chosen.isEmpty } ?? held.flatMap { id in all.first { $0.id == id } } ?? all.first(where: \.isDefault)
     }
+    /// The device i2s has to itself.
+    private var heldDevice: String? { stream?.path.exclusive == true ? openDevice : nil }
 
     /// While i2s has the system's device to itself: the default the user moved to since, or that was
     /// plugged in. Not the one the system put in its place, which following would give the device
@@ -631,7 +641,7 @@ final class Player {
     /// For bit-perfect playback: the output rate for each source rate, from the rates `device`
     /// runs at. Its own rate when the device has it, else the device's nearest in the same family
     /// (44.1 or 48 kHz multiples), which the engine resamples to.
-    static func nativeRates(_ device: [Double]) -> @Sendable (Double) -> Double {
+    nonisolated static func nativeRates(_ device: [Double]) -> @Sendable (Double) -> Double {
         { rate in
             guard !device.isEmpty, !device.contains(rate) else { return rate }
             let family = device.filter { a in
@@ -643,56 +653,93 @@ final class Player {
         }
     }
 
+    /// Opening a device takes up to a second (a DAC changing its rate), so none of it is done on the main actor.
+    @ObservationIgnored let worker = SerialWorker()
+    @ObservationIgnored private var opening = false
+    /// Asked for while a device was opening: to open again, and to look at the devices again.
+    @ObservationIgnored private var opensAgain = false
+    @ObservationIgnored private var devicesChanged = false
+
+    /// The stream to close, let go where it is closed: its device is given back before the next is taken.
+    private final class Closing: @unchecked Sendable {
+        var stream: (any AudioOutputStream)?
+        init(_ stream: (any AudioOutputStream)?) { self.stream = stream }
+        func close() { stream?.stop(); stream = nil }
+    }
+
+    /// A device that was opened, or why it was not.
+    private struct Opened: Sendable {
+        var stream: (any AudioOutputStream)?
+        var device: String?
+        var devices: Set<String> = []
+        var rate: Double
+        var problem: String?
+    }
+
     /// (Re)opens the device: bit-perfect at the rate the playing track (or the one waiting for
     /// the device) wants, with the device to itself; else shared at `sampleRate`.
     private func openOutput(on next: AudioDeviceInfo? = nil) {
-        // Asked before the device is given back, or the next song's rate would move the sound.
-        let device = next ?? outputDevice()
-        stream?.stop()
+        guard !opening else { opensAgain = true; return }
+        opening = true
+        let held = heldDevice, old = Closing(stream)
         stream = nil
-        let engine = engine
-        do {
+        let engine = engine, outputs = Platform.audioOutput, track = current, options = options, now = outputRate
+        worker.run {
+            // Asked before the device is given back, or the next song's rate would move the sound.
+            let device = next ?? Self.device(in: outputs.listDevices(), chosen: options.device, held: held)
+            old.close()
             var rate = Self.sampleRate, bits = 0
             if options.bitPerfect {
                 let rates = Self.nativeRates(device?.sampleRates ?? [])
                 engine.trackRates = rates
-                if let needed = engine.outputRateNeeded {
-                    rate = needed
-                } else if let t = current {
-                    rate = rates(Double(t.sampleRate))
-                } else {
-                    rate = outputRate
-                }
-                if let t = current, t.isLossless, rates(Double(t.sampleRate)) == rate { bits = t.bitDepth }
+                rate = engine.outputRateNeeded ?? track.map { rates(Double($0.sampleRate)) } ?? now
+                if let track, track.isLossless, rates(Double(track.sampleRate)) == rate { bits = track.bitDepth }
             } else {
                 engine.trackRates = nil
             }
-            if rate != outputRate || engine.outputRateNeeded != nil {
-                engine.setOutputRate(rate)
-                blend.configure(preset: options.blend.preset, sampleRate: rate)
-                analyzer.sampleRate = rate
+            if rate != now || engine.outputRateNeeded != nil { engine.setOutputRate(rate) }
+            var made = Opened(rate: rate)
+            do {
+                let format = AudioStreamFormat(sampleRate: rate, channelCount: 2, maxFrames: 1024, exclusive: options.bitPerfect, sourceBits: bits)
+                let s = try outputs.openStream(device: device, format: format) { samples, frames, channels in
+                    engine.renderOutput(into: AudioBufferView(samples: samples, channelCount: channels, frameCapacity: frames), frameCount: frames)
+                }
+                try s.start()
+                made.stream = s
+                made.device = device?.id
+                made.devices = Set(outputs.listDevices().map(\.id))
+            } catch {
+                made.problem = "\(error)"
             }
-            let format = AudioStreamFormat(sampleRate: rate, channelCount: 2, maxFrames: 1024,
-                                           exclusive: options.bitPerfect, sourceBits: bits)
-            let s = try Platform.audioOutput.openStream(device: device, format: format) { samples, frames, channels in
-                engine.renderOutput(into: AudioBufferView(samples: samples, channelCount: channels, frameCapacity: frames), frameCount: frames)
-            }
-            try s.start()
-            stream = s
-            openDevice = device?.id
-            devicesAtOpen = Set(Platform.audioOutput.listDevices().map(\.id))
-            standIn = nil
-            error = nil
-        } catch {
-            self.error = "\(error)"
-            Platform.process.writeStandardError("i2s: no audio output: \(error)\n")
+            return made
+        } then: { [weak self] made in self?.opened(made) }
+    }
+
+    private func opened(_ made: Opened) {
+        opening = false
+        if made.rate != outputRate {
+            outputRate = made.rate
+            blend.configure(preset: options.blend.preset, sampleRate: made.rate)
+            analyzer.sampleRate = made.rate
         }
+        error = made.problem
+        if let problem = made.problem { Platform.process.writeStandardError("i2s: no audio output: \(problem)\n") }
+        stream = made.stream
+        if stream != nil {
+            openDevice = made.device
+            devicesAtOpen = made.devices
+            standIn = nil
+        }
+        let again = opensAgain, changed = devicesChanged
+        opensAgain = false
+        devicesChanged = false
+        if again { openOutput() } else if changed, stream != nil { checkDevices() }
     }
 
     private func startOutput() {
-        guard outputEnabled, stream == nil else { return }
+        guard outputEnabled, stream == nil, !opening else { return }
         openOutput()
-        guard stream != nil, !pumping else { return }
+        guard !pumping else { return }
         pumping = true
         startRefreshing()
         tasks.append(Task.detached { [engine, weak self] in
@@ -709,7 +756,7 @@ final class Player {
 
     /// Reopens the device at the rate the engine waits for (bit-perfect playback between rates).
     private func followRate() {
-        guard stream != nil, engine.outputRateNeeded != nil else { return }
+        guard stream != nil, !opening, engine.outputRateNeeded != nil else { return }
         openOutput()
     }
 }
