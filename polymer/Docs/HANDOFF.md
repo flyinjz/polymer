@@ -127,7 +127,7 @@ The 2026-12-28 session built and checked everything (State above). For the next 
 
 ## Next
 
-0. Bit-perfect playback (`DECISIONS.md`): checked on Linux only. Build the WASAPI and CoreAudio parts; play 16/44.1 and 24/96 to a DAC.
+0. Bit-perfect playback shares the device on the Mac (`DECISIONS.md`, 2026-12-31): play 16/44.1 and 24/96 to a DAC beside another app. WASAPI is still unbuilt.
 0. Also unbuilt: Windows frame pacing, scroll blits, clipped drawing, spring speed and glass noise (`DECISIONS.md`, "Frame pacing on Windows" and the entry after it).
    Herald, Blackout and Ledger and their options (ink covers, Up next start times, dot-matrix times, flip digits, the
    format line, the waveform seek bar, the idle fade) were written without a compiler and pushed on the owner's word: run

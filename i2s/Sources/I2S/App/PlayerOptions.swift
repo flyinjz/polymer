@@ -29,6 +29,8 @@ struct PlayerOptions: Equatable {
     /// Each file at its own rate, untouched, with the device to itself (off in checks and screens,
     /// which play through a fixed-rate engine).
     var bitPerfect = false
+    /// Bit-perfect with the device to itself.
+    var exclusive = false
 
     static let crossfadeLimit = 12.0
 
@@ -51,6 +53,7 @@ struct PlayerOptions: Equatable {
         countPlay = d.countPlay
         pausesOnLoss = d.pauseOnDisconnect
         bitPerfect = d.bitPerfect
+        exclusive = d.bitPerfect && d.exclusiveOutput
     }
 }
 

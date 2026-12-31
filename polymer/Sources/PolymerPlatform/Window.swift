@@ -735,19 +735,22 @@ public struct AudioStreamFormat: Equatable, Hashable, Sendable {
     public var sampleRate: Double
     public var channelCount: Int
     public var maxFrames: Int
-    /// Bit-perfect output: the device runs at `sampleRate` (its own rate is switched where the
-    /// OS allows it), takes the samples in a format that holds `sourceBits`, and only this
-    /// stream reaches it (WASAPI exclusive mode, CoreAudio hog mode). When the device refuses,
-    /// the stream opens shared and its `path` says so.
+    /// The device is switched to `sampleRate` and to a format that holds `sourceBits`, and stays
+    /// shared: other apps are heard and the system's volume works (macOS; elsewhere the OS decides).
+    public var matchesDevice: Bool
+    /// As `matchesDevice`, and only this stream reaches the device (WASAPI exclusive mode, CoreAudio
+    /// hog mode): other apps are silent. When the device refuses, the stream opens shared and its
+    /// `path` says so.
     public var exclusive: Bool
     /// Significant bits of the integer source (16, 24, 32), so the device format keeps them all;
     /// 0 when unknown or not integer.
     public var sourceBits: Int
 
-    public init(sampleRate: Double, channelCount: Int = 2, maxFrames: Int = 1024, exclusive: Bool = false, sourceBits: Int = 0) {
+    public init(sampleRate: Double, channelCount: Int = 2, maxFrames: Int = 1024, matchesDevice: Bool = false, exclusive: Bool = false, sourceBits: Int = 0) {
         self.sampleRate = sampleRate
         self.channelCount = channelCount
         self.maxFrames = maxFrames
+        self.matchesDevice = matchesDevice
         self.exclusive = exclusive
         self.sourceBits = sourceBits
     }
@@ -762,16 +765,19 @@ public struct AudioOutputPath: Equatable, Hashable, Sendable {
     public var encoding: AudioSampleEncoding
     /// Only this stream reaches the device: no OS mixer, effects or volume in between.
     public var exclusive: Bool
+    /// Shared, but nothing else plays there now, and the OS mixer hands a lone stream on as it is (macOS).
+    public var isAlone: Bool
     /// The OS converts the stream's rate to the device's.
     public var systemResamples: Bool
     /// Why exclusive output was asked for and not given (empty otherwise), for the user.
     public var refusal: String
 
-    public init(deviceRate: Double, encoding: AudioSampleEncoding = .float32, exclusive: Bool = false,
+    public init(deviceRate: Double, encoding: AudioSampleEncoding = .float32, exclusive: Bool = false, isAlone: Bool = false,
                 systemResamples: Bool = false, refusal: String = "") {
         self.deviceRate = deviceRate
         self.encoding = encoding
         self.exclusive = exclusive
+        self.isAlone = isAlone
         self.systemResamples = systemResamples
         self.refusal = refusal
     }
@@ -779,7 +785,7 @@ public struct AudioOutputPath: Equatable, Hashable, Sendable {
     /// A source at `rate` with `bits` significant integer bits reaches the device bit for bit
     /// through this path, provided the stream's own samples are the source's.
     public func isBitPerfect(rate: Double, bits: Int) -> Bool {
-        exclusive && !systemResamples && deviceRate == rate && encoding.holds(bits: bits > 0 ? bits : 24)
+        (exclusive || isAlone) && !systemResamples && deviceRate == rate && encoding.holds(bits: bits > 0 ? bits : 24)
     }
 }
 

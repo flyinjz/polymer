@@ -97,7 +97,7 @@ look as clean as on a Mac, on every screen (section 4).
 | D4 | Windows and input | Our own thin layer per OS (AppKit window on Mac, Win32 on Windows): native glass, menus and input timing. |
 | D5 | Text | **Ours**: font parsing, rasteriser, glyph cache, layout, line breaking, editing (section 4). The one outside piece is **HarfBuzz** for complex-script shaping (Arabic, Indic, and so on), behind our interface. FreeType is not used. |
 | D6 | Standard library | Swift standard library only; no Foundation. JSON, paths, dates and IDs are Polymer's own; files, time and randomness come through the platform layer. |
-| D7 | Audio output | Native per OS: CoreAudio (exclusive and integer when bit-perfect), WASAPI exclusive and shared. |
+| D7 | Audio output | Native per OS: CoreAudio (shared, at the file's rate and in integers when bit-perfect; exclusive when asked for), WASAPI exclusive and shared. |
 | D8 | Decoders | Ours: FLAC, WAV, AIFF, ALAC, MP3 (patents expired), later Vorbis. AAC through each OS's decoder (licensing stays with the OS). Opus through libopus until ours exists. |
 | D9 | Linux | Later; the platform interfaces stay ready for it. |
 | D10 | The Windows Qt app | Frozen now, replaced by Polymer. |

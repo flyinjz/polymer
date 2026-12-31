@@ -1201,3 +1201,19 @@ saved before them reads as the same layout. Up next is the sheet's own list, so 
   sorted 1065 / 83 (and no longer on the main actor), 1,000 searches of 50,000 songs 434 / 56, ordering 3,000 finds 23 / 4.
   300 MB over local TCP took 59, so the code is far from the limit of any real connection.
 - `Zlib` reads Huffman codes by table (ten bits at once).
+
+## 2026-12-31: Bit-perfect playback shares the device (owner: other audio and the system's volume must work)
+
+Hog mode silenced every other app, and macOS moved its default output, and with it the volume keys, to another device. It is no longer
+the way to bit-perfect on the Mac:
+
+- `AudioStreamFormat.matchesDevice` switches the device to the file's rate and widest integer format and leaves it shared. The HAL adds
+  up in float32 what the apps play; from one app at the device's own rate that is that app's samples, exact to 24 bits (32-bit files are cut
+  to 24, as before, and now labelled so). A DAC's own volume control is set in the DAC, after the samples.
+- The label stays honest: `AudioOutputPath.isAlone` asks the HAL which processes play to the device, at most once a second and off the
+  main thread. While another app plays, the status reads "Other apps are mixed in"; it is bit-perfect again when that stops. Another app
+  changing the device's rate shows too.
+- **Silence other apps** (`exclusiveOutput`, off) is the old way for who wants the guarantee. On Windows it is the only way: the shared
+  engine there always converts and has no setting of its own rate, so by default Windows is shared and says it is not bit-perfect.
+- A new song at another rate switches the device, which other apps' sound hears as a short gap.
+- Not measured with a digital capture of a DAC's output: that the HAL leaves a lone stream alone rests on how it is documented to work.

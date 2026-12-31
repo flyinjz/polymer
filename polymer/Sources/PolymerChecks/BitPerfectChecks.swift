@@ -117,5 +117,8 @@ import PolymerPlatform
         c.expect(path.isBitPerfect(rate: 96_000, bits: 24), "exclusive, 96 kHz, 24-bit integer: bit-perfect for 24/96")
         c.expect(!path.isBitPerfect(rate: 44_100, bits: 16), "not for a 44.1 kHz source")
         c.expect(!AudioOutputPath(deviceRate: 96_000).isBitPerfect(rate: 96_000, bits: 24), "never through a shared mixer")
+        let lone = AudioOutputPath(deviceRate: 96_000, encoding: .int32(validBits: 24), isAlone: true)
+        c.expect(lone.isBitPerfect(rate: 96_000, bits: 24), "but alone on a device the OS hands samples on to unchanged")
+        c.expect(!lone.isBitPerfect(rate: 48_000, bits: 24) && !lone.isBitPerfect(rate: 96_000, bits: 32), "at its rate and within its bits only")
     },
 ]

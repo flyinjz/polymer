@@ -132,7 +132,10 @@ struct SoundPage: View {
                 }
                 if let error = player?.error { SettingsNote(text: "No sound: \(error)", top: 2) }
                 SettingsRowDivider()
-                r.toggle("Bit-perfect", "Each file plays at its own sample rate and bit depth, untouched. i2s takes the device for itself, so other apps are silent while it plays.", \.bitPerfect)
+                r.toggle("Bit-perfect", "Each file plays at its own sample rate and bit depth, untouched, as long as no other app plays at the same time.", \.bitPerfect)
+                if d.bitPerfect {
+                    r.toggle("Silence other apps", "i2s takes the device for itself while it plays, so nothing can be mixed in. The system's volume control doesn't reach the device then.", \.exclusiveOutput)
+                }
                 if let o = player?.output, d.bitPerfect {
                     SettingsNote(text: o.isBitPerfect ? "Bit-perfect now: \(o.device)." : "Not bit-perfect now: " + o.reasons.joined(separator: "; ") + ".", top: 2)
                 }

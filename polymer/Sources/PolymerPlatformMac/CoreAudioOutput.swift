@@ -3,7 +3,9 @@
 import CoreAudio
 import AudioToolbox
 import Darwin
+import Dispatch
 import PolymerPlatform
+import Synchronization
 
 public struct MacAudioOutputBackend: AudioOutputBackend {
     private static let candidateSampleRates: [Double] = [
@@ -227,7 +229,7 @@ public struct MacAudioOutputBackend: AudioOutputBackend {
     }
 }
 
-/// HAL property reads and writes (UNVERIFIED: written without a Mac compiler).
+/// HAL property reads and writes.
 private enum HAL {
     static func address(_ selector: AudioObjectPropertySelector,
                         _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
@@ -282,7 +284,8 @@ private enum HAL {
 }
 
 /// Puts a device in the state bit-perfect playback needs: its own clock at the stream's rate,
-/// a physical format that holds every bit of the source, and (hog mode) no other app mixed in.
+/// a physical format that holds every bit of the source, and, only when asked for, no other app
+/// mixed in (hog mode).
 private enum BitPerfectSetup {
     /// Switches the device's nominal rate to `rate` when it has that rate; waits up to a second
     /// for the switch. Returns the rate the device runs at afterwards.
@@ -316,15 +319,31 @@ private enum BitPerfectSetup {
                 && $0.mFormat.mChannelsPerFrame == now.mChannelsPerFrame && HAL.encoding($0.mFormat) != nil
         }
         guard let best = candidates.max(by: { score(HAL.encoding($0.mFormat)!) < score(HAL.encoding($1.mFormat)!) }) else {
-            return HAL.encoding(now)
+            return encoding(device)
         }
         var chosen = best.mFormat
         chosen.mSampleRate = rate
         if HAL.encoding(now) != HAL.encoding(chosen) || now.mSampleRate != rate {
             HAL.set(stream, kAudioStreamPropertyPhysicalFormat, chosen)
         }
-        let after = HAL.get(stream, kAudioStreamPropertyPhysicalFormat, AudioStreamBasicDescription())
-        return after.flatMap(HAL.encoding)
+        return encoding(device)
+    }
+
+    /// How the device gets the samples of a float32 stream now. Float32 carries 24 bits, so a wider format holds no more.
+    static func encoding(_ device: AudioDeviceID) -> AudioSampleEncoding? {
+        let stream = HAL.array(device, kAudioDevicePropertyStreams, AudioStreamID(0), scope: kAudioDevicePropertyScopeOutput).first
+        let now = stream.flatMap { HAL.get($0, kAudioStreamPropertyPhysicalFormat, AudioStreamBasicDescription()) }.flatMap(HAL.encoding)
+        return now == .int32(validBits: 32) ? .int32(validBits: 24) : now
+    }
+
+    /// Whether no other process plays to the device now.
+    static func isAlone(on device: AudioDeviceID) -> Bool {
+        let processes = HAL.array(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, AudioObjectID(0))
+        guard !processes.isEmpty else { return false }      // the system doesn't say
+        return !processes.contains { p in
+            HAL.get(p, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1 && HAL.get(p, kAudioProcessPropertyPID, pid_t(-1)) != getpid()
+                && HAL.array(p, kAudioProcessPropertyDevices, AudioDeviceID(0), scope: kAudioObjectPropertyScopeOutput).contains(device)
+        }
     }
 
     /// Takes the device for this process alone (hog mode). True when this process holds it.
@@ -345,17 +364,47 @@ private enum BitPerfectSetup {
 
 /// A CoreAudio output stream: an AUHAL output unit taking 32-bit float interleaved samples
 /// (the unit converts to the device's rate and layout). Its render callback only runs
-/// `AudioRenderBridge.render`, which is allocation-, lock- and I/O-free. An exclusive stream
-/// first switches the device to the stream's rate and a physical format that holds the source
-/// and takes it in hog mode, so the AUHAL converts nothing and no other app mixes in; float32
-/// carries 24-bit samples exactly and the HAL turns them back into the same integers.
+/// `AudioRenderBridge.render`, which is allocation-, lock- and I/O-free. A stream that matches the
+/// device first switches it to the stream's rate and a physical format that holds the source, so the
+/// AUHAL converts nothing. The device stays shared: the HAL adds up what the apps play, which with
+/// one app is that app's samples; float32 carries 24 bits exactly and the HAL turns them back into
+/// the same integers. The volume of a DAC that has one is set in the DAC. An exclusive stream also
+/// takes the device in hog mode, so nothing can be mixed in.
 public final class MacAudioOutputStream: AudioOutputStream, @unchecked Sendable {
     public let format: AudioStreamFormat
-    public let path: AudioOutputPath
     private let bridge: AudioRenderBridge
     private let unit: AudioUnit
     /// The device this stream holds in hog mode, released when the stream goes.
     private let hogged: AudioDeviceID?
+    private let target: AudioDeviceID?
+
+    private struct Seen { var path: AudioOutputPath; var at: ContinuousClock.Instant; var isLooking = false }
+    private let seen: Mutex<Seen>
+    private static let looking = DispatchQueue(label: "polymer.audio.path", qos: .utility)
+
+    /// Other apps come and go, and may change the device's rate. Asking the HAL can take a while, so what was seen last is given
+    /// at once and looked at again, at most once a second.
+    public var path: AudioOutputPath {
+        let (path, isOld) = seen.withLock { s in
+            let isOld = !s.path.exclusive && !s.isLooking && .now - s.at > .seconds(1)
+            if isOld { s.isLooking = true }
+            return (s.path, isOld)
+        }
+        if isOld, let target {
+            Self.looking.async { [weak self] in
+                guard let self else { return }
+                let refusal = seen.withLock { $0.path.refusal }, now = Self.sharedPath(target, format, refusal: refusal)
+                seen.withLock { $0 = Seen(path: now, at: .now) }
+            }
+        }
+        return path
+    }
+
+    private static func sharedPath(_ device: AudioDeviceID, _ format: AudioStreamFormat, refusal: String = "") -> AudioOutputPath {
+        let rate = HAL.get(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? format.sampleRate
+        return AudioOutputPath(deviceRate: rate, encoding: BitPerfectSetup.encoding(device) ?? .float32, isAlone: BitPerfectSetup.isAlone(on: device),
+                               systemResamples: rate != format.sampleRate, refusal: refusal)
+    }
 
     init(deviceID: AudioDeviceID?, format: AudioStreamFormat, render: @escaping AudioRenderCallback) throws(AudioOutputError) {
         self.format = format
@@ -363,24 +412,23 @@ public final class MacAudioOutputStream: AudioOutputStream, @unchecked Sendable 
 
         // The device's own state first, so the output unit opens on it as it will play.
         let target = deviceID ?? HAL.defaultOutput()
-        var deviceRate = format.sampleRate, encoding = AudioSampleEncoding.float32, exclusive = false, refusal = ""
+        self.target = target
+        var first = AudioOutputPath(deviceRate: format.sampleRate), hog: AudioDeviceID?
         if let target {
+            var refusal = "", encoding: AudioSampleEncoding?, rate = format.sampleRate
             if format.exclusive {
-                exclusive = BitPerfectSetup.hog(target)
-                if !exclusive { refusal = "another app has this device to itself" }
-                deviceRate = BitPerfectSetup.setRate(target, format.sampleRate)
-                if deviceRate != format.sampleRate && refusal.isEmpty {
-                    refusal = "the device does not run at \(Int(format.sampleRate)) Hz"
-                }
-                encoding = BitPerfectSetup.setPhysicalFormat(target, rate: deviceRate, bits: format.sourceBits) ?? .float32
-            } else {
-                deviceRate = HAL.get(target, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? format.sampleRate
+                if BitPerfectSetup.hog(target) { hog = target } else { refusal = "another app has this device to itself" }
             }
+            if format.exclusive || format.matchesDevice {
+                rate = BitPerfectSetup.setRate(target, format.sampleRate)
+                encoding = BitPerfectSetup.setPhysicalFormat(target, rate: rate, bits: format.sourceBits)
+                if hog != nil, rate != format.sampleRate { refusal = "the device does not run at \(Int(format.sampleRate)) Hz" }
+            }
+            first = hog == nil ? Self.sharedPath(target, format, refusal: refusal)
+                : AudioOutputPath(deviceRate: rate, encoding: encoding ?? .float32, exclusive: true, systemResamples: rate != format.sampleRate, refusal: refusal)
         }
-        let hog = exclusive ? target : nil
         hogged = hog
-        path = AudioOutputPath(deviceRate: deviceRate, encoding: encoding, exclusive: exclusive,
-                               systemResamples: deviceRate != format.sampleRate, refusal: refusal)
+        seen = Mutex(Seen(path: first, at: .now))
 
         var desc = AudioComponentDescription(
             componentType: kAudioUnitType_Output,

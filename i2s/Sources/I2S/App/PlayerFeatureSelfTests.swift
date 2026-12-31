@@ -55,6 +55,13 @@ enum PlayerFeatureSelfTests {
         p.expect(ok?.device == "96 kHz, 24-bit, exclusive", "device line: \(ok?.device ?? "")")
         var loud = clean; loud.processed = true
         p.expect(OutputStatus(signal: loud, path: alone, track: t, bitPerfectMode: true)?.isBitPerfect == false, "a volume below 100% still reads bit-perfect")
+        // Shared: bit-perfect for as long as nobody else plays.
+        var open = AudioOutputPath(deviceRate: 96_000, encoding: .int32(validBits: 24), isAlone: true)
+        let lone = OutputStatus(signal: clean, path: open, track: t, bitPerfectMode: true)
+        p.expect(lone?.isBitPerfect == true && lone?.device == "96 kHz, 24-bit, shared", "alone on a shared device: \(String(describing: lone))")
+        open.isAlone = false
+        p.expect(OutputStatus(signal: clean, path: open, track: t, bitPerfectMode: true)?.reasons == ["Other apps are mixed in"], "another app is not named as the reason")
+        p.expect(AppSettingsData().bitPerfect && !AppSettingsData().exclusiveOutput, "i2s takes the device from other apps unasked")
         let mixed = AudioOutputPath(deviceRate: 96_000, refusal: "it is in use by another app")
         let shared = OutputStatus(signal: clean, path: mixed, track: t, bitPerfectMode: true)
         p.expect(shared?.isBitPerfect == false && shared?.reasons.first?.contains("in use") == true, "a refused device is not explained: \(String(describing: shared))")
@@ -76,6 +83,7 @@ enum PlayerFeatureSelfTests {
         }
         var order: [String]
         var opened: [String] = []
+        var formats: [AudioStreamFormat] = []
         private weak var last: Stream?
         private var told: String?
         private var handler: (@MainActor @Sendable (AudioDeviceEvent) -> Void)?
@@ -94,6 +102,7 @@ enum PlayerFeatureSelfTests {
             while ContinuousClock.now < end {}
             let s = Stream(format, device?.id ?? "")
             opened.append(s.device)
+            formats.append(format)
             last = s
             return s
         }
@@ -113,7 +122,7 @@ enum PlayerFeatureSelfTests {
         let player = Player(library: lib, outputEnabled: true)
         outputs.player = player
         var d = AppSettingsData()
-        func bitPerfect(_ on: Bool) { d.bitPerfect = on; player.apply(PlayerOptions(d)); outputs.settle() }
+        func bitPerfect(_ on: Bool) { d.bitPerfect = on; d.exclusiveOutput = true; player.apply(PlayerOptions(d)); outputs.settle() }
         bitPerfect(true)
         player.followDevices()
         player.play(lib.tracks[0], in: lib.tracks)
@@ -148,7 +157,7 @@ enum PlayerFeatureSelfTests {
         outputs.player = player
         player.followDevices()
         var d = AppSettingsData()
-        d.bitPerfect = true
+        d.bitPerfect = true                      // shared, as it comes
         player.apply(PlayerOptions(d))
         func quick(_ what: String, _ action: () -> Void) {
             let took = ContinuousClock().measure(action)
@@ -161,6 +170,7 @@ enum PlayerFeatureSelfTests {
         quick("the screen") { player.refresh() }
         outputs.settle()
         p.expect(player.isPlaying && player.current?.id == lib.tracks[1].id, "the last song asked for does not play")
+        p.expect(outputs.formats.first.map { $0.matchesDevice && !$0.exclusive } == true, "bit-perfect takes the device from other apps: \(outputs.formats)")
         p.expect(outputs.opened.count == 2, "opened \(outputs.opened.count) times, want once and once more for the setting")
         player.refresh()
         p.expect(player.output?.device.contains("shared") == true, "the output does not show as it is: \(player.output?.device ?? "none")")

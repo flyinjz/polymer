@@ -71,11 +71,12 @@ func audioProbe() async throws {
         print("audio: no output device, skipped")
         return
     }
-    let rate = device.sampleRates.first ?? 48_000
-    for round in 1...2 {
+    // Then the way bit-perfect playback opens it, still shared, at the rate the device has already.
+    var rate = device.sampleRates.first ?? 48_000
+    for round in 1...3 {
         let calls = Atomic<Int>(0)
         let stream = try backend.openStream(
-            device: nil, format: AudioStreamFormat(sampleRate: rate, channelCount: 2)
+            device: nil, format: AudioStreamFormat(sampleRate: rate, channelCount: 2, matchesDevice: round == 3)
         ) { samples, _, _ in
             for i in samples.indices { samples[i] = 0 }
             calls.add(1, ordering: .relaxed)
@@ -88,6 +89,12 @@ func audioProbe() async throws {
             print("FAIL: audio round \(round): \(n) render callbacks in 300 ms on \(device.name)")
             Platform.process.exit(1)
         }
-        print("audio: round \(round): \(n) silent render callbacks at \(Int(rate)) Hz")
+        let path = stream.path
+        guard !path.exclusive else {
+            print("FAIL: audio round \(round): took \(device.name) from the other apps")
+            Platform.process.exit(1)
+        }
+        print("audio: round \(round): \(n) silent render callbacks at \(Int(rate)) Hz; device at \(Int(path.deviceRate)) Hz, \(path.encoding), \(path.isAlone ? "alone" : "with other apps")")
+        rate = path.deviceRate
     }
 }

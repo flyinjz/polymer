@@ -111,7 +111,7 @@ final class Player {
         // Without a device (checks, screens) the engine keeps its one rate: nothing would reopen it.
         // The device's own rates take the place of these when it opens.
         if new.bitPerfect != old.bitPerfect, outputEnabled { engine.trackRates = new.bitPerfect ? Self.nativeRates([]) : nil }
-        if new.device != old.device || new.bitPerfect != old.bitPerfect, stream != nil || opening { openOutput() }
+        if new.device != old.device || new.bitPerfect != old.bitPerfect || new.exclusive != old.exclusive, stream != nil || opening { openOutput() }
         if new.notifies, !old.notifies, outputEnabled { Platform.notifications.requestAuthorization { _ in } }
     }
 
@@ -677,7 +677,7 @@ final class Player {
     }
 
     /// (Re)opens the device: bit-perfect at the rate the playing track (or the one waiting for
-    /// the device) wants, with the device to itself; else shared at `sampleRate`.
+    /// the device) wants, with the device to itself only when asked for; else at `sampleRate`.
     private func openOutput(on next: AudioDeviceInfo? = nil) {
         guard !opening else { opensAgain = true; return }
         opening = true
@@ -700,7 +700,7 @@ final class Player {
             if rate != now || engine.outputRateNeeded != nil { engine.setOutputRate(rate) }
             var made = Opened(rate: rate)
             do {
-                let format = AudioStreamFormat(sampleRate: rate, channelCount: 2, maxFrames: 1024, exclusive: options.bitPerfect, sourceBits: bits)
+                let format = AudioStreamFormat(sampleRate: rate, channelCount: 2, maxFrames: 1024, matchesDevice: options.bitPerfect, exclusive: options.exclusive, sourceBits: bits)
                 let s = try outputs.openStream(device: device, format: format) { samples, frames, channels in
                     engine.renderOutput(into: AudioBufferView(samples: samples, channelCount: channels, frameCapacity: frames), frameCount: frames)
                 }
@@ -783,7 +783,7 @@ struct OutputStatus: Equatable {
         if signal.processed { why.append("The volume, equalizer or headphone blend changes the sound") }
         if signal.channelsChanged { why.append("Mono is spread to both channels") }
         if let path, !path.encoding.holds(bits: track.bitDepth) { why.append("The device takes fewer than \(track.bitDepth) bits") }
-        if let path, !path.exclusive, path.refusal.isEmpty, bitPerfectMode { why.append("Other apps are mixed in") }
+        if let path, !path.exclusive, !path.isAlone, path.refusal.isEmpty, bitPerfectMode { why.append("Other apps are mixed in") }
         if path == nil { why.append("No output device is open") }
         reasons = why
         isBitPerfect = why.isEmpty && (path?.isBitPerfect(rate: signal.sourceRate, bits: track.bitDepth) ?? false)
