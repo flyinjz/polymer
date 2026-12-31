@@ -205,6 +205,9 @@ struct PhoneNowPlaying: View {
         .padding(EdgeInsets(top: 0, leading: 0, bottom: safe.bottom, trailing: 0))
         .frame(width: size.width, height: size.height)
         .background(ZStack { ink!.ground; backdrop; ink!.ground.opacity(0.18) }.contentShape(Rectangle()).onTapGesture {})
+        // Cut to the sheet: the backdrop copy would otherwise stay put over the whole window
+        // while a pull moves the sheet down, and hide the page it uncovers.
+        .clipped()
     }
 
     /// Down on the grabber or the cover puts Now Playing away; sideways on the cover skips. The
