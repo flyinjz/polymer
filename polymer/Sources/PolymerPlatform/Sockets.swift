@@ -18,7 +18,11 @@ public protocol Socket: AnyObject, Sendable {
     /// The next bytes, at least one; empty when the other side has finished.
     func receive(atMost count: Int) async throws(SocketError) -> [UInt8]
     func close()
+    /// The other side's address in numbers ("192.0.2.1"); nil when the backend can't tell.
+    var remoteHost: String? { get }
 }
+
+extension Socket { public var remoteHost: String? { nil } }
 
 public protocol SocketListener: AnyObject, Sendable {
     /// The port it got (the one asked for, or any free one for 0).
@@ -101,6 +105,9 @@ public final class AsyncInbox<Value: Sendable>: Sendable {
         for w in waiting { w.continuation.resume(returning: nil) }
     }
 
+    /// How many wait to be taken.
+    public var count: Int { state.withLock { $0.values.count } }
+
     /// What was put and never taken.
     public func drain() -> [Value] { state.withLock { s in defer { s.values = [] }; return s.values } }
 }
@@ -153,6 +160,7 @@ public final class HeadlessSockets: Sockets {
         private let reads: AsyncInbox<[UInt8]>, writes: AsyncInbox<[UInt8]>
         private let rest = Mutex<[UInt8]>([])
         private let closed = Atomic<Bool>(false)
+        var remoteHost: String? { "127.0.0.1" }
         init(reads: AsyncInbox<[UInt8]>, writes: AsyncInbox<[UInt8]>) { self.reads = reads; self.writes = writes }
 
         func send(_ bytes: [UInt8]) async throws(SocketError) {

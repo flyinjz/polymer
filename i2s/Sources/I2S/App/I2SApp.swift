@@ -44,6 +44,7 @@ struct I2S: PolymerApplication {
         browser.history = history
         finder = SoulseekStore(library: library, folder: Self.isHeadless ? nil : library.dataFolder)
         browser.finder = finder
+        finder.isShown = { [weak browser] in browser?.section == .findMusic }
         player.tracker = ListenTracker(history: history)
         if !Self.isHeadless { history.open(dataFolder: library.dataFolder) }
         manager = LibraryManager(library: library, dataFolder: Self.isHeadless ? nil : library.dataFolder)
@@ -106,7 +107,8 @@ struct I2S: PolymerApplication {
         if !Self.isHeadless {
             session.start()
             player.followDevices()
-            finder.start()
+            finder.launch()
+            if browser.section == .findMusic { finder.visit() }
             let themes = themes, settings = settings
             SystemLook.shared.follow { if settings.data.matchSystemAppearance { themes.setLight($0.colorScheme == .light, undoable: false) } }
         }

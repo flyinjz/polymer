@@ -1182,3 +1182,22 @@ saved before them reads as the same layout. Up next is the sheet's own list, so 
 - Left out on purpose: private messages, chat rooms, the tunnel and the log page. A private message is not acknowledged, so the server
   keeps it for another client.
 - Checked on an in-process network and this computer's TCP with a small stand-in server (`find-*` self-tests), never by us on the real one.
+
+## Find Music trusts nobody and does its work elsewhere (2026-12-30, owner's request: private, safe, fast)
+
+- **Online only for a reason**: the page is open, something is on its way, or the listener shares; ten minutes after the last reason it
+  signs out. Launching i2s used to sign in every time. "Go Offline" holds over launches. Whose files are no longer wanted is no longer watched.
+- **Sharing** shows songs under the library's folders only, by their path inside them, never hidden folders. A song outside used to be named
+  by its last three folders, which could hold the user's name.
+- **Lists are read only when asked for**: every message has a length allowed by its kind, checked before it is kept. Unpacked lists have limits too.
+- **Who is who**: a connection that dialed in is not believed when it offers a file until its address is the one the server gives for that name.
+  Closing it costs an honest program nothing: it then asks through the server and we dial it. Home network addresses are never dialed.
+- **What arrives** may not be far larger than listed, and is thrown away when it begins like a program, archive, script or web page.
+- **Names** lose control and direction characters before they are shown. People can be blocked. Searches can go unremembered. Passwords are
+  copied so that clipboard managers skip them, and a password the OS would not keep is said so.
+- **Not possible**: the network has no encryption, and people who exchange files see each other's address. The Account tab says both.
+- **Speed**: answers are sorted off the main actor and shown at once, then four times a second. Songs of an album are asked of up to four
+  people who have the same files; who is done takes over what waits elsewhere. `find-speed`, owner's Mac, ms, before and after: 1,000 answers
+  sorted 1065 / 83 (and no longer on the main actor), 1,000 searches of 50,000 songs 434 / 56, ordering 3,000 finds 23 / 4.
+  300 MB over local TCP took 59, so the code is far from the limit of any real connection.
+- `Zlib` reads Huffman codes by table (ten bits at once).

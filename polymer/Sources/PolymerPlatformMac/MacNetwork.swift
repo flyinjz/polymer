@@ -62,7 +62,17 @@ private func plain(_ error: NWError) -> SocketError {
 
 final class MacSocket: Socket {
     private let connection: NWConnection
-    private init(_ connection: NWConnection) { self.connection = connection }
+    let remoteHost: String?
+    private init(_ connection: NWConnection) {
+        self.connection = connection
+        guard case .hostPort(let host, _)? = connection.currentPath?.remoteEndpoint ?? connection.endpoint as NWEndpoint? else { remoteHost = nil; return }
+        remoteHost = switch host {
+        case .ipv4(let a): Self.numbers(a)
+        case .ipv6(let a): a.asIPv4.map(Self.numbers) ?? "\(a)"
+        default: nil
+        }
+    }
+    private static func numbers(_ a: IPv4Address) -> String { a.rawValue.map { String($0) }.joined(separator: ".") }
 
     static func open(_ connection: NWConnection, timeout: Double) async throws(SocketError) -> MacSocket {
         let result = await withTaskCancellationHandler {

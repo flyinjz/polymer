@@ -3,7 +3,11 @@
 // `<data>/Soulseek/Incoming`, so the music folder only ever sees whole ones.
 //
 // The engine (SlskEngine) lives off the main actor. Orders go to it one after another through `orders`;
-// what happened comes back through `events`, which `drain` applies here.
+// what happened comes back through `events`, which `drain` applies here. Answers to a search go past the main actor to
+// `sort`, which hands over finished lists.
+//
+// Nobody is told more than they need: i2s is online only while Find Music is open, something is on its way or the listener
+// shares (`launch`, `visit`, `rest`).
 import Polymer
 
 @MainActor @Observable
@@ -31,6 +35,12 @@ final class SoulseekStore {
         var recent: [String] = []
         var batches: [SavedBatch] = []
         var nextID = 1
+        // Optional: files from before them have none.
+        /// The listener went offline and means to stay so.
+        var offline: Bool?
+        /// Searches are not written down.
+        var forgetful: Bool?
+        var blocked: [String]?
     }
     struct SavedBatch: Codable, Equatable, Sendable { var id: Int; var title: String; var artist: String; var added: Double; var items: [SavedItem] }
     struct SavedItem: Codable, Equatable, Sendable {
@@ -59,6 +69,8 @@ final class SoulseekStore {
         @ObservationIgnored var sources: [Source]
         @ObservationIgnored var refused: Set<Int> = []
         @ObservationIgnored var tries = 0
+        /// Seconds in a row it waited in line, or hardly moved.
+        @ObservationIgnored var stuck = 0
         @ObservationIgnored var before: UInt64 = 0
         fileprivate(set) var source: Int
         fileprivate(set) var target: String
@@ -103,16 +115,23 @@ final class SoulseekStore {
     /// One search and what has come back.
     @MainActor @Observable
     final class Search {
-        let text: String, token: UInt32, began: Double
+        let text: String, token: UInt32
+        fileprivate(set) var began: Double
         fileprivate(set) var found: [FoundMusic] = []
         fileprivate(set) var people = 0
         fileprivate(set) var total = 0
         fileprivate(set) var isOver = false
-        @ObservationIgnored fileprivate var index = FoundIndex()
-        @ObservationIgnored fileprivate var changed = false
+        /// It waits for the connection until then.
+        fileprivate(set) var isSent = false
         /// While the pointer is over the list nothing moves; new finds go to the end.
         @ObservationIgnored var held = false
         init(text: String, token: UInt32, began: Double) { self.text = text; self.token = token; self.began = began }
+        fileprivate func take(_ list: [FoundMusic], people: Int, total: Int) {
+            self.people = people; self.total = total
+            guard held else { found = list; return }
+            let place = Dictionary(uniqueKeysWithValues: found.enumerated().map { ($1.id, $0) })
+            found = list.enumerated().sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+        }
     }
 
     /// Everything one person shares.
@@ -136,6 +155,10 @@ final class SoulseekStore {
     private(set) var people: [Person] = []
     /// Whether others can reach this computer; nil until known.
     private(set) var isReachable: Bool?
+    /// The computer's password store would not take the password: only this run knows it.
+    private(set) var isPasswordUnsaved = false
+    /// Whether the page is on the screen.
+    @ObservationIgnored var isShown: @MainActor () -> Bool = { false }
 
     let library: MusicLibrary
     /// Where the page was left.
@@ -149,7 +172,10 @@ final class SoulseekStore {
     @ObservationIgnored private let orders = AsyncInbox<@Sendable (SlskEngine) async -> Void>()
     @ObservationIgnored private var account: SlskAccount?
     @ObservationIgnored private var timer: ClockTimer?
+    @ObservationIgnored private let sorting = AsyncInbox<Sorting>()
     @ObservationIgnored private var losses = 0
+    /// When it last had a reason to be online.
+    @ObservationIgnored var resting = 0.0
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private let saves = SaveQueue()
     @ObservationIgnored private var sharedRevision = -1
@@ -157,7 +183,13 @@ final class SoulseekStore {
     /// The server and ports (checks use their own).
     @ObservationIgnored var makeAccount: (_ name: String, _ password: String) -> SlskAccount = { SlskAccount(name: $0, password: $1) }
 
-    private enum Note: Sendable { case event(SlskEvent), password(name: String, String?) }
+    private enum Note: Sendable {
+        case event(SlskEvent), password(name: String, String?), kept(Bool)
+        case found([FoundMusic], token: UInt32, people: Int, total: Int)
+    }
+    /// What `sort` is told.
+    private enum Sorting: Sendable { case begin(UInt32, Filter), filter(Filter), reply(SlskReply), without(String), show }
+    private struct Filter: Sendable { var quality: FoundQuality, freeOnly: Bool, order: FoundOrder }
 
     /// Lets the engine's thread find the store without keeping it.
     @MainActor private final class Way { weak var store: SoulseekStore? }
@@ -166,12 +198,14 @@ final class SoulseekStore {
     init(library: MusicLibrary, folder: String?, files: any FileSystem = Platform.files, sockets: any Sockets = Platform.sockets,
          secrets: any SecretStore = Platform.secrets) {
         self.library = library; self.folder = folder.map { Path.join($0, "Soulseek") }; self.files = files; self.secrets = secrets
-        let events = events, way = Way()
+        let events = events, sorting = sorting, way = Way()
         self.way = way
         engine = SlskEngine(sockets: sockets, files: files) { e in
+            if case .reply(let r) = e { sorting.put(.reply(r)); return }
             events.put(.event(e))
             Task { @MainActor in way.store?.drain() }
         }
+        Task.detached { await Self.sort(sorting) { events.put($0); Task { @MainActor in way.store?.drain() } } }
         let engine = engine, orders = orders
         Task.detached { while let order = await orders.take() { await order(engine) } }
         way.store = self
@@ -212,8 +246,31 @@ final class SoulseekStore {
         connect()
     }
 
-    /// At launch: signs in as before when an account was set up.
+    /// At launch: signs in only for what is still on its way, or to share.
+    func launch() {
+        guard isSetUp, saved.offline != true, saved.sharing || active.contains(where: { !$0.isPaused }) else { return }
+        start()
+    }
+
+    /// The page was opened.
+    func visit() {
+        guard isSetUp, saved.offline != true, connection == .off else { return }
+        start()
+    }
+
+    /// Goes offline and stays so, also at the next launch.
+    func stayOffline() { saved.offline = true; disconnect() }
+    func toggleOnline() { if connection == .off { start() } else { stayOffline() } }
+
+    /// Once a second: ten minutes without the page, a file on its way or sharing, and the network needn't know we are here.
+    private func rest() {
+        if isShown() || saved.sharing || active.contains(where: { !$0.isPaused }) || uploads.contains(where: \.isActive) { resting = now }
+        else if now - resting > 600 { disconnect() }
+    }
+
+    /// Signs in with the account that was set up.
     func start() {
+        if saved.offline != nil { saved.offline = nil; save() }
         guard !saved.name.isEmpty, connection == .off else { return }
         connection = .connecting
         let secrets = secrets, name = saved.name, events = events, way = way
@@ -249,19 +306,23 @@ final class SoulseekStore {
         for i in batches.flatMap(\.items) where !i.state.isOver && i.state != .paused { i.state = .waiting(0); i.speed = 0 }
         uploads.removeAll { !$0.isOver }
         search?.isOver = true
+        people.removeAll { $0.progress != nil }
         account = nil
+        isPasswordUnsaved = false
         timer?.cancel(); timer = nil
         save()
     }
 
-    /// Forgets the account on this computer. Downloaded music stays.
+    /// Forgets the account on this computer, and who and what was looked for. Downloaded music stays.
     func forget() {
         let name = saved.name, secrets = secrets
         for b in batches where !b.isOver { cancel(b) }
         disconnect()
         Task.detached { secrets.setSecret("soulseek:" + name, nil) }
-        saved.name = ""; saved.ready = false
-        search = nil; people = []
+        saved.name = ""; saved.ready = false; saved.recent = []; saved.blocked = nil
+        batches = []; uploads = []; search = nil; people = []
+        let none: Set<String> = []
+        order { await $0.block(none) }
         save()
     }
 
@@ -270,6 +331,7 @@ final class SoulseekStore {
 
     private func run() {
         guard timer == nil else { return }
+        resting = now
         timer = Platform.clock.schedule(after: .seconds(1), repeating: .seconds(1)) { [weak self] in self?.tick() }
     }
 
@@ -277,7 +339,14 @@ final class SoulseekStore {
 
     /// Takes what the engine has said since the last time.
     func drain() {
-        for n in events.drain() { switch n { case .event(let e): apply(e); case .password(let name, let p): resume(name, p) } }
+        for n in events.drain() {
+            switch n {
+            case .event(let e): apply(e)
+            case .password(let name, let p): resume(name, p)
+            case .kept(let kept): isPasswordUnsaved = !kept
+            case .found(let list, let token, let people, let total): if let s = search, s.token == token { s.take(list, people: people, total: total) }
+            }
+        }
     }
 
     private func apply(_ event: SlskEvent) {
@@ -288,8 +357,15 @@ final class SoulseekStore {
             isReachable = port != nil
             losses = 0
             if saved.name != account.name { saved.name = account.name; search = nil }
-            let secrets = secrets
-            Task.detached { if secrets.secret("soulseek:" + account.name) != account.password { secrets.setSecret("soulseek:" + account.name, account.password) } }
+            let secrets = secrets, events = events, way = way
+            Task.detached {
+                let known = secrets.secret("soulseek:" + account.name) == account.password
+                events.put(.kept(known || secrets.setSecret("soulseek:" + account.name, account.password)))
+                await way.store?.drain()
+            }
+            let blocked = Set(saved.blocked ?? [])
+            order { await $0.block(blocked) }
+            if let s = search, !s.isSent { send(s) }
             sharedRevision = -1
             for i in batches.flatMap(\.items) { if case .waiting = i.state { i.state = .waiting(0) } }
             save()
@@ -300,16 +376,12 @@ final class SoulseekStore {
             case .password: connection = .refused(isSetUp && saved.name == account?.name ? "That password is wrong." : "Somebody already has that name. Try another one, or enter its password if it is yours.")
             case .name: connection = .refused("That name isn't allowed. Try plain letters and numbers.")
             case .version: connection = .refused("The network no longer accepts this version of i2s.")
-            case .other(let text): connection = .refused("The network said: \(text)")
+            case .other(let text): connection = .refused("The network said: \(Self.brief(text))")
             }
         case .offline: wait()
         case .replaced:
             connection = .refused("You signed in with this name somewhere else.")
-        case .reply(let r):
-            guard let s = search, s.token == r.token, !s.isOver, s.index.people.count < 1500 else { return }
-            s.index.add(r)
-            s.changed = true
-            if s.found.isEmpty { publish(s) }
+        case .reply: break                       // goes to `sort`
         case .download(let id, let state, let received, let size):
             guard let (b, i) = item(id), !i.state.isOver, i.state != .paused else { return }
             if received > i.received { i.tries = 0 }
@@ -354,8 +426,7 @@ final class SoulseekStore {
         let t = now
         if case .waiting(let until) = connection, t >= until { connect() }
         if let s = search {
-            if s.changed { publish(s) }
-            if !s.isOver, t - s.began > 45 { s.isOver = true }
+            if s.isSent, !s.isOver, t - s.began > 45 { s.isOver = true; order { await $0.endSearch() } }
         }
         for b in batches {
             for i in b.items {
@@ -364,50 +435,114 @@ final class SoulseekStore {
                     let new = Double(i.received >= i.before ? i.received - i.before : 0)
                     i.before = i.received
                     i.speed = i.speed == 0 ? new : i.speed * 0.7 + new * 0.3
+                    i.stuck = i.speed < 20_000 ? i.stuck + 1 : 0
                 case .waiting(let when) where isOn && t >= when: ask(i)
-                default: if i.speed != 0 { i.speed = 0 }
+                case .queued: i.stuck += 1
+                default: i.stuck = 0; if i.speed != 0 { i.speed = 0 }
                 }
             }
+            if isOn, !b.isOver { hurry(b) }
         }
         if isOn { updateShares() }
-        if dirty { save() }
+        // Places in line move all the time; what is written down can be a few seconds old.
+        if dirty, t - wrote > 5 { save() }
+        rest()
+    }
+    @ObservationIgnored private var wrote = 0.0
+
+    /// Who has sent everything asked of them helps with what waits elsewhere: a song in line, or one that hardly moves.
+    private func hurry(_ b: Batch) {
+        guard b.items.contains(where: { $0.stuck > 15 }) else { return }
+        let busy = Set(batches.flatMap(\.items).filter { !$0.state.isOver && $0.state != .paused }.map(\.user))
+        var free = Set(b.items.filter { $0.state == .done }.map(\.user)).subtracting(busy)
+        for i in b.items where i.stuck > 15 {
+            guard let next = i.sources.indices.first(where: { !i.refused.contains($0) && free.contains(i.sources[$0].user) }) else { continue }
+            free.remove(i.sources[next].user)
+            let id = i.id, part = part(i)
+            order { await $0.cancel(id, part: part, keep: true) }
+            i.source = next; i.stuck = 0; i.speed = 0
+            ask(i)
+        }
     }
 
     // MARK: Search
 
     func search(_ text: String) {
         let text = text.trimmingSpaces
-        guard !text.isEmpty, isOn else { return }
+        guard !text.isEmpty else { return }
         lastToken += 1
-        let token = lastToken
-        search = Search(text: text, token: token, began: now)
-        saved.recent = [text] + saved.recent.filter { Collation.fold($0) != Collation.fold(text) }.prefix(11)
+        let s = Search(text: text, token: lastToken, began: now)
+        search = s
+        sorting.put(.begin(s.token, filter))
+        if saved.forgetful != true { saved.recent = [text] + saved.recent.filter { Collation.fold($0) != Collation.fold(text) }.prefix(11) }
         save()
+        if isOn { send(s) } else if connection == .off { start() }
+    }
+
+    private func send(_ s: Search) {
+        s.isSent = true
+        s.began = now
+        let text = s.text, token = s.token
         order { await $0.search(text, token: token) }
     }
 
-    func clearSearch() { search = nil }
+    func clearSearch() { search = nil; order { await $0.endSearch() } }
+    var remembersSearches: Bool {
+        get { saved.forgetful != true }
+        set { saved.forgetful = newValue ? nil : true; if !newValue { saved.recent = [] }; save() }
+    }
     func forgetSearches() { saved.recent = []; save() }
 
     func setFilter(_ change: (inout Saved) -> Void) {
         change(&saved)
         save()
-        if let s = search { s.held = false; publish(s) }
+        search?.held = false
+        sorting.put(.filter(filter))
     }
+    private var filter: Filter { Filter(quality: saved.quality, freeOnly: saved.freeOnly, order: saved.order) }
 
-    private func publish(_ s: Search) {
-        s.changed = false
-        s.people = s.index.people.count
-        s.total = s.index.all.count
-        var list = s.index.list(saved.quality, freeOnly: saved.freeOnly, saved.order)
-        if s.held {
-            let place = Dictionary(uniqueKeysWithValues: s.found.enumerated().map { ($1.id, $0) })
-            list = list.enumerated().sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+    /// Turns answers into lists for as long as the store lives: the first find at once, then what is new four times a second.
+    @concurrent private static func sort(_ work: AsyncInbox<Sorting>, _ tell: @Sendable (Note) -> Void) async {
+        var index = FoundIndex(), token: UInt32 = 0, filter = Filter(quality: .any, freeOnly: false, order: .best), isWaiting = false
+        func show() { tell(.found(index.list(filter.quality, freeOnly: filter.freeOnly, filter.order), token: token, people: index.people.count, total: index.all.count)) }
+        while let w = await work.take() {
+            switch w {
+            case .begin(let t, let f): index = FoundIndex(); token = t; filter = f
+            case .filter(let f): filter = f; show()
+            case .without(let user): index.remove(user); show()
+            case .show: isWaiting = false; show()
+            case .reply(let r):
+                guard r.token == token, index.people.count < 1500 else { continue }
+                let isFirst = index.all.isEmpty
+                index.add(r)
+                if isFirst { show() } else if !isWaiting {
+                    isWaiting = true
+                    Task { try? await Task.sleep(for: .milliseconds(250)); work.put(.show) }
+                }
+            }
         }
-        if s.found != list { s.found = list }
     }
 
     // MARK: People
+
+    var blocked: [String] { saved.blocked ?? [] }
+
+    /// They get nothing from us, and nothing of theirs is shown or fetched.
+    func block(_ user: String) {
+        guard !blocked.contains(user) else { return }
+        saved.blocked = (blocked + [user]).sorted { Collation.fold($0) < Collation.fold($1) }
+        if page.tab == .person(user) { page.tab = .search }
+        people.removeAll { $0.name == user }
+        sorting.put(.without(user))
+        for i in batches.flatMap(\.items) where i.user == user { if case .waiting = i.state { failed(i, .denied("Blocked")) } }   // the engine ends the rest
+        tellBlocked()
+    }
+    func unblock(_ user: String) { saved.blocked?.removeAll { $0 == user }; tellBlocked() }
+    private func tellBlocked() {
+        save()
+        let users = Set(blocked)
+        order { await $0.block(users) }
+    }
 
     func browse(_ user: String) {
         guard isOn else { return }
@@ -431,17 +566,32 @@ final class SoulseekStore {
 
     /// How far a find is already on its way or here; nil when never asked for.
     func batch(for found: FoundMusic) -> Batch? {
+        // Every row asks this: most are done after their sizes, which all copies have in common.
+        let now = [batches.count, batches.first?.id ?? 0, saved.nextID]
+        if sizes.of != now { sizes = (now, Set(batches.flatMap(\.items).map(\.file.size))) }
+        guard found.copies[0].files.contains(where: { sizes.all.contains($0.size) }) else { return nil }
         let files = Set(found.copies.flatMap { c in c.files.map { Source(user: c.user, path: $0.path) } })
         return batches.first { $0.items.contains { i in i.sources.contains { files.contains($0) } } }
     }
 
+    @ObservationIgnored private var sizes: (of: [Int], all: Set<UInt64>) = ([], [])
+
     @discardableResult
     func download(_ found: FoundMusic, only: Set<SlskFile>? = nil) -> Batch? {
-        // Other people's copies stand in, file by file, matched by size.
-        let copies = found.copies
-        let wanted = copies[0].files.filter { only?.contains($0) ?? true }
-        return add(found.name, wanted.map { f in
-            (f, copies.compactMap { c in c.files.first { $0.size == f.size && $0.kind == f.kind }.map { Source(user: c.user, path: $0.path) } })
+        // Other people's copies stand in, file by file, matched by size. Several who can send right away, none much slower than
+        // the first, each get a share of the songs: everybody sends one at a time, so three people are three times as fast.
+        let copies = found.copies.filter { !blocked.contains($0.user) }
+        guard let first = copies.first else { return nil }
+        let wanted = first.files.filter { only?.contains($0) ?? true }
+        let quick = first.free ? copies.prefix(12).filter { $0.free && $0.speed >= first.speed / 3 }.prefix(4).count : 1
+        return add(found.name, wanted.enumerated().map { n, f in
+            let turn = n % quick
+            let order = turn == 0 ? copies : [copies.filter { $0.free && $0.speed >= first.speed / 3 }[turn]] + copies
+            var sources: [Source] = []
+            for c in order.prefix(40) {
+                if let g = c.files.first(where: { $0.size == f.size && $0.kind == f.kind }), !sources.contains(where: { $0.user == c.user }) { sources.append(Source(user: c.user, path: g.path)) }
+            }
+            return (f, sources)
         }, album: found.isAlbum)
     }
 
@@ -461,7 +611,8 @@ final class SoulseekStore {
 
     private func whole(_ user: String, _ path: String, _ folders: [SlskFolder]) {
         guard wanted.remove(user + "\n" + path) != nil else { return }
-        let files = folders.flatMap(\.files).filter { $0.isMusic || SlskFile.extras.contains($0.kind) }
+        // Only what was asked for, and no more than an album could be.
+        let files = folders.filter { $0.path.text == path || $0.path.text.hasPrefix(path + "\\") }.flatMap(\.files).filter { $0.size > 0 && ($0.isMusic || SlskFile.extras.contains($0.kind)) }.prefix(500).map { $0 }
         if !files.isEmpty { download(files, from: user, folder: SlskPath(path)) }
     }
 
@@ -492,7 +643,7 @@ final class SoulseekStore {
     /// A file or folder name from somebody else, made harmless: one part, no hidden or special names.
     static func safe(_ name: String) -> String {
         var s = ""
-        for u in name.unicodeScalars where u.value >= 32 && !(127...159).contains(u.value) && !(0x200B...0x200F).contains(u.value) && !(0x202A...0x202E).contains(u.value) {
+        for u in name.unicodeScalars where !SlskPath.isHidden(u) {
             s.unicodeScalars.append("/\\:*?\"<>|".unicodeScalars.contains(u) ? "_" : u)
         }
         while let f = s.first, f == "." || f == " " { s.removeFirst() }
@@ -551,13 +702,17 @@ final class SoulseekStore {
     /// A refusal, in plain words.
     static func plain(_ reason: String) -> String {
         let r = reason.lowercased()
+        if r == "blocked" { return "You blocked them" }
+        if r.contains("not the file") { return "It wasn't the file they listed" }
         if r.contains("banned") { return "They don't send to you" }
         if r.contains("not shared") || r.contains("not available") { return "No longer shared" }
         if r.contains("too many") { return "Too many files asked of them at once" }
         if r.contains("share") || r.contains("leech") { return "They only send to people who share" }
         if r.contains("shutdown") { return "They are going offline" }
-        return reason.isEmpty || r == "cancelled" ? "They declined" : "They declined: " + reason
+        return reason.isEmpty || r == "cancelled" ? "They declined" : "They declined: " + brief(reason)
     }
+    /// Words from somebody else, on one short line.
+    private static func brief(_ s: String) -> String { let p = SlskPath.plain(s); return p.count > 80 ? p.prefix(80) + "\u{2026}" : p }
 
     private func finished(_ b: Batch) {
         let done = b.music.count { $0.state == .done }
@@ -607,11 +762,11 @@ final class SoulseekStore {
     private func updateShares() {
         guard sharedRevision != library.tracksRevision, !library.isScanning else { return }
         sharedRevision = library.tracksRevision
-        let tracks = saved.sharing ? library.tracks : [], root = library.musicFolder, slots = saved.slots
-        order { await $0.share(await Self.shares(tracks, root), slots: slots) }
+        let tracks = saved.sharing ? library.tracks : [], roots = library.roots, slots = saved.slots
+        order { await $0.share(await Self.shares(tracks, roots), slots: slots) }
     }
 
-    @concurrent private static func shares(_ tracks: [MusicTrack], _ root: String) async -> SlskShares { SlskShares(tracks, root: root) }
+    @concurrent private static func shares(_ tracks: [MusicTrack], _ roots: [String]) async -> SlskShares { SlskShares(tracks, roots: roots) }
 
     // MARK: Saving
 
@@ -629,6 +784,7 @@ final class SoulseekStore {
 
     private func save() {
         dirty = false
+        wrote = now
         guard let file, let folder else { return }
         let saved = kept, files = files
         saves.later { Self.write(saved, file, folder, files) }
@@ -661,8 +817,10 @@ final class SoulseekStore {
         self.people = people.map { let p = Person($0); p.folders = $1; p.progress = nil; return p }
         if let search {
             let s = Search(text: search.text, token: 0, began: now)
-            for r in search.replies { s.index.add(r) }
-            publish(s)
+            var index = FoundIndex()
+            for r in search.replies { index.add(r) }
+            s.isSent = true
+            s.take(index.list(saved.quality, freeOnly: saved.freeOnly, saved.order), people: index.people.count, total: index.all.count)
             self.search = s
         }
     }

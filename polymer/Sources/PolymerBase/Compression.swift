@@ -73,6 +73,8 @@ public enum Zlib {
 struct Huffman {
     var counts = [UInt16](repeating: 0, count: 16)
     var symbols: [UInt16]
+    /// For the next ten bits as they lie in the stream: the symbol << 4 | its length, or 0 for a longer code.
+    var quick = [UInt16](repeating: 0, count: 1 << 10)
 
     init(lengths: ArraySlice<UInt8>) throws(CompressionError) {
         symbols = [UInt16](repeating: 0, count: lengths.count)
@@ -90,13 +92,26 @@ struct Huffman {
             symbols[offs[Int(l)]] = UInt16(k)
             offs[Int(l)] += 1
         }
+        var code = 0, index = 0
+        for len in 1...10 {
+            for _ in 0..<Int(counts[len]) {
+                // Codes lie in the stream highest bit first.
+                var at = 0
+                for b in 0..<len where code >> b & 1 != 0 { at |= 1 << (len - 1 - b) }
+                while at < 1 << 10 { quick[at] = symbols[index] << 4 | UInt16(len); at += 1 << len }
+                code += 1
+                index += 1
+            }
+            code <<= 1
+        }
     }
 }
 
 struct Inflater {
     let src: [UInt8]
     var pos: Int
-    var bitBuf: UInt32 = 0
+    /// Bits read ahead; whole bytes of them are given back at the end (`bytePosition`).
+    var bitBuf: UInt64 = 0
     var bitCount = 0
     var out: [UInt8] = []
     let limit: Int
@@ -109,20 +124,37 @@ struct Inflater {
     /// Byte position after the last fully consumed byte (for the trailer).
     var bytePosition: Int { pos - bitCount / 8 }
 
-    @inline(__always) mutating func bits(_ n: Int) throws(CompressionError) -> Int {
-        while bitCount < n {
-            guard pos < src.count else { throw CompressionError("data ended early") }
-            bitBuf |= UInt32(src[pos]) << UInt32(bitCount)
+    @inline(__always) mutating func fill() {
+        while bitCount <= 56, pos < src.count {
+            bitBuf |= UInt64(src[pos]) << UInt64(bitCount)
             pos += 1
             bitCount += 8
         }
-        let v = Int(bitBuf & ((1 << UInt32(n)) - 1))
-        bitBuf >>= UInt32(n)
+    }
+
+    @inline(__always) mutating func bits(_ n: Int) throws(CompressionError) -> Int {
+        if bitCount < n {
+            fill()
+            guard bitCount >= n else { throw CompressionError("data ended early") }
+        }
+        let v = Int(bitBuf & ((1 << UInt64(n)) - 1))
+        bitBuf >>= UInt64(n)
         bitCount -= n
         return v
     }
 
     @inline(__always) mutating func decode(_ h: Huffman) throws(CompressionError) -> Int {
+        if bitCount < 15 { fill() }
+        let q = h.quick[Int(bitBuf & 1023)], n = Int(q & 15)
+        if n > 0, n <= bitCount {
+            bitBuf >>= UInt64(n)
+            bitCount -= n
+            return Int(q >> 4)
+        }
+        return try decodeLong(h)
+    }
+
+    private mutating func decodeLong(_ h: Huffman) throws(CompressionError) -> Int {
         var code = 0, first = 0, index = 0, len = 1
         while len < 16 {
             code |= try bits(1)
@@ -165,6 +197,7 @@ struct Inflater {
     }
 
     mutating func stored() throws(CompressionError) {
+        pos = bytePosition
         bitBuf = 0; bitCount = 0
         guard pos + 4 <= src.count else { throw CompressionError("data ended early") }
         let len = Int(src[pos]) | Int(src[pos + 1]) << 8

@@ -75,7 +75,7 @@ struct FindMusicPage: View {
         var out: [MenuEntry] = [.header("Find Music"),
             .action("Downloads") { store.page.tab = .transfers },
             .action("Clear Finished", enabled: store.batches.contains(where: \.isDone)) { store.clearFinished() },
-            .action(store.connection == .off ? "Go Online" : "Go Offline") { if store.connection == .off { store.start() } else { store.disconnect() } }]
+            .action(store.connection == .off ? "Go Online" : "Go Offline") { store.toggleOnline() }]
         if let customize { out += [.divider, customize.menuEntry(.pageTitles)] }
         return out
     }
@@ -152,7 +152,7 @@ private struct FindStatus: View {
             switch store.connection { case .waiting, .off: store.connectNow(); default: store.page.tab = .settings }
         }
         .polymerContextMenu {
-            [.action(store.connection == .off ? "Go Online" : "Go Offline") { if store.connection == .off { store.start() } else { store.disconnect() } },
+            [.action(store.connection == .off ? "Go Online" : "Go Offline") { store.toggleOnline() },
              .action("Account and Sharing\u{2026}") { store.page.tab = .settings }]
         }
         .accessibilityIdentifier("find-status")
@@ -173,7 +173,7 @@ private struct FindTabs: View {
                     FindTab(title: p.name, on: store.page.tab == .person(p.name), id: "person-" + p.name, onClose: {
                         if store.page.tab == .person(p.name) { store.page.tab = .search }
                         store.close(p)
-                    }) { store.page.tab = .person(p.name) }
+                    }, onBlock: { store.block(p.name) }) { store.page.tab = .person(p.name) }
                 }
                 FindTab(title: "Account", on: store.page.tab == .settings, id: "account") { store.page.tab = .settings }
             }
@@ -188,6 +188,7 @@ private struct FindTab: View {
     let on: Bool
     let id: String
     var onClose: (@MainActor () -> Void)? = nil
+    var onBlock: (@MainActor () -> Void)? = nil
     let action: @MainActor () -> Void
     @State private var hovering = false
     @Environment(\.skin) private var skin
@@ -208,7 +209,10 @@ private struct FindTab: View {
         .animation(Motion.hover, value: hovering)
         .onHover { hovering = $0 }
         .onTapGesture(perform: action)
-        .polymerContextMenu { [.action("Open") { action() }] + (onClose.map { close in [.action("Close") { close() }] } ?? []) }
+        .polymerContextMenu {
+            [.action("Open") { action() }] + (onClose.map { close in [.action("Close") { close() }] } ?? [])
+                + (onBlock.map { block in [.divider, .action("Block \(title)", destructive: true) { block() }] } ?? [])
+        }
         .accessibilityIdentifier("find-tab-" + id)
     }
 }
@@ -303,8 +307,9 @@ private struct FindSearch: View {
             if let search = store.search {
                 filters(search).padding(horizontal: edge)
                 if search.found.isEmpty {
-                    FindEmpty(glyph: PanelGlyph.search, title: search.total > 0 ? "Nothing with these filters" : search.isOver ? "Nobody has it right now" : "Asking around\u{2026}",
-                              message: search.total > 0 ? "\(FindWords.count(search.total, "find is", "finds are")) hidden." : search.isOver ? "Try fewer words, or only the album's name. Who is here changes by the hour." : "Answers come in over the next few seconds.", type: type)
+                    let isStopped = if case .refused = store.connection { true } else { false }
+                    FindEmpty(glyph: PanelGlyph.search, title: search.total > 0 ? "Nothing with these filters" : isStopped ? "Not connected" : search.isOver ? "Nobody has it right now" : search.isSent ? "Asking around\u{2026}" : "Connecting\u{2026}",
+                              message: search.total > 0 ? "\(FindWords.count(search.total, "find is", "finds are")) hidden." : isStopped ? "The Account tab says why." : search.isOver ? "Try fewer words, or only the album's name. Who is here changes by the hour." : "Answers come in over the next few seconds.", type: type)
                 } else {
                     results(search)
                 }
@@ -554,6 +559,11 @@ private struct FindRow: View {
                             .help("Everything \(c.user) shares")
                     }
                     .frame(height: 26)
+                    .contentShape(Rectangle())
+                    .polymerContextMenu {
+                        [.action("Browse \(c.user)") { store.browse(c.user); store.page.tab = .person(c.user) }, .action("Copy Name") { Platform.clipboard.setString(c.user) },
+                         .divider, .action("Block \(c.user)", destructive: true) { store.block(c.user) }]
+                    }
                 }
             }
         }
@@ -849,7 +859,9 @@ private struct FindUpload: View {
         }
         .frame(height: 30)
         .contentShape(Rectangle())
-        .polymerContextMenu { u.isOver ? [] : [.action("Stop Sending", destructive: true) { store.stop(u) }] }
+        .polymerContextMenu {
+            (u.isOver ? [] : [.action("Stop Sending") { store.stop(u) }, .divider]) + [.action("Block \(u.user)", destructive: true) { store.block(u.user) }]
+        }
     }
 }
 

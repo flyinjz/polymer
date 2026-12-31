@@ -259,7 +259,11 @@ public struct WindowError: Error, Equatable, Sendable, CustomStringConvertible {
 public protocol Clipboard: Sendable {
     func getString() -> String?
     func setString(_ text: String)
+    /// A password: programs that keep a history of the clipboard are asked to leave it out, where the OS has a way to say so.
+    func setSecret(_ text: String)
 }
+
+extension Clipboard { public func setSecret(_ text: String) { setString(text) } }
 
 /// Thread-safe in-memory clipboard for headless tests and platforms without a display server.
 public final class InMemoryClipboard: Clipboard {

@@ -36,6 +36,7 @@ private func waited<T: Sendable>(_ seconds: Double = 20, _ work: @escaping @Send
                     s.close()
                 }
                 let client = try await net.connect(host: "127.0.0.1", port: listener.port, timeout: 5)
+                if client.remoteHost != "127.0.0.1" { bad.append("the other side is \(client.remoteHost ?? "unknown")") }
                 // Three megabytes, sent while the echo is read, arrive whole and in order.
                 let sent = (0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ $0 >> 9) }
                 let sender = Task {
@@ -58,6 +59,7 @@ private func waited<T: Sendable>(_ seconds: Double = 20, _ work: @escaping @Send
                 _ = try? await server.value
                 let second = Task { try await listener.accept() }
                 let other = try await net.connect(host: "127.0.0.1", port: listener.port, timeout: 5), peer = try await second.value
+                if peer.remoteHost != "127.0.0.1" { bad.append("whoever dialed is \(peer.remoteHost ?? "unknown")") }
                 let cancelled = Task { try await other.receive(atMost: 10) }
                 try await Task.sleep(for: .milliseconds(20))
                 cancelled.cancel()

@@ -50,8 +50,20 @@ struct SlskPath: Hashable, Codable, Sendable {
     init(_ text: String, latin1: Bool = false) { self.text = text; self.latin1 = latin1 }
 
     var wire: [UInt8] { latin1 ? text.unicodeScalars.map { UInt8(truncatingIfNeeded: $0.value) } : Array(text.utf8) }
-    var name: String { text.split(separator: "\\").last.map(String.init) ?? text }
-    var folder: String { text.lastIndex(of: "\\").map { String(text[..<$0]) } ?? "" }
+    /// The last part, fit to be shown.
+    var name: String { Self.plain(text.utf8.lastIndex(of: 0x5C).map { text[text.index(after: $0)...] } ?? text[...]) }
+    var folder: String { text.utf8.lastIndex(of: 0x5C).map { String(text[..<$0]) } ?? "" }
+
+    /// Without what could disguise a name or upset a line: control characters, marks that turn or hide text.
+    static func plain(_ s: some StringProtocol) -> String {
+        if s.utf8.allSatisfy({ (32..<127).contains($0) }) { return String(s) }
+        var out = String.UnicodeScalarView()
+        for u in s.unicodeScalars where !isHidden(u) { out.append(u) }
+        return String(out)
+    }
+    static func isHidden(_ u: Unicode.Scalar) -> Bool {
+        switch u.value { case 0..<32, 127...159, 0x200B...0x200F, 0x2028...0x202E, 0x2060...0x2069, 0xFEFF: true; default: false }
+    }
 }
 
 struct SlskReader {
@@ -89,7 +101,7 @@ struct SlskReader {
     mutating func rest() -> [UInt8] { defer { at = bytes.count }; return Array(bytes[at...]) }
 }
 
-/// Reads whole messages, or an exact number of bytes, from a socket.
+/// Reads whole messages, or an exact number of bytes, from a socket, on whichever actor asks.
 struct SlskStream {
     let socket: any Socket
     private var buffer: [UInt8] = []
@@ -97,11 +109,17 @@ struct SlskStream {
 
     init(_ socket: any Socket) { self.socket = socket }
 
-    /// The next message without its length; nil when the other side has finished. `onPart` hears how a long one gets on.
-    mutating func message(limit: Int = 64 << 20, onPart: ((_ code: UInt32, _ have: Int, _ of: Int) -> Void)? = nil) async throws -> [UInt8]? {
+    /// The next message without its length; nil when the other side has finished. `allow` says from a message's code how long it
+    /// may be, before any of it is kept. `onPart` hears how a long one gets on.
+    nonisolated(nonsending) mutating func message(limit: Int = 64 << 20, allow: ((_ code: UInt32) -> Int)? = nil, onPart: ((_ code: UInt32, _ have: Int, _ of: Int) -> Void)? = nil) async throws -> [UInt8]? {
         guard try await fill(4, orEnd: true) else { return nil }
         let n = (0..<4).reversed().reduce(0) { $0 << 8 | Int(buffer[start + $1]) }
         guard n > 0, n <= limit else { throw SlskError.malformed("a message of \(n) bytes") }
+        if let allow, n >= 4 {
+            _ = try await fill(8)
+            let code = (4..<8).reversed().reduce(0) { $0 << 8 | UInt32(buffer[start + $1]) }
+            guard n <= allow(code) else { throw SlskError.malformed("\(n) bytes for message \(code)") }
+        }
         while buffer.count - start < 4 + n {
             if let onPart, n > 64 << 10, buffer.count - start >= 8 {
                 onPart((4..<8).reversed().reduce(0) { $0 << 8 | UInt32(buffer[start + $1]) }, buffer.count - start - 4, n)
@@ -112,13 +130,13 @@ struct SlskStream {
         return take(n)
     }
 
-    mutating func exactly(_ n: Int) async throws -> [UInt8] {
+    nonisolated(nonsending) mutating func exactly(_ n: Int) async throws -> [UInt8] {
         _ = try await fill(n)
         return take(n)
     }
 
     /// Whatever comes next, at most `n` bytes; empty at the end.
-    mutating func some(_ n: Int) async throws -> [UInt8] {
+    nonisolated(nonsending) mutating func some(_ n: Int) async throws -> [UInt8] {
         buffer.count > start ? take(min(n, buffer.count - start)) : try await socket.receive(atMost: n)
     }
 
@@ -130,7 +148,7 @@ struct SlskStream {
         return Array(buffer[start..<start + n])
     }
 
-    private mutating func fill(_ n: Int, orEnd: Bool = false) async throws -> Bool {
+    nonisolated(nonsending) private mutating func fill(_ n: Int, orEnd: Bool = false) async throws -> Bool {
         while buffer.count - start < n {
             if start > 256 << 10 { buffer.removeFirst(start); start = 0 }
             let more = try await socket.receive(atMost: 256 << 10)
@@ -169,6 +187,7 @@ struct SlskFile: Hashable, Codable, Sendable {
     init(_ r: inout SlskReader, in folder: SlskPath? = nil) throws(SlskError) {
         _ = try r.u8()
         var p = try r.path()
+        guard p.text.utf8.count <= 4096 else { throw .malformed("a name of \(p.text.utf8.count) bytes") }
         if let folder { p = SlskPath(folder.text + "\\" + p.text, latin1: folder.latin1 || p.latin1) }
         self.init(path: p, size: try r.u64())
         _ = try r.string()                       // the extension, often left empty
@@ -204,11 +223,13 @@ struct SlskFolder: Equatable, Sendable {
     var files: [SlskFile]
 
     static func readAll(_ r: inout SlskReader) throws(SlskError) -> [SlskFolder] {
-        var out: [SlskFolder] = []
+        var out: [SlskFolder] = [], count = 0
         for _ in 0..<(try r.int()) {
             let path = try r.path()
             var files: [SlskFile] = []
+            guard path.text.utf8.count <= 4096, count <= 1_000_000 else { throw .malformed("a list past any real one") }
             for _ in 0..<(try r.int()) { files.append(try SlskFile(&r, in: path)) }
+            count += files.count + 1
             out.append(SlskFolder(path: path, files: files))
         }
         return out
@@ -239,10 +260,10 @@ struct SlskReply: Equatable, Sendable {
 
 /// What a message says once unpacked. Lists come compressed; a small message can't unpack to more than `limit`.
 enum SlskIn {
-    static let limit = 256 << 20
+    static let limit = 128 << 20
 
     static func reply(_ packed: [UInt8]) throws -> SlskReply {
-        var r = SlskReader(try Zlib.decompress(packed, limit: 32 << 20))
+        var r = SlskReader(try Zlib.decompress(packed, limit: 16 << 20))
         let user = try r.string(), token = try r.u32()
         var files: [SlskFile] = []
         for _ in 0..<(try r.int()) { files.append(try SlskFile(&r)) }
@@ -255,14 +276,14 @@ enum SlskIn {
     }
 
     static func folder(_ packed: [UInt8]) throws -> (folder: String, contents: [SlskFolder]) {
-        var r = SlskReader(try Zlib.decompress(packed, limit: 32 << 20))
+        var r = SlskReader(try Zlib.decompress(packed, limit: 16 << 20))
         _ = try r.u32()
         return (try r.string(), try SlskFolder.readAll(&r))
     }
 }
 
 enum SlskServer {
-    static let login: UInt32 = 1, setWaitPort: UInt32 = 2, getPeerAddress: UInt32 = 3, watchUser: UInt32 = 5, userStatus: UInt32 = 7
+    static let login: UInt32 = 1, setWaitPort: UInt32 = 2, getPeerAddress: UInt32 = 3, watchUser: UInt32 = 5, unwatchUser: UInt32 = 6, userStatus: UInt32 = 7
     static let connectToPeer: UInt32 = 18, fileSearch: UInt32 = 26, setStatus: UInt32 = 28, ping: UInt32 = 32, sharedCounts: UInt32 = 35
     static let relogged: UInt32 = 41, userSearch: UInt32 = 42, haveNoParent: UInt32 = 71, embedded: UInt32 = 93, acceptChildren: UInt32 = 100
     static let possibleParents: UInt32 = 102, branchLevel: UInt32 = 126, branchRoot: UInt32 = 127, excludedPhrases: UInt32 = 160, uploadSpeed: UInt32 = 121, cantConnect: UInt32 = 1001

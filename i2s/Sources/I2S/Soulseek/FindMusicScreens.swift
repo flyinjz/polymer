@@ -50,7 +50,7 @@ enum FindMusicScreens {
             s.page.tab = .person("vinyl_ghost"); s.page.open = ["Music\\Harbor Lights - Low Tide (1998) [FLAC]"]
             s.preview(connection: .on, saved: saved(), people: [("vinyl_ghost", people())])
         }
-        screen("account", "the account and sharing") { s in s.page.tab = .settings; var d = saved(); d.sharing = true; s.preview(connection: .on, saved: d) }
+        screen("account", "the account and sharing") { s in s.page.tab = .settings; var d = saved(); d.sharing = true; d.blocked = ["static_noise"]; s.preview(connection: .on, saved: d) }
         screen("lost", "a wrong password after a change") { s in s.page.tab = .settings; s.preview(connection: .refused("That password is wrong."), saved: saved()) }
     }
 

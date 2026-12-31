@@ -10,7 +10,7 @@ struct FoundName: Equatable, Sendable {
 
     /// A folder's.
     init(folder path: String) {
-        var parts = path.split(separator: "\\").map(String.init)
+        var parts = SlskPath.plain(path).split(separator: "\\").map(String.init)
         while parts.count > 1, Self.isDisc(parts.last!) { parts.removeLast() }
         guard let last = parts.last else { title = "Files"; return }
         var (names, year) = Self.pieces(last)
@@ -125,6 +125,15 @@ extension SlskFile {
     var rank: Int { isLossless ? 10_000 + (bitDepth ?? 16) * 100 + (sampleRate ?? 44_100) / 1000 : min(kbps, 400) }
 }
 
+extension SlskFile {
+    /// Whether what arrived is plainly something else than music, a picture or text: a program, a script, an archive, a web page.
+    static func isDisguised(_ head: [UInt8]) -> Bool {
+        let signs: [[UInt8]] = [[0x4D, 0x5A], [0x7F, 0x45, 0x4C, 0x46], [0xCF, 0xFA, 0xED, 0xFE], [0xCE, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0x50, 0x4B, 3, 4],
+                                Array("#!".utf8), Array("Rar!".utf8), Array("7z\u{BC}".unicodeScalars.map { UInt8($0.value) }), Array("%PDF".utf8), Array("<!DOCTYPE".utf8), Array("<html".utf8)]
+        return signs.contains { head.starts(with: $0) }
+    }
+}
+
 /// The same files from one person.
 struct FoundCopy: Equatable, Sendable {
     var user: String
@@ -185,18 +194,21 @@ struct FoundIndex: Sendable {
     mutating func add(_ reply: SlskReply) {
         guard !reply.files.isEmpty else { return }
         people.insert(reply.user)
-        var folders: [String: [SlskFile]] = [:]
-        for f in reply.files.prefix(5000) where f.size > 0 && (f.isMusic || SlskFile.extras.contains(f.kind)) {
-            // Discs of one album belong together.
+        var folders: [String: (music: [SlskFile], extras: [SlskFile])] = [:]
+        var place = (folder: "", album: "")
+        for f in reply.files.prefix(5000) where f.size > 0 {
+            let kind = f.kind, isMusic = SlskFile.music.contains(kind)
+            guard isMusic || SlskFile.extras.contains(kind) else { continue }
+            // Discs of one album belong together. Files of a folder come one after another.
             let folder = f.path.folder
-            let last = folder.split(separator: "\\").last.map(String.init) ?? ""
-            folders[FoundName.isDisc(last) ? SlskPath(folder).folder : folder, default: []].append(f)
+            if folder != place.folder || place.album.isEmpty { place = (folder, FoundName.isDisc(SlskPath(folder).name) ? SlskPath(folder).folder : folder) }
+            if isMusic { folders[place.album, default: ([], [])].music.append(f) } else { folders[place.album, default: ([], [])].extras.append(f) }
         }
         for (folder, files) in folders {
-            let music = files.filter(\.isMusic)
+            let music = files.music.sorted { $0.path.text < $1.path.text }
             guard !music.isEmpty else { continue }
             let copy = FoundCopy(user: reply.user, free: reply.free, speed: reply.speed, queue: reply.queue,
-                                 files: music.count == 1 ? music : files.sorted { ($0.isMusic ? 0 : 1, $0.path.text) < ($1.isMusic ? 0 : 1, $1.path.text) })
+                                 files: music.count == 1 ? music : music + files.extras.sorted { $0.path.text < $1.path.text })
             // The same sizes to the byte are the same files, whatever they are called.
             let id = music.map(\.size).sorted().map(String.init).joined(separator: ",")
             if all[id] == nil {
@@ -206,6 +218,15 @@ struct FoundIndex: Sendable {
                 all[id]!.copies.append(copy)
                 all[id]!.copies.sort { $0.score > $1.score }
             }
+        }
+    }
+
+    /// Takes one person's answers out again.
+    mutating func remove(_ user: String) {
+        guard people.remove(user) != nil else { return }
+        for (id, f) in all where f.copies.contains(where: { $0.user == user }) {
+            all[id]!.copies.removeAll { $0.user == user }
+            if all[id]!.copies.isEmpty { all[id] = nil }
         }
     }
 

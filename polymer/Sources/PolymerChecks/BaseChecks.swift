@@ -67,6 +67,16 @@ import PolymerBase
         c.expectEqual(try Zlib.decompress(packed), data, "round trip")
         c.note("zlib: \(data.count) -> \(packed.count) bytes")
         c.expectEqual(try Zlib.decompress(Zlib.compress([])), [], "empty")
+        // Made by zlib itself (Huffman only, flushed twice): long codes and empty stored blocks between the others.
+        var told: [UInt8] = []
+        seed = 99
+        for k in 0..<6000 {
+            seed = seed &* 1103515245 &+ 12345
+            let z = (seed >> 12 | 0x8000).trailingZeroBitCount
+            told.append(UInt8(truncatingIfNeeded: z * 17 + (z > 8 ? k % 5 : 0)))
+        }
+        c.expectEqual(try Zlib.decompress(zlibStream), told, "a stream from zlib")
+        for n in 0..<zlibStream.count { c.expect((try? Zlib.decompress(Array(zlibStream[..<n]))) == nil, "a stream cut at \(n) was taken") }
         c.expectEqual(Checksum.crc32(Array("123456789".utf8)), 0xCBF43926, "CRC-32 check value")
         c.expectEqual(Checksum.adler32(Array("Wikipedia".utf8)), 0x11E60398, "Adler-32 check value")
     },
@@ -289,3 +299,31 @@ private let foldGolden: [(String, String)] = [
         c.expectEqual(Collation.fold("Mixed ASCII 123"), "mixed ascii 123")
     },
 ]
+
+private let zlibStream: [UInt8] = {
+    let hex = Array("""
+        780104c1018d68d7154531ab0c16854de150b8141e85a130143e85480981b6600aa9f62d17de455b9424649de4eb875ae88a1bc394aae3eef5e933d8f01b3bd3da557918eb26bf9c071074\
+        313f2cda6f6dcfcb72cb67eb1d7190897c0c120575a29a40a69ef8bd3500a94607b90e485c63511a69e6e065f05f5cf07808c0b5e0428dc510793ee4cc1483b5227ac13acb181e9afb319f\
+        4b174e68d54db427280d216191d65ca0e849e847a43b01da242785e31911a330f7c789d3c9c60b03efa66c727624cbef9403c15168733accc3ca229c625768ae3499edc07eb194092a6369\
+        c2b10a6e937aec8cebb952a0c2823108ec241887036d1990c92fc5e8de718a0169000926b6ad98079e149be84eb139f422026730233464299b17ab3fa72cd9966c8fdc6ca2d1380dfb7096\
+        19cc22454a802a35cedab70fca3cbbbf9c7faefebec4cf0dca02d053381800eb55e4dbd73e3e31147f2a1db0c45f79fac5c97a4f1293f72003ebf643591b7ecbbcaf8cf12f738ada4622c3\
+        7809df1d9f8748e8b5e7d0aad95519dc33d47976324c533196c73e6060f07e88ef9ad742288078e0d53e0695f5943adcd575891f25996f1f0cd1a176f1c334dd7e5f30ff8e1a39a4dfa309\
+        2c60db8302299c3ac2e7b6a7900a77a4ec33e26662047c25ade3f565daff82175205f968660485fbd5d6fd94d38945ba2a1af950532745917c0195aa35dd9c4bd4a5965ed064ca714a985e\
+        6198a0cb5a84651dc2e4ebd3ef49cb0fda710091c95bafa968e7091c0aabc68b0521827d7792ec7568a0c24786e7aba6286d9082b384b80f7e0026f713e2ddf5725e8c9063b4464bd91861\
+        cfa06ea6dd7331605a051c7199c1c02482cce7fbf5fd849386c3d49b70288838a7140f93c31e7fb0ff240e14a70ccf6e8dae2be3ff000000ffff04c181806d5b1645b1280c85a9b014b6c2\
+        51b80aa5f024be414376f269d67eba1902f045f7c85dd648fc9d70a6ee27c8d46739a7024697695b2855e7fae032c93f12d75f183d4653f49c7fc315e70e36b1e2918fb1d9feda08c68eda\
+        29ad65f5b6b0955a8e6d407f43b2d46a8f3f16a4adf32d17235affa8d52f12cc1908af66943da9175dc0416069571d47d28fe84d3257d6cfcade6cf31e1f15330b6b679dbca264706bc596\
+        0584e0d3f30e04884af68297b68d10457cd0a8986f5df0b14cb7972e15e879f2bb5e3a0367ea79ae6636d856b40ae92e108d59735a88c7e016986f9f15ab40163f1d7ec16bf6a0570aee71\
+        780722a50fc6164a9251f52de876753f0cf0c82b5a02681ca941dc8b8dc616e3361b85ff65089a52efb16b435f6f5881470e898ba5c2c69bc27f84b261be5b868fac56c026342a522e0078\
+        7305ec1efb50790bd08b1dcd2262afc8379e68255e5892743a5ede35e61c32a246a13b17e4251fdb1e30956840de2b39f4e11a3e684757cff0bee26438663c15efb684abaf2e64b15d2023\
+        5da4e192a695ca890bb965ff070000ffff05c1819040db1545c156580a5be1285c85a7300aa3300a71084a2a06a90acaef5ef1f1d55b3ad227a5abffcbb613991b2d471064c93cc6edb200\
+        d10b0b3a92d94e4886827dc1179775c6810662dae2f6d1711e8053b383f394f9ba5af96af8ce14f7008e1172609fcd6a323d29ab9ca20a7941ae95097381ddeeedfa04bfa36d86bbed3e4f\
+        a1e38ee81399f5c569cb6dfc6dd3e9a675b51ddc162b5cecb9fb8f4db2259368ba062e0bb5619c375fd38b313942975c01a690f63dc6b7b99dd4e84f70dc2a6eccaf15f912a657159e9344\
+        ef5c66296551334e4a9c58ac542f8c98c4f2191f31d54fba4e8fdbe147d499edf0d8fcabfcd2a07b847112aa62c5c8dc16ce453cbb6c500b09df63de308cefdd0b5bf496ceee4bb71d4995\
+        fbaca9154cd796932c6ef6c13bc765d73663adbb9db93569c0265d65a2637a8862be175e76aa4bae4e9a75b43c628c052232f80c6fc64871714fec629bf8afb4cdd11325f2553508fb047c\
+        ed984f4880d3d03ae2b6b55e8cb7e72abbad753de025e0ce948a05d1cf6d63de0f89fbcb19cc27ff9b13adc9570b1441fd62825f3bdfcc1cdf036596a96c4c85f2dcf265dac05901014fed\
+        712a2492ca084b231d6d35bddb6c457f16046deaf1b656e79e7dbd3f50eae7e11771b8fb00b23c266778d7b99f346a60b9c401bdcdd150b2bf1c3a665d51f53ed8dbb8ea897b73f877da1c\
+        449be1ed87126396c633a5d3aec2040b32a88e95a0955c645eea1b771140c653fce5017d5c721bc2338a9773ff0014af9420
+        """.utf8).map { $0 < 58 ? $0 - 48 : $0 - 87 }
+    return stride(from: 0, to: hex.count, by: 2).map { hex[$0] << 4 | hex[$0 + 1] }
+}()

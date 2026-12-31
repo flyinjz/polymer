@@ -16,6 +16,7 @@ final class Browser {
             sort = nil; ascending = true
             selection = []
             noteNavigation(from: oldValue)
+            if section == .findMusic { finder?.visit() }
         }
     }
     /// Every word must match the title, artist, album, album artist, genre or composer.

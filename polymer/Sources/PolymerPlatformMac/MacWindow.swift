@@ -21,6 +21,11 @@ public struct MacClipboard: Clipboard {
         pb.clearContents()
         pb.setString(text, forType: .string)
     }
+
+    public func setSecret(_ text: String) {
+        setString(text)
+        NSPasteboard.general.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    }
 }
 
 // MARK: - macOS Native Window Runner

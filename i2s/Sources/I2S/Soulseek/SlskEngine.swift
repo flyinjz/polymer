@@ -4,6 +4,8 @@
 //
 // Reaching somebody goes two ways at once: dial the address the server knows, and ask the server to have them
 // dial us (who sits behind a router can only do that). Both failing makes them unreachable.
+// Nothing anybody sends is taken on trust: a name is checked against the server's address for it before a file is accepted
+// from it, long messages are read only when asked for, and addresses inside a home network are never dialed.
 // Every deadline is checked in `tick`, once a second, so a check can move time by calling it.
 import Polymer
 
@@ -94,7 +96,11 @@ actor SlskEngine {
         let socket: any Socket
         let out = AsyncInbox<[UInt8]>()
         var used: Double
-        init(user: String, socket: any Socket, used: Double) { self.user = user; self.socket = socket; self.used = used }
+        /// Whether it is them: we dialed them, or they answered what the server passed on. Else only their word.
+        var isSure: Bool
+        /// When our list last went out on it.
+        var listed = -1000.0
+        init(user: String, socket: any Socket, used: Double, isSure: Bool = true) { self.user = user; self.socket = socket; self.used = used; self.isSure = isSure }
     }
 
     /// Reaching somebody: what to say once connected, and how many of the two ways are still open.
@@ -151,7 +157,12 @@ actor SlskEngine {
 
     private var downloads: [Int: Download] = [:]
     private var watched: Set<String> = []
-    private var browsing: Set<String> = []
+    /// Whose lists we wait for, and when each last moved.
+    private var browsing: [String: Double] = [:]
+    private var foldersAsked: Set<String> = []
+    private var blocked: Set<String> = []
+    /// The search whose answers are wanted.
+    private var searching: UInt32?
 
     private var shares = SlskShares.none
     private var slots = 2
@@ -197,7 +208,7 @@ actor SlskEngine {
         for d in downloads.values { d.socket?.close() }
         downloads = [:]
         for u in uploads { u.socket?.close() }
-        uploads = []; watched = []; browsing = []
+        uploads = []; watched = []; browsing = [:]; foldersAsked = []; searching = nil
         parent = nil; parents = [:]
         account = nil
     }
@@ -291,8 +302,9 @@ actor SlskEngine {
             sink(.signedIn(port: listener?.port))
         case SlskServer.getPeerAddress:
             let user = try r.string(), host = try r.address(), port = UInt16(truncatingIfNeeded: try r.u32())
-            if port > 0 { addresses[user] = (host, port, now) }
-            for w in askingAddress.removeValue(forKey: user)?.waiters ?? [] { w.resume(returning: port > 0 ? (host, port) : nil) }
+            let real = host != "0.0.0.0" && mayDial(host)
+            addresses[user] = real ? (host, port, now) : nil
+            for w in askingAddress.removeValue(forKey: user)?.waiters ?? [] { w.resume(returning: real && port > 0 ? (host, port) : nil) }
         case SlskServer.watchUser:
             let user = try r.string()
             sink(.presence(user: user, online: try r.bool() ? try r.u32() > 0 : false))
@@ -304,7 +316,8 @@ actor SlskEngine {
             let user = try r.string(), type = try r.string(), host = try r.address(), port = UInt16(truncatingIfNeeded: try r.u32()), token = try r.u32()
             dialBack(user, type, host, port, token)
         case SlskServer.cantConnect:
-            if case .peer(let user)? = expected.removeValue(forKey: try r.u32())?.0 { wayFailed(user) }
+            let t = try r.u32()
+            if case .peer(let user)? = expected.removeValue(forKey: t)?.0 { wayFailed(user, t) }
         case SlskServer.relogged:
             closeServer()
             sink(.replaced)
@@ -331,7 +344,11 @@ actor SlskEngine {
 
     /// Sends a message to somebody, connecting first when needed.
     private func send(_ user: String, _ bytes: [UInt8]) {
-        if let line = current[user], line.out.put(bytes) { line.used = now; return }
+        if let line = current[user] {
+            // Somebody who asks and asks without reading the answers.
+            if line.out.count > 4000 { return close(line) }
+            if line.out.put(bytes) { line.used = now; return }
+        }
         if reaching[user] != nil { reaching[user]!.pending.append(bytes); return }
         guard let me = account?.name else { return }
         let t = token()
@@ -342,15 +359,15 @@ actor SlskEngine {
         }
         Task {
             guard let (host, port) = await address(of: user),
-                  let socket = try? await sockets.connect(host: host, port: port, timeout: 10) else { return wayFailed(user) }
+                  let socket = try? await sockets.connect(host: host, port: port, timeout: 10) else { return wayFailed(user, t) }
             guard reaching[user]?.token == t else { return socket.close() }
-            do { try await socket.send(SlskPeer.hello(me, "P")) } catch { return wayFailed(user) }
+            do { try await socket.send(SlskPeer.hello(me, "P")) } catch { return wayFailed(user, t) }
             open(user, SlskStream(socket))
         }
     }
 
-    private func wayFailed(_ user: String) {
-        guard reaching[user] != nil else { return }
+    private func wayFailed(_ user: String, _ t: UInt32) {
+        guard reaching[user]?.token == t else { return }
         reaching[user]!.ways -= 1
         if reaching[user]!.ways <= 0 { unreachable(user) }
     }
@@ -358,14 +375,15 @@ actor SlskEngine {
     private func unreachable(_ user: String) {
         if let r = reaching.removeValue(forKey: user) { expected[r.token] = nil }
         addresses[user] = nil
-        if browsing.remove(user) != nil { sink(.shares(user: user, nil)) }
+        foldersAsked.remove(user)
+        if browsing.removeValue(forKey: user) != nil { sink(.shares(user: user, nil)) }
         for d in downloads.values where d.user == user && d.state.isWaiting { fail(d, .unreachable) }
         for u in uploads where u.info.user == user && u.info.state == .offered { end(u, .failed) }
         pump()
     }
 
     private func address(of user: String) async -> (String, UInt16)? {
-        if let a = addresses[user], now - a.at < 300 { return (a.host, a.port) }
+        if let a = addresses[user], now - a.at < 300 { return a.port > 0 ? (a.host, a.port) : nil }
         guard signedIn else { return nil }
         return await withCheckedContinuation { c in
             if askingAddress[user] == nil {
@@ -374,6 +392,26 @@ actor SlskEngine {
             }
             askingAddress[user]!.waiters.append(c)
         }
+    }
+
+    /// Addresses of this computer, the home network and the like: nobody of the network is there, but a router, a printer or a
+    /// program that trusts its neighbours may be.
+    static func isPublic(_ host: String) -> Bool {
+        let n = host.split(separator: ".").compactMap { UInt8($0) }
+        guard n.count == 4 else { return false }
+        switch (n[0], n[1]) {
+        case (0, _), (10, _), (127, _), (224..., _), (169, 254), (192, 168), (172, 16...31), (100, 64...127): return false
+        default: return true
+        }
+    }
+    private func mayDial(_ host: String) -> Bool { account?.loopbackOnly == true || Self.isPublic(host) }
+
+    /// Whether a connection that says it is `user` comes from where the server knows them to be. When it doesn't, closing it costs
+    /// an honest program nothing: it goes through the server next, and we dial it.
+    private func isReally(_ user: String, _ socket: any Socket) async -> Bool {
+        guard let host = socket.remoteHost, signedIn else { return true }
+        _ = await address(of: user)
+        return addresses[user]?.host == host
     }
 
     /// Somebody dialed in: they say who they are, or give the token we had the server pass on.
@@ -388,8 +426,9 @@ actor SlskEngine {
             var r = SlskReader(first)
             switch try? r.u8() {
             case SlskPeer.hello:
-                guard let user = try? r.string(), let type = try? r.string(), !user.isEmpty else { return socket.close() }
-                greet(user, type, stream)
+                guard let user = try? r.string(), let type = try? r.string(), !user.isEmpty, user.utf8.count <= 100,
+                      !user.unicodeScalars.contains(where: SlskPath.isHidden), !blocked.contains(user) else { return socket.close() }
+                greet(user, type, stream, isSure: false)
             case SlskPeer.pierce:
                 guard let t = try? r.u32(), let (who, _) = expected.removeValue(forKey: t) else { return socket.close() }
                 switch who {
@@ -401,9 +440,9 @@ actor SlskEngine {
         }
     }
 
-    private func greet(_ user: String, _ type: String, _ stream: SlskStream) {
+    private func greet(_ user: String, _ type: String, _ stream: SlskStream, isSure: Bool = true) {
         switch type {
-        case "P": open(user, stream)
+        case "P": open(user, stream, isSure: isSure)
         case "F": receive(user, stream)
         default: stream.socket.close()
         }
@@ -411,7 +450,7 @@ actor SlskEngine {
 
     /// The server passing on somebody's wish that we dial them.
     private func dialBack(_ user: String, _ type: String, _ host: String, _ port: UInt16, _ t: UInt32) {
-        guard port > 0, type == "P" || type == "F", dialingBack < 60 else { return toServer(SlskServer.cantReach(user, token: t)) }
+        guard port > 0, type == "P" || type == "F", dialingBack < 60, mayDial(host), !blocked.contains(user) else { return toServer(SlskServer.cantReach(user, token: t)) }
         dialingBack += 1
         Task {
             let socket = try? await sockets.connect(host: host, port: port, timeout: 10)
@@ -423,26 +462,29 @@ actor SlskEngine {
     }
 
     /// A line to somebody is up: say what was waiting, then read.
-    private func open(_ user: String, _ stream: SlskStream) {
-        guard account != nil else { return stream.socket.close() }
-        let line = Line(user: user, socket: stream.socket, used: now)
+    private func open(_ user: String, _ stream: SlskStream, isSure: Bool = true) {
+        guard account != nil, !blocked.contains(user) else { return stream.socket.close() }
+        let line = Line(user: user, socket: stream.socket, used: now, isSure: isSure)
         lines[ObjectIdentifier(line)] = line
         current[user] = line
         write(line)
+        // When both ways work the second line stays too: they may already be talking on it.
         if let r = reaching.removeValue(forKey: user) {
-            expected[r.token] = nil
             for b in r.pending { line.out.put(b) }
         }
         Task {
             var stream = stream
             let sink = sink
             var told = 0.0
-            while let message = try? await stream.message(onPart: { code, have, of in
+            while let message = try? await stream.message(allow: { code in self.allowed(code, from: user) }, onPart: { code, have, of in
+                line.used = self.now
+                guard code == SlskPeer.shares, self.browsing[user] != nil else { return }
+                self.browsing[user] = self.now
                 let f = Double(have) / Double(of)
-                if code == SlskPeer.shares, f - told > 0.01 { told = f; sink(.sharesProgress(user: user, f)) }
+                if f - told > 0.01 { told = f; sink(.sharesProgress(user: user, f)) }
             }) {
                 line.used = now
-                fromPeer(user, message)
+                await fromPeer(line, message)
             }
             close(line)
         }
@@ -453,28 +495,54 @@ actor SlskEngine {
         lines[ObjectIdentifier(line)] = nil
         guard current[line.user] === line else { return }
         current[line.user] = nil
-        if browsing.remove(line.user) != nil { sink(.shares(user: line.user, nil)) }
+        foldersAsked.remove(line.user)
+        if browsing.removeValue(forKey: line.user) != nil { sink(.shares(user: line.user, nil)) }
     }
 
-    private func fromPeer(_ user: String, _ message: [UInt8]) {
+    /// How long a message may be: lists only from whom we asked for one, the rest is short.
+    private func allowed(_ code: UInt32, from user: String) -> Int {
+        switch code {
+        case SlskPeer.shares: browsing[user] == nil ? 0 : 64 << 20
+        case SlskPeer.folder: foldersAsked.contains(user) ? 4 << 20 : 0
+        case SlskPeer.reply: 2 << 20
+        default: 64 << 10
+        }
+    }
+
+    /// Unpacks lists off this actor, several people's at once.
+    private func fromPeer(_ line: Line, _ message: [UInt8]) async {
+        let user = line.user
         var r = SlskReader(message)
-        guard let code = try? r.u32() else { return }
-        do { try fromPeer(user, code, &r) } catch {}
-    }
-
-    private func fromPeer(_ user: String, _ code: UInt32, _ r: inout SlskReader) throws {
+        guard !blocked.contains(user), let code = try? r.u32() else { return }
         switch code {
         case SlskPeer.reply:
-            var reply = try SlskIn.reply(r.rest())
+            guard let searching, var reply = await Self.unpack(r.rest(), SlskIn.reply), reply.token == searching else { return }
             reply.user = user
             sink(.reply(reply))
         case SlskPeer.shares:
-            browsing.remove(user)
-            sink(.shares(user: user, try? SlskIn.shares(r.rest())))
+            browsing[user] = .infinity           // here; unpacking takes as long as it takes
+            let list = await Self.unpack(r.rest(), SlskIn.shares)
+            if browsing.removeValue(forKey: user) != nil { sink(.shares(user: user, list)) }
         case SlskPeer.folder:
-            let f = try SlskIn.folder(r.rest())
+            guard foldersAsked.remove(user) != nil, let f = await Self.unpack(r.rest(), SlskIn.folder) else { return }
             sink(.folder(user: user, path: f.folder, f.contents))
-        case SlskPeer.sharesRequest: send(user, shares.list)
+        case SlskPeer.transferRequest where !line.isSure:
+            guard await isReally(user, line.socket) else { return close(line) }
+            line.isSure = true
+            try? fromPeer(line, code, &r)
+        default: try? fromPeer(line, code, &r)
+        }
+    }
+
+    @concurrent private static func unpack<T: Sendable>(_ bytes: [UInt8], _ read: @Sendable ([UInt8]) throws -> T) async -> T? { try? read(bytes) }
+
+    private func fromPeer(_ line: Line, _ code: UInt32, _ r: inout SlskReader) throws {
+        let user = line.user
+        switch code {
+        case SlskPeer.sharesRequest:
+            guard now - line.listed > 60 else { return }
+            line.listed = now
+            send(user, shares.list)
         case SlskPeer.folderRequest:
             let t = try r.u32(), path = try r.path()
             send(user, SlskPeer.folder(path, token: t, shares.folders.filter { $0.path.text == path.text }))
@@ -510,18 +578,42 @@ actor SlskEngine {
 
     // MARK: Search and browse
 
-    func search(_ query: String, token: UInt32) { toServer(SlskServer.search(query, token: token)) }
+    func search(_ query: String, token: UInt32) {
+        searching = token
+        toServer(SlskServer.search(query, token: token))
+    }
+
+    /// Answers that still come are left unread.
+    func endSearch() { searching = nil }
 
     func browse(_ user: String) {
-        browsing.insert(user)
+        browsing[user] = now
         send(user, SlskWriter.message(SlskPeer.sharesRequest))
     }
 
-    func folder(_ user: String, _ path: SlskPath) { send(user, SlskPeer.folder(path, token: token())) }
+    func folder(_ user: String, _ path: SlskPath) {
+        foldersAsked.insert(user)
+        send(user, SlskPeer.folder(path, token: token()))
+    }
+
+    /// Nothing comes from these people or goes to them.
+    func block(_ users: Set<String>) {
+        blocked = users
+        for l in lines.values.filter({ users.contains($0.user) }) { close(l) }
+        for u in uploads.filter({ users.contains($0.info.user) }) { end(u, .failed) }
+        for d in downloads.values.filter({ users.contains($0.user) }) { fail(d, .denied("Blocked")) }
+        pump()
+    }
 
     func watch(_ user: String) {
         guard watched.insert(user).inserted, signedIn else { return }
         toServer(SlskServer.text(SlskServer.watchUser, user))
+    }
+
+    /// The server needn't tell us any more when they come and go.
+    private func unwatch(_ user: String) {
+        guard !downloads.values.contains(where: { $0.user == user }), watched.remove(user) != nil else { return }
+        toServer(SlskServer.text(SlskServer.unwatchUser, user))
     }
 
     // MARK: Downloads
@@ -536,6 +628,7 @@ actor SlskEngine {
         d.received = min(size, ((try? files.info(d.part))?.size).map { UInt64(max(0, $0)) } ?? 0)
         d.asked = now - 110                      // its place in 10 s, then every 120
         downloads[id] = d
+        if blocked.contains(user) { return fail(d, .denied("Blocked")) }
         set(d, .asking)
         watch(user)
         send(user, SlskPeer.file(SlskPeer.queueUpload, path))
@@ -546,6 +639,7 @@ actor SlskEngine {
         if let d = downloads.removeValue(forKey: id) {
             d.socket?.close()
             if let t = d.token, !keep { send(d.user, SlskPeer.answer(token: t, refused: "Cancelled")) }
+            unwatch(d.user)
         }
         if !keep { try? files.remove(part) }
     }
@@ -569,6 +663,11 @@ actor SlskEngine {
     /// Our turn: say yes, then wait for their file connection.
     private func offered(_ user: String, _ t: UInt32, _ path: SlskPath, size: UInt64) {
         guard let d = download(user, path) else { return send(user, SlskPeer.answer(token: t, refused: "Cancelled")) }
+        // A changed tag moves the size a little. Nothing at all, or a flood for the disk, is not the file that was listed.
+        guard size > 0, size <= d.size + d.size / 4 + (64 << 20) else {
+            send(user, SlskPeer.answer(token: t, refused: "Cancelled"))
+            return fail(d, .denied("Not the file they listed"))
+        }
         d.token = t
         if size != d.size, d.received > 0 {      // another file now: what we have belongs to the old one
             try? files.remove(d.part)
@@ -618,10 +717,29 @@ actor SlskEngine {
             guard d.received >= d.size else { return lose(d, socket) }
             socket.close()
             let target = free(d.target)
-            do { try files.createDirectory(Path.parent(target)); try files.move(d.part, to: target) } catch { return fail(d, .disk("\(error)")) }
-            downloads[d.id] = nil
-            set(d, .done(target))
+            switch await Self.settle(d.part, at: target, files) {
+            case .success(true):
+                guard downloads[d.id] === d else { return }
+                downloads[d.id] = nil
+                set(d, .done(target))
+                unwatch(user)
+            case .success(false):
+                d.received = 0
+                fail(d, .denied("Not the file they listed"))
+            case .failure(let e): fail(d, .disk("\(e)"))
+            }
         }
+    }
+
+    /// Moves a whole file to its place (to another disk that is a copy, so not on this actor), unless it is plainly no music: then
+    /// it is thrown away, and the answer is false.
+    @concurrent private static func settle(_ part: String, at target: String, _ files: any FileSystem) async -> Result<Bool, FileError> {
+        do throws(FileError) {
+            if SlskFile.isDisguised(try files.read(part, offset: 0, count: 16)) { try files.remove(part); return .success(false) }
+            try files.createDirectory(Path.parent(target))
+            try files.move(part, to: target)
+            return .success(true)
+        } catch { return .failure(error) }
     }
 
     /// Writes off this actor, so a slow disk holds nobody else up. The error, or nil.
@@ -664,7 +782,7 @@ actor SlskEngine {
     private func wanted(_ user: String, _ path: SlskPath) {
         guard let file = shares.find(path.text) else { return send(user, SlskPeer.denied(path, "File not shared.")) }
         guard !uploads.contains(where: { $0.info.user == user && $0.path.text == path.text }) else { return }
-        guard uploads.count(where: { $0.info.user == user }) < 200 else { return send(user, SlskPeer.denied(path, "Too many files")) }
+        guard uploads.count < 2000, uploads.count(where: { $0.info.user == user }) < 200 else { return send(user, SlskPeer.denied(path, "Too many files")) }
         lastUpload += 1
         let u = Upload(SlskUpload(id: lastUpload, user: user, path: path.text, size: file.size), path: path, file: file.local, now: now)
         uploads.append(u)
@@ -764,7 +882,7 @@ actor SlskEngine {
     }
 
     private func follow(_ user: String, _ host: String, _ port: UInt16) {
-        guard port > 0, parents.count < 5, !parents.values.contains(where: { $0.user == user }), let me = account?.name else { return }
+        guard port > 0, mayDial(host), parents.count < 5, !parents.values.contains(where: { $0.user == user }), let me = account?.name else { return }
         Task {
             guard let socket = try? await sockets.connect(host: host, port: port, timeout: 8) else { return }
             guard account != nil, parent == nil, (try? await socket.send(SlskPeer.hello(me, "D"))) != nil else { return socket.close() }
@@ -804,7 +922,7 @@ actor SlskEngine {
     }
 
     private func answer(user: String, token t: UInt32, query: String) {
-        guard let me = account?.name, user != me, shares.count > 0, reaching.count < 40 else { return }
+        guard let me = account?.name, user != me, shares.count > 0, reaching.count < 40, !blocked.contains(user) else { return }
         let found = shares.search(query, excluding: excluded)
         guard !found.isEmpty else { return }
         let active = uploads.count { $0.info.isActive }
@@ -841,7 +959,11 @@ actor SlskEngine {
         }
         for u in uploads where u.info.isActive && t - u.moved > 60 { end(u, u.info.sent >= u.info.size && u.info.state == .running ? .done : .failed) }
         // Picked first, then closed: Swift 6.2 refuses `close(l)` inside a `where` that reads `browsing`.
-        let idle = lines.values.filter { t - $0.used > 120 && !browsing.contains($0.user) }
+        for (user, moved) in browsing where t - moved > 60 {
+            browsing[user] = nil
+            sink(.shares(user: user, nil))
+        }
+        let idle = lines.values.filter { t - $0.used > 120 && browsing[$0.user] == nil }
         for l in idle { close(l) }
         for l in parents.values where t - l.used > 180 { l.socket.close() }
         pump()

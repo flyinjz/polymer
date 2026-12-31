@@ -83,7 +83,7 @@ private struct FindSetupStep: View {
         return VStack(alignment: .leading, spacing: 0) {
             steps(0)
             title(state.hasAccount ? "Welcome back" : "Choose a name")
-            text(state.hasAccount ? "Sign in with the name and password you already use." : "It's how others see you. It doesn't have to be your real one.")
+            text(state.hasAccount ? "Sign in with the name and password you already use." : "It's how others see you, also next to what you search for. Don't use your real one.")
                 .padding(EdgeInsets(top: 8, leading: 0, bottom: 20, trailing: 0))
             VStack(alignment: .leading, spacing: 10) {
                 FindField(placeholder: "Name", text: Binding(get: { state.name }, set: { state.name = $0 }), height: 42, id: "find-name", type: type, onReturn: next)
@@ -135,7 +135,7 @@ private struct FindSetupStep: View {
                 FindLink(title: "Back", size: 12) { go(.folder) }
             }
             .padding(EdgeInsets(top: 20, leading: 0, bottom: 26, trailing: 0))
-            small("Whoever sends you a file, or gets one from you, can see your internet address. Share and download only what you have the right to.")
+            small("Whoever sends you a file, or gets one from you, can see your internet address. If you share, others see the songs in your library folders and nothing else on this computer. Share and download only what you have the right to.")
         }
     }
 
@@ -258,6 +258,7 @@ struct FindSettings: View {
     let width: Double
     @State private var forgetting = false
     @Environment(\.skin) private var skin
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let store = store, state = store.page
@@ -267,10 +268,14 @@ struct FindSettings: View {
                     HStack(spacing: 12) {
                         SettingsLabel(text: store.saved.name)
                         Spacer(minLength: 10)
-                        if store.password != nil { PillButton(title: "Copy Password", compact: true, id: "find-copy-password") { if let p = store.password { Platform.clipboard.setString(p) } } }
-                        PillButton(title: store.connection == .off ? "Go Online" : "Go Offline", compact: true, id: "find-online") { if store.connection == .off { store.start() } else { store.disconnect() } }
+                        if store.password != nil { PillButton(title: "Copy Password", compact: true, id: "find-copy-password") { if let p = store.password { Platform.clipboard.setSecret(p) } } }
+                        PillButton(title: store.connection == .off ? "Go Online" : "Go Offline", compact: true, id: "find-online") { store.toggleOnline() }
                     }
                     .frame(minHeight: SettingsType.rowHeight)
+                    if store.isPasswordUnsaved {
+                        PageText("This computer's password store didn't take your password. Copy it and keep it somewhere safe, or you can't sign in with this name again.", .pageDetails, size: 12, color: theme.colors.warning)
+                            .padding(vertical: 6).accessibilityIdentifier("find-unsaved")
+                    }
                     if case .refused = store.connection {
                         FindProblem(store: store, type: type)
                         HStack(spacing: 10) {
@@ -302,12 +307,41 @@ struct FindSettings: View {
                                           text: { "\(Int($0))" }) { store.setSlots(2) }
                     }
                 }
-                SettingsNote(text: "Find Music runs on the Soulseek network. Your password travels unencrypted, so don't use it anywhere else. People you exchange files with can see your internet address. Share and download only what you have the right to.")
+                SettingsCard(title: "Privacy") {
+                    SettingsToggleRow(title: "Remember searches", subtitle: "Keeps your last searches on this computer to offer them again. Off also clears the ones kept so far.",
+                                      isOn: Binding(get: { store.remembersSearches }, set: { store.remembersSearches = $0 }), id: "find-remember") { store.remembersSearches = true }
+                    ForEach(store.blocked, id: \.self) { user in
+                        SettingsRowDivider()
+                        HStack(spacing: 12) {
+                            SettingsLabel(text: user)
+                            SettingsLabel(text: "Blocked", secondary: true)
+                            Spacer(minLength: 10)
+                            PillButton(title: "Unblock", compact: true, id: "find-unblock") { store.unblock(user) }
+                        }
+                        .frame(minHeight: SettingsType.rowHeight)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsLabel(text: "What others can see", secondary: true)
+                    fact("While you're online", "Your name. i2s is online only while Find Music is open, something is downloading, or you share.")
+                    fact("When you search", "Your words, next to your name. They are passed on to other people's programs, which look for a match.")
+                    fact("When a file moves between you", "Your internet address. With a VPN, they see the VPN's.")
+                    fact("When you share", "The songs in your library folders, by file and folder name, to copy. Nothing else on this computer.")
+                }
+                SettingsNote(text: "Find Music runs on the Soulseek network, which doesn't encrypt anything, your password included. Don't use that password anywhere else. Share and download only what you have the right to.")
             }
             .frame(width: min(width, 620), alignment: .leading)
             .padding(EdgeInsets(top: 2, leading: skin.edge, bottom: skin.edge, trailing: skin.edge))
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+    }
+
+    private func fact(_ when: String, _ what: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            PageText(when, .pageTitles, size: 12.5, color: skin.textPrimary)
+            PageText(what, .pageDetails, size: 12, color: skin.textSecondary)
+        }
+        .padding(vertical: 3)
     }
 
     private func again() {
