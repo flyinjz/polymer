@@ -840,7 +840,9 @@ actor SlskEngine {
             if t - d.asked > 120 { d.asked = t; send(d.user, SlskPeer.file(SlskPeer.placeRequest, d.path)) }
         }
         for u in uploads where u.info.isActive && t - u.moved > 60 { end(u, u.info.sent >= u.info.size && u.info.state == .running ? .done : .failed) }
-        for l in lines.values where t - l.used > 120 && !browsing.contains(l.user) { close(l) }
+        // Picked first, then closed: Swift 6.2 refuses `close(l)` inside a `where` that reads `browsing`.
+        let idle = lines.values.filter { t - $0.used > 120 && !browsing.contains($0.user) }
+        for l in idle { close(l) }
         for l in parents.values where t - l.used > 180 { l.socket.close() }
         pump()
     }
